@@ -1,0 +1,3 @@
+// expect: shadows
+int a = 1
+if true { int a = 2 }

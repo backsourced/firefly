@@ -1,0 +1,5 @@
+// expect: may reach its end without returning
+int f(int a) {
+    if a > 0 { return 1 }
+}
+print(f(1))

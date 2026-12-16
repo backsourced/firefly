@@ -1,0 +1,19 @@
+int w = 1200
+int total = 0
+for py in 0..w {
+    for px in 0..w {
+        float x0 = float(px) / float(w) * 3.5 - 2.5
+        float y0 = float(py) / float(w) * 2.0 - 1.0
+        float x = 0.0
+        float y = 0.0
+        int it = 0
+        while x * x + y * y <= 4.0 && it < 300 {
+            float xt = x * x - y * y + x0
+            y = 2.0 * x * y + y0
+            x = xt
+            it += 1
+        }
+        total += it
+    }
+}
+print(total)

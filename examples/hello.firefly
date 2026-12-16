@@ -1,0 +1,9 @@
+// No class, no main method: top-level code just runs.
+print("Hello from Firefly!")
+
+int x = 6
+float y = 2.5
+var z = x * y          // int * float -> float
+print("x =", x, " y =", y, " z =", z)
+print("2 ** 10 =", 2 ** 10, " 2.0 ** 0.5 =", 2.0 ** 0.5)
+print("7 / 2 =", 7 / 2, " 7 % 3 =", 7 % 3, " -7 / 2 =", -7 / 2)

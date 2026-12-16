@@ -1,0 +1,29 @@
+// arrays: references, functions, elementwise ops
+void scale(float[] v, float k) {
+    for i in 0..len(v) { v[i] *= k }
+}
+float[] mean2(float[] a, float[] b) { return (a + b) / 2 }
+int[] iota(int n) {
+    int[] r = new int[n]
+    for i in 0..n { r[i] = i }
+    return r
+}
+
+float[] v = [1, 2, 3]
+scale(v, 10)
+print(v)
+print(mean2(v, [0.0, 0.0, 0.0]))
+print(iota(5) * iota(5), iota(5) + 100, 100 - iota(3))
+print(sum(iota(101)), dot(iota(4), iota(4)))
+int[] empty = new int[0]
+print(len(empty), sum(empty), empty)
+float[] mixed = [1, 2.5, 3]
+print(mixed)
+
+// matrix as flat array, row-major
+int N = 3
+float[] m = new float[N * N]
+for i in 0..N { for j in 0..N { m[i * N + j] = float(i * N + j) } }
+float tr = 0.0
+for i in 0..N { tr += m[i * N + i] }
+print("trace", tr)

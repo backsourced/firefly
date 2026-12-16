@@ -1,0 +1,2 @@
+// expect: expected int, found float
+int x = 2.5

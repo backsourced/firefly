@@ -1,0 +1,28 @@
+// Projectile with drag, integrated with semi-implicit Euler.
+float simulate(float v0, float angle, float drag) {
+    float dt = 0.001
+    float x = 0.0
+    float y = 0.0
+    float vx = v0 * cos(angle)
+    float vy = v0 * sin(angle)
+    while y >= 0.0 {
+        float speed = sqrt(vx ** 2 + vy ** 2)
+        vx -= drag * speed * vx * dt
+        vy -= (9.81 + drag * speed * vy) * dt
+        x += vx * dt
+        y += vy * dt
+    }
+    return x
+}
+
+float best = 0.0
+float bestAngle = 0.0
+for deg in 5..=85 step 5 {
+    float r = simulate(50.0, float(deg) * PI / 180.0, 0.01)
+    print("angle", deg, "-> range", fmt(r, 2), "m")
+    if r > best {
+        best = r
+        bestAngle = float(deg)
+    }
+}
+print("best angle:", bestAngle, "range:", fmt(best, 3), "m")

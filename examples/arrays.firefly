@@ -1,0 +1,18 @@
+float[] a = [1.0, 2.0, 3.0, 4.0]
+float[] b = [0.5, 0.5, 0.5, 0.5]
+
+print("a + b  =", a + b)
+print("a * 2  =", a * 2)
+print("10 - a =", 10 - a)
+print("dot    =", dot(a, b))
+print("sum(a) =", sum(a), " len =", len(a))
+
+int[] squares = new int[10]
+for i in 0..10 { squares[i] = i * i }
+print(squares)
+squares[3] += 100
+print("squares[3] =", squares[3], " sum =", sum(squares))
+
+float[] c = copy(a)
+c[0] = 99.0
+print(a, c)

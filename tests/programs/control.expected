@@ -1,0 +1,16 @@
+short-circuit ok, calls = 0
+calls still 0
+calls now 1
+odd sum <= 7: 16
+down 10
+down 7
+down 4
+down 1
+diag 1
+diag 2
+diag 3
+n = 5
+8
+x 0
+true true false false
+-4 512 7

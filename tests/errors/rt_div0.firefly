@@ -1,0 +1,3 @@
+// expect: integer division by zero
+int z = 0
+print(10 / z)

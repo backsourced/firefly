@@ -1,0 +1,3 @@
+// expect: cannot store a void value
+void f() { }
+var x = f()
