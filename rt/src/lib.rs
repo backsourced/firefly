@@ -1,0 +1,116 @@
+//! Firefly runtime: garbage collector, strings, lists, maps, I/O, math.
+//!
+//! Every exported function is `extern "C"` and described in a table so the
+//! compiler can declare matching imports (and, for the JIT, resolve them).
+//! All values cross the boundary as i64 (integers, pointers, raw bits) or f64.
+
+#![allow(clippy::missing_safety_doc)]
+#![allow(static_mut_refs, unused_parens)]
+
+#[derive(Clone, Copy, Debug)]
+pub enum RtTy {
+    I64,
+    F64,
+}
+
+pub struct RtFn {
+    pub name: &'static str,
+    pub addr: usize,
+    pub params: Vec<RtTy>,
+    pub ret: Option<RtTy>,
+}
+
+pub trait RtType {
+    const T: RtTy;
+}
+impl RtType for i64 {
+    const T: RtTy = RtTy::I64;
+}
+impl RtType for f64 {
+    const T: RtTy = RtTy::F64;
+}
+pub trait RtRet {
+    const R: Option<RtTy>;
+}
+impl RtRet for () {
+    const R: Option<RtTy> = None;
+}
+impl RtRet for i64 {
+    const R: Option<RtTy> = Some(RtTy::I64);
+}
+impl RtRet for f64 {
+    const R: Option<RtTy> = Some(RtTy::F64);
+}
+
+/// Defines `#[no_mangle] extern "C"` functions and a table function describing them.
+#[macro_export]
+macro_rules! rt_functions {
+    ($tbl:ident; $( fn $name:ident ( $($p:ident : $t:ty),* ) $(-> $r:ty)? $body:block )* ) => {
+        $( #[no_mangle] pub extern "C" fn $name($($p: $t),*) $(-> $r)? $body )*
+        pub fn $tbl() -> Vec<$crate::RtFn> {
+            vec![ $( $crate::RtFn {
+                name: stringify!($name),
+                addr: $name as *const () as usize,
+                params: vec![$(<$t as $crate::RtType>::T),*],
+                ret: <($($r)?) as $crate::RtRet>::R,
+            } ),* ]
+        }
+    };
+}
+
+pub mod coll;
+pub mod gc;
+pub mod sys;
+pub mod text;
+
+pub fn table() -> Vec<RtFn> {
+    let mut v = Vec::new();
+    v.extend(gc::table_gc());
+    v.extend(text::table_text());
+    v.extend(coll::table_coll());
+    v.extend(sys::table_sys());
+    v
+}
+
+/// Run a compiled program's entry point on the current thread.
+/// Records the stack base for the garbage collector and flushes output at the end.
+pub fn run_program(entry: extern "C" fn()) {
+    let marker = 0usize;
+    let base = std::hint::black_box(&marker) as *const usize as usize + 64;
+    gc::set_stack_base(base);
+    entry();
+    sys::flush();
+}
+
+#[cfg(feature = "entry")]
+extern "C" {
+    fn firefly_user_main();
+}
+
+#[cfg(feature = "entry")]
+extern "C" fn user_main_shim() {
+    unsafe { firefly_user_main() }
+}
+
+/// Run on a thread with a large stack so deeply recursive programs do not overflow.
+pub fn run_big_stack(entry: extern "C" fn()) {
+    let h = std::thread::Builder::new()
+        .stack_size(1 << 30)
+        .spawn(move || run_program(entry))
+        .expect("could not start the program thread");
+    let _ = h.join();
+}
+
+#[cfg(feature = "entry")]
+#[no_mangle]
+pub extern "C" fn main(argc: i32, argv: *const *const std::os::raw::c_char) -> i32 {
+    let mut args = Vec::new();
+    for i in 1..argc {
+        let p = unsafe { *argv.add(i as usize) };
+        let s = unsafe { std::ffi::CStr::from_ptr(p) }.to_string_lossy().into_owned();
+        args.push(s);
+    }
+    sys::set_args(args);
+    run_big_stack(user_main_shim);
+    0
+}

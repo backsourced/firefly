@@ -1,0 +1,42 @@
+List<int> xs = new List<int>()
+for i in 0..10 { xs.push(i * i % 7) }
+print(xs)
+xs.sort()
+print(xs, xs.sum(), xs.contains(4), xs.index_of(4), xs.first(), xs.last())
+print(xs.map(x -> x + 1).filter(x -> x % 2 == 0))
+print(xs.fold(0, (a, b) -> a + b), xs.any(x -> x > 5), xs.all(x -> x >= 0))
+xs.reverse()
+print(xs, xs.slice(1, 4), xs.get(100), xs.get(0))
+print(xs.pop(), xs.remove(0), xs.len())
+xs.insert(1, 99)
+xs.clear()
+print(xs.is_empty())
+
+Map<string, List<int>> groups = new Map<string, List<int>>()
+for i in 1..8 {
+    string key = if i % 2 == 0 { "even" } else { "odd" }
+    if !groups.has(key) { groups[key] = new List<int>() }
+    groups[key].push(i)
+}
+print(groups, groups.len())
+for k, v in groups { print(k, v.sum()) }
+print(groups.find("none"), groups.find("odd"), groups.keys().sorted())
+groups.remove("odd")
+print(groups.has("odd"), groups.get_or("odd", []))
+
+int[] arr = [5, 2, 8, 1]
+arr.sort()
+print(arr, arr.map(x -> x * 10), arr.to_list(), arr.contains(8), len(arr))
+float[][] m = matrix(2, 3)
+m[1][2] = 7.5
+print(m, m[1].len())
+List<(string, int)> pairs = [("b", 2), ("a", 1), ("c", 3)]
+pairs.sort_by((p, q) -> p.1 - q.1)
+print(pairs)
+var (name, num) = pairs[0]
+print(name, num)
+for i, p in pairs { print(i, p.0) }
+List<string> words = ["pear", "fig", "apple"]
+words.sort()
+print(words, words.join(", "))
+print([1, 2, 3] == [1, 2, 3], [1, 2] == [1, 3], range(0, 4))

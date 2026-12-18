@@ -1,0 +1,718 @@
+//! Statements, blocks, `if`, `match` and patterns.
+
+use super::expr::{bx, mk};
+use super::*;
+
+fn irref(p: Option<&TPatN>) -> bool {
+    match p {
+        None => true,
+        Some(p) => matches!(p.pat, TPat::Wild | TPat::Bind(_)),
+    }
+}
+
+impl Checker {
+    pub fn check_stmts(&mut self, stmts: &[Stmt]) -> Result<Vec<TStmt>> {
+        self.push_scope();
+        let r = self.check_stmts_noscope(stmts);
+        self.pop_scope();
+        r
+    }
+
+    pub fn check_stmts_noscope(&mut self, stmts: &[Stmt]) -> Result<Vec<TStmt>> {
+        let mut out = Vec::new();
+        for s in stmts {
+            self.check_stmt(s, &mut out)?;
+        }
+        Ok(out)
+    }
+
+    fn in_loop<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        self.ctx().loop_depth += 1;
+        let r = f(self);
+        self.ctx().loop_depth -= 1;
+        r
+    }
+
+    fn check_stmt(&mut self, s: &Stmt, out: &mut Vec<TStmt>) -> Result<()> {
+        let line = s.line;
+        match &s.kind {
+            StmtKind::Decl { ty, name, init } => {
+                let t = self.resolve_ty(ty)?;
+                match init {
+                    Some(e) => {
+                        let v = self.check_expr(e, Some(&t))?;
+                        let v = self.coerce(v, &t, e.line, e.col)?;
+                        if matches!(self.shallow(&v.ty), Ty::Void) {
+                            return err(e.line, e.col, "cannot store a void value in a variable");
+                        }
+                        let id = self.declare(name, t, s.line, s.col)?;
+                        out.push(TStmt::Let(id, Some(v)));
+                    }
+                    None => {
+                        let st = self.shallow(&t);
+                        if !matches!(st, Ty::Int | Ty::Float | Ty::Bool | Ty::Str) {
+                            return err(
+                                s.line,
+                                s.col,
+                                format!("variable '{name}' needs an initial value (only int, float, bool and string can be left uninitialised)"),
+                            );
+                        }
+                        let id = self.declare(name, t, s.line, s.col)?;
+                        out.push(TStmt::Let(id, None));
+                    }
+                }
+            }
+            StmtKind::DeclPat { pat, init } => {
+                let v = self.check_expr(init, None)?;
+                self.destructure(pat, v, out)?;
+            }
+            StmtKind::Assign { target, op, value } => self.check_assign(target, *op, value, s, out)?,
+            StmtKind::Expr(e) => {
+                let te = self.check_expr_w(e, &Want::Discard)?;
+                out.push(TStmt::Expr(te));
+            }
+            StmtKind::While { cond, body } => {
+                let c = self.check_to(cond, &Ty::Bool)?;
+                let b = self.in_loop(|s| s.check_stmts(body))?;
+                out.push(TStmt::While(c, b));
+            }
+            StmtKind::For { var, start, end, inclusive, step, body } => {
+                let a = self.check_to(start, &Ty::Int)?;
+                let b = self.check_to(end, &Ty::Int)?;
+                self.push_scope();
+                let r = (|| -> Result<TStmt> {
+                    let id = self.declare(var, Ty::Int, s.line, s.col)?;
+                    let body = self.in_loop(|s| s.check_stmts(body))?;
+                    Ok(TStmt::For { var: id, start: a, end: b, inclusive: *inclusive, step: *step, body })
+                })();
+                self.pop_scope();
+                out.push(r?);
+            }
+            StmtKind::ForEach { vars, iter, body } => self.check_foreach(vars, iter, body, s, out)?,
+            StmtKind::Break | StmtKind::Continue => {
+                if self.ctx().loop_depth == 0 {
+                    let w = if matches!(s.kind, StmtKind::Break) { "break" } else { "continue" };
+                    return err(s.line, s.col, format!("'{w}' can only be used inside a loop"));
+                }
+                out.push(if matches!(s.kind, StmtKind::Break) { TStmt::Break } else { TStmt::Continue });
+            }
+            StmtKind::Return(e) => {
+                let ret = self.ctx().ret.clone();
+                match e {
+                    None => {
+                        if !self.try_unify(&ret, &Ty::Void) {
+                            return err(s.line, s.col, format!("this function must return a {} value", self.show(&ret)));
+                        }
+                        out.push(TStmt::Return(None));
+                    }
+                    Some(e) => {
+                        if self.shallow(&ret) == Ty::Void {
+                            return err(e.line, e.col, "a function that returns void cannot return a value");
+                        }
+                        let v = self.check_to(e, &ret)?;
+                        out.push(TStmt::Return(Some(v)));
+                    }
+                }
+            }
+        }
+        let _ = line;
+        Ok(())
+    }
+
+    /// `var (a, (b, _)) = expr`
+    fn destructure(&mut self, pat: &Pattern, v: TExpr, out: &mut Vec<TStmt>) -> Result<()> {
+        match &pat.kind {
+            PatKind::Wild => {
+                out.push(TStmt::Expr(v));
+                Ok(())
+            }
+            PatKind::Ident(name) => {
+                if matches!(self.shallow(&v.ty), Ty::Void) {
+                    return err(pat.line, pat.col, "cannot store a void value in a variable");
+                }
+                let id = self.declare(name, v.ty.clone(), pat.line, pat.col)?;
+                out.push(TStmt::Let(id, Some(v)));
+                Ok(())
+            }
+            PatKind::Tuple(ps) => {
+                let t = self.shallow(&v.ty);
+                let Ty::Tuple(ts) = t else {
+                    return err(pat.line, pat.col, format!("cannot destructure a value of type {} as a tuple", self.show(&t)));
+                };
+                if ts.len() != ps.len() {
+                    return err(pat.line, pat.col, format!("the tuple has {} elements, but the pattern has {}", ts.len(), ps.len()));
+                }
+                let tmp = self.new_var(v.ty.clone());
+                let tty = v.ty.clone();
+                out.push(TStmt::Let(tmp, Some(v)));
+                for (i, p) in ps.iter().enumerate() {
+                    let f = mk(TK::Field(bx(mk(TK::Var(tmp), tty.clone(), pat.line)), i), ts[i].clone(), pat.line);
+                    self.destructure(p, f, out)?;
+                }
+                Ok(())
+            }
+            _ => err(pat.line, pat.col, "only names, `_` and tuples can be used to destructure in a declaration; use `match` for other patterns"),
+        }
+    }
+
+    // --------------------------------------------------------- assignment
+
+    fn check_assign(&mut self, target: &Expr, op: Option<BinOp>, value: &Expr, s: &Stmt, out: &mut Vec<TStmt>) -> Result<()> {
+        let line = s.line;
+        match &target.kind {
+            ExprKind::Ident(name) => {
+                let Some((id, ty)) = self.lookup_var(name) else {
+                    if self.consts.contains_key(name) {
+                        return err(target.line, target.col, format!("cannot assign to constant '{name}'"));
+                    }
+                    return err(target.line, target.col, format!("undefined variable '{name}'"));
+                };
+                if self.ctx().captured_ids.contains(&id) {
+                    return err(
+                        target.line,
+                        target.col,
+                        format!("cannot assign to '{name}' inside a lambda: closures capture variables by value (use a List or a struct field to share state)"),
+                    );
+                }
+                let v = match op {
+                    None => self.check_to(value, &ty)?,
+                    Some(op) => {
+                        let rhs = self.check_expr(value, Some(&ty))?;
+                        let cur = mk(TK::Var(id), ty.clone(), line);
+                        let r = self.bin_typed(op, cur, rhs, value.line, value.col)?;
+                        self.coerce(r, &ty, value.line, value.col)?
+                    }
+                };
+                out.push(TStmt::Set(id, v));
+            }
+            ExprKind::Index(base, idx) => {
+                let b = self.check_expr(base, None)?;
+                let bt = self.shallow(&b.ty);
+                match &bt {
+                    Ty::Array(el) => {
+                        let el = self.shallow(el);
+                        let i = self.check_to(idx, &Ty::Int)?;
+                        let numeric_op = op.map_or(true, |o| matches!(o, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem));
+                        if numeric_op && (op.is_none() || el.is_num()) {
+                            let val = self.check_to(value, &el)?;
+                            out.push(TStmt::SetIndex { arr: b, idx: i, op, val, line });
+                            return Ok(());
+                        }
+                        self.compound_via_temps(b, i, el, op, value, s, out, 0)?;
+                    }
+                    Ty::List(el) => {
+                        let i = self.check_to(idx, &Ty::Int)?;
+                        match op {
+                            None => {
+                                let val = self.check_to(value, el)?;
+                                out.push(TStmt::Expr(mk(TK::Intr(Intr::ListSet, vec![b, i, val]), Ty::Void, line)));
+                            }
+                            Some(_) => self.compound_via_temps(b, i, (**el).clone(), op, value, s, out, 1)?,
+                        }
+                    }
+                    Ty::Map(k, v) => {
+                        let key = self.check_to(idx, k)?;
+                        match op {
+                            None => {
+                                let val = self.check_to(value, v)?;
+                                out.push(TStmt::Expr(mk(
+                                    TK::Intr(Intr::Rt("firefly_map_set", false), vec![b, key, val]),
+                                    Ty::Void,
+                                    line,
+                                )));
+                            }
+                            Some(_) => self.compound_via_temps(b, key, (**v).clone(), op, value, s, out, 2)?,
+                        }
+                    }
+                    Ty::Str => return err(target.line, target.col, "strings are immutable; build a new string instead"),
+                    t => return err(target.line, target.col, format!("cannot index-assign a value of type {}", self.show(t))),
+                }
+            }
+            ExprKind::Field(obj, name) => {
+                let o = self.check_expr(obj, None)?;
+                let ot = self.shallow(&o.ty);
+                let is_struct = matches!(&ot, Ty::Adt(n, _) if matches!(self.adts.get(n).map(|d| &d.kind), Some(AdtKind::Struct(_))));
+                if matches!(ot, Ty::Tuple(_)) {
+                    return err(target.line, target.col, "tuples are immutable");
+                }
+                if !is_struct {
+                    return err(target.line, target.col, format!("type '{}' has no assignable field '{name}'", self.show(&ot)));
+                }
+                let AdtInfo::Struct { fields, .. } = self.adt_info(&ot)? else { unreachable!() };
+                let Some(i) = fields.iter().position(|f| &f.0 == name) else {
+                    return err(target.line, target.col, format!("type '{}' has no field '{name}'", self.show(&ot)));
+                };
+                let fty = fields[i].1.clone();
+                match op {
+                    None => {
+                        let val = self.check_to(value, &fty)?;
+                        out.push(TStmt::SetField { obj: o, idx: i, val });
+                    }
+                    Some(op) => {
+                        let tmp = self.new_var(o.ty.clone());
+                        let oty = o.ty.clone();
+                        out.push(TStmt::Let(tmp, Some(o)));
+                        let cur = mk(TK::Field(bx(mk(TK::Var(tmp), oty.clone(), line)), i), fty.clone(), line);
+                        let rhs = self.check_expr(value, Some(&fty))?;
+                        let r = self.bin_typed(op, cur, rhs, value.line, value.col)?;
+                        let val = self.coerce(r, &fty, value.line, value.col)?;
+                        out.push(TStmt::SetField { obj: mk(TK::Var(tmp), oty, line), idx: i, val });
+                    }
+                }
+            }
+            _ => return err(target.line, target.col, "cannot assign to this expression"),
+        }
+        Ok(())
+    }
+
+    /// `base[idx] op= value` for lists / maps / non-numeric arrays: evaluate base and index once.
+    /// kind: 0 array, 1 list, 2 map
+    #[allow(clippy::too_many_arguments)]
+    fn compound_via_temps(
+        &mut self,
+        base: TExpr,
+        idx: TExpr,
+        el: Ty,
+        op: Option<BinOp>,
+        value: &Expr,
+        s: &Stmt,
+        out: &mut Vec<TStmt>,
+        kind: u8,
+    ) -> Result<()> {
+        let line = s.line;
+        let (bty, ity) = (base.ty.clone(), idx.ty.clone());
+        let tb = self.new_var(bty.clone());
+        let ti = self.new_var(ity.clone());
+        out.push(TStmt::Let(tb, Some(base)));
+        out.push(TStmt::Let(ti, Some(idx)));
+        let vb = || mk(TK::Var(tb), bty.clone(), line);
+        let vi = || mk(TK::Var(ti), ity.clone(), line);
+        let cur = match kind {
+            0 => mk(TK::Index(bx(vb()), bx(vi())), el.clone(), line),
+            1 => mk(TK::Intr(Intr::ListGet, vec![vb(), vi()]), el.clone(), line),
+            _ => mk(TK::Intr(Intr::Rt("firefly_map_get", true), vec![vb(), vi()]), el.clone(), line),
+        };
+        let rhs = self.check_expr(value, Some(&el))?;
+        let r = self.bin_typed(op.expect("compound"), cur, rhs, value.line, value.col)?;
+        let val = self.coerce(r, &el, value.line, value.col)?;
+        match kind {
+            0 => out.push(TStmt::SetIndex { arr: vb(), idx: vi(), op: None, val, line }),
+            1 => out.push(TStmt::Expr(mk(TK::Intr(Intr::ListSet, vec![vb(), vi(), val]), Ty::Void, line))),
+            _ => out.push(TStmt::Expr(mk(
+                TK::Intr(Intr::Rt("firefly_map_set", false), vec![vb(), vi(), val]),
+                Ty::Void,
+                line,
+            ))),
+        }
+        Ok(())
+    }
+
+    // ------------------------------------------------------------ for-each
+
+    fn check_foreach(&mut self, vars: &[String], iter: &Expr, body: &[Stmt], s: &Stmt, out: &mut Vec<TStmt>) -> Result<()> {
+        let line = s.line;
+        let it = self.check_expr(iter, None)?;
+        let t = self.shallow(&it.ty);
+        let i0 = |l| mk(TK::Int(0), Ty::Int, l);
+        let (mut it, mut list_ty) = (Some(it), t.clone());
+        // `kind`: 0 array, 1 list, 2 string, 3 map
+        let (kind, el, val_ty) = match &t {
+            Ty::Array(e) => (0, (**e).clone(), None),
+            Ty::List(e) => (1, (**e).clone(), None),
+            Ty::Str => (2, Ty::Str, None),
+            Ty::Map(k, v) => {
+                list_ty = Ty::List(k.clone());
+                (3, (**k).clone(), Some((**v).clone()))
+            }
+            Ty::Var(_) => return err(iter.line, iter.col, "the type of this value is not known yet, so it cannot be iterated"),
+            t => return err(iter.line, iter.col, format!("cannot iterate over a value of type {}", self.show(t))),
+        };
+        let src = self.new_var(t.clone());
+        out.push(TStmt::Let(src, it.take()));
+        let sv = |l| mk(TK::Var(src), t.clone(), l);
+        // the thing we index: for maps, the key list
+        let (cont, cont_ty) = if kind == 3 {
+            let kl = self.new_var(list_ty.clone());
+            out.push(TStmt::Let(
+                kl,
+                Some(mk(TK::Intr(Intr::Rt("firefly_map_keys", false), vec![sv(line)]), list_ty.clone(), line)),
+            ));
+            (kl, list_ty.clone())
+        } else {
+            (src, t.clone())
+        };
+        let cv = |l| mk(TK::Var(cont), cont_ty.clone(), l);
+        let len_kind = match kind {
+            0 => Intr::ArrLen,
+            2 => Intr::StrLen,
+            _ => Intr::ListLen,
+        };
+        let n = self.new_var(Ty::Int);
+        out.push(TStmt::Let(n, Some(mk(TK::Intr(len_kind, vec![cv(line)]), Ty::Int, line))));
+        let ti = self.new_var(Ty::Int);
+        let tiv = |l| mk(TK::Var(ti), Ty::Int, l);
+        if vars.len() > 2 || (vars.len() == 2 && false) {
+            return err(s.line, s.col, "a for-each loop has at most two variables");
+        }
+        self.push_scope();
+        let r = (|| -> Result<TStmt> {
+            let mut pre = Vec::new();
+            let elem = match kind {
+                0 => mk(TK::Index(bx(cv(line)), bx(tiv(line))), el.clone(), line),
+                2 => mk(TK::Intr(Intr::Rt("firefly_str_char_at", true), vec![cv(line), tiv(line)]), Ty::Str, line),
+                _ => mk(TK::Intr(Intr::ListGet, vec![cv(line), tiv(line)]), el.clone(), line),
+            };
+            if vars.len() == 1 {
+                let v = self.declare(&vars[0], el.clone(), s.line, s.col)?;
+                pre.push(TStmt::Let(v, Some(elem)));
+            } else if kind == 3 {
+                let k = self.declare(&vars[0], el.clone(), s.line, s.col)?;
+                let vt = val_ty.clone().unwrap();
+                let v = self.declare(&vars[1], vt.clone(), s.line, s.col)?;
+                pre.push(TStmt::Let(k, Some(elem)));
+                let get = mk(
+                    TK::Intr(Intr::Rt("firefly_map_get", true), vec![sv(line), mk(TK::Var(k), el.clone(), line)]),
+                    vt,
+                    line,
+                );
+                pre.push(TStmt::Let(v, Some(get)));
+            } else {
+                let i = self.declare(&vars[0], Ty::Int, s.line, s.col)?;
+                let v = self.declare(&vars[1], el.clone(), s.line, s.col)?;
+                pre.push(TStmt::Let(i, Some(tiv(line))));
+                pre.push(TStmt::Let(v, Some(elem)));
+            }
+            let b = self.in_loop(|s| s.check_stmts(body))?;
+            pre.extend(b);
+            Ok(TStmt::For { var: ti, start: i0(line), end: mk(TK::Var(n), Ty::Int, line), inclusive: false, step: 1, body: pre })
+        })();
+        self.pop_scope();
+        out.push(r?);
+        Ok(())
+    }
+
+    // --------------------------------------------------------- blocks, if
+
+    pub fn check_block_value(&mut self, stmts: &[Stmt], want: &Want, line: u32) -> Result<TExpr> {
+        self.push_scope();
+        let r = self.block_inner(stmts, want, line);
+        self.pop_scope();
+        r
+    }
+
+    fn block_inner(&mut self, stmts: &[Stmt], want: &Want, line: u32) -> Result<TExpr> {
+        let mut out = Vec::new();
+        let n = stmts.len();
+        let mut value = None;
+        for (i, s) in stmts.iter().enumerate() {
+            if i + 1 == n {
+                if let (StmtKind::Expr(x), Want::Value(h)) = (&s.kind, want) {
+                    value = Some(self.check_expr(x, h.as_ref())?);
+                    continue;
+                }
+            }
+            self.check_stmt(s, &mut out)?;
+        }
+        let value = match value {
+            Some(v) => v,
+            None => {
+                let diverges = out.iter().any(|s| match s {
+                    TStmt::Return(_) | TStmt::Break | TStmt::Continue => true,
+                    TStmt::Expr(e) => e.ty == Ty::Never,
+                    _ => false,
+                });
+                mk(TK::Unit, if diverges { Ty::Never } else { Ty::Void }, line)
+            }
+        };
+        let ty = value.ty.clone();
+        Ok(mk(TK::Block(out, bx(value)), ty, line))
+    }
+
+    /// Give all branch values a common type (int branches promote to float; `never` branches are free).
+    fn join(&mut self, items: &mut [&mut TExpr], hint: Option<&Ty>, line: u32, col: u32) -> Result<Ty> {
+        let mut target: Option<Ty> = None;
+        if let Some(h) = hint {
+            if !matches!(self.shallow(h), Ty::Var(_)) {
+                target = Some(h.clone());
+            }
+        }
+        if target.is_none() {
+            let tys: Vec<Ty> = items.iter().map(|i| self.shallow(&i.ty)).filter(|t| *t != Ty::Never).collect();
+            if tys.is_empty() {
+                return Ok(Ty::Never);
+            }
+            target = Some(if tys.contains(&Ty::Float) && tys.iter().all(|t| t.is_num()) { Ty::Float } else { tys[0].clone() });
+        }
+        let target = target.unwrap();
+        for it in items.iter_mut() {
+            if self.shallow(&it.ty) == Ty::Never {
+                continue;
+            }
+            let (a, b) = (self.show(&target), self.show(&it.ty));
+            if self.coerce_in_place(it, &target, line, col).is_err() {
+                return err(line, col, format!("the branches have different types: {a} and {b}"));
+            }
+        }
+        Ok(target)
+    }
+
+    pub fn check_if(&mut self, cond: &Expr, then_b: &[Stmt], else_b: Option<&[Stmt]>, want: &Want, e: &Expr) -> Result<TExpr> {
+        let line = e.line;
+        let c = self.check_to(cond, &Ty::Bool)?;
+        match (else_b, want) {
+            (Some(eb), Want::Value(h)) => {
+                let mut a = self.check_block_value(then_b, want, line)?;
+                let mut b = self.check_block_value(eb, want, line)?;
+                let ty = self.join(&mut [&mut a, &mut b], h.as_ref(), e.line, e.col)?;
+                Ok(mk(TK::If(bx(c), bx(a), bx(b)), ty, line))
+            }
+            _ => {
+                let a = self.check_block_value(then_b, &Want::Discard, line)?;
+                let b = match else_b {
+                    Some(eb) => self.check_block_value(eb, &Want::Discard, line)?,
+                    None => mk(TK::Unit, Ty::Void, line),
+                };
+                Ok(mk(TK::If(bx(c), bx(a), bx(b)), Ty::Void, line))
+            }
+        }
+    }
+
+    // --------------------------------------------------------------- match
+
+    pub fn check_match(&mut self, scrut: &Expr, arms: &[Arm], want: &Want, e: &Expr) -> Result<TExpr> {
+        let line = e.line;
+        if arms.is_empty() {
+            return err(e.line, e.col, "a match needs at least one arm");
+        }
+        let s = self.check_expr(scrut, None)?;
+        let sty = s.ty.clone();
+        let mut tarms = Vec::new();
+        for arm in arms {
+            self.push_scope();
+            let r = self.check_arm(arm, &sty, want, line);
+            self.pop_scope();
+            tarms.push(r?);
+        }
+        self.check_exhaustive(&tarms, &sty, e)?;
+        let ty = match want {
+            Want::Value(h) => {
+                let mut refs: Vec<&mut TExpr> = tarms.iter_mut().map(|a| &mut a.body).collect();
+                self.join(&mut refs, h.as_ref(), e.line, e.col)?
+            }
+            Want::Discard => Ty::Void,
+        };
+        Ok(mk(TK::Match { scrut: bx(s), arms: tarms }, ty, line))
+    }
+
+    fn check_arm(&mut self, arm: &Arm, sty: &Ty, want: &Want, line: u32) -> Result<TArm> {
+        let pat = self.check_pattern(&arm.pat, sty)?;
+        let guard = match &arm.guard {
+            Some(g) => Some(self.check_to(g, &Ty::Bool)?),
+            None => None,
+        };
+        let body = self.check_block_value(&arm.body, want, line)?;
+        Ok(TArm { pat, guard, body })
+    }
+
+    fn unit_variant_of(&mut self, name: &str, ty: &Ty) -> Option<(String, usize)> {
+        if let Ty::Adt(en, _) = self.shallow(ty) {
+            if let Some(vi) = self.variant_index(&en, name) {
+                return Some((en, vi));
+            }
+        }
+        if matches!(self.shallow(ty), Ty::Var(_)) {
+            return self.global_variants.get(name).cloned();
+        }
+        None
+    }
+
+    pub fn check_pattern(&mut self, p: &Pattern, ty: &Ty) -> Result<TPatN> {
+        let (line, col) = (p.line, p.col);
+        let mismatch = |s: &Self, what: &str| -> Result<TPatN> {
+            err(line, col, format!("this {what} pattern does not match a value of type {}", s.show(ty)))
+        };
+        let pat = match &p.kind {
+            PatKind::Wild => TPat::Wild,
+            PatKind::Ident(name) => match self.unit_variant_of(name, ty) {
+                Some((en, vi)) => {
+                    let aty = self.fresh_adt(&en);
+                    if !self.try_unify(&aty, ty) {
+                        return mismatch(self, "variant");
+                    }
+                    let AdtInfo::Enum { variants, .. } = self.adt_info(&aty)? else { unreachable!() };
+                    if !variants[vi].1.is_empty() {
+                        return err(line, col, format!("variant '{name}' carries {} value(s); write {name}(...)", variants[vi].1.len()));
+                    }
+                    TPat::Variant { idx: vi, fields: vec![] }
+                }
+                None => TPat::Bind(self.declare(name, ty.clone(), line, col)?),
+            },
+            PatKind::Int(v) => {
+                if !self.try_unify(ty, &Ty::Int) {
+                    return mismatch(self, "int");
+                }
+                TPat::Int(*v)
+            }
+            PatKind::Float(v) => {
+                if !self.try_unify(ty, &Ty::Float) {
+                    return mismatch(self, "float");
+                }
+                TPat::Float(*v)
+            }
+            PatKind::Bool(v) => {
+                if !self.try_unify(ty, &Ty::Bool) {
+                    return mismatch(self, "bool");
+                }
+                TPat::Bool(*v)
+            }
+            PatKind::Str(v) => {
+                if !self.try_unify(ty, &Ty::Str) {
+                    return mismatch(self, "string");
+                }
+                TPat::Str(v.clone())
+            }
+            PatKind::Variant(path, subs) => {
+                let (en, vi) = match path.len() {
+                    1 => match self.unit_variant_of(&path[0], ty) {
+                        Some(x) => x,
+                        None => match self.global_variants.get(&path[0]).cloned() {
+                            Some(x) => x,
+                            None => return err(line, col, format!("unknown variant '{}'", path[0])),
+                        },
+                    },
+                    2 => {
+                        let Some(vi) = self.variant_index(&path[0], &path[1]) else {
+                            return err(line, col, format!("'{}' is not a variant of '{}'", path[1], path[0]));
+                        };
+                        (path[0].clone(), vi)
+                    }
+                    _ => return err(line, col, "variant patterns have the form Variant(..) or Enum::Variant(..)"),
+                };
+                let aty = self.fresh_adt(&en);
+                if !self.try_unify(&aty, ty) {
+                    return mismatch(self, "variant");
+                }
+                let AdtInfo::Enum { variants, .. } = self.adt_info(&aty)? else { unreachable!() };
+                let (vname, ftys) = variants[vi].clone();
+                if ftys.len() != subs.len() {
+                    return err(line, col, format!("variant '{vname}' has {} value(s), but the pattern has {}", ftys.len(), subs.len()));
+                }
+                let mut fields = Vec::new();
+                for (sp, ft) in subs.iter().zip(&ftys) {
+                    fields.push(self.check_pattern(sp, ft)?);
+                }
+                TPat::Variant { idx: vi, fields }
+            }
+            PatKind::Tuple(ps) => {
+                let st = self.shallow(ty);
+                let ts = match st {
+                    Ty::Tuple(ts) if ts.len() == ps.len() => ts,
+                    Ty::Var(_) => {
+                        let ts: Vec<Ty> = ps.iter().map(|_| self.fresh()).collect();
+                        self.unify(ty, &Ty::Tuple(ts.clone()));
+                        ts
+                    }
+                    _ => return mismatch(self, "tuple"),
+                };
+                let mut subs = Vec::new();
+                for (sp, t) in ps.iter().zip(&ts) {
+                    subs.push(self.check_pattern(sp, t)?);
+                }
+                TPat::Tuple(subs)
+            }
+        };
+        Ok(TPatN { pat, ty: ty.clone() })
+    }
+
+    fn check_exhaustive(&mut self, arms: &[TArm], sty: &Ty, e: &Expr) -> Result<()> {
+        let rows: Vec<Vec<Option<&TPatN>>> = arms.iter().filter(|a| a.guard.is_none()).map(|a| vec![Some(&a.pat)]).collect();
+        if self.exh(rows, vec![sty.clone()]) {
+            Ok(())
+        } else {
+            err(e.line, e.col, "this match is not exhaustive; add a `_ =>` arm (or cover every variant)")
+        }
+    }
+
+    fn exh(&mut self, rows: Vec<Vec<Option<&TPatN>>>, tys: Vec<Ty>) -> bool {
+        if rows.is_empty() {
+            return false;
+        }
+        if tys.is_empty() {
+            return true;
+        }
+        let t = self.shallow(&tys[0]);
+        let rest_tys: Vec<Ty> = tys[1..].to_vec();
+        if rows.iter().all(|r| irref(r[0])) {
+            // nothing to split on in this column (also stops infinite descent into recursive types)
+            let d: Vec<Vec<Option<&TPatN>>> = rows.iter().map(|r| r[1..].to_vec()).collect();
+            return self.exh(d, rest_tys);
+        }
+        match &t {
+            Ty::Adt(n, _) if matches!(self.adts.get(n).map(|d| &d.kind), Some(AdtKind::Enum(_))) => {
+                let Ok(AdtInfo::Enum { variants, .. }) = self.adt_info(&t) else { return true };
+                for (vi, (_, ftys)) in variants.iter().enumerate() {
+                    let mut sub: Vec<Vec<Option<&TPatN>>> = Vec::new();
+                    for r in &rows {
+                        match r[0] {
+                            Some(TPatN { pat: TPat::Variant { idx, fields }, .. }) if *idx == vi => {
+                                let mut nr: Vec<Option<&TPatN>> = fields.iter().map(Some).collect();
+                                nr.extend(r[1..].iter().copied());
+                                sub.push(nr);
+                            }
+                            p if irref(p) => {
+                                let mut nr: Vec<Option<&TPatN>> = vec![None; ftys.len()];
+                                nr.extend(r[1..].iter().copied());
+                                sub.push(nr);
+                            }
+                            _ => {}
+                        }
+                    }
+                    let mut ntys = ftys.clone();
+                    ntys.extend(rest_tys.iter().cloned());
+                    if !self.exh(sub, ntys) {
+                        return false;
+                    }
+                }
+                true
+            }
+            Ty::Bool => {
+                for b in [true, false] {
+                    let sub: Vec<Vec<Option<&TPatN>>> = rows
+                        .iter()
+                        .filter(|r| irref(r[0]) || matches!(r[0], Some(TPatN { pat: TPat::Bool(x), .. }) if *x == b))
+                        .map(|r| r[1..].to_vec())
+                        .collect();
+                    if !self.exh(sub, rest_tys.clone()) {
+                        return false;
+                    }
+                }
+                true
+            }
+            Ty::Tuple(ts) => {
+                let mut sub: Vec<Vec<Option<&TPatN>>> = Vec::new();
+                for r in &rows {
+                    match r[0] {
+                        Some(TPatN { pat: TPat::Tuple(fs), .. }) => {
+                            let mut nr: Vec<Option<&TPatN>> = fs.iter().map(Some).collect();
+                            nr.extend(r[1..].iter().copied());
+                            sub.push(nr);
+                        }
+                        p if irref(p) => {
+                            let mut nr: Vec<Option<&TPatN>> = vec![None; ts.len()];
+                            nr.extend(r[1..].iter().copied());
+                            sub.push(nr);
+                        }
+                        _ => {}
+                    }
+                }
+                let mut ntys = ts.clone();
+                ntys.extend(rest_tys);
+                self.exh(sub, ntys)
+            }
+            _ => {
+                let d: Vec<Vec<Option<&TPatN>>> = rows.iter().filter(|r| irref(r[0])).map(|r| r[1..].to_vec()).collect();
+                self.exh(d, rest_tys)
+            }
+        }
+    }
+}

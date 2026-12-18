@@ -1,0 +1,347 @@
+//! After inference: resolve every type, instantiate generic callees, and lower the
+//! deferred nodes (string conversion, structural equality, function values, print).
+
+use super::expr::{bx, mk};
+use super::*;
+
+pub fn has_var(t: &Ty) -> bool {
+    match t {
+        Ty::Var(_) => true,
+        Ty::Array(x) | Ty::List(x) => has_var(x),
+        Ty::Map(k, v) => has_var(k) || has_var(v),
+        Ty::Tuple(ts) => ts.iter().any(has_var),
+        Ty::Fn(ps, r) => ps.iter().any(has_var) || has_var(r),
+        Ty::Adt(_, a) => a.iter().any(has_var),
+        _ => false,
+    }
+}
+
+impl Checker {
+    pub fn zonk_func(&mut self, f: &mut TFunc) -> Result<()> {
+        for s in f.body.iter_mut() {
+            self.zonk_stmt(s)?;
+        }
+        for t in f.var_tys.iter_mut() {
+            *t = self.zonk_ty(t)?;
+        }
+        f.ret = self.zonk_ty(&f.ret.clone())?;
+        Ok(())
+    }
+
+    /// Fully resolve a type and register the layouts of every struct/enum it mentions.
+    pub fn zonk_ty(&mut self, t: &Ty) -> Result<Ty> {
+        let d = self.deep(t);
+        if has_var(&d) {
+            return err(self.st.zline, 1, "cannot infer a type here; add a type annotation");
+        }
+        self.validate(&d)?;
+        Ok(d)
+    }
+
+    fn validate(&mut self, t: &Ty) -> Result<()> {
+        match t {
+            Ty::Array(x) | Ty::List(x) => self.validate(x),
+            Ty::Map(k, v) => {
+                if !matches!(**k, Ty::Int | Ty::Bool | Ty::Str) {
+                    return err(self.st.zline, 1, format!("map keys must be int, bool or string, not {}", k.display()));
+                }
+                self.validate(v)
+            }
+            Ty::Tuple(ts) => {
+                for x in ts {
+                    self.validate(x)?;
+                }
+                Ok(())
+            }
+            Ty::Fn(ps, r) => {
+                for x in ps {
+                    self.validate(x)?;
+                }
+                self.validate(r)
+            }
+            Ty::Adt(..) => {
+                if self.adt_cache.contains_key(t) {
+                    return Ok(());
+                }
+                let info = self.adt_info(t)?;
+                self.adt_cache.insert(t.clone(), info.clone());
+                match info {
+                    AdtInfo::Struct { fields, .. } => {
+                        for (_, ft) in fields {
+                            let d = self.deep(&ft);
+                            self.validate(&d)?;
+                        }
+                    }
+                    AdtInfo::Enum { variants, .. } => {
+                        for (_, fs) in variants {
+                            for ft in fs {
+                                let d = self.deep(&ft);
+                                self.validate(&d)?;
+                            }
+                        }
+                    }
+                }
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn zonk_stmt(&mut self, s: &mut TStmt) -> Result<()> {
+        match s {
+            TStmt::Let(_, Some(e)) | TStmt::Set(_, e) | TStmt::Expr(e) | TStmt::Return(Some(e)) => self.zonk_expr(e),
+            TStmt::SetIndex { arr, idx, val, .. } => {
+                self.zonk_expr(arr)?;
+                self.zonk_expr(idx)?;
+                self.zonk_expr(val)
+            }
+            TStmt::SetField { obj, val, .. } => {
+                self.zonk_expr(obj)?;
+                self.zonk_expr(val)
+            }
+            TStmt::While(c, b) => {
+                self.zonk_expr(c)?;
+                for s in b.iter_mut() {
+                    self.zonk_stmt(s)?;
+                }
+                Ok(())
+            }
+            TStmt::For { start, end, body, .. } => {
+                self.zonk_expr(start)?;
+                self.zonk_expr(end)?;
+                for s in body.iter_mut() {
+                    self.zonk_stmt(s)?;
+                }
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn zonk_pat(&mut self, p: &mut TPatN) -> Result<()> {
+        p.ty = self.zonk_ty(&p.ty.clone())?;
+        match &mut p.pat {
+            TPat::Variant { fields, .. } | TPat::Tuple(fields) => {
+                for f in fields.iter_mut() {
+                    self.zonk_pat(f)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn concrete_targs(&mut self, targs: &[Ty], line: u32, what: &str) -> Result<Vec<Ty>> {
+        let mut out = Vec::new();
+        for t in targs {
+            let d = self.deep(t);
+            if has_var(&d) {
+                return err(line, 1, format!("cannot infer the type arguments of '{what}'; add a type annotation"));
+            }
+            self.st.zline = line;
+            self.validate(&d)?;
+            out.push(d);
+        }
+        Ok(out)
+    }
+
+    pub fn zonk_expr(&mut self, e: &mut TExpr) -> Result<()> {
+        self.st.zline = e.line;
+        e.ty = self.zonk_ty(&e.ty.clone())?;
+        let line = e.line;
+        match &mut e.kind {
+            TK::Neg(a) | TK::Not(a) | TK::IntToFloat(a) | TK::FloatToInt(a) | TK::Field(a, _) => self.zonk_expr(a)?,
+            TK::Bin(_, a, b) | TK::ArrBin(_, _, a, b) | TK::And(a, b) | TK::Or(a, b) | TK::Index(a, b) => {
+                self.zonk_expr(a)?;
+                self.zonk_expr(b)?;
+            }
+            TK::Call(r, args) => {
+                for a in args.iter_mut() {
+                    self.zonk_expr(a)?;
+                }
+                if let FnRef::Pending(d, targs) = r {
+                    let name = self.fns[*d].item.name.clone();
+                    let targs = self.concrete_targs(targs, line, &name)?;
+                    *r = FnRef::Done(self.instance(*d, targs));
+                }
+            }
+            TK::CallClosure(f, args) => {
+                self.zonk_expr(f)?;
+                for a in args.iter_mut() {
+                    self.zonk_expr(a)?;
+                }
+            }
+            TK::FuncValue(_) => {}
+            TK::MakeClosure { captures, .. } => {
+                for a in captures.iter_mut() {
+                    self.zonk_expr(a)?;
+                }
+            }
+            TK::Intr(_, args) => {
+                for a in args.iter_mut() {
+                    self.zonk_expr(a)?;
+                }
+            }
+            TK::ArrLit(xs) | TK::StructNew(xs) | TK::TupleNew(xs) | TK::EnumNew { fields: xs, .. } => {
+                for a in xs.iter_mut() {
+                    self.zonk_expr(a)?;
+                }
+            }
+            TK::Match { scrut, arms } => {
+                self.zonk_expr(scrut)?;
+                for a in arms.iter_mut() {
+                    self.zonk_pat(&mut a.pat)?;
+                    if let Some(g) = &mut a.guard {
+                        self.zonk_expr(g)?;
+                    }
+                    self.zonk_expr(&mut a.body)?;
+                }
+            }
+            TK::If(a, b, c) => {
+                self.zonk_expr(a)?;
+                self.zonk_expr(b)?;
+                self.zonk_expr(c)?;
+            }
+            TK::Block(stmts, v) => {
+                for s in stmts.iter_mut() {
+                    self.zonk_stmt(s)?;
+                }
+                self.zonk_expr(v)?;
+            }
+            _ => {}
+        }
+
+        // ------------------------------------------------ lowering
+        let kind = std::mem::replace(&mut e.kind, TK::Unit);
+        match kind {
+            TK::FuncValue(FnRef::Pending(d, targs)) => {
+                let name = self.fns[d].item.name.clone();
+                let targs = self.concrete_targs(&targs, line, &name)?;
+                let idx = self.instance(d, targs);
+                let w = self.fn_wrapper(idx, &e.ty, line);
+                e.kind = TK::MakeClosure { func: w, captures: vec![] };
+            }
+            TK::Intr(Intr::ToStr(q), mut args) => {
+                let a = args.pop().unwrap();
+                *e = self.lower_to_str(a, q, line)?;
+            }
+            TK::Intr(Intr::EqOp(neg), mut args) => {
+                let b = args.pop().unwrap();
+                let a = args.pop().unwrap();
+                *e = self.lower_eq(a, b, neg, line)?;
+            }
+            TK::Intr(Intr::Print { newline }, args) => {
+                let mut out = Vec::new();
+                for a in args {
+                    if matches!(a.ty, Ty::Int | Ty::Float | Ty::Bool | Ty::Str) {
+                        out.push(a);
+                    } else {
+                        out.push(self.lower_to_str(a, false, line)?);
+                    }
+                }
+                e.kind = TK::Intr(Intr::Print { newline }, out);
+            }
+            other => e.kind = other,
+        }
+        Ok(())
+    }
+
+    /// A closure object that forwards to a named function (for functions used as values).
+    fn fn_wrapper(&mut self, target: usize, fty: &Ty, line: u32) -> usize {
+        if let Some(&w) = self.wrappers.get(&target) {
+            return w;
+        }
+        let Ty::Fn(ps, r) = fty else { unreachable!("function value has a function type") };
+        let mut var_tys = vec![Ty::Int];
+        var_tys.extend(ps.iter().cloned());
+        let params: Vec<usize> = (0..var_tys.len()).collect();
+        let args: Vec<TExpr> = ps.iter().enumerate().map(|(i, t)| mk(TK::Var(i + 1), t.clone(), line)).collect();
+        let call = mk(TK::Call(FnRef::Done(target), args), (**r).clone(), line);
+        let body = if **r == Ty::Void { vec![TStmt::Expr(call)] } else { vec![TStmt::Return(Some(call))] };
+        let tf = TFunc { name: "fn-value".into(), params, ret: (**r).clone(), body, var_tys };
+        let idx = self.funcs.len();
+        self.funcs.push(Some(tf));
+        self.wrappers.insert(target, idx);
+        idx
+    }
+
+    fn method_with_self(&mut self, ty: &Ty, name: &str, ret: Ty) -> Option<usize> {
+        let (decl, vars) = self.find_method(ty, name)?;
+        if self.fns[decl].item.params.first().map(|p| p.name.as_str()) != Some("self") {
+            return None;
+        }
+        let (targs, _, r) = self.decl_sig(decl, vars).ok()?;
+        if self.deep(&r) != ret {
+            return None;
+        }
+        let targs: Vec<Ty> = targs.iter().map(|t| self.deep(t)).collect();
+        if targs.iter().any(has_var) {
+            return None;
+        }
+        Some(self.instance(decl, targs))
+    }
+
+    fn prelude_call(&mut self, name: &str, targs: Vec<Ty>, args: Vec<TExpr>, ret: Ty, line: u32) -> TExpr {
+        let decl = *self.free_fns.get(name).unwrap_or_else(|| panic!("prelude function {name} missing"));
+        let idx = self.instance(decl, targs);
+        mk(TK::Call(FnRef::Done(idx), args), ret, line)
+    }
+
+    pub fn lower_to_str(&mut self, x: TExpr, quote: bool, line: u32) -> Result<TExpr> {
+        let t = x.ty.clone();
+        let rt = |n: &'static str, x: TExpr| mk(TK::Intr(Intr::Rt(n, false), vec![x]), Ty::Str, line);
+        Ok(match &t {
+            Ty::Int => rt("firefly_str_from_int", x),
+            Ty::Float => rt("firefly_str_from_float", x),
+            Ty::Bool => rt("firefly_str_from_bool", x),
+            Ty::Str => {
+                if quote {
+                    rt("firefly_str_quote", x)
+                } else {
+                    x
+                }
+            }
+            Ty::Void | Ty::Never => return err(line, 1, "cannot convert a void value to a string"),
+            Ty::Fn(..) => mk(TK::Str("<function>".into()), Ty::Str, line),
+            _ => {
+                if let Some(idx) = self.method_with_self(&t, "to_string", Ty::Str) {
+                    return Ok(mk(TK::Call(FnRef::Done(idx), vec![x]), Ty::Str, line));
+                }
+                match &t {
+                    Ty::List(el) => self.prelude_call("__repr_list", vec![(**el).clone()], vec![x], Ty::Str, line),
+                    Ty::Array(el) => self.prelude_call("__repr_arr", vec![(**el).clone()], vec![x], Ty::Str, line),
+                    Ty::Map(k, v) => self.prelude_call("__repr_map", vec![(**k).clone(), (**v).clone()], vec![x], Ty::Str, line),
+                    _ => {
+                        let idx = self.repr_fn(&t, line)?;
+                        mk(TK::Call(FnRef::Done(idx), vec![x]), Ty::Str, line)
+                    }
+                }
+            }
+        })
+    }
+
+    pub fn lower_eq(&mut self, a: TExpr, b: TExpr, neg: bool, line: u32) -> Result<TExpr> {
+        let t = a.ty.clone();
+        let eq = match &t {
+            Ty::Int | Ty::Float | Ty::Bool => mk(TK::Bin(BinOp::Eq, bx(a), bx(b)), Ty::Bool, line),
+            Ty::Str => mk(TK::Intr(Intr::Rt("firefly_str_eq", false), vec![a, b]), Ty::Bool, line),
+            Ty::Fn(..) => return err(line, 1, "functions cannot be compared"),
+            Ty::Map(..) => return err(line, 1, "maps cannot be compared with == (compare their keys and values instead)"),
+            _ => {
+                if let Some(idx) = self.method_with_self(&t, "eq", Ty::Bool) {
+                    mk(TK::Call(FnRef::Done(idx), vec![a, b]), Ty::Bool, line)
+                } else {
+                    match &t {
+                        Ty::List(el) => self.prelude_call("__eq_list", vec![(**el).clone()], vec![a, b], Ty::Bool, line),
+                        Ty::Array(el) => self.prelude_call("__eq_arr", vec![(**el).clone()], vec![a, b], Ty::Bool, line),
+                        _ => {
+                            let idx = self.eq_fn(&t, line)?;
+                            mk(TK::Call(FnRef::Done(idx), vec![a, b]), Ty::Bool, line)
+                        }
+                    }
+                }
+            }
+        };
+        Ok(if neg { mk(TK::Not(bx(eq)), Ty::Bool, line) } else { eq })
+    }
+}

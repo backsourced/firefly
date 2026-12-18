@@ -1,0 +1,3 @@
+// expect: expects 2 value(s)
+enum S { R(float, float) }
+var s = R(1.0)

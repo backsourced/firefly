@@ -1,0 +1,77 @@
+struct Vec2 { float x, float y }
+impl Vec2 {
+    Vec2 add(self, Vec2 o) { return Vec2(self.x + o.x, self.y + o.y) }
+    Vec2 sub(self, Vec2 o) { return Vec2(self.x - o.x, self.y - o.y) }
+    Vec2 mul(self, float k) { return Vec2(self.x * k, self.y * k) }
+    Vec2 neg(self) { return Vec2(-self.x, -self.y) }
+    float len(self) { return sqrt(self.x * self.x + self.y * self.y) }
+    Vec2 zero() { return Vec2(0.0, 0.0) }
+    string to_string(self) { return "<{self.x:.1}, {self.y:.1}>" }
+}
+var a = Vec2(1.0, 2.0)
+var b = Vec2(3.0, 5.0)
+print(a + b, a - b, a * 2.0, -a, (b - a).len())
+print(Vec2::zero(), a == Vec2(1.0, 2.0), a != b)
+
+struct Money { int cents }
+impl Money {
+    int cmp(self, Money o) { return self.cents - o.cents }
+}
+print(Money(5) < Money(7), Money(5) >= Money(7), Money(3) == Money(3))
+
+trait Animal {
+    string name(self)
+    string sound(self)
+    string speak(self) { return self.name() + " says " + self.sound() }
+}
+struct Dog { string n }
+struct Cat { string n }
+impl Animal for Dog {
+    string name(self) { return self.n }
+    string sound(self) { return "woof" }
+}
+impl Animal for Cat {
+    string name(self) { return self.n }
+    string sound(self) { return "meow" }
+    string speak(self) { return "the cat " + self.n + " ignores you" }
+}
+void talk<A: Animal>(A a) { print(a.speak()) }
+talk(Dog("Rex"))
+talk(Cat("Tom"))
+
+struct Stack<T> { List<T> items }
+impl<T> Stack<T> {
+    Stack<T> new() { return Stack(new List<T>()) }
+    void push(self, T x) { self.items.push(x) }
+    Option<T> pop(self) { return self.items.pop_opt() }
+    int size(self) { return self.items.len() }
+}
+Stack<string> st = Stack::new()
+st.push("a")
+st.push("b")
+print(st.pop(), st.pop(), st.pop(), st.size())
+
+enum Expr { Num(float), Add(Expr, Expr), Mul(Expr, Expr), Neg(Expr) }
+float eval(Expr e) {
+    return match e {
+        Num(x) => x,
+        Add(a, b) => eval(a) + eval(b),
+        Mul(a, b) => eval(a) * eval(b),
+        Neg(a) => -eval(a)
+    }
+}
+print(eval(Add(Num(2.0), Mul(Num(3.0), Neg(Num(4.0))))))
+print(Add(Num(1.0), Num(2.0)))
+const LIMIT = 3
+enum Color { Red, Green, Blue }
+string describe(Color c, int n) {
+    return match (c, n) {
+        (Red, 0) => "red zero",
+        (Red, _) => "red",
+        (Green, k) if k > LIMIT => "big green",
+        (Green, _) => "green",
+        (Blue, _) => "blue"
+    }
+}
+print(describe(Red, 0), describe(Red, 1), describe(Green, 9), describe(Green, 1), describe(Blue, 5))
+print(Color::Red == Color::Red, Color::Red == Color::Blue)

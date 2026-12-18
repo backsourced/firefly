@@ -1,0 +1,5 @@
+// expect: can only be used in a function that returns
+int f(Option<int> o) {
+    int x = o?
+    return x
+}

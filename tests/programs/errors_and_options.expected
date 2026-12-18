@@ -1,0 +1,11 @@
+Ok(2) Err("odd: 3") Err("odd: 7")
+Some(8) None
+Ok(3) Err(6) -1
+6 5 true false
+None Some(Some(2)) true false
+big 5
+Ok(true)
+3 line two
+true false
+true
+0

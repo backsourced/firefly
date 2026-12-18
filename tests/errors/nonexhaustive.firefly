@@ -1,0 +1,4 @@
+// expect: not exhaustive
+enum C { A, B, D }
+C c = A
+match c { A => print(1), B => print(2) }

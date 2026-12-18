@@ -1,0 +1,45 @@
+// A simple calculator in Firefly.
+// Edit the three lists at the bottom to calculate your own sums.
+//
+// Operations:  1 = +   2 = -   3 = *   4 = /   5 = power   6 = remainder
+
+float calc(float a, int op, float b) {
+    if op == 1 { return a + b }
+    if op == 2 { return a - b }
+    if op == 3 { return a * b }
+    if op == 4 { return a / b }
+    if op == 5 { return a ** b }
+    return a % b
+}
+
+void show(float a, int op, float b) {
+    if (op == 4 || op == 6) && b == 0.0 {
+        print(a, "and", b, "-> error: cannot divide by zero")
+        return
+    }
+    float r = calc(a, op, b)
+    if op == 1 { print(a, "+", b, "=", r) }
+    else if op == 2 { print(a, "-", b, "=", r) }
+    else if op == 3 { print(a, "*", b, "=", r) }
+    else if op == 4 { print(a, "/", b, "=", r) }
+    else if op == 5 { print(a, "^", b, "=", r) }
+    else if op == 6 { print(a, "%", b, "=", r) }
+    else { print("unknown operation", op) }
+}
+
+// ---- your calculations: first number, operation, second number ----
+float[] first  = [12.0, 7.5, 6.0, 22.0, 2.0, 17.0, 5.0, 9.0]
+int[]   ops    = [1,    2,   3,   4,    5,   6,    4,   9]
+float[] second = [30.0, 2.5, 7.0, 8.0, 10.0, 5.0,  0.0, 1.0]
+
+for i in 0..len(first) {
+    show(first[i], ops[i], second[i])
+}
+
+// A running total: start at 100, then apply a few steps in a row.
+float total = 100.0
+total = calc(total, 1, 50.0)
+total = calc(total, 3, 2.0)
+total = calc(total, 2, 25.0)
+total = calc(total, 4, 5.0)
+print("running total:", total)

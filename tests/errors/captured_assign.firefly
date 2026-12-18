@@ -1,0 +1,4 @@
+// expect: cannot assign to
+int n = 0
+var f = () -> { n += 1 }
+f()

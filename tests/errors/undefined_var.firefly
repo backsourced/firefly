@@ -1,2 +1,2 @@
-// expect: unknown variable
+// expect: undefined variable
 print(nothing)

@@ -1,13 +1,19 @@
 //! Untyped syntax tree produced by the parser.
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum TypeName {
-    Int,
-    Float,
-    Bool,
-    IntArr,
-    FloatArr,
-    Void,
+#[derive(Clone, Debug)]
+pub struct TypeExpr {
+    pub kind: TyKind,
+    pub line: u32,
+    pub col: u32,
+}
+
+#[derive(Clone, Debug)]
+pub enum TyKind {
+    /// `int`, `string`, `Point`, `List<int>`, `T`, `Self` ...
+    Named(String, Vec<TypeExpr>),
+    Array(Box<TypeExpr>),
+    Fn(Vec<TypeExpr>, Box<TypeExpr>),
+    Tuple(Vec<TypeExpr>),
     /// `var`: infer from the initializer.
     Infer,
 }
@@ -44,19 +50,85 @@ pub struct Expr {
 }
 
 #[derive(Clone, Debug)]
+pub struct Arg {
+    pub name: Option<String>,
+    pub value: Expr,
+}
+
+#[derive(Clone, Debug)]
+pub enum InterpPart {
+    Lit(String),
+    /// expression plus optional `:.N` float precision
+    Expr(Expr, Option<i64>),
+}
+
+#[derive(Clone, Debug)]
+pub struct LParam {
+    pub name: String,
+    pub ty: Option<TypeExpr>,
+}
+
+#[derive(Clone, Debug)]
+pub enum LambdaBody {
+    Expr(Box<Expr>),
+    Block(Vec<Stmt>),
+}
+
+#[derive(Clone, Debug)]
+pub struct Arm {
+    pub pat: Pattern,
+    pub guard: Option<Expr>,
+    pub body: Vec<Stmt>,
+}
+
+#[derive(Clone, Debug)]
 pub enum ExprKind {
     Int(i64),
     Float(f64),
     Bool(bool),
     Str(String),
+    Interp(Vec<InterpPart>),
     Ident(String),
+    /// `A::b` or `Enum::Variant`
+    Path(Vec<String>),
     Unary(UnOp, Box<Expr>),
     Binary(BinOp, Box<Expr>, Box<Expr>),
-    Call(String, Vec<Expr>),
+    Call { callee: Box<Expr>, args: Vec<Arg> },
+    MethodCall { recv: Box<Expr>, name: String, args: Vec<Arg> },
+    Field(Box<Expr>, String),
     Index(Box<Expr>, Box<Expr>),
-    /// `new int[n]` / `new float[n]`; the TypeName is the element type.
-    New(TypeName, Box<Expr>),
+    /// `new int[n]`
+    NewArray { elem: TypeExpr, len: Box<Expr> },
+    /// `new List<int>()`, `new Map<string, int>()`, `new Point(1, 2)`
+    NewObj { ty: TypeExpr, args: Vec<Arg> },
     ArrayLit(Vec<Expr>),
+    TupleLit(Vec<Expr>),
+    Lambda { params: Vec<LParam>, body: LambdaBody },
+    If { cond: Box<Expr>, then_b: Vec<Stmt>, else_b: Option<Vec<Stmt>> },
+    Match { scrut: Box<Expr>, arms: Vec<Arm> },
+    /// postfix `?` on Option / Result
+    Try(Box<Expr>),
+}
+
+#[derive(Clone, Debug)]
+pub struct Pattern {
+    pub kind: PatKind,
+    pub line: u32,
+    pub col: u32,
+}
+
+#[derive(Clone, Debug)]
+pub enum PatKind {
+    Wild,
+    /// a binding, or a payload-less variant such as `None`
+    Ident(String),
+    Int(i64),
+    Float(f64),
+    Bool(bool),
+    Str(String),
+    /// `Some(x)`, `Shape::Circle(r)`
+    Variant(Vec<String>, Vec<Pattern>),
+    Tuple(Vec<Pattern>),
 }
 
 #[derive(Clone, Debug)]
@@ -68,39 +140,130 @@ pub struct Stmt {
 
 #[derive(Clone, Debug)]
 pub enum StmtKind {
-    Decl { ty: TypeName, name: String, init: Option<Expr> },
+    Decl { ty: TypeExpr, name: String, init: Option<Expr> },
+    /// `var (a, b) = expr`
+    DeclPat { pat: Pattern, init: Expr },
     /// `target op= value`; `op` is None for plain `=`.
     Assign { target: Expr, op: Option<BinOp>, value: Expr },
     Expr(Expr),
-    If { cond: Expr, then_body: Vec<Stmt>, else_body: Vec<Stmt> },
     While { cond: Expr, body: Vec<Stmt> },
     For { var: String, start: Expr, end: Expr, inclusive: bool, step: i64, body: Vec<Stmt> },
+    ForEach { vars: Vec<String>, iter: Expr, body: Vec<Stmt> },
     Break,
     Continue,
     Return(Option<Expr>),
 }
 
 #[derive(Clone, Debug)]
-pub struct Param {
-    pub ty: TypeName,
+pub struct GenericParam {
     pub name: String,
+    pub bounds: Vec<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ParamItem {
+    pub name: String,
+    /// None for `self`
+    pub ty: Option<TypeExpr>,
     pub line: u32,
     pub col: u32,
 }
 
 #[derive(Clone, Debug)]
-pub struct Func {
+pub struct FnItem {
     pub name: String,
-    pub params: Vec<Param>,
-    pub ret: TypeName,
-    pub body: Vec<Stmt>,
+    pub generics: Vec<GenericParam>,
+    pub params: Vec<ParamItem>,
+    pub ret: TypeExpr,
+    /// None for trait method signatures without a default body
+    pub body: Option<Vec<Stmt>>,
     pub line: u32,
     pub col: u32,
 }
 
+#[derive(Clone, Debug)]
+pub struct StructItem {
+    pub name: String,
+    pub generics: Vec<GenericParam>,
+    pub fields: Vec<(String, TypeExpr)>,
+    pub line: u32,
+    pub col: u32,
+}
+
+#[derive(Clone, Debug)]
+pub struct VariantItem {
+    pub name: String,
+    pub fields: Vec<TypeExpr>,
+}
+
+#[derive(Clone, Debug)]
+pub struct EnumItem {
+    pub name: String,
+    pub generics: Vec<GenericParam>,
+    pub variants: Vec<VariantItem>,
+    pub line: u32,
+    pub col: u32,
+}
+
+#[derive(Clone, Debug)]
+pub struct TraitItem {
+    pub name: String,
+    pub methods: Vec<FnItem>,
+    pub line: u32,
+    pub col: u32,
+}
+
+#[derive(Clone, Debug)]
+pub struct ImplItem {
+    pub generics: Vec<GenericParam>,
+    pub self_ty: TypeExpr,
+    pub trait_name: Option<(String, u32, u32)>,
+    pub methods: Vec<FnItem>,
+    pub line: u32,
+    pub col: u32,
+}
+
+#[derive(Clone, Debug)]
+pub struct ConstItem {
+    pub name: String,
+    pub ty: Option<TypeExpr>,
+    pub init: Expr,
+    pub line: u32,
+    pub col: u32,
+}
+
+#[derive(Clone, Debug)]
+pub struct ImportItem {
+    pub path: String,
+    pub line: u32,
+    pub col: u32,
+}
+
+#[derive(Debug, Default)]
+pub struct Items {
+    pub fns: Vec<FnItem>,
+    pub structs: Vec<StructItem>,
+    pub enums: Vec<EnumItem>,
+    pub traits: Vec<TraitItem>,
+    pub impls: Vec<ImplItem>,
+    pub consts: Vec<ConstItem>,
+    pub imports: Vec<ImportItem>,
+}
+
+impl Items {
+    pub fn merge(&mut self, o: Items) {
+        self.fns.extend(o.fns);
+        self.structs.extend(o.structs);
+        self.enums.extend(o.enums);
+        self.traits.extend(o.traits);
+        self.impls.extend(o.impls);
+        self.consts.extend(o.consts);
+    }
+}
+
 #[derive(Debug)]
 pub struct Program {
-    pub funcs: Vec<Func>,
+    pub items: Items,
     /// Top-level statements: the implicit main body.
     pub main: Vec<Stmt>,
 }

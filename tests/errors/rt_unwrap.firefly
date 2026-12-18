@@ -1,0 +1,3 @@
+// expect: called unwrap() on a None value
+Option<int> o = None
+print(o.unwrap())

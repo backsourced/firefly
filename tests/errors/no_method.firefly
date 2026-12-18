@@ -1,0 +1,4 @@
+// expect: has no method 'fly'
+struct P { int x }
+P p = P(1)
+p.fly()

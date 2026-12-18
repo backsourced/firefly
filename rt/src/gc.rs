@@ -1,0 +1,213 @@
+//! Conservative mark-and-sweep garbage collector.
+//!
+//! Every heap object is registered in an ordered map (start address -> info).
+//! Roots are the machine stack (from the collector's frame up to the program's
+//! base) plus the callee-saved registers. Any word that points into (or just
+//! past the end of) a registered object keeps it alive, and objects flagged as
+//! containing pointers are scanned word by word. No stack maps or compiler
+//! cooperation are needed, so it works for both JIT and ahead-of-time code.
+
+use std::alloc::{alloc_zeroed, dealloc, Layout};
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+struct Obj {
+    size: usize,
+    mark: bool,
+    scan: bool,
+}
+
+struct Heap {
+    objs: BTreeMap<usize, Obj>,
+    since: usize,
+    threshold: usize,
+    live: usize,
+}
+
+const MIN_THRESHOLD: usize = 16 << 20;
+
+thread_local! {
+    static HEAP: RefCell<Heap> = RefCell::new(Heap {
+        objs: BTreeMap::new(),
+        since: 0,
+        threshold: MIN_THRESHOLD,
+        live: 0,
+    });
+}
+
+static STACK_BASE: AtomicUsize = AtomicUsize::new(0);
+
+pub fn set_stack_base(a: usize) {
+    STACK_BASE.store(a, Ordering::Relaxed);
+}
+
+#[cfg(target_arch = "x86_64")]
+#[inline(never)]
+fn dump_regs() -> [usize; 8] {
+    let mut r = [0usize; 8];
+    unsafe {
+        std::arch::asm!(
+            "mov [rax], rbx",
+            "mov [rax + 8], rbp",
+            "mov [rax + 16], r12",
+            "mov [rax + 24], r13",
+            "mov [rax + 32], r14",
+            "mov [rax + 40], r15",
+            in("rax") r.as_mut_ptr(),
+        );
+    }
+    r
+}
+
+#[cfg(target_arch = "aarch64")]
+#[inline(never)]
+fn dump_regs() -> [usize; 12] {
+    let mut r = [0usize; 12];
+    unsafe {
+        std::arch::asm!(
+            "stp x19, x20, [x9]",
+            "stp x21, x22, [x9, #16]",
+            "stp x23, x24, [x9, #32]",
+            "stp x25, x26, [x9, #48]",
+            "stp x27, x28, [x9, #64]",
+            "stp x29, x30, [x9, #80]",
+            in("x9") r.as_mut_ptr(),
+        );
+    }
+    r
+}
+
+#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+compile_error!("the Firefly garbage collector supports x86_64 and aarch64 only");
+
+impl Heap {
+    fn mark_word(&mut self, w: usize, work: &mut Vec<usize>) {
+        if w < 0x10000 {
+            return;
+        }
+        if let Some((&start, obj)) = self.objs.range_mut(..=w).next_back() {
+            if w < start + obj.size && !obj.mark {
+                obj.mark = true;
+                if obj.scan {
+                    work.push(start);
+                }
+            }
+        }
+    }
+
+    fn collect(&mut self, sp: usize, base: usize, regs: &[usize]) {
+        let mut work: Vec<usize> = Vec::new();
+        for &r in regs {
+            self.mark_word(r, &mut work);
+        }
+        let mut a = sp;
+        while a < base {
+            let w = unsafe { *(a as *const usize) };
+            self.mark_word(w, &mut work);
+            a += 8;
+        }
+        while let Some(start) = work.pop() {
+            let size = self.objs[&start].size;
+            let mut a = start;
+            let end = start + size;
+            while a < end {
+                let w = unsafe { *(a as *const usize) };
+                self.mark_word(w, &mut work);
+                a += 8;
+            }
+        }
+        let dead: Vec<usize> = self.objs.iter().filter(|(_, o)| !o.mark).map(|(&s, _)| s).collect();
+        for s in dead {
+            let o = self.objs.remove(&s).unwrap();
+            unsafe { dealloc(s as *mut u8, Layout::from_size_align_unchecked(o.size, 16)) };
+        }
+        let mut live = 0;
+        for o in self.objs.values_mut() {
+            o.mark = false;
+            live += o.size;
+        }
+        self.live = live;
+        self.since = 0;
+        self.threshold = live.max(MIN_THRESHOLD);
+    }
+}
+
+#[inline(never)]
+pub fn collect_now() {
+    let base = STACK_BASE.load(Ordering::Relaxed);
+    if base == 0 {
+        return; // stack base unknown: never risk freeing live data
+    }
+    let regs = dump_regs();
+    let marker = 0usize;
+    let sp = std::hint::black_box(&marker) as *const usize as usize;
+    HEAP.with(|h| h.borrow_mut().collect(sp & !7, base & !7, &regs));
+}
+
+pub fn alloc(size: usize, scan: bool) -> usize {
+    let need = HEAP.with(|h| {
+        let h = h.borrow();
+        h.since >= h.threshold
+    });
+    if need {
+        collect_now();
+    }
+    // +8 so a pointer one past the last element still points inside the object
+    let total = (size + 8 + 15) & !15;
+    let p = unsafe { alloc_zeroed(Layout::from_size_align_unchecked(total, 16)) };
+    if p.is_null() {
+        crate::sys::rt_error(0, "out of memory");
+    }
+    let addr = p as usize;
+    HEAP.with(|h| {
+        let mut h = h.borrow_mut();
+        h.objs.insert(addr, Obj { size: total, mark: false, scan });
+        h.since += total;
+    });
+    addr
+}
+
+pub fn heap_bytes() -> usize {
+    HEAP.with(|h| {
+        let h = h.borrow();
+        h.live + h.since
+    })
+}
+
+crate::rt_functions! { table_gc;
+    fn firefly_alloc(size: i64, flags: i64) -> i64 {
+        if !(0..=(1i64 << 40)).contains(&size) {
+            crate::sys::rt_error(0, "invalid allocation size");
+        }
+        alloc(size as usize, flags & 1 != 0) as i64
+    }
+    fn firefly_gc_collect() {
+        collect_now();
+    }
+    fn firefly_heap_bytes() -> i64 {
+        heap_bytes() as i64
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    extern "C" fn churn() {
+        // keep one live list while allocating lots of garbage
+        let keep = firefly_alloc(64, 1);
+        unsafe { *(keep as *mut i64) = 12345 };
+        for _ in 0..200_000 {
+            let p = firefly_alloc(1024, 0);
+            unsafe { *(p as *mut i64) = 1 };
+        }
+        assert_eq!(unsafe { *(keep as *const i64) }, 12345);
+        assert!(heap_bytes() < 64 << 20, "heap grew to {}", heap_bytes());
+    }
+
+    #[test]
+    fn collects_garbage_and_keeps_live_objects() {
+        crate::run_program(churn);
+    }
+}

@@ -1,0 +1,460 @@
+// Firefly standard library, written in Firefly. Compiled together with every program.
+
+enum Option<T> { None, Some(T) }
+enum Result<T, E> { Ok(T), Err(E) }
+
+impl<T> Option<T> {
+    bool is_some(self) { return match self { Some(_) => true, None => false } }
+    bool is_none(self) { return !self.is_some() }
+    T unwrap(self) { return match self { Some(x) => x, None => panic("called unwrap() on a None value") } }
+    T expect(self, string msg) { return match self { Some(x) => x, None => panic(msg) } }
+    T unwrap_or(self, T fallback) { return match self { Some(x) => x, None => fallback } }
+    T unwrap_or_else(self, fn() -> T f) { return match self { Some(x) => x, None => f() } }
+    Option<U> map<U>(self, fn(T) -> U f) { return match self { Some(x) => Some(f(x)), None => None } }
+    Option<U> and_then<U>(self, fn(T) -> Option<U> f) { return match self { Some(x) => f(x), None => None } }
+    Option<T> or_else(self, Option<T> other) { return match self { Some(x) => Some(x), None => other } }
+    Result<T, E> ok_or<E>(self, E e) { return match self { Some(x) => Ok(x), None => Err(e) } }
+}
+
+impl<T, E> Result<T, E> {
+    bool is_ok(self) { return match self { Ok(_) => true, Err(_) => false } }
+    bool is_err(self) { return !self.is_ok() }
+    T unwrap(self) {
+        return match self { Ok(x) => x, Err(e) => panic("called unwrap() on an Err value: " + repr(e)) }
+    }
+    T expect(self, string msg) { return match self { Ok(x) => x, Err(e) => panic(msg + ": " + repr(e)) } }
+    T unwrap_or(self, T fallback) { return match self { Ok(x) => x, Err(_) => fallback } }
+    Option<T> ok(self) { return match self { Ok(x) => Some(x), Err(_) => None } }
+    Result<U, E> map<U>(self, fn(T) -> U f) { return match self { Ok(x) => Ok(f(x)), Err(e) => Err(e) } }
+    Result<T, F> map_err<F>(self, fn(E) -> F f) { return match self { Ok(x) => Ok(x), Err(e) => Err(f(e)) } }
+    Result<U, E> and_then<U>(self, fn(T) -> Result<U, E> f) { return match self { Ok(x) => f(x), Err(e) => Err(e) } }
+}
+
+// ---------------------------------------------------------------- lists
+
+impl<T> List<T> {
+    bool is_empty(self) { return self.len() == 0 }
+    Option<T> get(self, int i) {
+        if i < 0 || i >= self.len() { return None }
+        return Some(self[i])
+    }
+    Option<T> first(self) { return self.get(0) }
+    Option<T> last(self) { return self.get(self.len() - 1) }
+    Option<T> pop_opt(self) {
+        if self.len() == 0 { return None }
+        return Some(self.pop())
+    }
+    List<T> copy(self) {
+        List<T> out = new List<T>()
+        for x in self { out.push(x) }
+        return out
+    }
+    void extend(self, List<T> other) { for x in other { self.push(x) } }
+    bool contains(self, T x) {
+        for y in self { if y == x { return true } }
+        return false
+    }
+    int index_of(self, T x) {
+        for i, y in self { if y == x { return i } }
+        return -1
+    }
+    void reverse(self) {
+        int i = 0
+        int j = self.len() - 1
+        while i < j {
+            T t = self[i]
+            self[i] = self[j]
+            self[j] = t
+            i += 1
+            j -= 1
+        }
+    }
+    List<T> reversed(self) {
+        List<T> out = self.copy()
+        out.reverse()
+        return out
+    }
+    List<T> slice(self, int a, int b) {
+        List<T> out = new List<T>()
+        for i in a..b { out.push(self[i]) }
+        return out
+    }
+    void swap(self, int i, int j) {
+        T t = self[i]
+        self[i] = self[j]
+        self[j] = t
+    }
+    List<U> map<U>(self, fn(T) -> U f) {
+        List<U> out = new List<U>()
+        for x in self { out.push(f(x)) }
+        return out
+    }
+    List<T> filter(self, fn(T) -> bool f) {
+        List<T> out = new List<T>()
+        for x in self { if f(x) { out.push(x) } }
+        return out
+    }
+    U fold<U>(self, U init, fn(U, T) -> U f) {
+        U acc = init
+        for x in self { acc = f(acc, x) }
+        return acc
+    }
+    void each(self, fn(T) -> void f) { for x in self { f(x) } }
+    bool any(self, fn(T) -> bool f) {
+        for x in self { if f(x) { return true } }
+        return false
+    }
+    bool all(self, fn(T) -> bool f) {
+        for x in self { if !f(x) { return false } }
+        return true
+    }
+    Option<T> find(self, fn(T) -> bool f) {
+        for x in self { if f(x) { return Some(x) } }
+        return None
+    }
+    List<(int, T)> enumerate(self) {
+        List<(int, T)> out = new List<(int, T)>()
+        for i, x in self { out.push((i, x)) }
+        return out
+    }
+    List<(T, U)> zip<U>(self, List<U> other) {
+        List<(T, U)> out = new List<(T, U)>()
+        int n = min(self.len(), other.len())
+        for i in 0..n { out.push((self[i], other[i])) }
+        return out
+    }
+    T[] to_array(self) {
+        T[] a = __arr_alloc(self.len())
+        for i, x in self { a[i] = x }
+        return a
+    }
+    void sort(self) {
+        int n = self.len()
+        if n < 2 { return }
+        List<T> src = self.copy()
+        List<T> dst = self.copy()
+        int width = 1
+        while width < n {
+            int lo = 0
+            while lo < n {
+                int mid = min(lo + width, n)
+                int hi = min(lo + 2 * width, n)
+                int a = lo
+                int b = mid
+                int k = lo
+                while k < hi {
+                    if a < mid && (b >= hi || !(src[b] < src[a])) {
+                        dst[k] = src[a]
+                        a += 1
+                    } else {
+                        dst[k] = src[b]
+                        b += 1
+                    }
+                    k += 1
+                }
+                lo += 2 * width
+            }
+            List<T> t = src
+            src = dst
+            dst = t
+            width *= 2
+        }
+        for i in 0..n { self[i] = src[i] }
+    }
+    void sort_by(self, fn(T, T) -> int cmp) {
+        int n = self.len()
+        if n < 2 { return }
+        List<T> src = self.copy()
+        List<T> dst = self.copy()
+        int width = 1
+        while width < n {
+            int lo = 0
+            while lo < n {
+                int mid = min(lo + width, n)
+                int hi = min(lo + 2 * width, n)
+                int a = lo
+                int b = mid
+                int k = lo
+                while k < hi {
+                    if a < mid && (b >= hi || cmp(src[b], src[a]) >= 0) {
+                        dst[k] = src[a]
+                        a += 1
+                    } else {
+                        dst[k] = src[b]
+                        b += 1
+                    }
+                    k += 1
+                }
+                lo += 2 * width
+            }
+            List<T> t = src
+            src = dst
+            dst = t
+            width *= 2
+        }
+        for i in 0..n { self[i] = src[i] }
+    }
+    List<T> sorted(self) {
+        List<T> out = self.copy()
+        out.sort()
+        return out
+    }
+}
+
+impl List<int> {
+    int sum(self) {
+        int s = 0
+        for x in self { s += x }
+        return s
+    }
+}
+
+impl List<float> {
+    float sum(self) {
+        float s = 0.0
+        for x in self { s += x }
+        return s
+    }
+}
+
+impl List<string> {
+    string join(self, string sep) {
+        string s = ""
+        for i, x in self {
+            if i > 0 { s += sep }
+            s += x
+        }
+        return s
+    }
+}
+
+// --------------------------------------------------------------- arrays
+
+impl<T> T[] {
+    List<T> to_list(self) {
+        List<T> out = new List<T>()
+        for x in self { out.push(x) }
+        return out
+    }
+    U[] map<U>(self, fn(T) -> U f) {
+        U[] out = __arr_alloc(self.len())
+        for i, x in self { out[i] = f(x) }
+        return out
+    }
+    U fold<U>(self, U init, fn(U, T) -> U f) {
+        U acc = init
+        for x in self { acc = f(acc, x) }
+        return acc
+    }
+    void each(self, fn(T) -> void f) { for x in self { f(x) } }
+    bool contains(self, T x) {
+        for y in self { if y == x { return true } }
+        return false
+    }
+    int index_of(self, T x) {
+        for i, y in self { if y == x { return i } }
+        return -1
+    }
+    void reverse(self) {
+        int i = 0
+        int j = self.len() - 1
+        while i < j {
+            T t = self[i]
+            self[i] = self[j]
+            self[j] = t
+            i += 1
+            j -= 1
+        }
+    }
+    void sort(self) {
+        List<T> l = self.to_list()
+        l.sort()
+        for i, x in l { self[i] = x }
+    }
+}
+
+// ----------------------------------------------------------------- maps
+
+impl<K, V> Map<K, V> {
+    bool is_empty(self) { return self.len() == 0 }
+    Option<V> find(self, K k) {
+        if self.has(k) { return Some(self.get(k)) }
+        return None
+    }
+    V get_or(self, K k, V fallback) {
+        if self.has(k) { return self.get(k) }
+        return fallback
+    }
+    List<(K, V)> items(self) {
+        List<(K, V)> out = new List<(K, V)>()
+        for k, v in self { out.push((k, v)) }
+        return out
+    }
+}
+
+// -------------------------------------------------------------- strings
+
+impl string {
+    bool is_empty(self) { return self.len() == 0 }
+    int find(self, string sub) { return self.find_from(sub, 0) }
+    bool contains(self, string sub) { return self.find_from(sub, 0) >= 0 }
+    bool starts_with(self, string p) { return self.len() >= p.len() && self.substr(0, p.len()) == p }
+    bool ends_with(self, string p) { return self.len() >= p.len() && self.substr(self.len() - p.len(), self.len()) == p }
+    List<string> chars(self) { return self.split("") }
+    List<string> lines(self) { return self.split("\n") }
+    string pad_left(self, int width, string fill) {
+        string s = self
+        while s.len() < width { s = fill + s }
+        return s
+    }
+    string pad_right(self, int width, string fill) {
+        string s = self
+        while s.len() < width { s = s + fill }
+        return s
+    }
+    string reversed(self) {
+        string out = ""
+        int i = self.len() - 1
+        while i >= 0 {
+            out += self.char_at(i)
+            i -= 1
+        }
+        return out
+    }
+}
+
+Option<int> parse_int(string s) {
+    if s.is_int() { return Some(s.__to_int()) }
+    return None
+}
+
+Option<float> parse_float(string s) {
+    if s.is_float() { return Some(s.__to_float()) }
+    return None
+}
+
+// ------------------------------------------------------------------ i/o
+
+Option<string> read_line() {
+    string s = __read_line()
+    if __is_null(s) { return None }
+    return Some(s)
+}
+
+Result<string, string> read_file(string path) {
+    string s = __read_file(path)
+    if __is_null(s) { return Err(last_error()) }
+    return Ok(s)
+}
+
+Result<bool, string> write_file(string path, string content) {
+    if __write_file(path, content, false) { return Ok(true) }
+    return Err(last_error())
+}
+
+Result<bool, string> append_file(string path, string content) {
+    if __write_file(path, content, true) { return Ok(true) }
+    return Err(last_error())
+}
+
+void assert(bool cond, string msg) {
+    if !cond { panic("assertion failed: " + msg) }
+}
+
+// ----------------------------------------------------------------- math
+
+float clamp(float x, float lo, float hi) {
+    if x < lo { return lo }
+    if x > hi { return hi }
+    return x
+}
+
+float lerp(float a, float b, float t) { return a + (b - a) * t }
+float radians(float deg) { return deg * PI / 180.0 }
+float degrees(float rad) { return rad * 180.0 / PI }
+
+float sign(float x) {
+    if x > 0.0 { return 1.0 }
+    if x < 0.0 { return -1.0 }
+    return 0.0
+}
+
+int gcd(int a, int b) {
+    int x = abs(a)
+    int y = abs(b)
+    while y != 0 {
+        int t = x % y
+        x = y
+        y = t
+    }
+    return x
+}
+
+List<int> range(int a, int b) {
+    List<int> out = new List<int>()
+    for i in a..b { out.push(i) }
+    return out
+}
+
+float[] zeros(int n) { return new float[n] }
+
+float[] linspace(float a, float b, int n) {
+    float[] out = new float[n]
+    for i in 0..n {
+        if n == 1 { out[i] = a } else { out[i] = a + (b - a) * float(i) / float(n - 1) }
+    }
+    return out
+}
+
+float[][] matrix(int rows, int cols) {
+    float[][] m = __arr_alloc(rows)
+    for i in 0..rows { m[i] = new float[cols] }
+    return m
+}
+
+// ------------------------------------------- compiler-generated helpers
+
+string __repr_list<T>(List<T> l) {
+    string s = "["
+    for i, x in l {
+        if i > 0 { s += ", " }
+        s += repr(x)
+    }
+    return s + "]"
+}
+
+string __repr_arr<T>(T[] a) {
+    string s = "["
+    for i, x in a {
+        if i > 0 { s += ", " }
+        s += repr(x)
+    }
+    return s + "]"
+}
+
+string __repr_map<K, V>(Map<K, V> m) {
+    string s = "\{"
+    int n = 0
+    for k, v in m {
+        if n > 0 { s += ", " }
+        s += repr(k) + ": " + repr(v)
+        n += 1
+    }
+    return s + "\}"
+}
+
+bool __eq_list<T>(List<T> a, List<T> b) {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a[i] != b[i] { return false }
+    }
+    return true
+}
+
+bool __eq_arr<T>(T[] a, T[] b) {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a[i] != b[i] { return false }
+    }
+    return true
+}

@@ -1,12 +1,22 @@
 //! Lexer: source text -> tokens.
+//!
+//! Line numbers carry the source-file id in their high bits:
+//! `line = (file << 20) | line_in_file`.
 
 use crate::error::{FireflyError, Result};
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum InterpTok {
+    Lit(String),
+    Expr { src: String, line: u32, col: u32 },
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Tok {
     Int(i64),
     Float(f64),
     Str(String),
+    Interp(Vec<InterpTok>),
     Ident(String),
     // type keywords
     KwInt,
@@ -14,19 +24,26 @@ pub enum Tok {
     KwBool,
     KwVar,
     KwVoid,
-    // control keywords
+    // other keywords
     KwIf,
     KwElse,
     KwWhile,
     KwFor,
     KwIn,
-    KwStep,
     KwReturn,
     KwBreak,
     KwContinue,
     KwTrue,
     KwFalse,
     KwNew,
+    KwStruct,
+    KwEnum,
+    KwImpl,
+    KwTrait,
+    KwFn,
+    KwMatch,
+    KwConst,
+    KwImport,
     // punctuation
     LParen,
     RParen,
@@ -36,8 +53,14 @@ pub enum Tok {
     RBracket,
     Comma,
     Semi,
+    Colon,
+    ColonColon,
+    Dot,
     DotDot,
     DotDotEq,
+    Question,
+    Arrow,
+    FatArrow,
     // operators
     Plus,
     Minus,
@@ -72,13 +95,19 @@ pub struct Token {
     pub nl_before: bool,
 }
 
-pub fn lex(src: &str) -> Result<Vec<Token>> {
+pub fn lex(src: &str, file: u32) -> Result<Vec<Token>> {
+    lex_at(src, file, 1, 1)
+}
+
+/// Lex `src`, reporting positions as if it started at (`line0`, `col0`).
+pub fn lex_at(src: &str, file: u32, line0: u32, col0: u32) -> Result<Vec<Token>> {
     let chars: Vec<char> = src.chars().collect();
     let mut i = 0usize;
-    let mut line = 1u32;
-    let mut col = 1u32;
+    let mut line = line0;
+    let mut col = col0;
     let mut nl = false;
     let mut out: Vec<Token> = Vec::new();
+    let fbits = file << 20;
 
     macro_rules! adv {
         () => {{
@@ -105,7 +134,6 @@ pub fn lex(src: &str) -> Result<Vec<Token>> {
             adv!();
             continue;
         }
-        // comments
         if c == '/' && i + 1 < chars.len() && chars[i + 1] == '/' {
             while i < chars.len() && chars[i] != '\n' {
                 adv!();
@@ -130,14 +158,15 @@ pub fn lex(src: &str) -> Result<Vec<Token>> {
                 adv!();
             }
             if !closed {
-                return Err(FireflyError::new(sl, sc, "unterminated block comment"));
+                return Err(FireflyError::new(fbits | sl, sc, "unterminated block comment"));
             }
             continue;
         }
 
         let (tl, tc) = (line, col);
+        let tline = fbits | tl;
         let push = |out: &mut Vec<Token>, tok: Tok, nl: &mut bool| {
-            out.push(Token { tok, line: tl, col: tc, nl_before: *nl });
+            out.push(Token { tok, line: tline, col: tc, nl_before: *nl });
             *nl = false;
         };
 
@@ -151,7 +180,6 @@ pub fn lex(src: &str) -> Result<Vec<Token>> {
                 }
                 adv!();
             }
-            // fraction: '.' followed by a digit (so `0..n` stays a range)
             if i + 1 < chars.len() && chars[i] == '.' && chars[i + 1].is_ascii_digit() {
                 is_float = true;
                 s.push('.');
@@ -163,7 +191,6 @@ pub fn lex(src: &str) -> Result<Vec<Token>> {
                     adv!();
                 }
             }
-            // exponent
             if i < chars.len() && (chars[i] == 'e' || chars[i] == 'E') {
                 let mut j = i + 1;
                 if j < chars.len() && (chars[j] == '+' || chars[j] == '-') {
@@ -182,13 +209,11 @@ pub fn lex(src: &str) -> Result<Vec<Token>> {
                 }
             }
             if is_float {
-                let v: f64 = s
-                    .parse()
-                    .map_err(|_| FireflyError::new(tl, tc, format!("bad float literal '{s}'")))?;
+                let v: f64 = s.parse().map_err(|_| FireflyError::new(tline, tc, format!("bad float literal '{s}'")))?;
                 push(&mut out, Tok::Float(v), &mut nl);
             } else {
                 let v: i64 = s.parse().map_err(|_| {
-                    FireflyError::new(tl, tc, format!("integer literal '{s}' is too large for int (64-bit)"))
+                    FireflyError::new(tline, tc, format!("integer literal '{s}' is too large for int (64-bit)"))
                 })?;
                 push(&mut out, Tok::Int(v), &mut nl);
             }
@@ -213,23 +238,31 @@ pub fn lex(src: &str) -> Result<Vec<Token>> {
                 "while" => Tok::KwWhile,
                 "for" => Tok::KwFor,
                 "in" => Tok::KwIn,
-                "step" => Tok::KwStep,
                 "return" => Tok::KwReturn,
                 "break" => Tok::KwBreak,
                 "continue" => Tok::KwContinue,
                 "true" => Tok::KwTrue,
                 "false" => Tok::KwFalse,
                 "new" => Tok::KwNew,
+                "struct" => Tok::KwStruct,
+                "enum" => Tok::KwEnum,
+                "impl" => Tok::KwImpl,
+                "trait" => Tok::KwTrait,
+                "fn" => Tok::KwFn,
+                "match" => Tok::KwMatch,
+                "const" => Tok::KwConst,
+                "import" => Tok::KwImport,
                 _ => Tok::Ident(s),
             };
             push(&mut out, tok, &mut nl);
             continue;
         }
 
-        // strings
+        // strings (with {expr} interpolation)
         if c == '"' {
             adv!();
-            let mut s = String::new();
+            let mut cur = String::new();
+            let mut parts: Vec<InterpTok> = Vec::new();
             let mut closed = false;
             while i < chars.len() {
                 let ch = chars[i];
@@ -246,29 +279,86 @@ pub fn lex(src: &str) -> Result<Vec<Token>> {
                     if i >= chars.len() {
                         break;
                     }
+                    let (el, ec) = (line, col);
                     let e = adv!();
                     match e {
-                        'n' => s.push('\n'),
-                        't' => s.push('\t'),
-                        '\\' => s.push('\\'),
-                        '"' => s.push('"'),
-                        '0' => s.push('\0'),
+                        'n' => cur.push('\n'),
+                        't' => cur.push('\t'),
+                        'r' => cur.push('\r'),
+                        '\\' => cur.push('\\'),
+                        '"' => cur.push('"'),
+                        '0' => cur.push('\0'),
+                        '{' => cur.push('{'),
+                        '}' => cur.push('}'),
                         other => {
-                            return Err(FireflyError::new(
-                                line,
-                                col - 1,
-                                format!("unknown escape '\\{other}'"),
-                            ));
+                            return Err(FireflyError::new(fbits | el, ec - 1, format!("unknown escape '\\{other}'")));
                         }
                     }
                     continue;
                 }
-                s.push(adv!());
+                if ch == '{' {
+                    adv!();
+                    let (el, ec) = (line, col);
+                    let mut depth = 1;
+                    let mut src = String::new();
+                    let mut ok = false;
+                    while i < chars.len() {
+                        let c2 = chars[i];
+                        if c2 == '\n' {
+                            break;
+                        }
+                        if c2 == '"' {
+                            // nested string literal inside the expression
+                            src.push(adv!());
+                            while i < chars.len() && chars[i] != '"' && chars[i] != '\n' {
+                                if chars[i] == '\\' && i + 1 < chars.len() {
+                                    src.push(adv!());
+                                }
+                                src.push(adv!());
+                            }
+                            if i < chars.len() && chars[i] == '"' {
+                                src.push(adv!());
+                            }
+                            continue;
+                        }
+                        if c2 == '{' {
+                            depth += 1;
+                        }
+                        if c2 == '}' {
+                            depth -= 1;
+                            if depth == 0 {
+                                adv!();
+                                ok = true;
+                                break;
+                            }
+                        }
+                        src.push(adv!());
+                    }
+                    if !ok {
+                        return Err(FireflyError::new(fbits | el, ec, "unterminated `{` in string interpolation"));
+                    }
+                    if src.trim().is_empty() {
+                        return Err(FireflyError::new(fbits | el, ec, "empty `{}` in string; write `\\{` for a literal brace"));
+                    }
+                    if !cur.is_empty() {
+                        parts.push(InterpTok::Lit(std::mem::take(&mut cur)));
+                    }
+                    parts.push(InterpTok::Expr { src, line: fbits | el, col: ec });
+                    continue;
+                }
+                cur.push(adv!());
             }
             if !closed {
-                return Err(FireflyError::new(tl, tc, "unterminated string literal"));
+                return Err(FireflyError::new(tline, tc, "unterminated string literal"));
             }
-            push(&mut out, Tok::Str(s), &mut nl);
+            if parts.is_empty() {
+                push(&mut out, Tok::Str(cur), &mut nl);
+            } else {
+                if !cur.is_empty() {
+                    parts.push(InterpTok::Lit(cur));
+                }
+                push(&mut out, Tok::Interp(parts), &mut nl);
+            }
             continue;
         }
 
@@ -281,15 +371,18 @@ pub fn lex(src: &str) -> Result<Vec<Token>> {
             ('*', '*', _) => (Tok::StarStar, 2),
             ('+', '=', _) => (Tok::PlusEq, 2),
             ('-', '=', _) => (Tok::MinusEq, 2),
+            ('-', '>', _) => (Tok::Arrow, 2),
             ('*', '=', _) => (Tok::StarEq, 2),
             ('/', '=', _) => (Tok::SlashEq, 2),
             ('%', '=', _) => (Tok::PercentEq, 2),
             ('=', '=', _) => (Tok::EqEq, 2),
+            ('=', '>', _) => (Tok::FatArrow, 2),
             ('!', '=', _) => (Tok::NotEq, 2),
             ('<', '=', _) => (Tok::Le, 2),
             ('>', '=', _) => (Tok::Ge, 2),
             ('&', '&', _) => (Tok::AndAnd, 2),
             ('|', '|', _) => (Tok::OrOr, 2),
+            (':', ':', _) => (Tok::ColonColon, 2),
             ('(', _, _) => (Tok::LParen, 1),
             (')', _, _) => (Tok::RParen, 1),
             ('{', _, _) => (Tok::LBrace, 1),
@@ -298,6 +391,9 @@ pub fn lex(src: &str) -> Result<Vec<Token>> {
             (']', _, _) => (Tok::RBracket, 1),
             (',', _, _) => (Tok::Comma, 1),
             (';', _, _) => (Tok::Semi, 1),
+            (':', _, _) => (Tok::Colon, 1),
+            ('.', _, _) => (Tok::Dot, 1),
+            ('?', _, _) => (Tok::Question, 1),
             ('+', _, _) => (Tok::Plus, 1),
             ('-', _, _) => (Tok::Minus, 1),
             ('*', _, _) => (Tok::Star, 1),
@@ -308,7 +404,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>> {
             ('>', _, _) => (Tok::Gt, 1),
             ('!', _, _) => (Tok::Bang, 1),
             _ => {
-                return Err(FireflyError::new(tl, tc, format!("unexpected character '{c}'")));
+                return Err(FireflyError::new(tline, tc, format!("unexpected character '{c}'")));
             }
         };
         for _ in 0..len {
@@ -316,6 +412,6 @@ pub fn lex(src: &str) -> Result<Vec<Token>> {
         }
         push(&mut out, tok, &mut nl);
     }
-    out.push(Token { tok: Tok::Eof, line, col, nl_before: true });
+    out.push(Token { tok: Tok::Eof, line: fbits | line, col, nl_before: true });
     Ok(out)
 }

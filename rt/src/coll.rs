@@ -1,0 +1,505 @@
+//! Arrays, lists and maps. All elements occupy 8-byte slots.
+//!
+//! Array: [len][elements...]
+//! List : [len][cap][data ptr][flags]      (data = separate GC buffer)
+//! Map  : see `MapObj` (insertion-ordered hash table)
+//!
+//! `flags` bit 0 = elements may contain heap pointers (so the GC scans them).
+
+use crate::gc::alloc;
+use crate::sys::rt_error;
+use crate::text::bytes;
+
+#[inline]
+unsafe fn rd(p: i64, word: usize) -> i64 {
+    *(p as *const i64).add(word)
+}
+#[inline]
+unsafe fn wr(p: i64, word: usize, v: i64) {
+    *(p as *mut i64).add(word) = v;
+}
+
+// ---------------------------------------------------------------- arrays
+
+unsafe fn arr_hdr(p: i64) -> (usize, *mut u64) {
+    let q = p as *mut u64;
+    (*q as usize, q.add(1))
+}
+
+fn new_arr(n: usize, scan: bool) -> i64 {
+    let p = alloc(8 + n * 8, scan);
+    unsafe { *(p as *mut u64) = n as u64 };
+    p as i64
+}
+
+#[inline(always)]
+unsafe fn zip_f(a: i64, b: i64, line: i64, f: impl Fn(f64, f64) -> f64) -> i64 {
+    let (n, pa) = arr_hdr(a);
+    let (m, pb) = arr_hdr(b);
+    if n != m {
+        rt_error(line, &format!("array length mismatch: {n} vs {m}"));
+    }
+    let out = new_arr(n, false);
+    let po = (out as *mut u64).add(1);
+    for i in 0..n {
+        *po.add(i) = f(f64::from_bits(*pa.add(i)), f64::from_bits(*pb.add(i))).to_bits();
+    }
+    out
+}
+#[inline(always)]
+unsafe fn zip_i(a: i64, b: i64, line: i64, f: impl Fn(i64, i64) -> i64) -> i64 {
+    let (n, pa) = arr_hdr(a);
+    let (m, pb) = arr_hdr(b);
+    if n != m {
+        rt_error(line, &format!("array length mismatch: {n} vs {m}"));
+    }
+    let out = new_arr(n, false);
+    let po = (out as *mut u64).add(1);
+    for i in 0..n {
+        *po.add(i) = f(*pa.add(i) as i64, *pb.add(i) as i64) as u64;
+    }
+    out
+}
+#[inline(always)]
+unsafe fn map_f(a: i64, s: f64, swap: bool, f: impl Fn(f64, f64) -> f64) -> i64 {
+    let (n, pa) = arr_hdr(a);
+    let out = new_arr(n, false);
+    let po = (out as *mut u64).add(1);
+    for i in 0..n {
+        let x = f64::from_bits(*pa.add(i));
+        *po.add(i) = (if swap { f(s, x) } else { f(x, s) }).to_bits();
+    }
+    out
+}
+#[inline(always)]
+unsafe fn map_i(a: i64, s: i64, swap: bool, f: impl Fn(i64, i64) -> i64) -> i64 {
+    let (n, pa) = arr_hdr(a);
+    let out = new_arr(n, false);
+    let po = (out as *mut u64).add(1);
+    for i in 0..n {
+        let x = *pa.add(i) as i64;
+        *po.add(i) = (if swap { f(s, x) } else { f(x, s) }) as u64;
+    }
+    out
+}
+
+fn idiv(line: i64, x: i64, y: i64) -> i64 {
+    if y == 0 {
+        rt_error(line, "integer division by zero");
+    }
+    x.wrapping_div(y)
+}
+
+// ------------------------------------------------------------------ maps
+
+#[repr(C)]
+struct MapObj {
+    len: i64,
+    used: i64,
+    cap_e: i64,
+    cap_i: i64,
+    keys: i64,
+    vals: i64,
+    live: i64,
+    idx: i64,
+    kind: i64, // 0 = compare keys as 64-bit values, 1 = strings by content
+    kptr: i64,
+    vptr: i64,
+}
+
+fn splitmix(mut x: u64) -> u64 {
+    x = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    x ^ (x >> 31)
+}
+
+fn hash_key(kind: i64, k: i64) -> u64 {
+    if kind == 1 {
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for &b in bytes(k) {
+            h ^= b as u64;
+            h = h.wrapping_mul(0x100_0000_01b3);
+        }
+        splitmix(h)
+    } else {
+        splitmix(k as u64)
+    }
+}
+
+fn keys_eq(kind: i64, a: i64, b: i64) -> bool {
+    if kind == 1 {
+        bytes(a) == bytes(b)
+    } else {
+        a == b
+    }
+}
+
+unsafe fn m(p: i64) -> &'static mut MapObj {
+    &mut *(p as *mut MapObj)
+}
+
+unsafe fn map_alloc_tables(mo: &mut MapObj, cap_e: i64) {
+    mo.cap_e = cap_e;
+    mo.cap_i = ((cap_e * 2) as u64).next_power_of_two() as i64;
+    mo.keys = alloc(cap_e as usize * 8, mo.kptr != 0) as i64;
+    mo.vals = alloc(cap_e as usize * 8, mo.vptr != 0) as i64;
+    mo.live = alloc(cap_e as usize, false) as i64;
+    mo.idx = alloc(mo.cap_i as usize * 8, false) as i64;
+    mo.used = 0;
+}
+
+unsafe fn map_find(mo: &MapObj, key: i64) -> Option<usize> {
+    let mask = (mo.cap_i - 1) as usize;
+    let mut i = hash_key(mo.kind, key) as usize & mask;
+    loop {
+        let e = *(mo.idx as *const i64).add(i);
+        if e == 0 {
+            return None;
+        }
+        let ei = (e - 1) as usize;
+        if *(mo.live as *const u8).add(ei) != 0 && keys_eq(mo.kind, *(mo.keys as *const i64).add(ei), key) {
+            return Some(ei);
+        }
+        i = (i + 1) & mask;
+    }
+}
+
+unsafe fn map_index_entry(mo: &mut MapObj, ei: usize) {
+    let mask = (mo.cap_i - 1) as usize;
+    let key = *(mo.keys as *const i64).add(ei);
+    let mut i = hash_key(mo.kind, key) as usize & mask;
+    while *(mo.idx as *const i64).add(i) != 0 {
+        i = (i + 1) & mask;
+    }
+    *(mo.idx as *mut i64).add(i) = ei as i64 + 1;
+}
+
+unsafe fn map_rebuild(mp: i64, new_cap: i64) {
+    let (old_keys, old_vals, old_live, old_used) = {
+        let mo = m(mp);
+        (mo.keys, mo.vals, mo.live, mo.used)
+    };
+    // the old tables stay referenced from this frame while we allocate
+    let mut tmp = MapObj { ..std::ptr::read(m(mp)) };
+    map_alloc_tables(&mut tmp, new_cap);
+    let mut n = 0usize;
+    for e in 0..old_used as usize {
+        if *(old_live as *const u8).add(e) != 0 {
+            *(tmp.keys as *mut i64).add(n) = *(old_keys as *const i64).add(e);
+            *(tmp.vals as *mut i64).add(n) = *(old_vals as *const i64).add(e);
+            *(tmp.live as *mut u8).add(n) = 1;
+            n += 1;
+        }
+    }
+    tmp.used = n as i64;
+    for e in 0..n {
+        map_index_entry(&mut tmp, e);
+    }
+    std::ptr::write(m(mp), tmp);
+    std::hint::black_box((old_keys, old_vals, old_live));
+}
+
+crate::rt_functions! { table_coll;
+    fn firefly_arr_new(n: i64, flags: i64, line: i64) -> i64 {
+        if n < 0 {
+            rt_error(line, &format!("cannot create an array of negative length {n}"));
+        }
+        if n > (1i64 << 36) {
+            rt_error(line, &format!("array length {n} is too large"));
+        }
+        new_arr(n as usize, flags & 1 != 0)
+    }
+    fn firefly_arr_copy(a: i64) -> i64 {
+        unsafe {
+            let (n, p) = arr_hdr(a);
+            let out = new_arr(n, false);
+            std::ptr::copy_nonoverlapping(p, (out as *mut u64).add(1), n);
+            out
+        }
+    }
+    fn firefly_arr_aa_f(op: i64, a: i64, b: i64, line: i64) -> i64 {
+        unsafe {
+            match op {
+                0 => zip_f(a, b, line, |x, y| x + y),
+                1 => zip_f(a, b, line, |x, y| x - y),
+                2 => zip_f(a, b, line, |x, y| x * y),
+                _ => zip_f(a, b, line, |x, y| x / y),
+            }
+        }
+    }
+    fn firefly_arr_aa_i(op: i64, a: i64, b: i64, line: i64) -> i64 {
+        unsafe {
+            match op {
+                0 => zip_i(a, b, line, |x, y| x.wrapping_add(y)),
+                1 => zip_i(a, b, line, |x, y| x.wrapping_sub(y)),
+                2 => zip_i(a, b, line, |x, y| x.wrapping_mul(y)),
+                _ => zip_i(a, b, line, |x, y| idiv(line, x, y)),
+            }
+        }
+    }
+    fn firefly_arr_as_f(op: i64, a: i64, s: f64, line: i64) -> i64 {
+        let _ = line;
+        unsafe {
+            match op {
+                0 => map_f(a, s, false, |x, y| x + y),
+                1 => map_f(a, s, false, |x, y| x - y),
+                2 => map_f(a, s, false, |x, y| x * y),
+                _ => map_f(a, s, false, |x, y| x / y),
+            }
+        }
+    }
+    fn firefly_arr_sa_f(op: i64, s: f64, a: i64, line: i64) -> i64 {
+        let _ = line;
+        unsafe {
+            match op {
+                0 => map_f(a, s, true, |x, y| x + y),
+                1 => map_f(a, s, true, |x, y| x - y),
+                2 => map_f(a, s, true, |x, y| x * y),
+                _ => map_f(a, s, true, |x, y| x / y),
+            }
+        }
+    }
+    fn firefly_arr_as_i(op: i64, a: i64, s: i64, line: i64) -> i64 {
+        unsafe {
+            match op {
+                0 => map_i(a, s, false, |x, y| x.wrapping_add(y)),
+                1 => map_i(a, s, false, |x, y| x.wrapping_sub(y)),
+                2 => map_i(a, s, false, |x, y| x.wrapping_mul(y)),
+                _ => map_i(a, s, false, |x, y| idiv(line, x, y)),
+            }
+        }
+    }
+    fn firefly_arr_sa_i(op: i64, s: i64, a: i64, line: i64) -> i64 {
+        unsafe {
+            match op {
+                0 => map_i(a, s, true, |x, y| x.wrapping_add(y)),
+                1 => map_i(a, s, true, |x, y| x.wrapping_sub(y)),
+                2 => map_i(a, s, true, |x, y| x.wrapping_mul(y)),
+                _ => map_i(a, s, true, |x, y| idiv(line, x, y)),
+            }
+        }
+    }
+    fn firefly_sum_f(a: i64) -> f64 {
+        unsafe {
+            let (n, p) = arr_hdr(a);
+            let mut s = 0.0;
+            for i in 0..n {
+                s += f64::from_bits(*p.add(i));
+            }
+            s
+        }
+    }
+    fn firefly_sum_i(a: i64) -> i64 {
+        unsafe {
+            let (n, p) = arr_hdr(a);
+            let mut s = 0i64;
+            for i in 0..n {
+                s = s.wrapping_add(*p.add(i) as i64);
+            }
+            s
+        }
+    }
+    fn firefly_dot_f(a: i64, b: i64, line: i64) -> f64 {
+        unsafe {
+            let (n, pa) = arr_hdr(a);
+            let (k, pb) = arr_hdr(b);
+            if n != k {
+                rt_error(line, &format!("array length mismatch: {n} vs {k}"));
+            }
+            let mut s = 0.0;
+            for i in 0..n {
+                s += f64::from_bits(*pa.add(i)) * f64::from_bits(*pb.add(i));
+            }
+            s
+        }
+    }
+    fn firefly_dot_i(a: i64, b: i64, line: i64) -> i64 {
+        unsafe {
+            let (n, pa) = arr_hdr(a);
+            let (k, pb) = arr_hdr(b);
+            if n != k {
+                rt_error(line, &format!("array length mismatch: {n} vs {k}"));
+            }
+            let mut s = 0i64;
+            for i in 0..n {
+                s = s.wrapping_add((*pa.add(i) as i64).wrapping_mul(*pb.add(i) as i64));
+            }
+            s
+        }
+    }
+
+    // ------------------------------------------------------------- lists
+    fn firefly_list_new(flags: i64) -> i64 {
+        let l = alloc(32, true) as i64;
+        unsafe {
+            wr(l, 0, 0);
+            wr(l, 1, 0);
+            wr(l, 2, 0);
+            wr(l, 3, flags & 1);
+        }
+        l
+    }
+    fn firefly_list_push(l: i64, v: i64) {
+        unsafe {
+            let (len, cap) = (rd(l, 0), rd(l, 1));
+            if len == cap {
+                let ncap = if cap == 0 { 4 } else { cap * 2 };
+                let nd = alloc(ncap as usize * 8, rd(l, 3) & 1 != 0) as i64;
+                let od = rd(l, 2);
+                if len > 0 {
+                    std::ptr::copy_nonoverlapping(od as *const i64, nd as *mut i64, len as usize);
+                }
+                wr(l, 2, nd);
+                wr(l, 1, ncap);
+            }
+            let d = rd(l, 2);
+            *(d as *mut i64).add(len as usize) = v;
+            wr(l, 0, len + 1);
+        }
+    }
+    fn firefly_list_pop(l: i64, line: i64) -> i64 {
+        unsafe {
+            let len = rd(l, 0);
+            if len == 0 {
+                rt_error(line, "pop from an empty list");
+            }
+            let d = rd(l, 2);
+            let v = *(d as *const i64).add(len as usize - 1);
+            *(d as *mut i64).add(len as usize - 1) = 0;
+            wr(l, 0, len - 1);
+            v
+        }
+    }
+    fn firefly_list_insert(l: i64, i: i64, v: i64, line: i64) {
+        unsafe {
+            let len = rd(l, 0);
+            if i < 0 || i > len {
+                rt_error(line, &format!("insert index {i} is out of bounds for list of length {len}"));
+            }
+            firefly_list_push(l, 0);
+            let d = rd(l, 2) as *mut i64;
+            let mut k = len;
+            while k > i {
+                *d.add(k as usize) = *d.add(k as usize - 1);
+                k -= 1;
+            }
+            *d.add(i as usize) = v;
+        }
+    }
+    fn firefly_list_remove(l: i64, i: i64, line: i64) -> i64 {
+        unsafe {
+            let len = rd(l, 0);
+            if i < 0 || i >= len {
+                rt_error(line, &format!("remove index {i} is out of bounds for list of length {len}"));
+            }
+            let d = rd(l, 2) as *mut i64;
+            let v = *d.add(i as usize);
+            for k in i as usize..len as usize - 1 {
+                *d.add(k) = *d.add(k + 1);
+            }
+            *d.add(len as usize - 1) = 0;
+            wr(l, 0, len - 1);
+            v
+        }
+    }
+    fn firefly_list_clear(l: i64) {
+        unsafe {
+            wr(l, 0, 0);
+            wr(l, 1, 0);
+            wr(l, 2, 0);
+        }
+    }
+
+    // -------------------------------------------------------------- maps
+    fn firefly_map_new(kind: i64, kptr: i64, vptr: i64) -> i64 {
+        let p = alloc(std::mem::size_of::<MapObj>(), true) as i64;
+        unsafe {
+            let mo = m(p);
+            mo.kind = kind;
+            mo.kptr = kptr;
+            mo.vptr = vptr;
+            mo.len = 0;
+            map_alloc_tables(mo, 8);
+        }
+        p
+    }
+    fn firefly_map_len(mp: i64) -> i64 {
+        unsafe { m(mp).len }
+    }
+    fn firefly_map_has(mp: i64, key: i64) -> i64 {
+        unsafe { map_find(m(mp), key).is_some() as i64 }
+    }
+    fn firefly_map_get(mp: i64, key: i64, line: i64) -> i64 {
+        unsafe {
+            match map_find(m(mp), key) {
+                Some(e) => *(m(mp).vals as *const i64).add(e),
+                None => rt_error(line, "key not found in map"),
+            }
+        }
+    }
+    fn firefly_map_set(mp: i64, key: i64, val: i64) {
+        unsafe {
+            if let Some(e) = map_find(m(mp), key) {
+                *(m(mp).vals as *mut i64).add(e) = val;
+                return;
+            }
+            if m(mp).used == m(mp).cap_e {
+                let cap = m(mp).cap_e;
+                let ncap = if m(mp).len * 2 > cap { cap * 2 } else { cap };
+                map_rebuild(mp, ncap);
+            }
+            let mo = m(mp);
+            let e = mo.used as usize;
+            *(mo.keys as *mut i64).add(e) = key;
+            *(mo.vals as *mut i64).add(e) = val;
+            *(mo.live as *mut u8).add(e) = 1;
+            mo.used += 1;
+            mo.len += 1;
+            map_index_entry(mo, e);
+        }
+    }
+    fn firefly_map_remove(mp: i64, key: i64) -> i64 {
+        unsafe {
+            match map_find(m(mp), key) {
+                Some(e) => {
+                    let mo = m(mp);
+                    *(mo.live as *mut u8).add(e) = 0;
+                    *(mo.vals as *mut i64).add(e) = 0;
+                    mo.len -= 1;
+                    1
+                }
+                None => 0,
+            }
+        }
+    }
+    fn firefly_map_clear(mp: i64) {
+        unsafe {
+            let mo = m(mp);
+            mo.len = 0;
+            map_alloc_tables(mo, 8);
+        }
+    }
+    fn firefly_map_keys(mp: i64) -> i64 {
+        unsafe {
+            let l = firefly_list_new(m(mp).kptr);
+            for e in 0..m(mp).used as usize {
+                if *(m(mp).live as *const u8).add(e) != 0 {
+                    firefly_list_push(l, *(m(mp).keys as *const i64).add(e));
+                }
+            }
+            l
+        }
+    }
+    fn firefly_map_values(mp: i64) -> i64 {
+        unsafe {
+            let l = firefly_list_new(m(mp).vptr);
+            for e in 0..m(mp).used as usize {
+                if *(m(mp).live as *const u8).add(e) != 0 {
+                    firefly_list_push(l, *(m(mp).vals as *const i64).add(e));
+                }
+            }
+            l
+        }
+    }
+}

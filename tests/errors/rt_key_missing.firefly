@@ -1,0 +1,3 @@
+// expect: key not found in map
+Map<string, int> m = new Map<string, int>()
+print(m["nope"])

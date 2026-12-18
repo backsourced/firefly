@@ -1,0 +1,23 @@
+fn(int) -> int make_adder(int n) { return x -> x + n }
+fn(int) -> int compose(fn(int) -> int f, fn(int) -> int g) { return x -> g(f(x)) }
+int twice(fn(int) -> int f, int x) { return f(f(x)) }
+int sq(int x) { return x * x }
+
+var add5 = make_adder(5)
+print(add5(1), twice(add5, 0), compose(add5, sq)(2), twice(sq, 3))
+List<fn(int) -> int> fs = [make_adder(1), make_adder(10), sq]
+for f in fs { print(f(3)) }
+int base = 100
+var addbase = x -> x + base
+print(addbase(1))
+List<int> counter = [0]
+var bump = () -> { counter[0] += 1 }
+bump()
+bump()
+print(counter[0])
+print([3, 1, 2].map(sq))
+struct Button { string label, fn(string) -> string on_click }
+Button b = Button("ok", s -> "clicked " + s)
+print(b.on_click("now"))
+Option<fn(int) -> int> maybe = Some(sq)
+match maybe { Some(f) => print(f(9)), None => print("none") }

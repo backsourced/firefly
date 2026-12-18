@@ -1,0 +1,3 @@
+// expect: map keys must be
+Map<float, int> m = new Map<float, int>()
+m[1.5] = 2

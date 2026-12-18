@@ -1,0 +1,5 @@
+// expect: does not implement trait
+trait Shape { float area(self) }
+struct Sq { float s }
+void show<S: Shape>(S s) { print(s.area()) }
+show(Sq(1.0))

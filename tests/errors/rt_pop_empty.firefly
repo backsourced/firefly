@@ -1,0 +1,3 @@
+// expect: empty
+List<int> l = new List<int>()
+l.pop()

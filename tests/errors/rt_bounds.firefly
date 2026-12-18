@@ -1,4 +1,4 @@
-// expect: out of bounds for array of length 3
+// expect: is out of bounds for length 3
 int[] a = [1, 2, 3]
 int i = 3
 print(a[i])

@@ -1,0 +1,3 @@
+// expect: cannot infer
+var xs = []
+print(xs.len())

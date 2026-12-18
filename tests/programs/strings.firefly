@@ -1,0 +1,18 @@
+string s = "  Hello, Firefly  "
+string t = s.trim()
+print(t, t.len(), t.upper(), t.lower())
+print(t.contains("Fire"), t.starts_with("Hello"), t.ends_with("fly"), t.find("Fire"), t.find("zzz"))
+print(t.replace("Hello", "Bye"), t.substr(7, 14))
+List<string> parts = "a,b,,c".split(",")
+print(parts, parts.len(), parts.join("|"))
+print("abc".reversed(), "ab".repeat(3), chr(65), "A".code(0))
+string acc = ""
+for c in "xyz" { acc += c + "-" }
+print(acc)
+print("n={1 + 2} f={2.0 * 3.5:.2} b={1 < 2} s={"q"}")
+print(parse_int("42"), parse_int("4x"), parse_float("2.5"))
+print("apple" < "banana", "b" == "b", "b" != "b")
+print("7".pad_left(3, "0"), "ab".pad_right(4, "."))
+print("tab\there", "quote\"inside", "brace \{ok\}")
+print("é".len(), "hello"[1], "hello".char_at(4))
+print(repr("a\"b"), str(12), str(1.5), str(true))

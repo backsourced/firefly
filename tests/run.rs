@@ -42,3 +42,26 @@ fn errors_are_reported() {
     }
     assert!(n >= 10, "expected at least 10 error tests, found {n}");
 }
+
+#[test]
+fn compiled_executables_match_expected_output() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/programs");
+    let tmp = std::env::temp_dir().join(format!("firefly-aot-test-{}", std::process::id()));
+    fs::create_dir_all(&tmp).unwrap();
+    let mut n = 0;
+    for entry in fs::read_dir(&dir).unwrap() {
+        let p = entry.unwrap().path();
+        if p.extension().map_or(false, |e| e == "firefly") {
+            let exe = tmp.join(p.file_stem().unwrap());
+            let b = Command::new(env!("CARGO_BIN_EXE_firefly")).arg("build").arg(&p).arg("-o").arg(&exe).output().unwrap();
+            assert!(b.status.success(), "build of {} failed: {}", p.display(), String::from_utf8_lossy(&b.stderr));
+            let out = Command::new(&exe).output().unwrap();
+            assert!(out.status.success(), "{} crashed", exe.display());
+            let expected = fs::read_to_string(p.with_extension("expected")).unwrap();
+            assert_eq!(String::from_utf8_lossy(&out.stdout).trim_end(), expected.trim_end(), "AOT output mismatch in {}", p.display());
+            n += 1;
+        }
+    }
+    let _ = fs::remove_dir_all(&tmp);
+    assert!(n >= 8, "expected at least 8 programs, found {n}");
+}

@@ -1,4 +1,6 @@
 //! Compile-time errors with source-line rendering.
+//!
+//! `line` encodes the source file in its high bits: `(file << 20) | line`.
 
 #[derive(Debug, Clone)]
 pub struct FireflyError {
@@ -15,14 +17,25 @@ impl FireflyError {
     }
 }
 
+pub fn file_of(line: u32) -> usize {
+    (line >> 20) as usize
+}
+
+pub fn line_of(line: u32) -> u32 {
+    line & 0xF_FFFF
+}
+
 /// Render an error with the offending source line and a caret.
-pub fn render(src: &str, e: &FireflyError, file: &str) -> String {
-    let line_text = src.lines().nth(e.line.saturating_sub(1) as usize).unwrap_or("");
-    let num = e.line.to_string();
+/// `sources[i]` is (path, text) for file id `i`.
+pub fn render(sources: &[(String, String)], e: &FireflyError) -> String {
+    let (name, src) = match sources.get(file_of(e.line)) {
+        Some((n, s)) => (n.as_str(), s.as_str()),
+        None => ("<unknown>", ""),
+    };
+    let ln = line_of(e.line);
+    let line_text = src.lines().nth(ln.saturating_sub(1) as usize).unwrap_or("");
+    let num = ln.to_string();
     let pad = " ".repeat(num.len());
     let caret_pad = " ".repeat(e.col.saturating_sub(1) as usize);
-    format!(
-        "error: {}\n{pad}--> {}:{}:{}\n{pad} |\n{num} | {}\n{pad} | {}^\n",
-        e.msg, file, e.line, e.col, line_text, caret_pad
-    )
+    format!("error: {}\n{pad}--> {}:{}:{}\n{pad} |\n{num} | {}\n{pad} | {}^\n", e.msg, name, ln, e.col, line_text, caret_pad)
 }
