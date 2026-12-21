@@ -1,0 +1,142 @@
+// ------------------------------------------------------------------ HTML
+// Build HTML as a tree; text and attribute values are escaped automatically.
+//     Html page = Html.el("ul").cls("todos")
+//     for t in todos { page.add(Html.el("li").text(t.title)) }
+//     string out = Html.document("Todos", page).render()
+// Templates: `{{name}}` inserts an escaped value, `{{{name}}}` inserts it as-is.
+//     render_template("<h1>{{title}}</h1>", vars)
+
+// html_escape(s) (built in) escapes & < > " ' for text and attribute values.
+
+bool __html_void_tag(string t) {
+    return match t {
+        "area" | "base" | "br" | "col" | "embed" | "hr" | "img" | "input" | "link" | "meta" | "source" | "track" | "wbr" => true,
+        _ => false
+    }
+}
+
+class Html {
+    /// Element name; "" for a text node, "!" for raw HTML.
+    string tag
+    string content
+    List<string> attr_names
+    List<string> attr_values
+    List<bool> attr_bare
+    List<Html> kids
+    Html(string tag, string content) {
+        this.tag = tag
+        this.content = content
+        attr_names = new List<string>()
+        attr_values = new List<string>()
+        attr_bare = new List<bool>()
+        kids = new List<Html>()
+    }
+    /// An element such as `Html.el("div")`.
+    static Html el(string tag) { return new Html(tag, "") }
+    /// A text node (escaped when rendered).
+    static Html text_node(string s) { return new Html("", s) }
+    /// Trusted HTML inserted as-is.
+    static Html raw(string s) { return new Html("!", s) }
+    /// A group of nodes without a wrapping element.
+    static Html fragment() { return new Html("#", "") }
+    /// A whole document: doctype, head with title and charset, and the body.
+    static Html document(string title, Html body) {
+        Html head = Html.el("head")
+            .add(Html.el("meta").attr("charset", "utf-8"))
+            .add(Html.el("meta").attr("name", "viewport").attr("content", "width=device-width, initial-scale=1"))
+            .add(Html.el("title").text(title))
+        return Html.fragment().add(Html.raw("<!DOCTYPE html>\n")).add(Html.el("html").add(head).add(Html.el("body").add(body)))
+    }
+    Html attr(string name, string value) {
+        attr_names.push(name)
+        attr_values.push(value)
+        attr_bare.push(false)
+        return this
+    }
+    /// A boolean attribute such as `checked` or `disabled`.
+    Html flag(string name) {
+        attr_names.push(name)
+        attr_values.push("")
+        attr_bare.push(true)
+        return this
+    }
+    /// Adds the boolean attribute only when `on` is true.
+    Html flag_if(string name, bool on) {
+        if on { return flag(name) }
+        return this
+    }
+    Html id(string v) { return attr("id", v) }
+    Html cls(string v) { return attr("class", v) }
+    Html add(Html child) {
+        kids.push(child)
+        return this
+    }
+    Html add_all(List<Html> children) {
+        for c in children { kids.push(c) }
+        return this
+    }
+    /// Adds escaped text.
+    Html text(string s) { return add(Html.text_node(s)) }
+    /// Adds trusted HTML as-is.
+    Html add_raw(string s) { return add(Html.raw(s)) }
+    void __render(List<string> out) {
+        if tag == "" {
+            out.push(html_escape(content))
+            return
+        }
+        if tag == "!" {
+            out.push(content)
+            return
+        }
+        if tag != "#" {
+            out.push("<" + tag)
+            for i, n in attr_names {
+                out.push(" ")
+                out.push(html_escape(n))
+                if !attr_bare[i] {
+                    out.push("=\"")
+                    out.push(html_escape(attr_values[i]))
+                    out.push("\"")
+                }
+            }
+            out.push(">")
+            if __html_void_tag(tag) { return }
+        }
+        for k in kids { k.__render(out) }
+        if tag != "#" { out.push("</" + tag + ">") }
+    }
+    string render() {
+        List<string> out = new List<string>()
+        __render(out)
+        return concat_all(out)
+    }
+    string to_string() { return render() }
+}
+
+/// Fills `{{name}}` (escaped) and `{{{name}}}` (raw) placeholders; unknown names become "".
+string render_template(string template, Map<string, string> vars) {
+    List<string> out = new List<string>()
+    int i = 0
+    int n = template.len()
+    while i < n {
+        int open = template.find_from("\{\{", i)
+        if open < 0 {
+            out.push(template.substr(i, n))
+            break
+        }
+        out.push(template.substr(i, open))
+        bool raw = open + 2 < n && template.char_at(open + 2) == "\{"
+        string close = if raw { "\}\}\}" } else { "\}\}" }
+        int start = if raw { open + 3 } else { open + 2 }
+        int end = template.find_from(close, start)
+        if end < 0 {
+            out.push(template.substr(open, n))
+            break
+        }
+        string name = template.substr(start, end).trim()
+        string v = vars.get_or(name, "")
+        out.push(if raw { v } else { html_escape(v) })
+        i = end + close.len()
+    }
+    return concat_all(out)
+}

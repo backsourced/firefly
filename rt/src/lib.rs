@@ -59,10 +59,21 @@ macro_rules! rt_functions {
 }
 
 pub mod coll;
+pub mod ffi;
 pub mod gc;
+pub mod gui;
 pub mod sys;
 pub mod text;
 pub mod thread;
+pub mod json;
+pub mod recover;
+pub mod trace;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod net;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod db;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod fetch;
 
 pub fn table() -> Vec<RtFn> {
     let mut v = Vec::new();
@@ -71,11 +82,23 @@ pub fn table() -> Vec<RtFn> {
     v.extend(coll::table_coll());
     v.extend(sys::table_sys());
     v.extend(thread::table_thread());
+    // == more runtime tables (one line each) ==
+    v.extend(gui::table_gui());
+    v.extend(json::table_json());
+    v.extend(recover::table_recover());
+    v.extend(trace::table_trace());
+    v.extend(ffi::table_ffi());
+    #[cfg(not(target_arch = "wasm32"))]
+    v.extend(net::table_net());
+    #[cfg(not(target_arch = "wasm32"))]
+    v.extend(db::table_db());
+    #[cfg(not(target_arch = "wasm32"))]
+    v.extend(fetch::table_fetch());
     v
 }
 
 /// Run a compiled program's entry point on the current thread (as Firefly thread 0).
-/// Takes the global interpreter lock, records the stack base for the garbage
+/// Registers the thread with the scheduler, records the stack base for the garbage
 /// collector and flushes output at the end. Threads still running when the entry
 /// point returns are abandoned (the process ends, like when `main` returns in Go).
 pub fn run_program(entry: extern "C" fn()) {

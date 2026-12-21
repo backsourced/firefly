@@ -241,6 +241,14 @@ impl Checker {
                 let w = self.fn_wrapper(idx, &e.ty, line);
                 e.kind = TK::MakeClosure { func: w, captures: vec![] };
             }
+            TK::Intr(Intr::FnAddr(_), args) => {
+                // a C callback: the function value became a forwarding closure; call the target
+                let TK::MakeClosure { func: w, .. } = &args[0].kind else { unreachable!("callback is a named function") };
+                let target = self.wrappers.iter().find(|(_, &v)| v == *w).map(|(&k, _)| k).expect("wrapped function");
+                let fty = self.deep(&args[0].ty);
+                let cb = self.c_callback(target, &fty, line);
+                e.kind = TK::Intr(Intr::FnAddr(cb), vec![]);
+            }
             TK::Intr(Intr::ToStr(q), mut args) => {
                 let a = args.pop().unwrap();
                 *e = self.lower_to_str(a, q, line)?;
@@ -268,13 +276,22 @@ impl Checker {
                 }
                 e.kind = TK::Intr(Intr::Print { newline }, out);
             }
+            TK::Intr(Intr::Rt("firefly_arr_copy", q), mut args) if args.len() == 1 => {
+                // the runtime needs the element size (compact arrays) and whether to scan
+                let flags = match &args[0].ty {
+                    Ty::Array(el) => crate::hir::arr_flags(el),
+                    _ => 8 << 8,
+                };
+                args.push(mk(TK::Int(flags), Ty::Int, line));
+                e.kind = TK::Intr(Intr::Rt("firefly_arr_copy", q), args);
+            }
             other => e.kind = other,
         }
         Ok(())
     }
 
     /// A closure object that forwards to a named function (for functions used as values).
-    fn fn_wrapper(&mut self, target: usize, fty: &Ty, line: u32) -> usize {
+    pub(super) fn fn_wrapper(&mut self, target: usize, fty: &Ty, line: u32) -> usize {
         if let Some(&w) = self.wrappers.get(&target) {
             return w;
         }
@@ -337,7 +354,11 @@ impl Checker {
             _ if self.is_class_ty(&t) => {
                 match self.class_method_target(&t, "to_string", Ty::Str) {
                     Some(target) => self.build_class_call(target, vec![x], Ty::Str, line),
-                    None => mk(TK::Str(format!("<{}>", t.display())), Ty::Str, line),
+                    // no to_string(): show the dynamic class and its fields (see reflect.rs)
+                    None => {
+                        let f = self.class_debug_fn(&t, line)?;
+                        mk(TK::Call(FnRef::Done(f), vec![x]), Ty::Str, line)
+                    }
                 }
             }
             _ => {

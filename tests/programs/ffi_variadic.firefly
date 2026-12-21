@@ -1,0 +1,13 @@
+// C variadic functions (`...`) are called through the C backend; `firefly run` switches to it.
+extern i32 snprintf(ptr buf, int n, string fmt, ...)
+extern ptr malloc(int n)
+extern void free(ptr p)
+extern i32 abs32(i32 x) = "abs"
+unsafe {
+    ptr b = malloc(64)
+    i32 n = snprintf(b, 64, "%s=%lld %.2f %d", "x", 1234567890123, 2.5, abs32(-5))
+    print(from_cstr(b), n)
+    n = snprintf(b, 64, "%c%c|%5.1f|%x", 72, 105, 3.14159, 255)
+    print(from_cstr(b), n)
+    free(b)
+}

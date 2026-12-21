@@ -1,0 +1,19 @@
+// expect: runtime error (line 12): index 5 is out of bounds for length 3
+// expect: at boom (rt_trace.firefly:12)
+// expect: at middle (rt_trace.firefly:15)
+// expect: at main.<lambda> (rt_trace.firefly:19)
+// expect: at List.map (std)
+// expect: at main (rt_trace.firefly:19)
+// stack traces: innermost frame first, through a library call that calls back
+
+int boom(int i) {
+    int[] a = new int[3]
+    int x = i
+    return a[x]
+}
+int middle(int i) {
+    return boom(i) + 1
+}
+List<int> xs = [1, 5]
+print(xs.map(v -> v))
+print(xs.map(v -> middle(v)))

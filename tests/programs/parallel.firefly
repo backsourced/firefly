@@ -1,0 +1,182 @@
+// Threads running in parallel: every result below must be deterministic.
+
+// contended atomic counters
+Atomic hits = new Atomic(0)
+Atomic cas_hits = new Atomic(0)
+List<Thread<bool>> ts = new List<Thread<bool>>()
+for k in 0..4 {
+    ts.push(go(() -> {
+        for j in 0..20000 {
+            hits.add(1)
+            // increment through a CAS loop
+            while true {
+                int v = cas_hits.get()
+                if cas_hits.compare_swap(v, v + 1) { break }
+            }
+        }
+    }))
+}
+join_all(ts)
+print("atomic", hits.get(), cas_hits.get())
+print("swap", hits.swap(7), hits.get())
+
+// a mutex-protected list shared by several threads (allocates while others run)
+Mutex m = new Mutex()
+List<int> shared = new List<int>()
+List<string> words = new List<string>()
+List<Thread<bool>> ws = new List<Thread<bool>>()
+for k in 0..4 {
+    ws.push(go(() -> {
+        for j in 0..2000 {
+            string s = "w{k}-{j}"
+            with_lock(m, () -> {
+                shared.push(k * 10000 + j)
+                words.push(s)
+            })
+        }
+    }))
+}
+join_all(ws)
+int total = 0
+for x in shared { total += x }
+int chars = 0
+for w in words { chars += w.len() }
+print("mutex list", shared.len(), total, words.len(), chars)
+print("try_lock", m.try_lock(), m.try_lock())
+m.unlock()
+
+// bounded channel, 3 producers and 3 consumers
+Channel<int> ch = Channel::bounded(4)
+Atomic received = new Atomic(0)
+Atomic rsum = new Atomic(0)
+List<Thread<bool>> producers = new List<Thread<bool>>()
+for p in 0..3 {
+    producers.push(go(() -> {
+        for i in 1..=1000 { ch.send(p * 1000 + i) }
+    }))
+}
+List<Thread<int>> consumers = new List<Thread<int>>()
+for c in 0..3 {
+    consumers.push(spawn(() -> {
+        int mine = 0
+        while true {
+            match ch.recv() {
+                Some(v) => {
+                    received.add(1)
+                    rsum.add(v)
+                    mine += 1
+                }
+                None => { break }
+            }
+        }
+        return mine
+    }))
+}
+join_all(producers)
+ch.close()
+int per_consumer = 0
+for t in consumers { per_consumer += t.join() }
+print("channel", received.get(), rsum.get(), per_consumer, ch.len())
+
+// unbounded channel of strings, many messages (exercises queue compaction)
+Channel<string> q = new Channel<string>()
+var feeder = go(() -> {
+    for i in 0..5000 { q.send("m{i}") }
+    q.close()
+})
+int got = 0
+string last = ""
+while true {
+    match q.recv() {
+        Some(s) => {
+            got += 1
+            last = s
+        }
+        None => { break }
+    }
+}
+feeder.join()
+print("unbounded", got, last)
+
+// wait group
+WaitGroup wg = new WaitGroup()
+int[] slots = new int[8]
+wg.add(8)
+for k in 0..8 {
+    go(() -> {
+        int acc = 0
+        for i in 0..10000 { acc += i % (k + 1) }
+        slots[k] = acc
+        wg.done()
+    })
+}
+wg.wait()
+print("waitgroup", slots)
+
+// parallel_for writing disjoint elements
+int n = 100000
+int[] sq = new int[n]
+parallel_for(0, n, i -> { sq[i] = i * i % 1000 })
+int s2 = 0
+for v in sq { s2 += v }
+print("parallel_for", s2)
+
+// parallel_map keeps the order
+List<int> xs = new List<int>()
+for i in 0..20 { xs.push(i) }
+List<string> ys = parallel_map(xs, x -> "<{x * 3}>")
+print("parallel_map", ys.len(), ys[0], ys[19])
+
+// rwlock
+RwLock rw = new RwLock()
+Atomic readers_seen = new Atomic(0)
+int guarded = 0
+List<Thread<bool>> rws = new List<Thread<bool>>()
+for k in 0..4 {
+    rws.push(go(() -> {
+        for j in 0..500 {
+            if j % 5 == 0 {
+                rw.write_lock()
+                guarded += 1
+                rw.write_unlock()
+            } else {
+                rw.read_lock()
+                readers_seen.add(1)
+                rw.read_unlock()
+            }
+        }
+    }))
+}
+join_all(rws)
+print("rwlock", guarded, readers_seen.get())
+
+// condition variable with a mutex
+Mutex cm = new Mutex()
+Condition cv = new Condition()
+int[] stage = new int[1]   // closures copy captured locals they do not assign: share via an array
+var waiter = spawn(() -> {
+    cm.lock()
+    while stage[0] < 3 { cv.wait(cm) }
+    int seen = stage[0]
+    cm.unlock()
+    return seen
+})
+for i in 0..3 {
+    sleep_ms(2)
+    cm.lock()
+    stage[0] += 1
+    cm.unlock()
+    cv.notify_all()
+}
+print("condition", waiter.join())
+
+// async / await running in parallel
+async int work(int x) {
+    int acc = 0
+    for i in 0..100000 { acc = (acc + i * x) % 1000003 }
+    return acc
+}
+List<Thread<int>> tasks = [work(1), work(2), work(3), work(4)]
+int asum = 0
+for t in tasks { asum += await t }
+print("async", asum, tasks[0].is_done())

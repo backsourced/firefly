@@ -17,6 +17,8 @@ pub struct Parser {
     pos: usize,
     /// names of declared units (they may follow a number: `9.8 m/s**2`)
     units: std::collections::HashSet<String>,
+    /// syntax errors recorded while recovering (see `recover_to`); the first one is returned
+    pub errors: Vec<FireflyError>,
 }
 
 fn is_prim_type_kw(t: &Tok) -> bool {
@@ -25,12 +27,12 @@ fn is_prim_type_kw(t: &Tok) -> bool {
 
 impl Parser {
     pub fn new(toks: Vec<Token>) -> Self {
-        Parser { toks, pos: 0, units: Default::default() }
+        Parser { toks, pos: 0, units: Default::default(), errors: Vec::new() }
     }
 
     /// A parser that already knows some unit names (those of the prelude).
     pub fn with_units(toks: Vec<Token>, units: std::collections::HashSet<String>) -> Self {
-        Parser { toks, pos: 0, units }
+        Parser { toks, pos: 0, units, errors: Vec::new() }
     }
 
     pub fn unit_names(&self) -> &std::collections::HashSet<String> {
@@ -95,9 +97,13 @@ impl Parser {
 
     /// After a numeric literal: an optional unit (`5 km`, `9.8 m/s**2`).
     fn with_unit(&mut self, lit: Expr) -> Result<Expr> {
-        let is_unit = matches!(&self.peek().tok, Tok::Ident(n) if self.units.contains(n))
+        // A name right after a number on the same line is a unit (`5 km`). Known unit names always
+        // qualify; other names too (units declared in imported files), except a few words that
+        // can legitimately follow a number.
+        const NOT_UNITS: &[&str] = &["step", "if", "as", "is", "in", "else", "where", "throws", "catch", "finally", "with", "then", "until", "by", "and", "or", "to"];
+        let is_unit = matches!(&self.peek().tok, Tok::Ident(n) if self.units.contains(n) || !NOT_UNITS.contains(&n.as_str()))
             && !self.peek().nl_before
-            && !matches!(self.peek_at(1), Tok::LParen | Tok::Assign);
+            && !matches!(self.peek_at(1), Tok::LParen | Tok::Assign | Tok::Dot | Tok::LBrace | Tok::Colon);
         if !is_unit {
             return Ok(lit);
         }
@@ -235,21 +241,86 @@ impl Parser {
             }
         }
         while !self.at(&Tok::Eof) {
+            let start = self.pos;
+            if let Err(e) = self.parse_top(&mut items, &mut main) {
+                // record the error and resume at the next line that starts in column 1
+                let eline = e.line;
+                self.errors.push(e);
+                if self.errors.len() >= 50 || self.at(&Tok::Eof) {
+                    break;
+                }
+                self.recover_to(start, eline, 1);
+            }
+        }
+        if let Some(e) = self.errors.first() {
+            return Err(e.clone());
+        }
+        Ok(Program { items, main })
+    }
+
+    /// Error recovery: skip tokens until one that begins a later line (than `err_line`) at a
+    /// column <= `col`, outside any braces opened since `start`, or a `}` closing the block.
+    fn recover_to(&mut self, start: usize, err_line: u32, col: u32) {
+        let mut depth: i64 = 0;
+        for t in &self.toks[start..self.pos] {
+            match t.tok {
+                Tok::LBrace => depth += 1,
+                Tok::RBrace => depth -= 1,
+                _ => {}
+            }
+        }
+        let mut depth = depth.max(0);
+        let mut first = self.pos == start;
+        loop {
+            let t = self.peek();
+            if t.tok == Tok::Eof {
+                break;
+            }
+            if depth == 0 && !first {
+                if t.tok == Tok::RBrace && col > 1 {
+                    break;
+                }
+                if (t.line > err_line || self.pos > start) && t.col <= col && t.nl_before && t.tok != Tok::RBrace {
+                    break;
+                }
+            }
+            first = false;
+            match t.tok {
+                Tok::LBrace => depth += 1,
+                Tok::RBrace => depth = (depth - 1).max(0),
+                _ => {}
+            }
+            self.next();
+        }
+    }
+
+    /// One top-level item or statement.
+    fn parse_top(&mut self, items: &mut Items, main: &mut Vec<Stmt>) -> Result<()> {
+        {
             if self.is_unit_decl() {
-                self.parse_unit_decl(&mut items)?;
-                continue;
+                self.parse_unit_decl(items)?;
+                return Ok(());
             }
             if matches!(&self.peek().tok, Tok::Ident(w) if w == "link") && matches!(self.peek_at(1), Tok::Str(_)) {
                 self.next();
                 let Tok::Str(lib) = self.next().tok else { unreachable!() };
                 items.links.push(lib);
                 self.eat(&Tok::Semi);
-                continue;
+                return Ok(());
+            }
+            if matches!(&self.peek().tok, Tok::Ident(w) if w == "extern") && matches!(self.peek_at(1), Tok::KwStruct) {
+                // `extern struct Name { ... }`: a struct with C layout (see check/ffi.rs)
+                self.next();
+                let st = self.parse_struct()?;
+                items.c_structs.push(st.name.clone());
+                items.structs.push(st);
+                return Ok(());
             }
             if matches!(&self.peek().tok, Tok::Ident(w) if w == "extern")
                 && !matches!(self.peek_at(1), Tok::Assign | Tok::Dot | Tok::LParen | Tok::Comma)
             {
                 self.next();
+                let variadic = self.strip_c_variadic();
                 let f = self.parse_fn_item()?;
                 if f.body.is_some() {
                     return Err(FireflyError::new(f.line, f.col, "an extern function has no body"));
@@ -263,8 +334,8 @@ impl Parser {
                     f.name.clone()
                 };
                 self.eat(&Tok::Semi);
-                items.externs.push(ExternItem { item: f, symbol });
-                continue;
+                items.externs.push(ExternItem { item: f, symbol, variadic });
+                return Ok(());
             }
             match self.peek().tok {
                 Tok::KwStruct => items.structs.push(self.parse_struct()?),
@@ -293,7 +364,7 @@ impl Parser {
                 }
             }
         }
-        Ok(Program { items, main })
+        Ok(())
     }
 
     /// Does a function declaration start here: `Type name [<T>] (`?
@@ -316,6 +387,56 @@ impl Parser {
         } else {
             false
         }
+    }
+
+    /// Consume a `throws` marker after a parameter list.
+    fn eat_throws(&mut self) -> bool {
+        if matches!(&self.peek().tok, Tok::Ident(w) if w == "throws") {
+            self.next();
+            true
+        } else {
+            false
+        }
+    }
+
+    /// `try { } catch (T e) { } ... finally { }` (the `try` keyword is already consumed)
+    fn parse_try(&mut self, line: u32, col: u32) -> Result<Stmt> {
+        let body = self.parse_block()?;
+        let mut catches = Vec::new();
+        let mut finally = None;
+        loop {
+            let t = self.peek().clone();
+            match &t.tok {
+                Tok::Ident(w) if w == "catch" => {
+                    self.next();
+                    let (mut ty, mut name) = (None, "_".to_string());
+                    if self.eat(&Tok::LParen) {
+                        if matches!(self.peek().tok, Tok::Ident(_)) && matches!(self.peek_at(1), Tok::RParen) {
+                            name = self.expect_ident("exception variable")?.0;
+                        } else {
+                            ty = Some(self.parse_type()?);
+                            name = self.expect_ident("exception variable")?.0;
+                        }
+                        self.expect(Tok::RParen, "')'")?;
+                    } else if let Tok::Ident(n) = &self.peek().tok {
+                        name = n.clone();
+                        self.next();
+                    }
+                    let b = self.parse_block()?;
+                    catches.push(CatchClause { ty, name, body: b, line: t.line, col: t.col });
+                }
+                Tok::Ident(w) if w == "finally" && finally.is_none() => {
+                    self.next();
+                    finally = Some(self.parse_block()?);
+                    break;
+                }
+                _ => break,
+            }
+        }
+        if catches.is_empty() && finally.is_none() {
+            return Err(FireflyError::new(line, col, "`try` needs at least one `catch` or a `finally` block"));
+        }
+        Ok(Stmt { kind: StmtKind::Try { body, catches, finally }, line, col })
     }
 
     fn try_fn_header(&mut self) -> Option<()> {
@@ -390,7 +511,11 @@ impl Parser {
                 }
                 self.expect(Tok::RParen, "')'")?;
                 self.expect(Tok::Arrow, "'->' in a function type")?;
-                let r = self.parse_type()?;
+                let mut r = self.parse_type()?;
+                if matches!(&self.peek().tok, Tok::Ident(w) if w == "throws") && !self.peek().nl_before {
+                    self.next();
+                    r = TypeExpr { kind: TyKind::Named("__Throws".into(), vec![r]), line, col };
+                }
                 mk(TyKind::Fn(ps, Box::new(r)))
             }
             Tok::LParen => {
@@ -459,6 +584,35 @@ impl Parser {
         Ok(ParamItem { name, ty: Some(ty), default, variadic, line, col })
     }
 
+    /// In an `extern` declaration, remove a trailing `, ...` (C variadic) from the parameter
+    /// list ahead and report whether it was there.
+    fn strip_c_variadic(&mut self) -> bool {
+        let mut i = self.pos;
+        while i < self.toks.len() && !matches!(self.toks[i].tok, Tok::LParen | Tok::LBrace | Tok::Eof) {
+            i += 1;
+        }
+        let mut depth = 0i32;
+        while i < self.toks.len() {
+            match self.toks[i].tok {
+                Tok::LParen => depth += 1,
+                Tok::RParen => {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                Tok::Eof => return false,
+                _ => {}
+            }
+            i += 1;
+        }
+        if i >= 3 && matches!(self.toks[i - 1].tok, Tok::Dot) && matches!(self.toks[i - 2].tok, Tok::DotDot) && matches!(self.toks[i - 3].tok, Tok::Comma) {
+            self.toks.drain(i - 3..i);
+            return true;
+        }
+        false
+    }
+
     fn parse_fn_item(&mut self) -> Result<FnItem> {
         let is_async = self.eat_async();
         let mut ret = self.parse_type()?;
@@ -483,6 +637,11 @@ impl Parser {
             }
         }
         self.expect(Tok::RParen, "')'")?;
+        if self.eat_throws() {
+            // `T f(..) throws`: the checker returns a `__Throws<T>` outcome (see check/exc.rs)
+            let (rl, rc) = (ret.line, ret.col);
+            ret = TypeExpr { kind: TyKind::Named("__Throws".into(), vec![ret]), line: rl, col: rc };
+        }
         let mut body = if self.at(&Tok::LBrace) { Some(self.parse_block()?) } else { None };
         if is_async {
             // `async T f(..) { body }`  ==>  `Thread<T> f(..) { return spawn(() -> { body }) }`
@@ -653,8 +812,12 @@ impl Parser {
                     }
                 }
                 self.expect(Tok::RParen, "')'")?;
+                let throws = self.eat_throws();
                 let body = self.parse_block()?;
-                let ret = TypeExpr { kind: TyKind::Named("void".into(), vec![]), line: l, col: c };
+                let mut ret = TypeExpr { kind: TyKind::Named("void".into(), vec![]), line: l, col: c };
+                if throws {
+                    ret = TypeExpr { kind: TyKind::Named("__Throws".into(), vec![ret]), line: l, col: c };
+                }
                 ctors.push(FnItem { mods, name: "__init".into(), generics: vec![], params, ret, body: Some(body), line: l, col: c });
                 continue;
             }
@@ -780,7 +943,17 @@ impl Parser {
             if self.at(&Tok::Eof) {
                 return self.err("unexpected end of file: missing '}'");
             }
-            stmts.push(self.parse_stmt()?);
+            let (start, col) = (self.pos, self.peek().col);
+            match self.parse_stmt() {
+                Ok(st) => stmts.push(st),
+                // recover at the next statement of this block (not at the end of the file)
+                Err(e) if !self.at(&Tok::Eof) && self.errors.len() < 50 => {
+                    let eline = e.line;
+                    self.errors.push(e);
+                    self.recover_to(start, eline, col);
+                }
+                Err(e) => return Err(e),
+            }
         }
         self.expect(Tok::RBrace, "'}'")?;
         Ok(stmts)
@@ -855,6 +1028,20 @@ impl Parser {
                 self.next();
                 let body = self.parse_block()?;
                 Ok(mk(StmtKind::Unsafe(body)))
+            }
+            Tok::Ident(ref w) if w == "try" && matches!(self.peek_at(1), Tok::LBrace) => {
+                self.next();
+                self.parse_try(line, col)
+            }
+            Tok::Ident(ref w)
+                if w == "throw"
+                    && !self.peek_at_nl(1)
+                    && !matches!(self.peek_at(1), Tok::Assign | Tok::Dot | Tok::Comma | Tok::RParen | Tok::Semi | Tok::Eof | Tok::RBrace | Tok::Colon) =>
+            {
+                self.next();
+                let e = self.parse_expr()?;
+                self.end_stmt();
+                Ok(mk(StmtKind::Throw(e)))
             }
             Tok::KwFor => self.parse_for(),
             Tok::KwReturn => {
@@ -1341,7 +1528,8 @@ impl Parser {
                 Tok::RParen => {
                     depth -= 1;
                     if depth == 0 {
-                        return matches!(self.toks.get(i + 1).map(|t| &t.tok), Some(Tok::Arrow));
+                        let throws = matches!(self.toks.get(i + 1).map(|t| &t.tok), Some(Tok::Ident(w)) if w == "throws");
+                        return matches!(self.toks.get(i + 1 + throws as usize).map(|t| &t.tok), Some(Tok::Arrow));
                     }
                 }
                 Tok::Eof => return false,
@@ -1508,6 +1696,25 @@ impl Parser {
                     let body = self.parse_lambda_body()?;
                     return Ok(mk(ExprKind::Lambda { params: vec![LParam { name, ty: None }], body }));
                 }
+                if matches!(self.peek_at(1), Tok::Ident(w) if w == "throws") && matches!(self.peek_at(2), Tok::Arrow) {
+                    // `x throws -> body`
+                    self.next();
+                    self.next();
+                    self.next();
+                    let body = self.parse_lambda_body()?;
+                    let lam = mk(ExprKind::Lambda { params: vec![LParam { name, ty: None }], body });
+                    return Ok(throwing_lambda(lam));
+                }
+                if matches!(self.peek_at(1), Tok::Lt) && name.starts_with(|c: char| c.is_ascii_uppercase()) {
+                    // `Box<int>.field` / `Box<int>.method()`: static members of an instantiation
+                    let save = self.pos;
+                    if let Ok(te) = self.parse_type() {
+                        if self.at(&Tok::Dot) {
+                            return Ok(mk(ExprKind::TypeName(te)));
+                        }
+                    }
+                    self.pos = save;
+                }
                 self.next();
                 if self.at(&Tok::ColonColon) {
                     let mut path = vec![name];
@@ -1566,9 +1773,11 @@ impl Parser {
                         }
                     }
                     self.expect(Tok::RParen, "')'")?;
+                    let throws = self.eat_throws();
                     self.expect(Tok::Arrow, "'->'")?;
                     let body = self.parse_lambda_body()?;
-                    return Ok(mk(ExprKind::Lambda { params, body }));
+                    let lam = mk(ExprKind::Lambda { params, body });
+                    return Ok(if throws { throwing_lambda(lam) } else { lam });
                 }
                 self.next();
                 let first = self.parse_expr()?;
@@ -1600,6 +1809,13 @@ impl Parser {
             other => self.err(format!("expected an expression, found {}", describe(&other))),
         }
     }
+}
+
+/// A lambda marked `throws` is passed to the checker as `__throws_lambda(lambda)`.
+fn throwing_lambda(lam: Expr) -> Expr {
+    let (line, col) = (lam.line, lam.col);
+    let callee = Expr { kind: ExprKind::Ident("__throws_lambda".into()), line, col };
+    Expr { kind: ExprKind::Call { callee: Box::new(callee), args: vec![Arg { name: None, value: lam }] }, line, col }
 }
 
 pub fn describe(t: &Tok) -> String {

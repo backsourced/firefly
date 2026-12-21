@@ -1,0 +1,2 @@
+// expect: catch type string is not an Exception class
+try { print(1) } catch (string e) { print(e) }

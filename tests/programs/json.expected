@@ -1,0 +1,53 @@
+{"name":"Ada","age":36,"score":9.75,"admin":false,"tags":["x","y"],"boss":null,"addr":{"city":"London","zip":"N1"}}
+Ada 36 9.75 false
+y 2 true true true
+"London" ["name", "age", "score", "admin", "tags", "boss", "addr"] true false
+int float array object null
+-1 default Some(36) true
+tag x
+tag y
+age is an int: 36
+{"id":7,"name":"Grace","ratio":0.5,"ok":true,"langs":["COBOL","FLOW-MATIC"],"primes":[2,3,5],"none":null,"mixed":[1,"two",3.5,false],"nested":[{"k":"v"},[]]}
+{
+  "id": 7,
+  "name": "Grace",
+  "ratio": 0.5,
+  "ok": true,
+  "langs": [
+    "COBOL",
+    "FLOW-MATIC"
+  ],
+  "primes": [
+    2,
+    3,
+    5
+  ],
+  "none": null,
+  "mixed": [
+    1,
+    "two",
+    3.5,
+    false
+  ],
+  "nested": [
+    {
+      "k": "v"
+    },
+    []
+  ]
+}
+true false 8 8
+"quote \" backslash \\ newline \n tab \t bell \u0007 é 😀 \u2028"
+true
+é😀
+/
+[1000.0,-0.5,1.2345678901234567e19,-9223372036854775808,0.01]
+true
+Err("unexpected ']', expected a value at line 2, column 14")
+Err("expected ':' after object key, found '1' at line 1, column 6")
+Err("expected ',' or ']' in array, found end of input at line 1, column 6")
+Err("unterminated string starting at line 1, column 1")
+Err("unexpected 't', expected a value at line 1, column 1")
+Err("unexpected 'e' after the JSON value at line 1, column 5")
+Err("unexpected end of input, expected a value at line 1, column 1")
+{} 0

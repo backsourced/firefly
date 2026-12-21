@@ -1,0 +1,146 @@
+// ---------------------------------------------------------------- GUI (immediate mode)
+// One API for desktop windows now and the browser later; the runtime boundary (the
+// `__ui_*` builtins) is documented in docs/ui-protocol.md.
+//
+//   int count = 0
+//   ui_app("Counter", 400, 300, ui -> {
+//       ui.heading("Counter")
+//       ui.text("Clicked {count} times")
+//       if ui.button("+1") { count += 1 }
+//   })
+//
+// The view function runs every frame (after each input event, or continuously after
+// request_redraw()). Widgets draw themselves and return what the user did; app state
+// lives in ordinary variables captured by the view.
+
+// A colour as 0xRRGGBB (each channel 0..255).
+int rgb(int r, int g, int b) {
+    return (max(0, min(255, r)) << 16) | (max(0, min(255, g)) << 8) | max(0, min(255, b))
+}
+
+// A drawing surface placed in the layout by `ui.canvas(w, h)`. Coordinates are pixels
+// from the canvas's top-left corner; drawing is clipped to the canvas.
+class Canvas {
+    int handle
+    int width
+    int height
+    Canvas(int handle, int width, int height) {
+        this.handle = handle
+        this.width = width
+        this.height = height
+    }
+    void clear(int color) { __ui_cv_clear(handle, color) }
+    void line(float x1, float y1, float x2, float y2, int color) { __ui_cv_line(handle, x1, y1, x2, y2, color) }
+    void rect(float x, float y, float w, float h, int color) { __ui_cv_rect(handle, x, y, w, h, color) }
+    void fill_rect(float x, float y, float w, float h, int color) { __ui_cv_fill_rect(handle, x, y, w, h, color) }
+    void circle(float x, float y, float r, int color) { __ui_cv_circle(handle, x, y, r, color) }
+    void fill_circle(float x, float y, float r, int color) { __ui_cv_fill_circle(handle, x, y, r, color) }
+    // Small text whose top-left corner is at (x, y).
+    void text(float x, float y, string s, int color) { __ui_cv_text(handle, x, y, s, color) }
+    // Connected line segments through (xs[i], ys[i]) in canvas pixels.
+    void polyline(float[] xs, float[] ys, int color) { __ui_cv_polyline(handle, xs, ys, color) }
+    // Plot data (any units) mapped so [xmin, xmax] x [ymin, ymax] fills the canvas (y up).
+    void plot_in(float[] xs, float[] ys, float xmin, float xmax, float ymin, float ymax, int color) {
+        int n = min(len(xs), len(ys))
+        if n < 2 { return }
+        float m = 6.0
+        float sx = (float(width) - 2.0 * m) / (xmax - xmin)
+        float sy = (float(height) - 2.0 * m) / (ymax - ymin)
+        float[] px = new float[n]
+        float[] py = new float[n]
+        for i in 0..n {
+            px[i] = m + (xs[i] - xmin) * sx
+            py[i] = float(height) - m - (ys[i] - ymin) * sy
+        }
+        __ui_cv_polyline(handle, px, py, color)
+    }
+    // Plot data scaled to fit the canvas.
+    void plot(float[] xs, float[] ys, int color) {
+        int n = min(len(xs), len(ys))
+        if n < 2 { return }
+        float x0 = xs[0]
+        float x1 = xs[0]
+        float y0 = ys[0]
+        float y1 = ys[0]
+        for i in 0..n {
+            x0 = min(x0, xs[i])
+            x1 = max(x1, xs[i])
+            y0 = min(y0, ys[i])
+            y1 = max(y1, ys[i])
+        }
+        if x1 == x0 { x1 = x0 + 1.0 }
+        if y1 == y0 { y1 = y0 + 1.0 }
+        plot_in(xs, ys, x0, x1, y0, y1, color)
+    }
+    // Mouse position inside the canvas, or -1 when the pointer is elsewhere.
+    float mouse_x() { return __ui_cv_mouse_x(handle) }
+    float mouse_y() { return __ui_cv_mouse_y(handle) }
+    bool hovered() { return __ui_cv_mouse_x(handle) >= 0.0 }
+    // True while the left button is held over the canvas.
+    bool mouse_down() { return __ui_cv_down(handle) }
+}
+
+// Passed to the view function every frame.
+class Ui {
+    void heading(string s) { __ui_heading(s) }
+    // A line (or several, separated by \n) of text.
+    void text(string s) { __ui_text(s) }
+    // True in the frame where the button was clicked.
+    bool button(string label) { return __ui_button(label) }
+    // Returns the new value (toggled when clicked).
+    bool checkbox(string label, bool value) { return __ui_checkbox(label, value) }
+    // Returns the new value in [lo, hi] (dragged with the mouse).
+    float slider(string label, float value, float lo, float hi) { return __ui_slider(label, value, lo, hi) }
+    // A one-line text field; `id` also shows as the placeholder. Returns the edited text.
+    string text_input(string id, string value) { return __ui_text_input(id, value) }
+    // A dropdown; returns the selected index (-1 = nothing selected yet).
+    int select(string id, List<string> options, int selected) { return __ui_select(id, options, selected) }
+    // A vertical list of radio buttons; returns the selected index.
+    int radio(string id, List<string> options, int selected) { return __ui_radio(id, options, selected) }
+    // Lay out the widgets created by `body` side by side / one below the other.
+    void row(fn() -> void body) {
+        __ui_begin_row()
+        body()
+        __ui_end_group()
+    }
+    void column(fn() -> void body) {
+        __ui_begin_column()
+        body()
+        __ui_end_group()
+    }
+    void separator() { __ui_separator() }
+    void spacer(int px) { __ui_spacer(px) }
+    // A progress bar; `fraction` in [0, 1].
+    void progress(float fraction) { __ui_progress(fraction) }
+    Canvas canvas(int width, int height) { return new Canvas(__ui_canvas(width, height), width, height) }
+    // Run the view again soon (about 60 times a second) even without input: for animation.
+    void request_redraw() { __ui_request_redraw() }
+    // Close the window after this frame; ui_app() then returns.
+    void close() { __ui_close() }
+    void dark_mode(bool on) { __ui_set_dark(on) }
+    bool is_dark() { return __ui_is_dark() }
+    // Seconds since the app started (in scripted/snapshot runs: frame number / 60).
+    float time() { return __ui_time() }
+    int width() { return __ui_width() }
+    int height() { return __ui_height() }
+}
+
+// Open a window and run `view` every frame until the window is closed.
+// Set FIREFLY_UI_SNAPSHOT=out.png to render offscreen instead (no window) and save a PNG.
+void ui_app(string title, int width, int height, fn(Ui) -> void view) {
+    Ui ui = new Ui()
+    // responses of `fetch` (std/web.firefly) are delivered at the start of a frame; while
+    // requests are running natively the view keeps polling (about 60 times a second)
+    __Fetch.ui_depth += 1
+    __ui_run(title, width, height, () -> {
+        __fetch_pump()
+        if __fetch_inflight() > 0 { __ui_request_redraw() }
+        view(ui)
+    })
+    __Fetch.ui_depth -= 1
+}
+
+// Make the next ui_app() run headless, driven by a script instead of a user, e.g.
+//   "click:+1; type:name=Ada; key:Backspace; select:Color=Blue; slide:Volume=0.5; frames:3"
+// ui_app() returns when the script is done, so a program can then check its state.
+void ui_script(string script) { __ui_script(script) }

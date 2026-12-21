@@ -1,0 +1,43 @@
+// The non-blocking HTTP client natively: outside a ui_app the callback runs before fetch
+// returns; inside one the request runs on a background thread and the callback runs at the
+// start of a later frame.
+struct Todo { int id, string title, bool done }
+Server app = new Server()
+app.get("/api/todos", req -> Response.json(to_json([Todo(1, "a", false), Todo(2, "b", true)])))
+app.post("/api/echo", req -> Response.json(Json.object().set("got", req.json().unwrap()).set("ct", req.header("content-type"))).with_status(201))
+app.delete("/api/todos/:id", req -> Response.empty(204))
+int port = app.start(0)
+fetch_base("http://127.0.0.1:{port}")
+
+fetch_json("/api/todos", resp -> {
+    print(resp.status, resp.ok(), resp.header("Content-Type"))
+    Result<List<Todo>, string> todos = from_json(resp.body)
+    print(todos)
+})
+post_json("/api/echo", to_json(Todo(3, "new", false)), resp -> print(resp.status, resp.body))
+fetch_delete("/api/todos/1", resp -> print("deleted", resp.status, resp.body.len()))
+fetch("/nope", resp -> print(resp.status, resp.body))
+fetch("http://127.0.0.1:1/x", resp -> print("error:", resp.status, resp.error != ""))
+print("pending", fetch_pending())
+
+List<Todo> todos = []
+int frame = 0
+int started = 0
+int delivered = 0
+ui_script("frames:400")
+ui_app("fetch", 300, 200, ui -> {
+    frame += 1
+    if frame == 2 {
+        started = frame
+        fetch_json("/api/todos", resp -> {
+            Result<List<Todo>, string> r = from_json(resp.body)
+            todos = r.unwrap()
+            delivered = frame
+        })
+        print("in a frame: pending", fetch_pending(), "todos", todos.len())
+    }
+    if fetch_pending() > 0 { sleep_ms(5) }
+    ui.text("{todos.len()} todos")
+})
+print("delivered in a later frame:", delivered >= started, "todos", todos.len())
+app.stop()

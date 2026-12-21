@@ -1,0 +1,143 @@
+// no-autorun (starts a server)
+// A to-do service: JSON REST API on SQLite plus a server-rendered HTML page.
+//
+//   firefly run examples/todo_server.firefly          (PORT and TODO_DB env vars are optional)
+//   curl localhost:8080/api/todos
+//   curl -X POST localhost:8080/api/todos -d '{"title": "write docs"}'
+//   curl -X POST localhost:8080/api/todos/1/toggle
+//   curl -X DELETE localhost:8080/api/todos/1
+//   open http://localhost:8080/ in a browser
+
+string db_path = if env("TODO_DB") != "" { env("TODO_DB") } else { "todos.db" }
+int port = parse_int(env("PORT")).unwrap_or(8080)
+
+Db db = Db.open(db_path).unwrap()
+db.exec("CREATE TABLE IF NOT EXISTS todos (" +
+    "id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, " +
+    "done INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL)").unwrap()
+
+// ------------------------------------------------------------------ data access
+
+Json todo_json(Row r) {
+    return Json.object()
+        .set("id", r.get_int("id"))
+        .set("title", r.get_str("title"))
+        .set("done", r.get_bool("done"))
+        .set("created_at", r.get_int("created_at"))
+}
+
+List<Row> all_todos() { return db.query("SELECT * FROM todos ORDER BY id").unwrap() }
+
+Option<Row> find_todo(int id) { return db.query_one("SELECT * FROM todos WHERE id = ?", [id]).unwrap() }
+
+Result<int, string> create_todo(string title) {
+    string t = title.trim()
+    if t.len() == 0 { return Err("title must not be empty") }
+    if t.len() > 200 { return Err("title is too long (200 bytes at most)") }
+    db.exec("INSERT INTO todos (title, created_at) VALUES (?, ?)", [t, unix_time_ms() / 1000])?
+    return Ok(db.last_insert_id())
+}
+
+bool toggle_todo(int id) { return db.exec("UPDATE todos SET done = 1 - done WHERE id = ?", [id]).unwrap() > 0 }
+
+bool delete_todo(int id) { return db.exec("DELETE FROM todos WHERE id = ?", [id]).unwrap() > 0 }
+
+int id_param(Request req) { return parse_int(req.param("id")).unwrap_or(-1) }
+
+Response json_error(int status, string message) {
+    return Response.json(Json.object().set("error", message)).with_status(status)
+}
+
+// ------------------------------------------------------------------ JSON API
+
+Server app = new Server()
+app.log_requests(true)
+
+app.get("/api/todos", req -> {
+    List<Json> items = []
+    for r in all_todos() { items.push(todo_json(r)) }
+    return Response.json(items)
+})
+
+app.get("/api/todos/:id", req -> {
+    return match find_todo(id_param(req)) {
+        Some(r) => Response.json(todo_json(r)),
+        None => json_error(404, "no such todo")
+    }
+})
+
+app.post("/api/todos", req -> {
+    Json body = match req.json() {
+        Ok(j) => j,
+        Err(e) => { return json_error(400, "invalid JSON: " + e) }
+    }
+    if !body["title"].is_str() { return json_error(422, "\"title\" (a string) is required") }
+    return match create_todo(body["title"].as_str()) {
+        Ok(id) => Response.json(todo_json(find_todo(id).unwrap())).with_status(201).with_header("Location", "/api/todos/{id}"),
+        Err(e) => json_error(422, e)
+    }
+})
+
+app.post("/api/todos/:id/toggle", req -> {
+    int id = id_param(req)
+    if !toggle_todo(id) { return json_error(404, "no such todo") }
+    return Response.json(todo_json(find_todo(id).unwrap()))
+})
+
+app.delete("/api/todos/:id", req -> {
+    if !delete_todo(id_param(req)) { return json_error(404, "no such todo") }
+    return Response.empty(204)
+})
+
+// ------------------------------------------------------------------ HTML page
+
+string STYLE = "body\{font-family:system-ui,sans-serif;max-width:36rem;margin:2rem auto;padding:0 1rem\} " +
+    "li\{display:flex;gap:.5rem;align-items:center;padding:.25rem 0\} li form\{margin:0\} " +
+    ".done span\{text-decoration:line-through;color:#888\} .grow\{flex:1\}"
+
+Html todo_item(Row r) {
+    int id = r.get_int("id")
+    bool done = r.get_bool("done")
+    Html toggle = Html.el("form").attr("method", "post").attr("action", "/todos/{id}/toggle")
+        .add(Html.el("button").attr("title", "toggle").text(if done { "☑" } else { "☐" }))
+    Html remove = Html.el("form").attr("method", "post").attr("action", "/todos/{id}/delete")
+        .add(Html.el("button").attr("title", "delete").text("✕"))
+    return Html.el("li").cls(if done { "done" } else { "open" })
+        .add(toggle).add(Html.el("span").cls("grow").text(r.get_str("title"))).add(remove)
+}
+
+app.get("/", req -> {
+    List<Row> todos = all_todos()
+    int open = todos.filter(r -> !r.get_bool("done")).len()
+    Html list = Html.el("ul")
+    for r in todos { list.add(todo_item(r)) }
+    Html body = Html.fragment()
+        .add(Html.el("style").add_raw(STYLE))
+        .add(Html.el("h1").text("To-do"))
+        .add(Html.el("p").text("{open} open, {todos.len() - open} done"))
+        .add(Html.el("form").attr("method", "post").attr("action", "/todos")
+            .add(Html.el("input").attr("name", "title").attr("placeholder", "What needs doing?").flag("required").flag("autofocus"))
+            .add(Html.el("button").text("Add")))
+        .add(list)
+    if req.query_param("error") != "" { body.add(Html.el("p").attr("style", "color:#b00").text(req.query_param("error"))) }
+    return Response.html(Html.document("To-do", body).render())
+})
+
+app.post("/todos", req -> {
+    return match create_todo(req.form().get_or("title", "")) {
+        Ok(_) => Response.redirect("/").with_status(303),
+        Err(e) => Response.redirect("/?error=" + url_encode(e)).with_status(303)
+    }
+})
+app.post("/todos/:id/toggle", req -> {
+    toggle_todo(id_param(req))
+    return Response.redirect("/").with_status(303)
+})
+app.post("/todos/:id/delete", req -> {
+    delete_todo(id_param(req))
+    return Response.redirect("/").with_status(303)
+})
+
+app.get("/health", req -> Response.text("ok"))
+
+app.listen(port)

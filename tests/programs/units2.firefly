@@ -1,0 +1,12 @@
+import "lib/myunits"
+float<m> d = 5 km + 300 m
+print(d.to(km), d.show(km), d.show(mi))
+float<m/s> v = 100 m / 9.58 s
+print(v.show(km/hour))
+float<K> t = 20 degC
+print(t, t.to(degC), "{t.to(degF):.2}")
+float<K> boil = 212 degF
+print("{boil.to(degC):.2}")
+float<m/s> crawl = 3 furlong / 1 fortnight
+print(crawl.show(mm/s))
+print((90 deg).to(rad))

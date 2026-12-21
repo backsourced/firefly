@@ -1,0 +1,26 @@
+// HTML builder with automatic escaping, and templates.
+Html list = Html.el("ul").cls("items").id("main")
+for t in ["plain", "<script>alert('x')</script>", "Tom & Jerry \"quoted\""] {
+    list.add(Html.el("li").text(t))
+}
+print(list.render())
+
+Html form = Html.el("form").attr("method", "post").attr("action", "/todos?a=1&b=2")
+    .add(Html.el("input").attr("name", "title").attr("value", "\"><img src=x onerror=alert(1)>"))
+    .add(Html.el("input").attr("type", "checkbox").flag_if("checked", true).flag_if("disabled", false))
+    .add(Html.el("br"))
+    .add(Html.el("button").text("Add"))
+print(form)
+
+Html frag = Html.fragment().add(Html.el("b").text("bold")).text(" & ").add_raw("<i>trusted</i>")
+print(frag.render())
+print(Html.document("Title <1>", Html.el("p").text("body")).render())
+print(html_escape("a < b && c > d \"e\" 'f'"), html_escape("nothing to escape"))
+
+Map<string, string> vars = new Map<string, string>()
+vars["user"] = "<b>Ada</b>"
+vars["count"] = "3"
+string tpl = "<p>Hello \{\{user\}\}, raw: \{\{\{user\}\}\}, you have \{\{ count \}\} items\{\{missing\}\}.</p>"
+print(render_template(tpl, vars))
+print(render_template("no placeholders", vars), render_template("broken \{\{user", vars))
+print(url_encode("a b&c=d/é"), url_decode("a%20b%26c+d"), parse_query("x=1&y=a+b&z=%2F&flag"))

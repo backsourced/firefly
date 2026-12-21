@@ -3,18 +3,26 @@
 
 mod ast;
 mod astwalk;
+mod bce;
 mod bundle;
 mod cgen;
 mod check;
 mod codegen;
+mod debuginfo;
 mod driver;
 mod error;
 mod hir;
 mod lexer;
+mod lsp;
+mod minijson;
 mod macros;
 mod parser;
 mod project;
+mod repl;
 mod tools;
+mod wasm;
+mod cross;
+mod webproj;
 
 use driver::{Backend, VERSION};
 use std::path::{Path, PathBuf};
@@ -28,24 +36,40 @@ usage: firefly <command> [options]
 
 running
   run [file] [args...]      compile in memory (JIT) and run; without a file, runs the project's main
+        --target wasm           build for WebAssembly and run it under Node.js
   <file.firefly|.ffx> ...   same as `run`
   repl                      interactive session
 building
   build [file] [-o out]     native executable (default backend: C via gcc/clang -O3)
         --backend c|cranelift   choose the code generator
-        --native                tune for this CPU (-march=native)
+        --native                tune for this CPU (C: -march=native; Cranelift: AVX/BMI/FMA... as detected)
         --no-bounds-checks      drop array/list bounds checks in hot code (faster, unsafe)
-  bundle [file] [-o out]    portable single file (.ffx): runs on any OS with Firefly installed
-        --exe                   self-contained executable (the Firefly runtime + your program)
+        --debug                 for gdb/lldb: -O0, full debug info mapped to .firefly lines (C backend)
+        --no-trace              no stack traces on runtime errors (no -g1 line tables / frame pointers)
+        --target wasm           WebAssembly: out.wasm + out.js (ES module) + out.html (needs zig)
+        --target <os-arch>      cross-compile (needs zig): linux-x64-static, linux-arm64,
+                                windows-x64 (.exe), windows-arm64, macos-x64, macos-arm64
+        --export f,g            (wasm) export these functions to JavaScript (or mark them `// @export`)
+  bundle [file] [-o out]    portable single file (.ffx, carries checksummed source): runs on any OS with Firefly
+        --strip                 drop comments, doc comments and indentation from the sources
+        --exe                   native executable compiled by the C backend (small; nothing else needed)
+        --embed-compiler        executable = the Firefly compiler + your source (used automatically without a C compiler)
   emit-c [file] [-o out.c]  print the generated C
-  check [file]              type-check only
+  check [file]              type-check only (reports every error, up to 20)
+  debug <file> [--break file:line|function]... [-- args]
+                            build with --debug and start gdb (or lldb) on it
 projects
   new <name>                create a project        init            turn this directory into one
-  add <name> <path|git:url> add a dependency        install         fetch dependencies
+  new --web <name>          full-stack web project: shared/, server/ (HTTP API), client/ (browser UI)
+  dev [--port N]            web project: build the client to wasm, run the server, rebuild on changes
+  add <name> [path|git:url[#rev]]  add a dependency (name alone: look it up in the registry)
+  install                   fetch dependencies (honours firefly.lock)   update [name]   move to newest versions
+  search <term>             search the package registry (FIREFLY_REGISTRY)
   test [files]              run tests/*.firefly (and every `void test_*()` function)
   clean                     remove build output
 tools
   fmt [--check] <files>     format source code      doc <files> [-o out.md]   API docs from /// comments
+  lsp                       language server for editors (VS Code extension in editors/vscode)
   info                      show version, platform and toolchain
   --version  --help"
     );
@@ -81,7 +105,8 @@ fn run_file(path: &Path, args: Vec<String>, timing: bool) -> ExitCode {
         Ok(p) => p,
         Err(e) => return fail(e),
     };
-    match codegen::jit_run(&prog, args) {
+    // JIT, or (inline assembly, variadic C calls, static libraries) via the C backend
+    match driver::run_program(&prog, args) {
         Ok(code) => {
             if timing {
                 eprintln!("total {:?}", t0.elapsed());
@@ -98,10 +123,17 @@ struct BuildOpts {
     backend: Backend,
     native: bool,
     exe: bool,
+    /// bundle: strip comments/whitespace from the bundled sources
+    strip: bool,
+    /// bundle --exe: append the program to the Firefly compiler instead of compiling it
+    embed_compiler: bool,
+    wasm: bool,
+    exports: Vec<String>,
+    cross: Option<cross::Target>,
 }
 
 fn parse_opts(args: &[String]) -> Result<BuildOpts, String> {
-    let mut o = BuildOpts { input: None, out: None, backend: Backend::C, native: false, exe: false };
+    let mut o = BuildOpts { input: None, out: None, backend: Backend::C, native: false, exe: false, strip: false, embed_compiler: false, wasm: false, exports: vec![], cross: None };
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -128,6 +160,37 @@ fn parse_opts(args: &[String]) -> Result<BuildOpts, String> {
             "--exe" => {
                 o.exe = true;
                 i += 1;
+            }
+            "--no-trace" => {
+                crate::debuginfo::TRACE.store(false, std::sync::atomic::Ordering::Relaxed);
+                i += 1;
+            }
+            "--debug" | "-g" => {
+                crate::debuginfo::DEBUG.store(true, std::sync::atomic::Ordering::Relaxed);
+                i += 1;
+            }
+            "--strip" => {
+                o.strip = true;
+                i += 1;
+            }
+            "--embed-compiler" => {
+                o.exe = true;
+                o.embed_compiler = true;
+                i += 1;
+            }
+            "--target" if i + 1 < args.len() => {
+                o.wasm = matches!(args[i + 1].as_str(), "wasm" | "wasm32" | "web");
+                o.cross = None;
+                if !o.wasm {
+                    if let cross::Selected::Cross(t) = cross::parse_target(&args[i + 1])? {
+                        o.cross = Some(t);
+                    }
+                }
+                i += 2;
+            }
+            "--export" if i + 1 < args.len() => {
+                o.exports.extend(args[i + 1].split(',').filter(|s| !s.is_empty()).map(String::from));
+                i += 2;
             }
             a if !a.starts_with('-') && o.input.is_none() => {
                 o.input = Some(a.to_string());
@@ -179,7 +242,9 @@ fn main() -> ExitCode {
             println!("firefly {VERSION}");
             println!("platform: {} / {}", std::env::consts::OS, std::env::consts::ARCH);
             println!("C compiler: {}", driver::find_cc().unwrap_or_else(|| "not found (needed for `build`)".into()));
-            println!("backends: jit (cranelift), native-c, native-cranelift");
+            println!("backends: jit (cranelift), native-c, native-cranelift, wasm");
+            println!("{}", wasm::info_line());
+            println!("{}", cross::info_line());
             ExitCode::SUCCESS
         }
         "check" => match entry(rest.first()).and_then(|p| driver::compile_file(&p)) {
@@ -189,9 +254,30 @@ fn main() -> ExitCode {
             }
             Err(e) => fail(e),
         },
+        "run" if rest.first().map(|a| a == "--target").unwrap_or(false) => {
+            if rest.get(1).map(|t| t.as_str()) != Some("wasm") {
+                return fail("error: `run --target` supports only `wasm`");
+            }
+            let rest = &rest[2..];
+            let path = match entry(rest.first()) {
+                Ok(p) => p,
+                Err(e) => return fail(e),
+            };
+            let src = std::fs::read_to_string(&path).unwrap_or_default();
+            match driver::compile_file(&path).and_then(|p| wasm::run(&p, &src, if rest.is_empty() { &[] } else { &rest[1..] })) {
+                Ok(code) => ExitCode::from(code as u8),
+                Err(e) => fail(e),
+            }
+        }
+        "debug" => tools::debug(rest),
         "run" => {
             let timing = rest.first().map(|a| a == "--time").unwrap_or(false);
             let rest = if timing { &rest[1..] } else { rest };
+            let no_trace = rest.first().map(|a| a == "--no-trace").unwrap_or(false);
+            if no_trace {
+                crate::debuginfo::TRACE.store(false, std::sync::atomic::Ordering::Relaxed);
+            }
+            let rest = if no_trace { &rest[1..] } else { rest };
             match entry(rest.first()) {
                 Ok(p) => run_file(&p, if rest.is_empty() { vec![] } else { rest[1..].to_vec() }, timing),
                 Err(e) => fail(e),
@@ -202,12 +288,23 @@ fn main() -> ExitCode {
                 Ok(o) => o,
                 Err(e) => return fail(e),
             };
+            if args[1] == "build" && o.input.is_none() && !o.wasm {
+                if let Some(cfg) = webproj::find(Path::new(".")) {
+                    return match webproj::build(&cfg, o.out.clone()) {
+                        Ok(dir) => {
+                            println!("built {} (run it from that folder: the server serves public/)", dir.display());
+                            ExitCode::SUCCESS
+                        }
+                        Err(e) => fail(e),
+                    };
+                }
+            }
             let input = match entry(o.input.as_ref()) {
                 Ok(p) => p,
                 Err(e) => return fail(e),
             };
             match args[1].as_str() {
-                "emit-c" => match driver::compile_file(&input).and_then(|p| cgen::compile_c(&p)) {
+                "emit-c" => match driver::compile_file(&input).and_then(|p| cgen::compile_c_with(&p, cgen::CgOpts::for_build())) {
                     Ok(src) => {
                         match &o.out {
                             Some(p) => {
@@ -223,10 +320,61 @@ fn main() -> ExitCode {
                 },
                 "bundle" => {
                     let out = o.out.clone().unwrap_or_else(|| if o.exe { driver::exe_path(default_out(&input, "")) } else { default_out(&input, ".ffx") });
-                    let r = bundle::make(&input).and_then(|b| if o.exe { bundle::write_exe(&b, &out) } else { bundle::write_ffx(&b, &out) });
+                    let embed = o.exe && (o.embed_compiler || driver::find_cc().is_none());
+                    if o.exe && !o.embed_compiler && embed {
+                        eprintln!("note: no C compiler found, so the executable embeds the Firefly compiler and compiles the program at startup (install gcc or clang for a small native executable)");
+                    }
+                    let r = if o.exe && !embed {
+                        // a native executable from the default (C) backend: small, fast, no compiler inside
+                        driver::compile_file(&input).and_then(|p| driver::build_program(&p, &out, o.backend, o.native))
+                    } else {
+                        bundle::make(&input).and_then(|mut b| {
+                            if o.strip {
+                                let (a, z) = bundle::strip(&mut b);
+                                println!("stripped sources: {a} -> {z} bytes");
+                            }
+                            if o.exe {
+                                bundle::write_exe(&b, &out)
+                            } else {
+                                bundle::write_ffx(&b, &out)
+                            }
+                        })
+                    };
                     match r {
                         Ok(()) => {
-                            println!("bundled {}", out.display());
+                            let size = std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
+                            let kind = if !o.exe {
+                                "portable source bundle"
+                            } else if embed {
+                                "executable with embedded compiler"
+                            } else {
+                                "native executable"
+                            };
+                            println!("bundled {} ({kind}, {} KB)", out.display(), size.div_ceil(1024));
+                            ExitCode::SUCCESS
+                        }
+                        Err(e) => fail(e),
+                    }
+                }
+                _ if o.cross.is_some() => {
+                    let t = o.cross.unwrap();
+                    let out = cross::out_path(o.out.clone().unwrap_or_else(|| default_out(&input, "")), &t);
+                    match driver::compile_file(&input).and_then(|p| cross::build(&p, &out, &t)) {
+                        Ok(()) => {
+                            println!("built {} ({})", out.display(), t.name);
+                            ExitCode::SUCCESS
+                        }
+                        Err(e) => fail(e),
+                    }
+                }
+                _ if o.wasm => {
+                    let out = o.out.clone().unwrap_or_else(|| default_out(&input, ""));
+                    let src = std::fs::read_to_string(&input).unwrap_or_default();
+                    let opts = wasm::WasmOpts { exports: o.exports.clone(), keep_c: std::env::var("FIREFLY_KEEP_C").is_ok() };
+                    match driver::compile_file(&input).and_then(|p| wasm::build(&p, &src, &out, &opts)) {
+                        Ok(files) => {
+                            let names: Vec<String> = files.iter().map(|f| f.display().to_string()).collect();
+                            println!("built {}", names.join(", "));
                             ExitCode::SUCCESS
                         }
                         Err(e) => fail(e),
@@ -245,6 +393,24 @@ fn main() -> ExitCode {
                 }
             }
         }
+        "new" if rest.len() == 2 && rest[0] == "--web" => {
+            let dir = PathBuf::from(&rest[1]);
+            let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| rest[1].clone());
+            match webproj::scaffold(&dir, &name) {
+                Ok(()) => {
+                    println!("created web project '{name}'\n  cd {} && firefly dev", rest[1]);
+                    ExitCode::SUCCESS
+                }
+                Err(e) => fail(e),
+            }
+        }
+        "dev" => match webproj::find(Path::new(".")) {
+            Some(cfg) => match webproj::dev(&cfg, rest) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => fail(e),
+            },
+            None => fail("`firefly dev` needs a web project (a firefly.toml with a [web] section); create one with `firefly new --web <name>`"),
+        },
         "new" if rest.len() == 1 => {
             let dir = PathBuf::from(&rest[0]);
             let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| rest[0].clone());
@@ -267,6 +433,28 @@ fn main() -> ExitCode {
                 Err(e) => fail(e),
             }
         }
+        "add" if rest.len() == 1 => match (project::find_project(Path::new(".")), project::registry_lookup(&rest[0])) {
+            (Some((root, _)), Ok(spec)) => match project::add_dep(&root, &rest[0], &spec) {
+                Ok(()) => {
+                    println!("added {} ({spec}); run `firefly install`", rest[0]);
+                    ExitCode::SUCCESS
+                }
+                Err(e) => fail(e),
+            },
+            (None, _) => fail("not inside a project"),
+            (_, Err(e)) => fail(e),
+        },
+        "search" if rest.len() == 1 => match project::registry_search(&rest[0]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => fail(e),
+        },
+        "update" => match project::find_project(Path::new(".")) {
+            Some((root, m)) => match project::install_with(&root, &m, true, rest.first().map(|s| s.as_str())) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => fail(e),
+            },
+            None => fail("not inside a project (no firefly.toml)"),
+        },
         "add" if rest.len() == 2 => match project::find_project(Path::new(".")) {
             Some((root, _)) => match project::add_dep(&root, &rest[0], &rest[1]) {
                 Ok(()) => {
@@ -349,6 +537,10 @@ fn main() -> ExitCode {
                     ExitCode::SUCCESS
                 }
             }
+        }
+        "lsp" => {
+            lsp::run();
+            ExitCode::SUCCESS
         }
         "repl" => {
             tools::repl();

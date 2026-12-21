@@ -1,0 +1,4 @@
+// expect: is overloaded; give the expected function type
+string f(int a) { return "i" }
+string f(string a) { return "s" }
+var g = f

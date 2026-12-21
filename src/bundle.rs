@@ -1,23 +1,217 @@
 //! Portable single-file programs.
 //!
-//! * `.ffx`  – a text/binary bundle of every source file; runs anywhere Firefly is installed
-//!   (`firefly app.ffx`, or `./app.ffx` on Unix thanks to the `#!/usr/bin/env firefly` line).
-//! * `--exe` – the Firefly runtime itself with the bundle appended: one self-contained
-//!   executable (`.exe` on Windows) that needs nothing installed.
+//! * `.ffx`  – a bundle of every source file of the program (it carries **source code**, not
+//!   machine code); runs anywhere Firefly is installed (`firefly app.ffx`, or `./app.ffx` on
+//!   Unix thanks to the `#!/usr/bin/env firefly` line). Format `FFX2`: a SHA-256 of the
+//!   payload is checked before running, so a truncated or corrupted file is refused (this is
+//!   integrity, not authenticity: anyone can edit a bundle and recompute the hash).
+//!   `--strip` removes comments, doc comments and indentation (identifiers are never renamed;
+//!   line breaks are kept so error line numbers match; a file whose token stream would change
+//!   is kept as written).
+//! * `--exe` – a native executable compiled by the C backend (see main.rs). Only when no C
+//!   compiler is available (or with `--embed-compiler`) is the old form used: this Firefly
+//!   executable itself with the bundle appended, which compiles the program at startup.
 
 use crate::driver::{self, MemSource};
-use crate::{codegen, project};
+use crate::project;
 use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
-const MAGIC: &[u8] = b"FFX1\n";
+const MAGIC_V1: &[u8] = b"FFX1\n";
+const MAGIC: &[u8] = b"FFX2\n";
 const TRAILER: &[u8; 8] = b"FFXEXE01";
 
 pub struct Bundle {
     pub entry: String,
     pub search: Vec<String>,
     pub files: Vec<(String, String)>,
+}
+
+/// Remove comments (including doc comments) and indentation from every file.
+/// A file is only replaced when its token stream is unchanged by this.
+pub fn strip(b: &mut Bundle) -> (usize, usize) {
+    let (mut before, mut after) = (0, 0);
+    for (_, src) in b.files.iter_mut() {
+        before += src.len();
+        let s = strip_source(src);
+        if same_tokens(src, &s) {
+            *src = s;
+        }
+        after += src.len();
+    }
+    (before, after)
+}
+
+fn same_tokens(a: &str, b: &str) -> bool {
+    use crate::lexer::{lex, InterpTok, Tok};
+    let norm = |t: &Tok| -> Tok {
+        match t {
+            Tok::Interp(xs) => Tok::Interp(
+                xs.iter()
+                    .map(|x| match x {
+                        InterpTok::Expr { src, .. } => InterpTok::Expr { src: strip_source(src).trim().to_string(), line: 0, col: 0 },
+                        o => o.clone(),
+                    })
+                    .collect(),
+            ),
+            o => o.clone(),
+        }
+    };
+    match (lex(a, 0), lex(b, 0)) {
+        // (the first token's newline flag only records leading comments/blank lines)
+        (Ok(x), Ok(y)) => x.len() == y.len() && x.iter().zip(&y).enumerate().all(|(i, (p, q))| (i == 0 || p.nl_before == q.nl_before) && norm(&p.tok) == norm(&q.tok)),
+        _ => false,
+    }
+}
+
+/// Comment/whitespace stripping that understands strings (with `{...}` interpolation, which
+/// may contain strings) and char literals.
+pub fn strip_source(src: &str) -> String {
+    let cs: Vec<char> = src.chars().collect();
+    let mut out = String::with_capacity(src.len());
+    let mut i = 0;
+    fn string(cs: &[char], i: &mut usize, out: &mut String) {
+        // at the opening quote
+        out.push('"');
+        *i += 1;
+        while *i < cs.len() {
+            let c = cs[*i];
+            out.push(c);
+            *i += 1;
+            match c {
+                '\\' if *i < cs.len() => {
+                    out.push(cs[*i]);
+                    *i += 1;
+                }
+                '"' => return,
+                '{' => {
+                    // interpolated expression: copy up to the matching brace, strings included
+                    let mut depth = 1;
+                    while *i < cs.len() && depth > 0 {
+                        let d = cs[*i];
+                        if d == '"' {
+                            string(cs, i, out);
+                            continue;
+                        }
+                        if d == '{' {
+                            depth += 1;
+                        } else if d == '}' {
+                            depth -= 1;
+                        }
+                        out.push(d);
+                        *i += 1;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    while i < cs.len() {
+        let c = cs[i];
+        match c {
+            '"' => string(&cs, &mut i, &mut out),
+            '\'' => {
+                // char literal: copy through the closing quote
+                out.push(c);
+                i += 1;
+                if i < cs.len() && cs[i] == '\\' {
+                    out.push(cs[i]);
+                    i += 1;
+                }
+                while i < cs.len() && cs[i] != '\'' && cs[i] != '\n' {
+                    out.push(cs[i]);
+                    i += 1;
+                }
+                if i < cs.len() && cs[i] == '\'' {
+                    out.push('\'');
+                    i += 1;
+                }
+            }
+            '/' if cs.get(i + 1) == Some(&'/') => {
+                while i < cs.len() && cs[i] != '\n' {
+                    i += 1;
+                }
+            }
+            '/' if cs.get(i + 1) == Some(&'*') => {
+                let mut nl = false;
+                i += 2;
+                while i < cs.len() && !(cs[i] == '*' && cs.get(i + 1) == Some(&'/')) {
+                    nl |= cs[i] == '\n';
+                    i += 1;
+                }
+                i += 2;
+                out.push(if nl { '\n' } else { ' ' });
+            }
+            _ => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    // keep every line (possibly empty) so line numbers in errors and `$line` stay the same
+    let mut res = String::with_capacity(out.len());
+    for l in out.lines() {
+        res.push_str(l.trim());
+        res.push('\n');
+    }
+    let n = res.trim_end().len();
+    res.truncate(n);
+    res.push('\n');
+    res
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// SHA-256 (FIPS 180-4).
+pub fn sha256(data: &[u8]) -> [u8; 32] {
+    const K: [u32; 64] = [
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
+        0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+        0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
+        0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
+        0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+    ];
+    let mut h: [u32; 8] = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+    let mut msg = data.to_vec();
+    let bits = (data.len() as u64).wrapping_mul(8);
+    msg.push(0x80);
+    while msg.len() % 64 != 56 {
+        msg.push(0);
+    }
+    msg.extend_from_slice(&bits.to_be_bytes());
+    for chunk in msg.chunks(64) {
+        let mut w = [0u32; 64];
+        for t in 0..16 {
+            w[t] = u32::from_be_bytes(chunk[4 * t..4 * t + 4].try_into().unwrap());
+        }
+        for t in 16..64 {
+            let s0 = w[t - 15].rotate_right(7) ^ w[t - 15].rotate_right(18) ^ (w[t - 15] >> 3);
+            let s1 = w[t - 2].rotate_right(17) ^ w[t - 2].rotate_right(19) ^ (w[t - 2] >> 10);
+            w[t] = w[t - 16].wrapping_add(s0).wrapping_add(w[t - 7]).wrapping_add(s1);
+        }
+        let mut v = h;
+        for t in 0..64 {
+            let s1 = v[4].rotate_right(6) ^ v[4].rotate_right(11) ^ v[4].rotate_right(25);
+            let ch = (v[4] & v[5]) ^ (!v[4] & v[6]);
+            let t1 = v[7].wrapping_add(s1).wrapping_add(ch).wrapping_add(K[t]).wrapping_add(w[t]);
+            let s0 = v[0].rotate_right(2) ^ v[0].rotate_right(13) ^ v[0].rotate_right(22);
+            let maj = (v[0] & v[1]) ^ (v[0] & v[2]) ^ (v[1] & v[2]);
+            let t2 = s0.wrapping_add(maj);
+            v = [t1.wrapping_add(t2), v[0], v[1], v[2], v[3].wrapping_add(t1), v[4], v[5], v[6]];
+        }
+        for k in 0..8 {
+            h[k] = h[k].wrapping_add(v[k]);
+        }
+    }
+    let mut out = [0u8; 32];
+    for k in 0..8 {
+        out[4 * k..4 * k + 4].copy_from_slice(&h[k].to_be_bytes());
+    }
+    out
 }
 
 pub fn make(entry: &Path) -> Result<Bundle, String> {
@@ -35,8 +229,16 @@ pub fn make(entry: &Path) -> Result<Bundle, String> {
 }
 
 pub fn serialize(b: &Bundle) -> Vec<u8> {
+    let body = serialize_body(b);
     let mut out = Vec::new();
     out.extend_from_slice(MAGIC);
+    out.extend_from_slice(format!("sha256 {}\n", hex(&sha256(&body))).as_bytes());
+    out.extend(body);
+    out
+}
+
+fn serialize_body(b: &Bundle) -> Vec<u8> {
+    let mut out = Vec::new();
     out.extend_from_slice(format!("entry {}\n", b.entry).as_bytes());
     for s in &b.search {
         out.extend_from_slice(format!("search {s}\n").as_bytes());
@@ -55,17 +257,25 @@ pub fn parse(mut data: &[u8]) -> Result<Bundle, String> {
         let nl = data.iter().position(|&c| c == b'\n').ok_or("corrupt bundle")?;
         data = &data[nl + 1..];
     }
-    if !data.starts_with(MAGIC) {
-        return Err("not a Firefly bundle (bad header)".into());
-    }
-    data = &data[MAGIC.len()..];
-    let (mut entry, mut search, mut files) = (String::new(), Vec::new(), Vec::new());
     let line = |d: &mut &[u8]| -> Result<String, String> {
         let nl = d.iter().position(|&c| c == b'\n').ok_or("corrupt bundle")?;
         let s = String::from_utf8_lossy(&d[..nl]).into_owned();
         *d = &d[nl + 1..];
         Ok(s)
     };
+    if data.starts_with(MAGIC) {
+        data = &data[MAGIC.len()..];
+        let h = line(&mut data)?;
+        let want = h.strip_prefix("sha256 ").ok_or("corrupt bundle: missing checksum")?;
+        if hex(&sha256(data)) != want {
+            return Err("corrupt bundle: checksum mismatch (the file was truncated or modified)".into());
+        }
+    } else if data.starts_with(MAGIC_V1) {
+        data = &data[MAGIC_V1.len()..];
+    } else {
+        return Err("not a Firefly bundle (bad header)".into());
+    }
+    let (mut entry, mut search, mut files) = (String::new(), Vec::new(), Vec::new());
     while !data.is_empty() {
         let l = line(&mut data)?;
         if let Some(e) = l.strip_prefix("entry ") {
@@ -156,7 +366,7 @@ pub fn run(data: &[u8], args: Vec<String>) -> Result<i32, String> {
     let fs = MemSource { files, search: b.search };
     let l = driver::load(&b.entry, entry_src, &fs)?;
     let prog = driver::check_loaded(l)?;
-    codegen::jit_run(&prog, args)
+    driver::run_program(&prog, args)
 }
 
 #[cfg(unix)]
@@ -170,3 +380,30 @@ fn make_executable(p: &Path) {
 }
 #[cfg(not(unix))]
 fn make_executable(_p: &Path) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sha256_known_vectors() {
+        assert_eq!(hex(&sha256(b"")), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+        assert_eq!(hex(&sha256(b"abc")), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+
+    #[test]
+    fn strip_keeps_strings_and_tokens() {
+        let src = "/// doc\nint f(int x) { // c\n    return x /* inline */ + 1\n}\n\nprint(\"a // not a comment {f(\"/*x*/\")}\", '/')\n";
+        let s = strip_source(src);
+        assert!(!s.contains("doc") && !s.contains("inline") && !s.contains("// c"));
+        assert!(s.contains("\"a // not a comment {f(\"/*x*/\")}\""));
+        assert!(same_tokens(src, &s));
+        let b = Bundle { entry: "m".into(), search: vec![], files: vec![("m".into(), src.into())] };
+        let data = serialize(&b);
+        assert!(parse(&data).is_ok());
+        let mut bad = data.clone();
+        let n = bad.len() - 3;
+        bad[n] ^= 1;
+        assert!(parse(&bad).err().unwrap().contains("checksum"));
+    }
+}

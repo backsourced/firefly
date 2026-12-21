@@ -1,0 +1,60 @@
+// Drives the GUI headlessly with a script (no window, no display needed) and checks the state.
+int count = 0
+float volume = 0.25
+string name = ""
+string city = ""
+bool dark = false
+int color = 0
+int size = 1
+List<string> colors = ["Red", "Green", "Blue"]
+List<string> sizes = ["Small", "Medium", "Large"]
+List<string> log = []
+string shown = ""
+float hover_x = -2.0
+
+ui_script("click:+1; click:+1; click:-1; type:name=Adaa; key:Backspace; key:Left,Left,!; key:Tab,P,a,r,i,s,space,X,Backspace,Backspace; click:Dark mode; select:Color=Blue; click:Large; slide:Volume=0.5; click:Reset; click:+1; move:canvas; frames:2")
+ui_app("Logic", 500, 480, ui -> {
+    ui.dark_mode(dark)
+    ui.heading("State")
+    ui.text("count = {count}")
+    ui.row(() -> {
+        if ui.button("+1") { count += 1; log.push("plus") }
+        if ui.button("-1") { count -= 1; log.push("minus") }
+        if ui.button("Reset") { count = 0; log.push("reset") }
+    })
+    ui.row(() -> {
+        ui.column(() -> {
+            name = ui.text_input("name", name)
+            city = ui.text_input("city", city)
+        })
+        ui.spacer(10)
+        ui.text("fields")
+    })
+    ui.separator()
+    dark = ui.checkbox("Dark mode", dark)
+    color = ui.select("Color", colors, color)
+    size = ui.radio("Size", sizes, size)
+    volume = ui.slider("Volume", volume, 0.0, 1.0)
+    ui.progress(volume)
+    Canvas c = ui.canvas(100, 50)
+    c.clear(rgb(255, 255, 255))
+    hover_x = c.mouse_x()
+    shown = "count = {count}"
+})
+print(count, name, "[{city}]", dark, colors[color], sizes[size], "{volume:.2}")
+print(log)
+print(shown, hover_x >= 0.0)
+print(rgb(255, 128, 0), rgb(300, -5, 16))
+
+// close() ends the app; request_redraw() keeps frames coming
+int frames = 0
+float t = 0.0
+ui_script("frames:10")
+ui_app("Close", 200, 100, ui -> {
+    frames += 1
+    t = ui.time()
+    ui.text("frame {frames}")
+    ui.request_redraw()
+    if frames == 3 { ui.close() }
+})
+print("closed after", frames, "frames, t =", "{t:.4}")

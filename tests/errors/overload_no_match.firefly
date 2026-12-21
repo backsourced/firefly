@@ -1,0 +1,4 @@
+// expect: no overload of 'f' matches the argument types (bool)
+string f(int a) { return "i" }
+string f(string a) { return "s" }
+print(f(true))

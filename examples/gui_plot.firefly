@@ -1,0 +1,70 @@
+// Interactive physics plot: a damped harmonic oscillator, x(t) = e^(-ζωt) cos(ω_d t).
+// Drag the sliders to change damping and frequency; tick "Animate" to watch the mass move.
+//   firefly run examples/gui_plot.firefly
+//   FIREFLY_UI_SNAPSHOT=plot.png firefly run examples/gui_plot.firefly
+
+float zeta = 0.15
+float omega = 6.0
+bool animate = false
+int n = 400
+float t_max = 5.0
+
+ui_app("Damped oscillator", 580, 520, ui -> {
+    ui.heading("Damped harmonic oscillator")
+    ui.text("x(t) = e^(-ζωt) · cos(ω_d t),   ω_d = ω √(1 - ζ²)")
+    zeta = ui.slider("Damping ζ", zeta, 0.0, 1.0)
+    omega = ui.slider("Frequency ω", omega, 1.0, 20.0)
+
+    float wd = omega * sqrt(max(0.0, 1.0 - zeta * zeta))
+    float[] ts = new float[n]
+    float[] xs = new float[n]
+    float[] env = new float[n]
+    float[] nenv = new float[n]
+    for i in 0..n {
+        float t = t_max * float(i) / float(n - 1)
+        ts[i] = t
+        env[i] = exp(-zeta * omega * t)
+        nenv[i] = -env[i]
+        xs[i] = env[i] * cos(wd * t)
+    }
+
+    int bg = rgb(255, 255, 255)
+    int grid = rgb(228, 231, 236)
+    int axis = rgb(120, 125, 135)
+    if ui.is_dark() {
+        bg = rgb(30, 32, 36)
+        grid = rgb(60, 63, 70)
+        axis = rgb(140, 145, 150)
+    }
+    Canvas c = ui.canvas(540, 260)
+    c.clear(bg)
+    for k in 0..=10 {
+        float gx = 6.0 + float(k) * (540.0 - 12.0) / 10.0
+        c.line(gx, 0, gx, 260, grid)
+    }
+    for k in 0..=4 {
+        float gy = 6.0 + float(k) * (260.0 - 12.0) / 4.0
+        c.line(0, gy, 540, gy, grid)
+    }
+    c.line(0, 130, 540, 130, axis)
+    c.plot_in(ts, env, 0, t_max, -1.1, 1.1, rgb(250, 170, 60))
+    c.plot_in(ts, nenv, 0, t_max, -1.1, 1.1, rgb(250, 170, 60))
+    c.plot_in(ts, xs, 0, t_max, -1.1, 1.1, rgb(37, 99, 235))
+    c.text(8, 8, "x", axis)
+    c.text(520, 136, "t", axis)
+    c.rect(0, 0, 540, 260, grid)
+
+    animate = ui.checkbox("Animate", animate)
+    if animate {
+        float t = ui.time() - floor(ui.time() / t_max) * t_max
+        float x = exp(-zeta * omega * t) * cos(wd * t)
+        float px = 6.0 + t / t_max * 528.0
+        float py = 260.0 - 6.0 - (x + 1.1) / 2.2 * 248.0
+        c.fill_circle(px, py, 6, rgb(220, 38, 38))
+        ui.request_redraw()
+    }
+    string kind = "underdamped"
+    if zeta >= 0.999 { kind = "critically damped" }
+    if zeta < 0.001 { kind = "undamped" }
+    ui.text("ζ = {zeta:.2} ({kind}),  period = {2.0 * PI / max(wd, 0.0001):.2} s")
+})

@@ -1,0 +1,251 @@
+//! Recoverable panics: `__catch(f)` runs a closure and returns true if it panicked (a
+//! `panic(...)`, a failed bounds check, division by zero, ...) instead of ending the process.
+//! The HTTP server uses it to turn a failing handler into a 500 response.
+//!
+//! Mechanism: a tiny assembly routine saves the callee-saved registers on its own stack frame,
+//! records the stack pointer, and calls the closure. A panic inside jumps straight back to that
+//! frame (restoring the registers from it), abandoning the frames in between. Firefly frames hold
+//! nothing that needs cleanup; Rust runtime frames between a panic and the catch only ever leak
+//! memory (they never hold locks when they report a runtime error). The collector simply sees a
+//! shorter stack afterwards.
+//!
+//! Supported on x86-64 (System V: Linux, macOS, BSD) and AArch64 (Linux/macOS). Elsewhere
+//! `__catch` runs the closure without protection (a panic still ends the process).
+
+use crate::text::mk_string;
+use std::cell::RefCell;
+
+thread_local! {
+    /// Stack pointers of the active catch frames on this thread (innermost last).
+    static FRAMES: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
+    static MESSAGE: RefCell<String> = const { RefCell::new(String::new()) };
+}
+
+#[cfg(all(target_arch = "x86_64", not(windows), not(target_os = "macos")))]
+std::arch::global_asm!(
+    ".text",
+    ".globl firefly_catch_enter",
+    ".p2align 4",
+    "firefly_catch_enter:",
+    // rdi = trampoline, rsi = argument, rdx = where to store the stack pointer
+    "push rbp",
+    "push rbx",
+    "push r12",
+    "push r13",
+    "push r14",
+    "push r15",
+    "sub rsp, 8",
+    "mov [rdx], rsp",
+    "mov rax, rdi",
+    "mov rdi, rsi",
+    "call rax",
+    "xor eax, eax",
+    "jmp 2f",
+    ".globl firefly_catch_resume",
+    "firefly_catch_resume:",
+    // rdi = saved stack pointer
+    "mov rsp, rdi",
+    "mov eax, 1",
+    "2:",
+    "add rsp, 8",
+    "pop r15",
+    "pop r14",
+    "pop r13",
+    "pop r12",
+    "pop rbx",
+    "pop rbp",
+    "ret",
+);
+
+#[cfg(all(target_arch = "x86_64", target_os = "macos"))]
+std::arch::global_asm!(
+    ".text",
+    ".globl _firefly_catch_enter",
+    ".p2align 4",
+    "_firefly_catch_enter:",
+    "push rbp",
+    "push rbx",
+    "push r12",
+    "push r13",
+    "push r14",
+    "push r15",
+    "sub rsp, 8",
+    "mov [rdx], rsp",
+    "mov rax, rdi",
+    "mov rdi, rsi",
+    "call rax",
+    "xor eax, eax",
+    "jmp 2f",
+    ".globl _firefly_catch_resume",
+    "_firefly_catch_resume:",
+    "mov rsp, rdi",
+    "mov eax, 1",
+    "2:",
+    "add rsp, 8",
+    "pop r15",
+    "pop r14",
+    "pop r13",
+    "pop r12",
+    "pop rbx",
+    "pop rbp",
+    "ret",
+);
+
+#[cfg(all(target_arch = "aarch64", not(windows)))]
+std::arch::global_asm!(
+    ".text",
+    #[cfg(target_os = "macos")]
+    ".globl _firefly_catch_enter",
+    #[cfg(target_os = "macos")]
+    "_firefly_catch_enter:",
+    #[cfg(not(target_os = "macos"))]
+    ".globl firefly_catch_enter",
+    #[cfg(not(target_os = "macos"))]
+    "firefly_catch_enter:",
+    // x0 = trampoline, x1 = argument, x2 = where to store the stack pointer
+    "stp x29, x30, [sp, #-160]!",
+    "mov x29, sp",
+    "stp x19, x20, [sp, #16]",
+    "stp x21, x22, [sp, #32]",
+    "stp x23, x24, [sp, #48]",
+    "stp x25, x26, [sp, #64]",
+    "stp x27, x28, [sp, #80]",
+    "stp d8, d9, [sp, #96]",
+    "stp d10, d11, [sp, #112]",
+    "stp d12, d13, [sp, #128]",
+    "stp d14, d15, [sp, #144]",
+    "mov x9, sp",
+    "str x9, [x2]",
+    "mov x9, x0",
+    "mov x0, x1",
+    "blr x9",
+    "mov x0, #0",
+    "b 2f",
+    #[cfg(target_os = "macos")]
+    ".globl _firefly_catch_resume",
+    #[cfg(target_os = "macos")]
+    "_firefly_catch_resume:",
+    #[cfg(not(target_os = "macos"))]
+    ".globl firefly_catch_resume",
+    #[cfg(not(target_os = "macos"))]
+    "firefly_catch_resume:",
+    "mov sp, x0",
+    "mov x0, #1",
+    "2:",
+    "ldp x19, x20, [sp, #16]",
+    "ldp x21, x22, [sp, #32]",
+    "ldp x23, x24, [sp, #48]",
+    "ldp x25, x26, [sp, #64]",
+    "ldp x27, x28, [sp, #80]",
+    "ldp d8, d9, [sp, #96]",
+    "ldp d10, d11, [sp, #112]",
+    "ldp d12, d13, [sp, #128]",
+    "ldp d14, d15, [sp, #144]",
+    "ldp x29, x30, [sp], #160",
+    "ret",
+);
+
+#[cfg(any(all(target_arch = "x86_64", not(windows)), all(target_arch = "aarch64", not(windows))))]
+mod imp {
+    extern "C" {
+        pub fn firefly_catch_enter(tramp: extern "C" fn(usize), arg: usize, sp_out: *mut usize) -> i64;
+        pub fn firefly_catch_resume(sp: usize) -> !;
+    }
+    pub const SUPPORTED: bool = true;
+}
+
+#[cfg(not(any(all(target_arch = "x86_64", not(windows)), all(target_arch = "aarch64", not(windows)))))]
+mod imp {
+    pub unsafe fn firefly_catch_enter(tramp: extern "C" fn(usize), arg: usize, _sp_out: *mut usize) -> i64 {
+        tramp(arg);
+        0
+    }
+    pub unsafe fn firefly_catch_resume(_sp: usize) -> ! {
+        unreachable!()
+    }
+    pub const SUPPORTED: bool = false;
+}
+
+struct Call {
+    closure: i64,
+    sp: usize,
+}
+
+extern "C" fn trampoline(arg: usize) {
+    let call = unsafe { &*(arg as *const Call) };
+    FRAMES.with(|f| f.borrow_mut().push(call.sp));
+    // SAFETY: a closure is [fnptr, captures...]; fnptr takes the closure as first argument.
+    let f: extern "C" fn(i64) = unsafe { std::mem::transmute(*(call.closure as *const usize)) };
+    f(call.closure);
+    FRAMES.with(|f| f.borrow_mut().pop());
+}
+
+/// Called by the runtime's error paths: if a catch frame is active on this thread, record the
+/// message and jump back to it (never returns). Otherwise returns and the caller exits.
+pub fn unwind(msg: &str) {
+    if !imp::SUPPORTED || msg.starts_with("deadlock") || msg == "out of memory" {
+        return;
+    }
+    let Some(sp) = FRAMES.with(|f| f.borrow_mut().pop()) else { return };
+    MESSAGE.with(|m| *m.borrow_mut() = msg.to_string());
+    // threads run in parallel: never jump away while marked as being in a safe region
+    crate::thread::before_unwind();
+    unsafe { imp::firefly_catch_resume(sp) }
+}
+
+crate::rt_functions! { table_recover;
+    // Run the closure; returns 1 if it panicked (message in `__panic_message()`), else 0.
+    fn firefly_catch(closure: i64) -> i64 {
+        if closure == 0 {
+            return 0;
+        }
+        let depth = FRAMES.with(|f| f.borrow().len());
+        let call = Box::into_raw(Box::new(Call { closure, sp: 0 }));
+        // SAFETY: both pointers derive from the same allocation, freed below.
+        let r = unsafe { imp::firefly_catch_enter(trampoline, call as usize, std::ptr::addr_of_mut!((*call).sp)) };
+        // keep the closure visible to the collector until here
+        std::hint::black_box(closure);
+        drop(unsafe { Box::from_raw(call) });
+        FRAMES.with(|f| f.borrow_mut().truncate(depth));
+        r
+    }
+    fn firefly_panic_message() -> i64 {
+        MESSAGE.with(|m| mk_string(&m.borrow()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    extern "C" fn fails(_c: i64) {
+        crate::sys::rt_error(0, "boom");
+    }
+    extern "C" fn fine(_c: i64) {}
+    extern "C" fn nested(_c: i64) {
+        // an inner catch handles its own panic; the outer one then sees a normal return
+        let inner = Box::new(fails as usize);
+        let r = firefly_catch(&*inner as *const usize as i64);
+        assert_eq!(r, 1);
+    }
+
+    fn run(f: extern "C" fn(i64)) -> i64 {
+        // a closure is [fnptr, captures...]
+        let clo = Box::new(f as usize);
+        firefly_catch(&*clo as *const usize as i64)
+    }
+
+    #[test]
+    fn catches_runtime_errors() {
+        if !imp::SUPPORTED {
+            return;
+        }
+        assert_eq!(run(fine), 0);
+        assert_eq!(run(fails), 1);
+        assert_eq!(MESSAGE.with(|m| m.borrow().clone()), "boom");
+        assert_eq!(run(nested), 0);
+        assert_eq!(run(fails), 1);
+        // all frames are gone again: an error now would end the process
+        assert_eq!(FRAMES.with(|f| f.borrow().len()), 0);
+    }
+}

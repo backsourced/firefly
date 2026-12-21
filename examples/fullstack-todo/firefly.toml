@@ -1,0 +1,12 @@
+[package]
+name = "fullstack-todo"
+version = "0.1.0"
+main = "server/main.firefly"
+
+[web]
+client = "client/main.firefly"
+server = "server/main.firefly"
+public = "public"
+port = 8080
+
+[dependencies]

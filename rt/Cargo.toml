@@ -6,6 +6,18 @@ edition = "2021"
 [lib]
 crate-type = ["rlib", "staticlib"]
 
+# == gui: desktop window backend (pure Rust; X11/Wayland libraries are loaded at run time) ==
+[dependencies]
+fontdue = { version = "0.9", default-features = false, features = ["std"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+winit = { version = "0.30", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen"] }
+softbuffer = { version = "0.4", default-features = false, features = ["x11", "x11-dlopen", "wayland", "wayland-dlopen"] }
+# == net/json/db dependencies (not available on wasm32) ==
+rusqlite = { version = "0.32", features = ["bundled"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "0.26"
+
 [features]
 # Build the `main` entry point (used for the staticlib that executables link against).
 entry = []
@@ -13,3 +25,4 @@ entry = []
 [profile.release]
 opt-level = 3
 panic = "abort"
+

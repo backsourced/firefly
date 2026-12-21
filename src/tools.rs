@@ -1,14 +1,12 @@
 //! Developer tools: formatter, documentation generator, REPL.
 
-use std::io::{BufRead, Write};
 use std::path::Path;
-use std::process::{Command, Stdio};
 
 // ------------------------------------------------------------------ fmt
 
 /// Net bracket change of a line, ignoring strings, char literals and comments, plus whether
 /// the line starts with a closing bracket.
-fn scan_line(line: &str, in_block: &mut bool) -> (i32, bool) {
+pub(crate) fn scan_line(line: &str, in_block: &mut bool) -> (i32, bool) {
     let cs: Vec<char> = line.chars().collect();
     let (mut i, mut delta, mut leading_close) = (0, 0i32, false);
     let mut seen_code = false;
@@ -67,6 +65,142 @@ fn scan_line(line: &str, in_block: &mut bool) -> (i32, bool) {
     (delta, leading_close)
 }
 
+/// Normalize spacing inside one line of code: single spaces, a space after commas, spaces
+/// around assignment/comparison/logical/arrow operators, none just inside brackets. Strings,
+/// char literals and comments are left exactly as written.
+pub fn space_line(line: &str) -> String {
+    const OPS: &[&str] = &[
+        "**=", "<<=", ">>=", "==", "!=", "<=", ">=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "&&", "||", "=>", "->", "=",
+    ];
+    let cs: Vec<char> = line.chars().collect();
+    let mut out = String::new();
+    let mut pend = false; // a space is wanted before the next code character
+    let mut i = 0;
+    let trim_end = |o: &mut String| {
+        while o.ends_with(' ') {
+            o.pop();
+        }
+    };
+    while i < cs.len() {
+        let c = cs[i];
+        // verbatim regions
+        if c == '/' && cs.get(i + 1) == Some(&'/') {
+            trim_end(&mut out);
+            if !out.is_empty() {
+                // keep the author's gap (aligned trailing comments), at least one space
+                let mut gap = 0;
+                while gap < i && cs[i - 1 - gap] == ' ' {
+                    gap += 1;
+                }
+                out.push_str(&" ".repeat(gap.max(1)));
+            }
+            out.extend(&cs[i..]);
+            return out;
+        }
+        if c == '/' && cs.get(i + 1) == Some(&'*') {
+            if pend && !out.is_empty() && !out.ends_with(' ') {
+                out.push(' ');
+            }
+            pend = false;
+            let start = i;
+            i += 2;
+            while i < cs.len() && !(cs[i] == '*' && cs.get(i + 1) == Some(&'/')) {
+                i += 1;
+            }
+            i = (i + 2).min(cs.len());
+            out.extend(&cs[start..i]);
+            continue;
+        }
+        if c == '"' || c == '\'' {
+            if pend && !out.is_empty() && !out.ends_with(' ') && !out.ends_with('(') && !out.ends_with('[') {
+                out.push(' ');
+            }
+            pend = false;
+            let start = i;
+            i += 1;
+            while i < cs.len() && cs[i] != c {
+                if cs[i] == '\\' {
+                    i += 1;
+                }
+                i += 1;
+            }
+            i = (i + 1).min(cs.len());
+            out.extend(&cs[start..i]);
+            continue;
+        }
+        if c == ' ' || c == '\t' {
+            pend = true;
+            i += 1;
+            continue;
+        }
+        // ranges stay tight: `0..n`, `1..=9`
+        if c == '.' && cs.get(i + 1) == Some(&'.') {
+            let len = if cs.get(i + 2) == Some(&'=') { 3 } else { 2 };
+            if pend && !out.is_empty() && !out.ends_with(' ') && !out.ends_with(|ch: char| ch.is_alphanumeric() || ch == ')' || ch == ']') {
+                out.push(' ');
+            }
+            out.extend(&cs[i..i + len]);
+            pend = false;
+            i += len;
+            continue;
+        }
+        // operators that get one space on each side
+        if let Some(op) = OPS.iter().find(|op| {
+            let o: Vec<char> = op.chars().collect();
+            cs[i..].starts_with(&o)
+        }) {
+            // `=` directly after a generic `>` (as in `List<int>=`) or before `=`/`>` is handled by longer ops
+            trim_end(&mut out);
+            if !out.is_empty() {
+                out.push(' ');
+            }
+            out.push_str(op);
+            pend = true;
+            i += op.chars().count();
+            continue;
+        }
+        match c {
+            ',' | ';' => {
+                trim_end(&mut out);
+                out.push(c);
+                pend = true;
+            }
+            ')' | ']' => {
+                trim_end(&mut out);
+                out.push(c);
+                pend = false;
+            }
+            '(' | '[' => {
+                if pend && !out.is_empty() && !out.ends_with(' ') && !out.ends_with('(') && !out.ends_with('[') {
+                    out.push(' ');
+                }
+                out.push(c);
+                pend = false;
+            }
+            '.' if cs.get(i + 1) != Some(&'.') && !out.ends_with('.') => {
+                // member access hugs its receiver: `a . b` -> `a.b` (ranges `0 .. n` are left alone)
+                if !pend || out.ends_with(|ch: char| ch.is_alphanumeric() || ch == ')' || ch == ']' || ch == '_') {
+                    trim_end(&mut out);
+                } else if !out.is_empty() && !out.ends_with(' ') {
+                    out.push(' ');
+                }
+                out.push(c);
+                pend = false;
+            }
+            _ => {
+                if pend && !out.is_empty() && !out.ends_with(' ') && !out.ends_with('(') && !out.ends_with('[') {
+                    out.push(' ');
+                }
+                out.push(c);
+                pend = false;
+            }
+        }
+        i += 1;
+    }
+    trim_end(&mut out);
+    out
+}
+
 pub fn format_source(src: &str) -> String {
     let mut out = String::new();
     let mut depth: i32 = 0;
@@ -97,7 +231,7 @@ pub fn format_source(src: &str) -> String {
             out.push_str(t);
         } else {
             out.push_str(&" ".repeat(ind * 4));
-            out.push_str(t);
+            out.push_str(&space_line(t));
         }
         out.push('\n');
         depth = (depth + delta.signum()).max(0);
@@ -188,125 +322,146 @@ pub fn generate_docs(files: &[String]) -> String {
 
 // ------------------------------------------------------------------ repl
 
-fn starts_def(l: &str) -> bool {
-    let l = l.trim_start();
-    for kw in ["struct ", "enum ", "class ", "interface ", "trait ", "impl", "abstract ", "final ", "const ", "import ", "unit ", "macro "] {
-        if l.starts_with(kw) {
-            return true;
-        }
-    }
-    // `Type name(params) {`  → function definition
-    if let (Some(p), true) = (l.find('('), l.trim_end().ends_with('{')) {
-        let head = l[..p].trim();
-        let words: Vec<&str> = head.split_whitespace().collect();
-        let first = words.first().copied().unwrap_or("");
-        let not_stmt = !["if", "while", "for", "match", "else", "loop", "return"].contains(&first);
-        return words.len() >= 2 && not_stmt && !head.contains('=');
-    }
-    false
-}
-
-fn run_session(defs: &str, stmts: &str, extra: &str) -> Result<String, String> {
-    let dir = std::env::temp_dir().join(format!("firefly-repl-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let f = dir.join("session.firefly");
-    std::fs::write(&f, format!("{defs}\n{stmts}\n{extra}\n")).map_err(|e| e.to_string())?;
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let out = Command::new(exe).arg("run").arg(&f).stdin(Stdio::null()).output().map_err(|e| e.to_string())?;
-    let _ = std::fs::remove_dir_all(&dir);
-    if out.status.success() {
-        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
-    } else {
-        let e = String::from_utf8_lossy(&out.stderr).into_owned();
-        // keep only the message part so the temp path is not shown
-        Err(e.replace("session.firefly", "<repl>"))
-    }
-}
-
 pub fn repl() {
-    println!("Firefly {} REPL — :help for commands, :quit to leave", crate::driver::VERSION);
-    let (mut defs, mut stmts) = (String::new(), String::new());
-    let mut prev_out = String::new();
-    let stdin = std::io::stdin();
-    loop {
-        print!("» ");
-        let _ = std::io::stdout().flush();
-        let mut input = String::new();
-        if stdin.lock().read_line(&mut input).unwrap_or(0) == 0 {
-            println!();
-            break;
-        }
-        let mut bal: i32 = 0;
-        let mut blk = false;
-        bal += scan_line(&input, &mut blk).0;
-        while bal > 0 {
-            print!("… ");
-            let _ = std::io::stdout().flush();
-            let mut more = String::new();
-            if stdin.lock().read_line(&mut more).unwrap_or(0) == 0 {
-                break;
-            }
-            bal += scan_line(&more, &mut blk).0;
-            input.push_str(&more);
-        }
-        let t = input.trim();
-        match t {
-            "" => continue,
-            ":quit" | ":q" | ":exit" => break,
-            ":reset" => {
-                defs.clear();
-                stmts.clear();
-                prev_out.clear();
-                println!("session cleared");
-                continue;
-            }
-            ":show" => {
-                println!("{defs}\n{stmts}");
-                continue;
-            }
-            ":help" => {
-                println!("  :quit   leave\n  :reset  forget everything\n  :show   print the session so far\n  :load <file>  add the definitions of a file\n\nExpressions are printed; definitions (fn, struct, class, ...) and statements are remembered.\nNote: each line re-runs the session, so statements with side effects (files, rand) repeat.");
-                continue;
-            }
-            _ => {}
-        }
-        if let Some(path) = t.strip_prefix(":load ") {
-            match std::fs::read_to_string(path.trim()) {
-                Ok(s) => {
-                    defs.push_str(&s);
-                    defs.push('\n');
-                    println!("loaded {}", path.trim());
-                }
-                Err(e) => eprintln!("cannot read {}: {e}", path.trim()),
-            }
-            continue;
-        }
-        if starts_def(t) {
-            let nd = format!("{defs}{t}\n");
-            match run_session(&nd, &stmts, "") {
-                Ok(_) => defs = nd,
-                Err(e) => eprint!("{e}"),
-            }
-            continue;
-        }
-        // try as an expression first
-        let as_expr = format!("print({t})");
-        if let Ok(o) = run_session(&defs, &stmts, &as_expr) {
-            print!("{}", o.strip_prefix(prev_out.as_str()).unwrap_or(&o));
-            continue;
-        }
-        match run_session(&defs, &stmts, t) {
-            Ok(o) => {
-                print!("{}", o.strip_prefix(prev_out.as_str()).unwrap_or(&o));
-                stmts.push_str(t);
-                stmts.push('\n');
-                prev_out = o;
-            }
-            Err(e) => eprint!("{e}"),
-        }
-    }
+    crate::repl::repl()
 }
 
 pub fn is_file(p: &str) -> bool {
     Path::new(p).is_file()
+}
+
+// ------------------------------------------------------------------ debugger
+
+/// `firefly debug prog.firefly [--break file:line|function]... [--lldb] [--batch] [-- args]`:
+/// build with the C backend in debug mode (`-O0 -g3`, `#line` directives, readable names)
+/// and start gdb (or lldb when gdb is missing or `--lldb` is given) with the breakpoints set.
+/// `--batch` runs non-interactively: stops at each breakpoint, prints the backtrace and the
+/// locals, continues (for scripts and tests).
+pub fn debug(args: &[String]) -> std::process::ExitCode {
+    use std::process::{Command, ExitCode, Stdio};
+    let mut file: Option<String> = None;
+    let mut breaks: Vec<String> = Vec::new();
+    let mut prog_args: Vec<String> = Vec::new();
+    let (mut use_lldb, mut batch) = (false, false);
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--break" | "-b" if i + 1 < args.len() => {
+                breaks.push(args[i + 1].clone());
+                i += 2;
+            }
+            "--lldb" => {
+                use_lldb = true;
+                i += 1;
+            }
+            "--batch" => {
+                batch = true;
+                i += 1;
+            }
+            "--" => {
+                prog_args.extend(args[i + 1..].iter().cloned());
+                break;
+            }
+            a if file.is_none() && !a.starts_with('-') => {
+                file = Some(a.to_string());
+                i += 1;
+            }
+            a => {
+                prog_args.push(a.to_string());
+                i += 1;
+            }
+        }
+    }
+    let path = match file.map(std::path::PathBuf::from).map(Ok).unwrap_or_else(|| crate::project::project_main(Path::new("."))) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(1);
+        }
+    };
+    crate::debuginfo::DEBUG.store(true, std::sync::atomic::Ordering::Relaxed);
+    let prog = match crate::driver::compile_file(&path) {
+        Ok(p) => p,
+        Err(e) => {
+            eprint!("{e}");
+            return ExitCode::from(1);
+        }
+    };
+    let dir = std::env::temp_dir().join(format!("firefly-debug-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "program".into());
+    let exe = crate::driver::exe_path(dir.join(&stem));
+    if let Err(e) = crate::cgen::build_c(&prog, &exe, crate::driver::RT_LIB, false, None) {
+        eprintln!("{e}");
+        return ExitCode::from(1);
+    }
+    // breakpoints: `file:line` as is; a Firefly function name -> its C symbol
+    let syms = crate::debuginfo::symbol_names(&prog);
+    let locs: Vec<String> = breaks
+        .iter()
+        .map(|b| {
+            if b.contains(':') {
+                return b.clone();
+            }
+            (0..prog.funcs.len()).find(|&k| crate::debuginfo::display_name(&prog, k) == *b).map(|k| syms[k].clone()).unwrap_or_else(|| b.clone())
+        })
+        .collect();
+    let have = |t: &str| Command::new(t).arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s| s.success()).unwrap_or(false);
+    let lldb = use_lldb || !have("gdb");
+    let mut cmd;
+    if !lldb {
+        cmd = Command::new("gdb");
+        cmd.arg("-q");
+        if batch {
+            cmd.arg("-batch");
+        }
+        // the runtime stops threads with signals during garbage collection
+        cmd.args(["-ex", "set pagination off", "-ex", "handle SIGUSR1 SIGUSR2 SIGPWR SIGXCPU nostop noprint"]);
+        for l in &locs {
+            cmd.args(["-ex", &format!("break {l}")]);
+        }
+        if batch {
+            cmd.args(["-ex", "run"]);
+            for _ in 0..locs.len().max(1) {
+                cmd.args(["-ex", "bt", "-ex", "info locals", "-ex", "continue"]);
+            }
+        } else if !locs.is_empty() {
+            cmd.args(["-ex", "run"]);
+        }
+        cmd.arg("--args").arg(&exe).args(&prog_args);
+    } else {
+        if !have("lldb") {
+            eprintln!("neither gdb nor lldb was found; the debug build is at {}", exe.display());
+            return ExitCode::from(1);
+        }
+        cmd = Command::new("lldb");
+        if batch {
+            cmd.arg("--batch");
+        }
+        for l in &locs {
+            let c = match l.rsplit_once(':') {
+                Some((f, n)) if n.chars().all(|c| c.is_ascii_digit()) => format!("breakpoint set --file {f} --line {n}"),
+                _ => format!("breakpoint set --name {l}"),
+            };
+            cmd.args(["-o", &c]);
+        }
+        if batch || !locs.is_empty() {
+            cmd.args(["-o", "run"]);
+        }
+        if batch {
+            for _ in 0..locs.len().max(1) {
+                cmd.args(["-o", "bt", "-o", "frame variable", "-o", "continue"]);
+            }
+        }
+        cmd.arg("--").arg(&exe).args(&prog_args);
+    }
+    let st = cmd.status();
+    let _ = std::fs::remove_dir_all(&dir);
+    match st {
+        Ok(s) => ExitCode::from(s.code().unwrap_or(1) as u8),
+        Err(e) => {
+            eprintln!("could not start the debugger: {e}");
+            ExitCode::from(1)
+        }
+    }
 }

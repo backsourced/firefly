@@ -1,0 +1,12 @@
+atomic 80000 80000
+swap 80000 7
+mutex list 8000 127996000 8000 51560
+try_lock true false
+channel 3000 4501500 3000 0
+unbounded 5000 m4999
+waitgroup [0, 5000, 9999, 15000, 20000, 24996, 29994, 35000]
+parallel_for 46150000
+parallel_map 20 <0> <57>
+rwlock 400 1600
+condition 3
+async 3350012 true

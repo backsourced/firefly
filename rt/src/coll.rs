@@ -1,10 +1,12 @@
-//! Arrays, lists and maps. All elements occupy 8-byte slots.
+//! Arrays, lists and maps.
 //!
-//! Array: [len][elements...]
+//! Array: [len][elements...]   compact: 1-byte u8/i8/bool, 2-byte i16/u16, 4-byte i32/u32/f32/char
+//!                             elements, 8 bytes for everything else (see `hir::elem_size`)
 //! List : [len][cap][data ptr][flags]      (data = separate GC buffer)
 //! Map  : see `MapObj` (insertion-ordered hash table)
 //!
-//! `flags` bit 0 = elements may contain heap pointers (so the GC scans them).
+//! `flags` bit 0 = elements may contain heap pointers (so the GC scans them); for arrays bits 8..15
+//! hold the element size in bytes (0 = 8). List elements always occupy 8-byte slots.
 
 use crate::gc::alloc;
 use crate::sys::rt_error;
@@ -27,7 +29,19 @@ unsafe fn arr_hdr(p: i64) -> (usize, *mut u64) {
 }
 
 fn new_arr(n: usize, scan: bool) -> i64 {
-    let p = alloc(8 + n * 8, scan);
+    new_arr_sized(n, scan, 8)
+}
+
+/// Element size encoded in array `flags` (bits 8..15; 0 means 8).
+fn flag_esz(flags: i64) -> usize {
+    match (flags >> 8) & 0xff {
+        0 => 8,
+        e => e as usize,
+    }
+}
+
+fn new_arr_sized(n: usize, scan: bool, esz: usize) -> i64 {
+    let p = alloc((8 + n * esz + 7) & !7, scan);
     unsafe { *(p as *mut u64) = n as u64 };
     p as i64
 }
@@ -208,13 +222,14 @@ crate::rt_functions! { table_coll;
         if n > (1i64 << 36) {
             rt_error(line, &format!("array length {n} is too large"));
         }
-        new_arr(n as usize, flags & 1 != 0)
+        new_arr_sized(n as usize, flags & 1 != 0, flag_esz(flags))
     }
-    fn firefly_arr_copy(a: i64) -> i64 {
+    fn firefly_arr_copy(a: i64, flags: i64) -> i64 {
         unsafe {
             let (n, p) = arr_hdr(a);
-            let out = new_arr(n, false);
-            std::ptr::copy_nonoverlapping(p, (out as *mut u64).add(1), n);
+            let esz = flag_esz(flags);
+            let out = new_arr_sized(n, flags & 1 != 0, esz);
+            std::ptr::copy_nonoverlapping(p as *const u8, (out as *mut u8).add(8), n * esz);
             out
         }
     }

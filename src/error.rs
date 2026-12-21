@@ -39,3 +39,28 @@ pub fn render(sources: &[(String, String)], e: &FireflyError) -> String {
     let caret_pad = " ".repeat(e.col.saturating_sub(1) as usize);
     format!("error: {}\n{pad}--> {}:{}:{}\n{pad} |\n{num} | {}\n{pad} | {}^\n", e.msg, name, ln, e.col, line_text, caret_pad)
 }
+
+/// How many errors are shown before the rest are summarised.
+pub const MAX_SHOWN: usize = 20;
+
+/// Sort errors by position, drop duplicates and render them (at most `MAX_SHOWN`), followed by
+/// a count when there is more than one. A single error renders exactly like `render`.
+pub fn render_all(sources: &[(String, String)], mut es: Vec<FireflyError>) -> String {
+    es.sort_by_key(|e| (e.line, e.col));
+    es.dedup_by(|a, b| a.line == b.line && a.col == b.col && a.msg == b.msg);
+    let mut out = String::new();
+    for (i, e) in es.iter().take(MAX_SHOWN).enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        out.push_str(&render(sources, e));
+    }
+    let n = es.len();
+    if n > MAX_SHOWN {
+        out.push_str(&format!("... and {} more errors\n", n - MAX_SHOWN));
+    }
+    if n > 1 {
+        out.push_str(&format!("{n} errors found\n"));
+    }
+    out
+}

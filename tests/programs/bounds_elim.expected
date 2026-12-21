@@ -1,0 +1,23 @@
+sums 90
+matrix 276.0 23.0
+steps 82
+cond 56
+off by one:
+  error: index 8 is out of bounds for length 8 (line 48)
+short row:
+  error: index 12 is out of bounds for length 12 (line 49)
+negative:
+  error: index -1 is out of bounds for length 8 (line 50)
+big offset:
+  error: index 4611686018427387904 is out of bounds for length 8 (line 51)
+huge index:
+  error: index 1099511627776 is out of bounds for length 8 (line 52)
+reassigned:
+  error: index 2 is out of bounds for length 2 (line 60)
+list 78 [10, 12, 14, 16]
+list shrinks:
+  error: index 4 is out of bounds for length 3 (line 72)
+list grows [1, 2, 10, 20]
+bytes 16718 255 43
+found 9
+2 -1

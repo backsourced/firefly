@@ -1,0 +1,19 @@
+// expect: uncaught ValueError: negative
+// expect: at check (rt_trace_exception.firefly:9)
+// expect: at sum_checked (rt_trace_exception.firefly:15)
+// expect: at main (rt_trace_exception.firefly:19)
+// an uncaught exception shows where it was thrown, not where it surfaced
+
+int check(int v) throws {
+    if v < 0 {
+        throw new ValueError("negative")
+    }
+    return v
+}
+int sum_checked(List<int> xs) throws {
+    int t = 0
+    for x in xs { t += check(x) }
+    return t
+}
+print(sum_checked([1, 2]))
+print(sum_checked([1, -2]))

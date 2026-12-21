@@ -1,55 +1,84 @@
-//! Threads, built on a global interpreter lock (GIL).
+//! Threads that run in parallel, a stop-the-world handshake for the collector, and the
+//! synchronization primitives (mutex, condition variable, atomic cells) of the std library.
 //!
-//! Exactly one Firefly thread runs at a time. The lock is only released at
-//! blocking points (`join`, `cond_wait`, `sleep_ms`, `yield`), so the
-//! non-thread-safe collector and runtime never see concurrent access.
-//!
-//! * The GIL is a FIFO ticket lock living inside one `Mutex<Sched>` (with two
-//!   condvars: `TURN_CV` for waiting for a ticket, `WAIT_CV` for cond/join).
-//! * Before releasing the GIL a thread spills the callee-saved registers into
-//!   its own frame and records its stack pointer in the thread registry
-//!   (`parked`). The collector, which only ever runs on the GIL holder, then
-//!   scans the current stack from its live sp and every other registered
-//!   thread's stack from its recorded sp to its stack top. The closure of a
-//!   thread is a root until the thread has finished.
-//! * Deadlock: each registered thread records what it waits for (cond
-//!   generation or a thread id). Whenever a thread blocks or finishes, if every
-//!   live thread waits on something that has not happened yet (sleepers and
-//!   threads queued for the GIL are not blocked), the program is dead.
-//! * When the main program returns (`run_program`), the process ends; other
-//!   threads never get to run again (an epoch counter makes late threads park).
+//! * Every Firefly thread is an OS thread and runs truly in parallel with the others.
+//! * Each registered thread is `Running`, `Safe` (inside a blocking operation: join, mutex or
+//!   condition wait, sleep, `blocking(..)`; its stack pointer is recorded and it does not touch
+//!   the heap) or `Stopped` (parked at a safepoint while the collector runs).
+//! * A collection (see `gc.rs`) holds the heap lock, raises `firefly_safepoint_flag` and waits
+//!   until no other thread is `Running`. Generated code polls the flag at every loop header
+//!   and at returns that follow a call (see `return_poll` in codegen.rs); the runtime polls it
+//!   while waiting for the heap lock. A polling thread
+//!   spills its callee-saved registers into its frame, records its sp and waits. Threads never
+//!   leave a safe region while a collection runs.
+//! * Mutexes, condition variables and atomics live in small GC-allocated `int[]` cells (the GC
+//!   never moves objects). Uncontended mutex operations are one atomic instruction; waiting
+//!   goes through the global scheduler lock and a set of hashed OS condition variables.
+//! * Deadlock: each thread records what it waits for (a mutex cell, a condition generation or a
+//!   thread id). Whenever a thread blocks or finishes, if every live thread waits for something
+//!   that cannot happen any more, the program stops with "deadlock: all threads are blocked".
+//!   Threads that sleep or wait in `blocking(..)` are never considered blocked.
+//! * When the main program returns (`run_program`) the world is stopped for good: other threads
+//!   never run Firefly code again (an epoch counter makes them park).
 
 use crate::sys::rt_error;
 use std::cell::Cell;
+use std::sync::atomic::{AtomicI64, Ordering::*};
 use std::sync::{Condvar, Mutex, MutexGuard};
+use std::time::Duration;
 
 const THREAD_STACK: usize = 256 << 20;
+
+/// Non-zero while a collection (or the end of the program) wants every thread to stop.
+/// Generated code reads it at loop headers and returns.
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static firefly_safepoint_flag: AtomicI64 = AtomicI64::new(0);
+
+/// Address of the safepoint flag (the JIT embeds it as a constant).
+pub fn safepoint_flag_addr() -> usize {
+    &firefly_safepoint_flag as *const AtomicI64 as usize
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum State {
+    Running,
+    Safe,
+    Stopped,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Wait {
     No,
-    Cond(usize, u64),
+    /// address of a mutex word
+    Mutex(usize),
+    /// address of a condition generation word and the generation seen
+    Cond(usize, i64),
     Join(i64),
 }
 
 struct ThreadInfo {
     id: i64,
-    /// Stack pointer recorded when the thread parked (0 = nothing to scan).
+    /// Stack pointer recorded when the thread entered its current safe region / stopped.
     sp: usize,
     /// Highest stack address of the thread (0 = not started yet).
     hi: usize,
     /// Closure root (kept until the thread finishes).
     closure: usize,
+    /// The thread's allocation buffer (`gc::LocalBuf`, 0 = none yet).
+    buf: usize,
+    state: State,
     wait: Wait,
 }
 
-struct Sched {
-    next_ticket: u64,
-    serving: u64,
+pub(crate) struct Sched {
     threads: Vec<ThreadInfo>,
     next_tid: i64,
-    conds: Vec<u64>,
     epoch: u64,
+    /// the world is (being) stopped
+    gc_active: bool,
+    /// generations of the legacy (mutex-less) condition handles
+    legacy: Vec<u64>,
 }
 
 impl Sched {
@@ -59,33 +88,45 @@ impl Sched {
     fn exists(&self, id: i64) -> bool {
         self.threads.iter().any(|t| t.id == id)
     }
+    fn set_wait(&mut self, w: Wait) {
+        if let Some(t) = self.me(cur()) {
+            t.wait = w;
+        }
+    }
     /// True when every live thread waits for something that has not happened.
     fn deadlocked(&self) -> bool {
         !self.threads.is_empty()
             && self.threads.iter().all(|t| match t.wait {
                 Wait::No => false,
-                Wait::Cond(c, gen) => self.conds.get(c).is_none_or(|&g| g == gen),
+                Wait::Mutex(a) => unsafe { &*(a as *const AtomicI64) }.load(SeqCst) != 0,
+                Wait::Cond(a, gen) => unsafe { &*(a as *const AtomicI64) }.load(SeqCst) == gen,
                 Wait::Join(j) => self.exists(j),
             })
     }
 }
 
-static SCHED: Mutex<Sched> = Mutex::new(Sched {
-    next_ticket: 0,
-    serving: 0,
-    threads: Vec::new(),
-    next_tid: 1,
-    conds: Vec::new(),
-    epoch: 0,
-});
-static TURN_CV: Condvar = Condvar::new();
-static WAIT_CV: Condvar = Condvar::new();
-/// Only one program (GIL domain) at a time; matters for tests that run several.
+static SCHED: Mutex<Sched> =
+    Mutex::new(Sched { threads: Vec::new(), next_tid: 1, epoch: 0, gc_active: false, legacy: Vec::new() });
+/// The collector waits here for running threads to stop.
+static STW_CV: Condvar = Condvar::new();
+/// Stopped threads (and threads leaving a safe region) wait here for the collection to end.
+static RESUME_CV: Condvar = Condvar::new();
+/// Joiners wait here for threads to finish.
+static JOIN_CV: Condvar = Condvar::new();
+/// Legacy condition handles.
+static LEGACY_CV: Condvar = Condvar::new();
+/// Mutex and condition waiters park on one of these, chosen by the cell address.
+const NPARK: usize = 64;
+static PARK: [Condvar; NPARK] = [const { Condvar::new() }; NPARK];
+/// Only one program at a time; matters for tests that run several.
 static PROGRAM: Mutex<()> = Mutex::new(());
 
 thread_local! {
-    static TID: Cell<i64> = const { Cell::new(0) };
+    static TID: Cell<i64> = const { Cell::new(-1) };
+    /// Program epoch of this thread (0 = not a Firefly thread).
     static EPOCH: Cell<u64> = const { Cell::new(0) };
+    /// The thread is inside a safe region (see `before_unwind`).
+    static IN_SAFE: Cell<bool> = const { Cell::new(false) };
 }
 
 type Guard = MutexGuard<'static, Sched>;
@@ -98,32 +139,13 @@ fn cv_wait(cv: &Condvar, g: Guard) -> Guard {
     cv.wait(g).unwrap_or_else(|e| e.into_inner())
 }
 
+fn park_slot(addr: usize) -> &'static Condvar {
+    &PARK[(addr >> 4) % NPARK]
+}
+
 fn park_forever() -> ! {
     loop {
         std::thread::park();
-    }
-}
-
-/// Take a ticket and wait until it is served (= we own the GIL).
-fn acquire(mut g: Guard) -> Guard {
-    let my = g.next_ticket;
-    g.next_ticket += 1;
-    while g.serving != my {
-        g = cv_wait(&TURN_CV, g);
-    }
-    if g.epoch != EPOCH.with(|e| e.get()) {
-        // the program this thread belonged to is over: pass the baton, never run
-        release(&mut g);
-        drop(g);
-        park_forever();
-    }
-    g
-}
-
-fn release(s: &mut Sched) {
-    s.serving += 1;
-    if s.next_ticket > s.serving {
-        TURN_CV.notify_all();
     }
 }
 
@@ -131,12 +153,26 @@ fn cur() -> i64 {
     TID.with(|t| t.get())
 }
 
+fn my_epoch() -> u64 {
+    EPOCH.with(|e| e.get())
+}
+
+/// A Firefly thread of a program that already ended never runs again.
+fn check_epoch(g: Guard) -> Guard {
+    let e = my_epoch();
+    if e != 0 && g.epoch != e {
+        drop(g);
+        park_forever();
+    }
+    g
+}
+
 fn deadlock_exit() -> ! {
     rt_error(0, "deadlock: all threads are blocked");
 }
 
-/// Run `f` as a GIL-release point: registers are spilled into this frame and the
-/// stack pointer is passed to `f`, which must record it before releasing the GIL.
+/// Run `f` with the callee-saved registers spilled into this frame; `f` gets the stack pointer
+/// below them, which is what a thread records when it stops or enters a safe region.
 #[inline(never)]
 fn parked<R>(f: impl FnOnce(usize) -> R) -> R {
     let regs = crate::gc::dump_regs();
@@ -147,24 +183,162 @@ fn parked<R>(f: impl FnOnce(usize) -> R) -> R {
     r
 }
 
-/// Block while `pred(sched)` holds. The caller already released the GIL.
-fn wait_while(mut g: Guard, epoch: u64, pred: impl Fn(&Sched) -> bool) -> Guard {
-    while pred(&g) {
-        g = cv_wait(&WAIT_CV, g);
+fn enter_safe(g: &mut Sched, sp: usize) {
+    let me = cur();
+    if let Some(t) = g.me(me) {
+        t.sp = sp;
+        t.state = State::Safe;
+        IN_SAFE.with(|c| c.set(true));
+        if g.gc_active {
+            STW_CV.notify_all();
+        }
     }
-    if g.epoch != epoch {
-        drop(g);
-        park_forever();
+}
+
+/// Wait until no collection is running, then mark the thread as running again.
+fn leave_safe(mut g: Guard) -> Guard {
+    while g.gc_active {
+        g = cv_wait(&RESUME_CV, g);
     }
+    let mut g = check_epoch(g);
+    let me = cur();
+    if let Some(t) = g.me(me) {
+        t.state = State::Running;
+    }
+    IN_SAFE.with(|c| c.set(false));
     g
+}
+
+/// A caught runtime error (`recover.rs`) is about to jump back to its catch frame: if the
+/// error was raised inside a safe region, leave it first so the thread runs as a mutator
+/// again. (The runtime never raises a catchable error while holding the scheduler or heap
+/// lock or in the middle of a safepoint.)
+pub(crate) fn before_unwind() {
+    if IN_SAFE.with(|c| c.get()) {
+        drop(leave_safe(lock()));
+    }
+}
+
+/// Run `f` in a safe region: other Firefly threads keep running and the GC may collect
+/// meanwhile. Use this around any blocking operating-system call (sleeping, socket
+/// accept/read, database calls, ...). `f` must not allocate on the Firefly heap or touch
+/// Firefly objects that are not also reachable from this thread's stack.
+pub fn blocking<R>(f: impl FnOnce() -> R) -> R {
+    parked(|sp| {
+        enter_safe(&mut lock(), sp);
+        let r = f();
+        drop(leave_safe(lock()));
+        r
+    })
+}
+
+/// Stop at a safepoint if a collection is pending (cold path of the poll in generated code).
+#[cold]
+#[inline(never)]
+pub fn safepoint_slow() {
+    parked(|sp| {
+        let mut g = lock();
+        if !g.gc_active {
+            return;
+        }
+        let me = cur();
+        match g.me(me) {
+            Some(t) => {
+                t.sp = sp;
+                t.state = State::Stopped;
+            }
+            None => return,
+        }
+        STW_CV.notify_all();
+        drop(leave_safe(g));
+    })
+}
+
+// `firefly_safepoint_preserve`: the slow path of a poll in Cranelift code, called with the
+// "preserve all" convention so that the poll does not clobber any register at the call site
+// (otherwise every live value must be moved to a callee-saved register around a call that
+// practically never happens). Saves the caller-saved registers, calls `firefly_safepoint`.
+#[cfg(target_arch = "x86_64")]
+std::arch::global_asm!(
+    ".globl firefly_safepoint_preserve",
+    ".p2align 4",
+    "firefly_safepoint_preserve:",
+    "push rbp",
+    "mov rbp, rsp",
+    "push rax", "push rcx", "push rdx", "push rsi", "push rdi",
+    "push r8", "push r9", "push r10", "push r11",
+    "sub rsp, 264",
+    "movdqu [rsp], xmm0", "movdqu [rsp + 16], xmm1", "movdqu [rsp + 32], xmm2", "movdqu [rsp + 48], xmm3",
+    "movdqu [rsp + 64], xmm4", "movdqu [rsp + 80], xmm5", "movdqu [rsp + 96], xmm6", "movdqu [rsp + 112], xmm7",
+    "movdqu [rsp + 128], xmm8", "movdqu [rsp + 144], xmm9", "movdqu [rsp + 160], xmm10", "movdqu [rsp + 176], xmm11",
+    "movdqu [rsp + 192], xmm12", "movdqu [rsp + 208], xmm13", "movdqu [rsp + 224], xmm14", "movdqu [rsp + 240], xmm15",
+    "call {f}",
+    "movdqu xmm0, [rsp]", "movdqu xmm1, [rsp + 16]", "movdqu xmm2, [rsp + 32]", "movdqu xmm3, [rsp + 48]",
+    "movdqu xmm4, [rsp + 64]", "movdqu xmm5, [rsp + 80]", "movdqu xmm6, [rsp + 96]", "movdqu xmm7, [rsp + 112]",
+    "movdqu xmm8, [rsp + 128]", "movdqu xmm9, [rsp + 144]", "movdqu xmm10, [rsp + 160]", "movdqu xmm11, [rsp + 176]",
+    "movdqu xmm12, [rsp + 192]", "movdqu xmm13, [rsp + 208]", "movdqu xmm14, [rsp + 224]", "movdqu xmm15, [rsp + 240]",
+    "add rsp, 264",
+    "pop r11", "pop r10", "pop r9", "pop r8",
+    "pop rdi", "pop rsi", "pop rdx", "pop rcx", "pop rax",
+    "pop rbp",
+    "ret",
+    f = sym firefly_safepoint,
+);
+
+#[cfg(target_arch = "x86_64")]
+extern "C" {
+    fn firefly_safepoint_preserve();
+}
+
+/// Symbol and address of the register-preserving safepoint stub (x86-64 only).
+pub fn safepoint_stub() -> Option<(&'static str, usize)> {
+    #[cfg(target_arch = "x86_64")]
+    {
+        Some(("firefly_safepoint_preserve", firefly_safepoint_preserve as *const () as usize))
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        None
+    }
+}
+
+/// Poll for a pending collection (used by runtime loops that wait without blocking).
+#[inline(always)]
+pub fn poll() {
+    if firefly_safepoint_flag.load(Relaxed) != 0 {
+        safepoint_slow();
+    }
 }
 
 // ---------------------------------------------------------------- GC support
 
-/// Stack ranges of all other threads and the words that are roots on their own.
-pub(crate) fn gc_roots() -> (Vec<(usize, usize)>, Vec<usize>) {
+/// Stop every other thread (the caller holds the heap lock). Returns the scheduler guard,
+/// which stays locked until `resume_world`.
+pub(crate) fn stop_world() -> Guard {
     let me = cur();
-    let g = lock();
+    let mut g = lock();
+    g.gc_active = true;
+    firefly_safepoint_flag.store(1, SeqCst);
+    while g.threads.iter().any(|t| t.id != me && t.state == State::Running) {
+        g = cv_wait(&STW_CV, g);
+    }
+    g
+}
+
+pub(crate) fn resume_world(mut g: Guard) {
+    g.gc_active = false;
+    firefly_safepoint_flag.store(0, SeqCst);
+    RESUME_CV.notify_all();
+}
+
+/// Allocation buffers of all threads (the world is stopped).
+pub(crate) fn local_bufs(g: &Sched) -> Vec<usize> {
+    g.threads.iter().map(|t| t.buf).filter(|&b| b != 0).collect()
+}
+
+/// Stack ranges of all other (stopped) threads and the words that are roots on their own.
+pub(crate) fn gc_roots(g: &Sched) -> (Vec<(usize, usize)>, Vec<usize>) {
+    let me = cur();
     let mut ranges = Vec::new();
     let mut words = Vec::new();
     for t in &g.threads {
@@ -191,17 +365,45 @@ pub(crate) fn set_current_hi(hi: usize) {
 struct ProgramEnd;
 impl Drop for ProgramEnd {
     fn drop(&mut self) {
+        // Stop the world for good: take the heap lock (no collection in progress), stop
+        // everybody, then forget the threads. They park when they wake up (epoch check).
+        let mut heap = crate::gc::lock_heap();
+        let me = cur();
         let mut g = lock();
-        g.epoch += 1; // threads of this program may never run again
+        g.gc_active = true;
+        firefly_safepoint_flag.store(1, SeqCst);
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while g.threads.iter().any(|t| t.id != me && t.state == State::Running) {
+            let now = std::time::Instant::now();
+            if now >= deadline {
+                break; // a thread stuck in foreign code: give up waiting for it
+            }
+            g = STW_CV.wait_timeout(g, deadline - now).unwrap_or_else(|e| e.into_inner()).0;
+        }
+        // register what the threads allocated (it stays valid memory until the next collection)
+        let bufs = local_bufs(&g);
+        crate::gc::drain_all(&mut heap, &bufs);
+        g.epoch += 1;
         g.threads.clear();
-        g.conds.clear();
+        g.legacy.clear();
         g.next_tid = 1;
-        release(&mut g);
-        WAIT_CV.notify_all();
+        g.gc_active = false;
+        firefly_safepoint_flag.store(0, SeqCst);
+        RESUME_CV.notify_all();
+        JOIN_CV.notify_all();
+        LEGACY_CV.notify_all();
+        for c in &PARK {
+            c.notify_all();
+        }
+        drop(g);
+        drop(heap);
+        crate::gc::local_buf_off();
+        TID.with(|t| t.set(-1));
+        EPOCH.with(|e| e.set(0));
     }
 }
 
-/// Run `entry` as the main Firefly thread (id 0) holding the GIL.
+/// Run `entry` as the main Firefly thread (id 0).
 pub(crate) fn run_main(entry: extern "C" fn()) {
     let _only = PROGRAM.lock().unwrap_or_else(|e| e.into_inner());
     let marker = 0usize;
@@ -210,13 +412,14 @@ pub(crate) fn run_main(entry: extern "C" fn()) {
         let mut g = lock();
         g.epoch += 1;
         g.threads.clear();
-        g.conds.clear();
+        g.legacy.clear();
         g.next_tid = 1;
-        g.threads.push(ThreadInfo { id: 0, sp: 0, hi: base, closure: 0, wait: Wait::No });
+        g.gc_active = false;
+        firefly_safepoint_flag.store(0, SeqCst);
+        let buf = crate::gc::local_buf_enable();
+        g.threads.push(ThreadInfo { id: 0, sp: 0, hi: base, closure: 0, buf, state: State::Running, wait: Wait::No });
         TID.with(|t| t.set(0));
         EPOCH.with(|e| e.set(g.epoch));
-        let g = acquire(g);
-        drop(g);
     }
     crate::gc::set_stack_base(base);
     crate::sys::init_clock();
@@ -233,23 +436,75 @@ fn thread_main(id: i64, closure: usize, epoch: u64) {
     let marker = 0usize;
     let hi = std::hint::black_box(&marker) as *const usize as usize + 64;
     crate::gc::set_stack_base_local(hi);
-    let mut g = lock();
-    if g.epoch != epoch {
-        return;
+    {
+        let mut g = check_epoch(lock());
+        let buf = crate::gc::local_buf_enable();
+        if let Some(t) = g.me(id) {
+            t.hi = hi;
+            t.buf = buf;
+        }
+        drop(leave_safe(g));
     }
-    if let Some(t) = g.me(id) {
-        t.hi = hi;
-    }
-    drop(acquire(g));
     // SAFETY: a closure is [fnptr, captures...]; fnptr takes the closure as first argument.
     let f: extern "C" fn(i64) = unsafe { std::mem::transmute(*(closure as *const usize)) };
     f(closure as i64);
-    let mut g = lock();
+    crate::sys::flush_line();
+    crate::gc::local_buf_disable();
+    let mut g = check_epoch(lock());
     g.threads.retain(|t| t.id != id);
-    WAIT_CV.notify_all();
-    release(&mut g);
+    JOIN_CV.notify_all();
+    if g.gc_active {
+        STW_CV.notify_all();
+    }
     if g.deadlocked() {
         deadlock_exit();
+    }
+}
+
+// ---------------------------------------------------------------- sync cells
+
+/// Word `i` of the `int[]` cell `a` (array layout: [len][elements...]).
+#[inline(always)]
+fn word(a: i64, i: usize, what: &str) -> &'static AtomicI64 {
+    if a == 0 || unsafe { *(a as *const i64) } <= i as i64 {
+        rt_error(0, &format!("invalid {what}"));
+    }
+    unsafe { &*((a as usize + 8 + 8 * i) as *const AtomicI64) }
+}
+
+/// Wait (in a safe region, with the scheduler lock held) until the mutex word is ours.
+fn park_on_mutex(mut g: Guard, w: &AtomicI64) -> Guard {
+    let addr = w as *const AtomicI64 as usize;
+    g.set_wait(Wait::Mutex(addr));
+    loop {
+        if w.swap(2, Acquire) == 0 {
+            break;
+        }
+        if g.deadlocked() {
+            deadlock_exit();
+        }
+        g = check_epoch(cv_wait(park_slot(addr), g));
+    }
+    g.set_wait(Wait::No);
+    g
+}
+
+fn release_mutex(w: &AtomicI64, g: Option<&Guard>) {
+    match w.swap(0, Release) {
+        // never raise an error while holding the scheduler lock (it could be caught)
+        0 if g.is_none() => rt_error(0, "unlock of a mutex that is not locked"),
+        0 => {}
+        1 => {}
+        _ => {
+            let addr = w as *const AtomicI64 as usize;
+            match g {
+                Some(_) => park_slot(addr).notify_all(),
+                None => {
+                    let _g = lock();
+                    park_slot(addr).notify_all();
+                }
+            }
+        }
     }
 }
 
@@ -262,7 +517,7 @@ crate::rt_functions! { table_thread;
             let mut g = lock();
             let id = g.next_tid;
             g.next_tid += 1;
-            g.threads.push(ThreadInfo { id, sp: 0, hi: 0, closure: closure as usize, wait: Wait::No });
+            g.threads.push(ThreadInfo { id, sp: 0, hi: 0, closure: closure as usize, buf: 0, state: State::Safe, wait: Wait::No });
             (id, g.epoch)
         };
         let c = closure as usize;
@@ -282,94 +537,155 @@ crate::rt_functions! { table_thread;
         if !lock().exists(id) {
             return;
         }
-        let me = cur();
-        let epoch = EPOCH.with(|e| e.get());
         parked(|sp| {
             let mut g = lock();
-            if !g.exists(id) {
-                return;
+            enter_safe(&mut g, sp);
+            g.set_wait(Wait::Join(id));
+            while g.exists(id) {
+                if g.deadlocked() {
+                    deadlock_exit();
+                }
+                g = check_epoch(cv_wait(&JOIN_CV, g));
             }
-            if let Some(t) = g.me(me) {
-                t.sp = sp;
-                t.wait = Wait::Join(id);
-            }
-            release(&mut g);
-            if g.deadlocked() {
-                deadlock_exit();
-            }
-            let g = wait_while(g, epoch, |s| s.exists(id));
-            let mut g = acquire(g);
-            if let Some(t) = g.me(me) {
-                t.wait = Wait::No;
-            }
+            g.set_wait(Wait::No);
+            drop(leave_safe(g));
         });
+    }
+    // 1 once the thread has finished (or never existed)
+    fn firefly_thread_done(id: i64) -> i64 {
+        (!lock().exists(id)) as i64
     }
     fn firefly_thread_yield() {
-        let me = cur();
-        parked(|sp| {
-            let mut g = lock();
-            if g.next_ticket == g.serving + 1 {
-                return; // nobody else wants the GIL
-            }
-            if let Some(t) = g.me(me) {
-                t.sp = sp;
-            }
-            release(&mut g);
-            drop(acquire(g));
-        });
+        poll();
+        std::thread::yield_now();
     }
     fn firefly_thread_sleep_ms(ms: i64) {
-        let me = cur();
-        parked(|sp| {
-            let mut g = lock();
-            if let Some(t) = g.me(me) {
-                t.sp = sp;
-            }
-            release(&mut g);
-            drop(g);
-            std::thread::sleep(std::time::Duration::from_millis(ms.max(0) as u64));
-            drop(acquire(lock()));
-        });
+        blocking(|| std::thread::sleep(Duration::from_millis(ms.max(0) as u64)));
     }
     fn firefly_thread_current() -> i64 {
         cur()
     }
+    fn firefly_safepoint() {
+        poll();
+    }
+    // a zeroed int[] of n words for a mutex (1), condition (2) or atomic (1)
+    fn firefly_sync_new(n: i64) -> i64 {
+        crate::coll::firefly_arr_new(n.max(1), 0, 0)
+    }
+    fn firefly_mutex_lock(m: i64) {
+        let w = word(m, 0, "mutex");
+        if w.compare_exchange(0, 1, Acquire, Relaxed).is_ok() {
+            return;
+        }
+        for _ in 0..200 {
+            std::hint::spin_loop();
+            if w.load(Relaxed) == 0 && w.compare_exchange(0, 1, Acquire, Relaxed).is_ok() {
+                return;
+            }
+        }
+        parked(|sp| {
+            let mut g = lock();
+            enter_safe(&mut g, sp);
+            let g = park_on_mutex(g, w);
+            drop(leave_safe(g));
+        });
+    }
+    fn firefly_mutex_try_lock(m: i64) -> i64 {
+        word(m, 0, "mutex").compare_exchange(0, 1, Acquire, Relaxed).is_ok() as i64
+    }
+    fn firefly_mutex_unlock(m: i64) {
+        release_mutex(word(m, 0, "mutex"), None);
+    }
+    // atomically unlock `m`, wait for a notification of `c`, lock `m` again
+    fn firefly_condvar_wait(c: i64, m: i64) {
+        let gen_w = word(c, 0, "condition variable");
+        let waiters = word(c, 1, "condition variable");
+        let mw = word(m, 0, "mutex");
+        let addr = gen_w as *const AtomicI64 as usize;
+        // checked before taking the scheduler lock: a runtime error may be caught (`__catch`)
+        if mw.load(Relaxed) == 0 {
+            rt_error(0, "waiting on a condition requires its mutex to be locked");
+        }
+        parked(|sp| {
+            let mut g = lock();
+            enter_safe(&mut g, sp);
+            waiters.fetch_add(1, SeqCst);
+            let gen = gen_w.load(SeqCst);
+            release_mutex(mw, Some(&g));
+            g.set_wait(Wait::Cond(addr, gen));
+            while gen_w.load(SeqCst) == gen {
+                if g.deadlocked() {
+                    deadlock_exit();
+                }
+                g = check_epoch(cv_wait(park_slot(addr), g));
+            }
+            waiters.fetch_sub(1, SeqCst);
+            g.set_wait(Wait::No);
+            if mw.compare_exchange(0, 1, Acquire, Relaxed).is_err() {
+                g = park_on_mutex(g, mw);
+            }
+            drop(leave_safe(g));
+        });
+    }
+    // wakes every waiter (waiters re-check their condition, so this also serves notify_one)
+    fn firefly_condvar_notify(c: i64) {
+        let gen_w = word(c, 0, "condition variable");
+        gen_w.fetch_add(1, SeqCst);
+        if word(c, 1, "condition variable").load(SeqCst) > 0 {
+            let _g = lock();
+            park_slot(gen_w as *const AtomicI64 as usize).notify_all();
+        }
+    }
+    fn firefly_atomic_load(a: i64) -> i64 {
+        word(a, 0, "atomic").load(SeqCst)
+    }
+    fn firefly_atomic_store(a: i64, v: i64) {
+        word(a, 0, "atomic").store(v, SeqCst)
+    }
+    // returns the new value
+    fn firefly_atomic_add(a: i64, d: i64) -> i64 {
+        word(a, 0, "atomic").fetch_add(d, SeqCst).wrapping_add(d)
+    }
+    // returns the old value
+    fn firefly_atomic_swap(a: i64, v: i64) -> i64 {
+        word(a, 0, "atomic").swap(v, SeqCst)
+    }
+    fn firefly_atomic_cas(a: i64, expected: i64, v: i64) -> i64 {
+        word(a, 0, "atomic").compare_exchange(expected, v, SeqCst, SeqCst).is_ok() as i64
+    }
+    // Legacy condition handles (no mutex): waits are bounded (10 ms) because the caller's
+    // check-then-wait is not atomic under parallel execution; callers re-check in a loop.
     fn firefly_cond_new() -> i64 {
         let mut g = lock();
-        g.conds.push(0);
-        g.conds.len() as i64
+        g.legacy.push(0);
+        g.legacy.len() as i64
     }
     fn firefly_cond_wait(c: i64) {
-        let me = cur();
-        let epoch = EPOCH.with(|e| e.get());
         let idx = (c - 1) as usize;
-        if c < 1 || idx >= lock().conds.len() {
+        if c < 1 || idx >= lock().legacy.len() {
             rt_error(0, "invalid condition variable");
         }
         parked(|sp| {
             let mut g = lock();
-            let gen = g.conds[idx];
-            if let Some(t) = g.me(me) {
-                t.sp = sp;
-                t.wait = Wait::Cond(idx, gen);
+            enter_safe(&mut g, sp);
+            let gen = g.legacy[idx];
+            let deadline = std::time::Instant::now() + Duration::from_millis(10);
+            while g.legacy.get(idx) == Some(&gen) {
+                let now = std::time::Instant::now();
+                if now >= deadline {
+                    break;
+                }
+                g = check_epoch(LEGACY_CV.wait_timeout(g, deadline - now).unwrap_or_else(|e| e.into_inner()).0);
             }
-            release(&mut g);
-            if g.deadlocked() {
-                deadlock_exit();
-            }
-            let g = wait_while(g, epoch, |s| s.conds.get(idx).is_some_and(|&x| x == gen));
-            let mut g = acquire(g);
-            if let Some(t) = g.me(me) {
-                t.wait = Wait::No;
-            }
+            drop(leave_safe(g));
         });
     }
     fn firefly_cond_notify_all(c: i64) {
         let mut g = lock();
         if c >= 1 {
-            if let Some(x) = g.conds.get_mut((c - 1) as usize) {
+            if let Some(x) = g.legacy.get_mut((c - 1) as usize) {
                 *x += 1;
-                WAIT_CV.notify_all();
+                LEGACY_CV.notify_all();
             }
         }
     }

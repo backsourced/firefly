@@ -12,8 +12,8 @@ bin="$here/target/release/firefly"
 
 mkdir -p "$home/bin" "$home/lib"
 cp "$bin" "$home/bin/firefly"
-# the prelude is compiled into the binary; copying it lets `import` find shared library files
-cp "$here/src/prelude.firefly" "$home/lib/" 2>/dev/null || true
+# the standard library is compiled into the binary; copying it lets `import` find shared library files
+cp "$here"/src/std/*.firefly "$home/lib/" 2>/dev/null || true
 
 echo
 echo "Installed firefly -> $home/bin/firefly"

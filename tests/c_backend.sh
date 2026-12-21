@@ -4,6 +4,7 @@
 # executable and compares its stdout with the .expected file. Honors CC=gcc|clang.
 cd "$(dirname "$0")/.." || exit 1
 FIREFLY=./target/release/firefly
+export FIREFLY_UI_HEADLESS=1   # GUI examples run one offscreen frame instead of opening a window
 OUT=$(mktemp -d)
 fail=0; n=0
 for f in tests/programs/*.firefly; do
@@ -22,6 +23,7 @@ done
 # examples that run without input: compare C backend against the Cranelift JIT
 for f in examples/*.firefly; do
   b=ex_$(basename $f .firefly)
+  grep -q "^// no-autorun" $f && { echo "skip $b (no-autorun)"; continue; }
   $FIREFLY run $f >$OUT/$b.ref 2>&1 </dev/null || { echo "skip $b (does not run standalone)"; continue; }
   if ! $FIREFLY build $f -o $OUT/$b --backend c "$@" >$OUT/$b.build 2>&1; then echo "BUILD FAIL $b"; head $OUT/$b.build; fail=1; continue; fi
   $OUT/$b >$OUT/$b.out 2>&1 </dev/null

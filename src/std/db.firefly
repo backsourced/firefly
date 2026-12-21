@@ -1,0 +1,169 @@
+// ------------------------------------------------------------------ SQLite
+// Embedded SQLite databases. Values are always passed as parameters (`?` or `?1` in the SQL),
+// never spliced into the text, and convert from plain values automatically:
+//     Db db = Db.open("app.db").unwrap()
+//     db.exec("CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, name TEXT, age INT)")?
+//     db.exec("INSERT INTO users (name, age) VALUES (?, ?)", ["Ada", 36])?
+//     for row in db.query("SELECT * FROM users WHERE age > ?", [30])? { print(row.get_str("name")) }
+// A connection is shared safely between threads, but a transaction belongs to the connection,
+// so give each thread its own `Db` if threads run transactions at the same time.
+
+class Row {
+    Map<string, int> index
+    List<string> names
+    List<Json> vals
+    Row(Map<string, int> index, List<string> names, List<Json> vals) {
+        this.index = index
+        this.names = names
+        this.vals = vals
+    }
+    int __col(string name) {
+        if !index.has(name) { panic("no column '" + name + "' in the result (columns: " + names.join(", ") + ")") }
+        return index.get(name)
+    }
+    /// The column names, in order.
+    List<string> columns() { return names }
+    int len() { return vals.len() }
+    /// The value of a column as Json (null, int, float or string).
+    Json get(string name) { return vals[__col(name)] }
+    Json at(int i) { return vals[i] }
+    bool has(string name) { return index.has(name) }
+    bool is_null(string name) { return vals[__col(name)].is_null() }
+    /// Integer column (0 for NULL).
+    int get_int(string name) { return vals[__col(name)].int_or(0) }
+    /// Float column (0.0 for NULL).
+    float get_float(string name) { return vals[__col(name)].float_or(0.0) }
+    /// Text column ("" for NULL; numbers are formatted).
+    string get_str(string name) {
+        Json v = vals[__col(name)]
+        return match v { JStr(s) => s, JNull => "", _ => v.to_string() }
+    }
+    /// Boolean column (non-zero integers are true).
+    bool get_bool(string name) {
+        Json v = vals[__col(name)]
+        return match v { JInt(i) => i != 0, JFloat(f) => f != 0.0, JStr(s) => s == "true" || s == "1", _ => false }
+    }
+    /// The row as a JSON object {column: value}.
+    Json to_json() {
+        Map<string, Json> m = new Map<string, Json>()
+        for i, n in names { m[n] = vals[i] }
+        return JObj(m)
+    }
+    string to_string() { return to_json().to_string() }
+}
+
+/// A list of rows as a JSON array of objects.
+Json rows_to_json(List<Row> rows) {
+    List<Json> out = new List<Json>()
+    for r in rows { out.push(r.to_json()) }
+    return JArr(out)
+}
+
+struct __DbParams { List<int> kinds, List<int> vals, List<string> strs }
+
+__DbParams __db_params(List<Json> ps) {
+    __DbParams p = __DbParams(new List<int>(), new List<int>(), new List<string>())
+    for v in ps {
+        match v {
+            JNull => { p.kinds.push(0); p.vals.push(0) },
+            JBool(b) => { p.kinds.push(1); p.vals.push(if b { 1 } else { 0 }) },
+            JInt(i) => { p.kinds.push(1); p.vals.push(i) },
+            JFloat(f) => { p.kinds.push(2); p.vals.push(__f64_to_bits(f)) },
+            JStr(s) => { p.kinds.push(3); p.vals.push(p.strs.len()); p.strs.push(s) },
+            _ => { p.kinds.push(3); p.vals.push(p.strs.len()); p.strs.push(v.to_string()) }
+        }
+    }
+    return p
+}
+
+class Db {
+    int handle
+    string path
+    Db(int handle, string path) {
+        this.handle = handle
+        this.path = path
+    }
+    /// Opens (creating if needed) a database file.
+    static Result<Db, string> open(string path) {
+        int h = __db_open(path)
+        if h < 0 { return Err(__db_error()) }
+        return Ok(new Db(h, path))
+    }
+    /// A new private in-memory database.
+    static Db memory() {
+        int h = __db_open(":memory:")
+        if h < 0 { panic(__db_error()) }
+        return new Db(h, ":memory:")
+    }
+    /// Runs one statement; returns the number of rows it changed.
+    Result<int, string> exec(string sql, List<Json> params = []) {
+        __DbParams p = __db_params(params)
+        int n = __db_exec(handle, sql, p.kinds, p.vals, p.strs)
+        if n < 0 { return Err(__db_error()) }
+        return Ok(n)
+    }
+    /// Runs several `;`-separated statements without parameters (schema scripts).
+    Result<bool, string> exec_script(string sql) {
+        if !__db_exec_batch(handle, sql) { return Err(__db_error()) }
+        return Ok(true)
+    }
+    /// Runs a query and returns all its rows.
+    Result<List<Row>, string> query(string sql, List<Json> params = []) {
+        __DbParams p = __db_params(params)
+        List<string> strs = new List<string>()
+        List<int> tape = __db_query(handle, sql, p.kinds, p.vals, p.strs, strs)
+        if tape.len() == 0 { return Err(__db_error()) }
+        int ncols = tape[0]
+        int nrows = tape[1]
+        List<string> names = new List<string>()
+        Map<string, int> index = new Map<string, int>()
+        for i in 0..ncols {
+            names.push(strs[i])
+            if !index.has(strs[i]) { index[strs[i]] = i }
+        }
+        List<Row> rows = new List<Row>()
+        int at = 2
+        for r in 0..nrows {
+            List<Json> vals = new List<Json>()
+            for c in 0..ncols {
+                int k = tape[at]
+                int x = tape[at + 1]
+                at += 2
+                if k == 0 { vals.push(JNull) }
+                else if k == 1 { vals.push(JInt(x)) }
+                else if k == 2 { vals.push(JFloat(__f64_from_bits(x))) }
+                else { vals.push(JStr(strs[x])) }
+            }
+            rows.push(new Row(index, names, vals))
+        }
+        return Ok(rows)
+    }
+    /// The first row of a query, if any.
+    Result<Option<Row>, string> query_one(string sql, List<Json> params = []) {
+        List<Row> rows = query(sql, params)?
+        if rows.len() == 0 { return Ok(None) }
+        return Ok(Some(rows[0]))
+    }
+    /// Rowid of the last row this thread inserted through this connection.
+    int last_insert_id() { return __db_last_insert_id(handle) }
+    /// Rows changed by this thread's last statement on this connection.
+    int changes() { return __db_changes(handle) }
+    bool in_transaction() { return __db_in_transaction(handle) }
+    Result<int, string> begin() { return exec("BEGIN") }
+    Result<int, string> commit() { return exec("COMMIT") }
+    Result<int, string> rollback() { return exec("ROLLBACK") }
+    /// Runs `f` inside a transaction: committed if it returns Ok, rolled back on Err or panic.
+    Result<bool, string> transaction(fn() -> Result<bool, string> f) {
+        begin()?
+        List<Result<bool, string>> slot = new List<Result<bool, string>>()
+        bool panicked = __catch(() -> { slot.push(f()) })
+        if panicked {
+            rollback()
+            return Err("panic in transaction: " + __panic_message())
+        }
+        Result<bool, string> r = slot[0]
+        if r.is_ok() { commit()? } else { rollback() }
+        return r
+    }
+    void close() { __db_close(handle) }
+}

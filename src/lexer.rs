@@ -253,9 +253,13 @@ pub fn lex_at(src: &str, file: u32, line0: u32, col0: u32) -> Result<Vec<Token>>
             continue;
         }
 
-        // identifiers / keywords
-        if c.is_alphabetic() || c == '_' {
+        // identifiers / keywords (`$line`, `$file`: macro built-ins, see macros.rs)
+        if c.is_alphabetic() || c == '_' || (c == '$' && i + 1 < chars.len() && chars[i + 1].is_alphabetic()) {
             let mut s = String::new();
+            if c == '$' {
+                s.push('$');
+                adv!();
+            }
             while i < chars.len() && (chars[i].is_alphanumeric() || chars[i] == '_') {
                 s.push(chars[i]);
                 adv!();

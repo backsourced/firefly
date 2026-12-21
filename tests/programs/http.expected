@@ -1,0 +1,30 @@
+200 text/plain; charset=utf-8 hello
+200 application/json {"user":"7","post":"hello world","q":"a b&c","page":"1"}
+200 application/json {"got":{"items":[1,2,3],"ok":true},"ct":"application/json"}
+400 text/plain; charset=utf-8 bad JSON: unexpected 'n', expected a value at line 1, column 1
+200 application/json {"got":["x"],"ct":"application/json"}
+200 text/plain; charset=utf-8 name=Ada Lovelace
+200 theme=dark ["seen=yes; Path=/; HttpOnly; SameSite=Lax"] firefly
+401 text/plain; charset=utf-8 no entry
+200 text/plain; charset=utf-8 welcome
+302 /
+200 text/plain; charset=utf-8 file a/b/c.txt
+204  
+405 text/plain; charset=utf-8 Method Not Allowed
+405 GET
+404 text/plain; charset=utf-8 Not Found
+500 text/plain; charset=utf-8 Internal Server Error
+200 text/plain; charset=utf-8 hello
+200 text/html; charset=utf-8 <h1>static</h1>
+
+200 text/html; charset=utf-8 <h1>static</h1>
+
+404 text/plain; charset=utf-8 Not Found
+403 text/plain; charset=utf-8 Forbidden
+200 5 0
+413 text/plain; charset=utf-8 body too large
+error: cannot connect to 127.0.0.1:1: Connection refused (os error 111)
+error: unsupported URL 'ftp://example.com/' (expected http:// or https://)
+2 true true
+HTTP/1.1 400 Bad Request
+24 GET / GET /users/7/posts/hello%20world

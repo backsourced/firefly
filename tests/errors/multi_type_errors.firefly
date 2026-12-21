@@ -1,0 +1,19 @@
+// expect: firefly:9:13
+// expect: expected int, found string
+// expect: expected string, found int
+// expect: firefly:13:12
+// expect: undefined function 'mystery'
+// expect: type 'List<int>' has no method 'lenn'
+// expect: 4 errors found
+int f(int x) {
+    int y = "a"
+    return y * 2
+}
+string g() {
+    return 5
+}
+var m = mystery()
+print(m.size, m + 1)
+List<int> xs = [1, 2]
+int k = xs.lenn()
+print(k)

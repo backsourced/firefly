@@ -1,0 +1,127 @@
+// Several threads allocate heavily at the same time while live structures (on their own
+// stacks, in closures and passed through channels) must survive every collection.
+struct Node { int value, Option<Node> next }
+
+Node build(int n, int base) {
+    Node head = Node(base, None)
+    for i in 1..n { head = Node(base + i, Some(head)) }
+    return head
+}
+
+int total(Node n) {
+    int s = 0
+    var cur = Some(n)
+    while true {
+        match cur {
+            Some(x) => {
+                s += x.value
+                cur = x.next
+            }
+            None => { break }
+        }
+    }
+    return s
+}
+
+// a worker keeps a private list alive while churning through garbage
+int churn(int k, int rounds) {
+    Node mine = build(500, k * 1000)
+    Map<string, List<int>> keep = new Map<string, List<int>>()
+    int check = 0
+    for r in 0..rounds {
+        List<string> junk = new List<string>()
+        for i in 0..300 { junk.push("t{k} r{r} i{i}") }
+        List<int> xs = new List<int>()
+        for i in 0..50 { xs.push(i * r) }
+        if r % 10 == 0 { keep["r{r}"] = xs }
+        check += junk.len() + junk[299].len() % 3
+    }
+    int kept = 0
+    for key in keep.keys() {
+        for v in keep[key] { kept += v }
+    }
+    return check + kept + total(mine)
+}
+
+// pure recursion (no loops): must still reach safepoints (return polls)
+int fib(int n) {
+    if n < 2 { return n }
+    return fib(n - 1) + fib(n - 2)
+}
+var rec = spawn(() -> fib(27))
+
+List<Thread<int>> ts = new List<Thread<int>>()
+for k in 0..4 {
+    ts.push(spawn(() -> churn(k, 200)))
+}
+
+// meanwhile: objects created by producers, consumed (and checked) by consumers
+struct Msg { int id, string text, float[] data }
+Channel<Msg> ch = Channel::bounded(8)
+Atomic bad = new Atomic(0)
+List<Thread<bool>> prods = new List<Thread<bool>>()
+for p in 0..2 {
+    prods.push(go(() -> {
+        for i in 0..1500 {
+            float[] d = new float[16]
+            for j in 0..16 { d[j] = float(i + j) }
+            ch.send(Msg(p * 10000 + i, "msg-{p}-{i}", d))
+        }
+    }))
+}
+List<Thread<int>> cons = new List<Thread<int>>()
+for c in 0..2 {
+    cons.push(spawn(() -> {
+        int seen = 0
+        while true {
+            match ch.recv() {
+                Some(m) => {
+                    int i = m.id % 10000
+                    int p = m.id / 10000
+                    if m.text != "msg-{p}-{i}" || m.data[15] != float(i + 15) { bad.add(1) }
+                    List<string> garbage = m.text.split("-")
+                    seen += garbage.len() / 3
+                }
+                None => { break }
+            }
+        }
+        return seen
+    }))
+}
+// the main thread allocates too
+Node live = build(2000, 0)
+int mainjunk = 0
+for r in 0..100 {
+    List<string> j = new List<string>()
+    for i in 0..200 { j.push(str(i * r)) }
+    mainjunk += j.len()
+}
+join_all(prods)
+ch.close()
+int msgs = 0
+for t in cons { msgs += t.join() }
+List<int> results = new List<int>()
+for t in ts { results.push(t.join()) }
+print(results)
+print("messages", msgs, "bad", bad.get())
+print("main", mainjunk, total(live))
+print("fib", rec.join())
+
+// runtime errors caught (as the HTTP server does for a failing handler) on several threads
+// at once, while the others allocate
+List<Thread<int>> catchers = new List<Thread<int>>()
+for k in 0..3 {
+    catchers.push(spawn(() -> {
+        int caught = 0
+        Map<string, int> empty = new Map<string, int>()
+        for i in 0..300 {
+            List<string> junk = new List<string>()
+            for j in 0..20 { junk.push("c{k}-{i}-{j}") }
+            if __catch(() -> { print(empty["missing{i}"]) }) { caught += 1 }
+        }
+        return caught
+    }))
+}
+int caught = 0
+for t in catchers { caught += t.join() }
+print("caught", caught)

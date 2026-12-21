@@ -593,9 +593,12 @@ string from_chars(List<char> cs) { return __from_chars(cs) }
 char char_of(int code) { return code as char }
 
 // ------------------------------------------------------------------ threads & async
-// Threads are real OS threads sharing one interpreter lock that is handed over whenever a
-// thread waits (join, receive, lock, sleep, yield). Code between those points never
-// interleaves, so shared data needs no atomics, but threads do not run in parallel.
+// Threads are OS threads that run in parallel on all cores. The garbage collector stops
+// them at safepoints (loop back-edges and returns) while it runs.
+// Mutex, Condition, Atomic, Channel, WaitGroup and RwLock are safe to share between threads.
+// List, Map, Set, arrays and objects are NOT synchronized: guard data that several threads
+// modify with a Mutex (or `with_lock`); threads may write *different* elements of a list or
+// array concurrently as long as nobody resizes it.
 
 struct Thread<T> { int id, List<T> slot }
 
@@ -607,7 +610,7 @@ impl<T> Thread<T> {
     }
     /// `await` on a task is the same as joining it.
     T await(self) { return self.join() }
-    bool is_done(self) { return self.slot.len() > 0 }
+    bool is_done(self) { return __thread_done(self.id) }
 }
 
 /// Runs `f` on a new thread; `join()` returns its result.
@@ -631,111 +634,226 @@ void join_all<T>(List<Thread<T>> ts) {
     for t in ts { t.join() }
 }
 
-struct Channel<T> { List<T> buf, int cond, bool closed, int cap }
-
-impl<T> Channel<T> {
-    Channel<T> new() { return Channel(new List<T>(), __cond_new(), false, 0) }
-    /// A channel whose `send` waits while `cap` values are queued.
-    Channel<T> bounded(int cap) { return Channel(new List<T>(), __cond_new(), false, cap) }
-    void send(self, T v) {
-        while self.cap > 0 && self.buf.len() >= self.cap && !self.closed { __cond_wait(self.cond) }
-        if self.closed { panic("send on a closed channel") }
-        self.buf.push(v)
-        __cond_notify(self.cond)
-    }
-    /// Waits for a value; `None` once the channel is closed and drained.
-    Option<T> recv(self) {
-        while self.buf.len() == 0 {
-            if self.closed { return None }
-            __cond_wait(self.cond)
-        }
-        T v = self.buf.remove(0)
-        __cond_notify(self.cond)
-        return Some(v)
-    }
-    Option<T> try_recv(self) {
-        if self.buf.len() == 0 { return None }
-        T v = self.buf.remove(0)
-        __cond_notify(self.cond)
-        return Some(v)
-    }
-    void close(self) {
-        self.closed = true
-        __cond_notify(self.cond)
-    }
-    int len(self) { return self.buf.len() }
-}
-
-struct Mutex { bool locked, int cond }
+/// A mutual-exclusion lock. Waiting for it lets the garbage collector run.
+struct Mutex { int[] cell }
 
 impl Mutex {
-    Mutex new() { return Mutex(false, __cond_new()) }
-    void lock(self) {
-        while self.locked { __cond_wait(self.cond) }
-        self.locked = true
-    }
-    bool try_lock(self) {
-        if self.locked { return false }
-        self.locked = true
-        return true
-    }
-    void unlock(self) {
-        self.locked = false
-        __cond_notify(self.cond)
-    }
+    Mutex new() { return Mutex(__sync_new(1)) }
+    void lock(self) { __mutex_lock(self.cell) }
+    bool try_lock(self) { return __mutex_try_lock(self.cell) }
+    void unlock(self) { __mutex_unlock(self.cell) }
 }
 
+/// Runs `f` while holding `m`.
 void with_lock(Mutex m, fn() -> void f) {
     m.lock()
     f()
     m.unlock()
 }
 
-struct Atomic { int value }
+/// A condition variable: `wait(m)` atomically unlocks `m`, waits for a notification and
+/// locks `m` again. Wake-ups may be spurious: always wait in a loop that re-checks.
+struct Condition { int[] cell }
+
+impl Condition {
+    Condition new() { return Condition(__sync_new(2)) }
+    void wait(self, Mutex m) { __condvar_wait(self.cell, m.cell) }
+    void notify_all(self) { __condvar_notify(self.cell) }
+    void notify_one(self) { __condvar_notify(self.cell) }
+}
+
+/// An integer with sequentially consistent atomic operations.
+struct Atomic { int[] cell }
 
 impl Atomic {
-    Atomic new(int v) { return Atomic(v) }
-    int get(self) { return self.value }
-    void set(self, int v) { self.value = v }
-    int add(self, int d) {
-        self.value += d
-        return self.value
+    Atomic new(int v) {
+        int[] c = __sync_new(1)
+        __atomic_store(c, v)
+        return Atomic(c)
     }
-    bool compare_swap(self, int expected, int v) {
-        if self.value != expected { return false }
-        self.value = v
-        return true
+    int get(self) { return __atomic_load(self.cell) }
+    void set(self, int v) { __atomic_store(self.cell, v) }
+    /// Adds `d` and returns the new value.
+    int add(self, int d) { return __atomic_add(self.cell, d) }
+    /// Stores `v` and returns the previous value.
+    int swap(self, int v) { return __atomic_swap(self.cell, v) }
+    /// Stores `v` if the value is `expected`; true when it did.
+    bool compare_swap(self, int expected, int v) { return __atomic_cas(self.cell, expected, v) }
+}
+
+/// A FIFO channel; `bounded(cap)` makes `send` wait while `cap` values are queued.
+/// Any number of threads may send and receive.
+struct Channel<T> { List<T> buf, int head, Mutex m, Condition readable, Condition writable, bool closed, int cap }
+
+impl<T> Channel<T> {
+    Channel<T> new() { return Channel(new List<T>(), 0, new Mutex(), new Condition(), new Condition(), false, 0) }
+    Channel<T> bounded(int cap) {
+        if cap < 1 { panic("a bounded channel needs a capacity of at least 1") }
+        return Channel(new List<T>(), 0, new Mutex(), new Condition(), new Condition(), false, cap)
+    }
+    void send(self, T v) {
+        self.m.lock()
+        while self.cap > 0 && self.buf.len() - self.head >= self.cap && !self.closed { self.writable.wait(self.m) }
+        if self.closed {
+            self.m.unlock()
+            panic("send on a closed channel")
+        }
+        self.buf.push(v)
+        self.m.unlock()
+        self.readable.notify_all()
+    }
+    // the caller holds the lock and the queue is not empty
+    T take(self) {
+        T v = self.buf[self.head]
+        self.head += 1
+        if self.head == self.buf.len() {
+            self.buf.clear()
+            self.head = 0
+        } else if self.head >= 64 && self.head * 2 >= self.buf.len() {
+            List<T> rest = new List<T>()
+            for i in self.head..self.buf.len() { rest.push(self.buf[i]) }
+            self.buf = rest
+            self.head = 0
+        }
+        return v
+    }
+    /// Waits for a value; `None` once the channel is closed and drained.
+    Option<T> recv(self) {
+        self.m.lock()
+        while self.buf.len() == self.head {
+            if self.closed {
+                self.m.unlock()
+                return None
+            }
+            self.readable.wait(self.m)
+        }
+        T v = self.take()
+        self.m.unlock()
+        if self.cap > 0 { self.writable.notify_all() }
+        return Some(v)
+    }
+    Option<T> try_recv(self) {
+        self.m.lock()
+        if self.buf.len() == self.head {
+            self.m.unlock()
+            return None
+        }
+        T v = self.take()
+        self.m.unlock()
+        if self.cap > 0 { self.writable.notify_all() }
+        return Some(v)
+    }
+    void close(self) {
+        self.m.lock()
+        self.closed = true
+        self.m.unlock()
+        self.readable.notify_all()
+        self.writable.notify_all()
+    }
+    int len(self) {
+        self.m.lock()
+        int n = self.buf.len() - self.head
+        self.m.unlock()
+        return n
     }
 }
 
-struct WaitGroup { int count, int cond }
+/// Counts outstanding tasks: `add(n)`, `done()` from each task, `wait()` until zero.
+struct WaitGroup { int count, Mutex m, Condition zero }
 
 impl WaitGroup {
-    WaitGroup new() { return WaitGroup(0, __cond_new()) }
-    void add(self, int n) { self.count += n }
+    WaitGroup new() { return WaitGroup(0, new Mutex(), new Condition()) }
+    void add(self, int n) {
+        self.m.lock()
+        self.count += n
+        self.m.unlock()
+    }
     void done(self) {
+        self.m.lock()
         self.count -= 1
-        __cond_notify(self.cond)
+        bool wake = self.count <= 0
+        self.m.unlock()
+        if wake { self.zero.notify_all() }
     }
     void wait(self) {
-        while self.count > 0 { __cond_wait(self.cond) }
+        self.m.lock()
+        while self.count > 0 { self.zero.wait(self.m) }
+        self.m.unlock()
     }
 }
 
-/// Calls `f(i)` for every i in lo..hi, split over `cpu_count()` threads.
+/// A readers-writer lock: many readers or one writer.
+struct RwLock { int readers, bool writer, Mutex m, Condition changed }
+
+impl RwLock {
+    RwLock new() { return RwLock(0, false, new Mutex(), new Condition()) }
+    void read_lock(self) {
+        self.m.lock()
+        while self.writer { self.changed.wait(self.m) }
+        self.readers += 1
+        self.m.unlock()
+    }
+    void read_unlock(self) {
+        self.m.lock()
+        self.readers -= 1
+        bool wake = self.readers == 0
+        self.m.unlock()
+        if wake { self.changed.notify_all() }
+    }
+    void write_lock(self) {
+        self.m.lock()
+        while self.writer || self.readers > 0 { self.changed.wait(self.m) }
+        self.writer = true
+        self.m.unlock()
+    }
+    void write_unlock(self) {
+        self.m.lock()
+        self.writer = false
+        self.m.unlock()
+        self.changed.notify_all()
+    }
+}
+
+/// Calls `f(i)` for every i in lo..hi, split into `cpu_count()` contiguous chunks that run
+/// in parallel (the calling thread takes the last one).
 void parallel_for(int lo, int hi, fn(int) -> void f) {
     int n = hi - lo
     if n <= 0 { return }
     int parts = min(cpu_count(), n)
     List<Thread<bool>> ts = new List<Thread<bool>>()
-    for p in 0..parts {
+    int last = parts - 1
+    for p in 0..last {
         int a = lo + n * p / parts
         int b = lo + n * (p + 1) / parts
         ts.push(go(() -> {
             for i in a..b { f(i) }
         }))
     }
+    int mine = lo + n * last / parts
+    for i in mine..hi { f(i) }
     join_all(ts)
+}
+
+/// `[f(x) for x in xs]`, computed in parallel; the result keeps the order of `xs`.
+List<R> parallel_map<T, R>(List<T> xs, fn(T) -> R f) {
+    int n = xs.len()
+    List<R> out = new List<R>()
+    if n == 0 { return out }
+    int parts = min(cpu_count(), n)
+    List<Thread<List<R>>> ts = new List<Thread<List<R>>>()
+    for p in 0..parts {
+        int a = n * p / parts
+        int b = n * (p + 1) / parts
+        ts.push(spawn(() -> {
+            List<R> part = new List<R>()
+            for i in a..b { part.push(f(xs[i])) }
+            return part
+        }))
+    }
+    for t in ts {
+        for y in t.join() { out.push(y) }
+    }
+    return out
 }
 
 struct Stopwatch { int start }
@@ -775,6 +893,9 @@ unit Pa = N / m ** 2
 unit C = A * s
 unit V = W / A
 unit deg = 0.017453292519943295 rad
+// offset (affine) temperature units: 20 degC is stored as 293.15 K
+unit degC = K + 273.15
+unit degF = 0.5555555555555556 K + 255.37222222222223
 
 // ------------------------------------------------------------------ automatic differentiation
 // Forward-mode AD with dual numbers: a `Dual` carries a value and its derivative through every
@@ -783,7 +904,7 @@ unit deg = 0.017453292519943295 rad
 
 struct Dual { float v, float d }
 
-Dual __dual_const(float v) { return Dual(v, 0.0) }
+Dual __lift_Dual(float v) { return Dual(v, 0.0) }
 
 impl Dual {
     Dual constant(float v) { return Dual(v, 0.0) }
@@ -849,11 +970,6 @@ float diff(fn(Dual) -> Dual f, float x) { return f(Dual(x, 1.0)).d }
     return (r.v, r.d)
 }
 
-/// The second derivative (central difference of the exact first derivative).
-float diff2(fn(Dual) -> Dual f, float x) {
-    float h = 0.00001
-    return (diff(f, x + h) - diff(f, x - h)) / (2.0 * h)
-}
 
 /// The gradient of a function of several variables (one forward pass per variable).
 List<float> grad(fn(List<Dual>) -> Dual f, List<float> xs) {

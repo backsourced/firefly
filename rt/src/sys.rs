@@ -7,7 +7,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex, OnceLock};
 use std::time::Instant;
 
-// Output and the random state are shared by all Firefly threads (only one runs at a time).
+// Output and the random state are shared by all Firefly threads, which run in parallel.
+// Each thread collects its current output line in a thread-local buffer and hands complete
+// lines to the shared writer, so lines printed by different threads never mix.
 static OUT: LazyLock<Mutex<BufWriter<std::io::Stdout>>> =
     LazyLock::new(|| Mutex::new(BufWriter::with_capacity(1 << 16, std::io::stdout())));
 static TTY: LazyLock<bool> = LazyLock::new(|| std::io::stdout().is_terminal());
@@ -15,6 +17,7 @@ static RNG: AtomicU64 = AtomicU64::new(0x9E37_79B9_7F4A_7C15);
 static START: OnceLock<Instant> = OnceLock::new();
 
 thread_local! {
+    static LINE: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
     static LAST_ERR: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
@@ -26,25 +29,46 @@ pub fn init_clock() {
 static ARGS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 pub fn set_args(a: Vec<String>) {
-    *ARGS.lock().unwrap() = a;
+    *ARGS.lock().unwrap_or_else(|e| e.into_inner()) = a;
+}
+
+/// Hand this thread's pending (partial) line to the shared writer.
+pub fn flush_line() {
+    let _ = LINE.try_with(|l| {
+        let mut l = l.borrow_mut();
+        if !l.is_empty() {
+            let _ = OUT.lock().unwrap_or_else(|e| e.into_inner()).write_all(&l);
+            l.clear();
+        }
+    });
 }
 
 pub fn flush() {
+    flush_line();
     let _ = OUT.lock().unwrap_or_else(|e| e.into_inner()).flush();
 }
 
 fn out(b: &[u8]) {
-    let _ = OUT.lock().unwrap_or_else(|e| e.into_inner()).write_all(b);
+    let _ = LINE.try_with(|l| {
+        let mut l = l.borrow_mut();
+        l.extend_from_slice(b);
+        if l.len() >= 1 << 16 {
+            let _ = OUT.lock().unwrap_or_else(|e| e.into_inner()).write_all(&l);
+            l.clear();
+        }
+    });
 }
 
 /// Report a runtime error (file id is stripped from the encoded line) and exit.
 pub fn rt_error(line: i64, msg: &str) -> ! {
+    crate::recover::unwind(&if line > 0 && (line >> 20) != 1 { format!("{msg} (line {})", line & 0xFFFFF) } else { msg.to_string() });
     flush();
     if line > 0 && (line >> 20) != 1 {
         eprintln!("runtime error (line {}): {msg}", line & 0xFFFFF);
     } else {
         eprintln!("runtime error: {msg}");
     }
+    crate::trace::print_current();
     std::process::exit(1);
 }
 
@@ -106,17 +130,25 @@ crate::rt_functions! { table_sys;
         out(b" ");
     }
     fn firefly_print_nl() {
-        out(b"\n");
-        if *TTY {
-            flush();
-        }
+        let _ = LINE.try_with(|l| {
+            let mut l = l.borrow_mut();
+            l.push(b'\n');
+            let mut o = OUT.lock().unwrap_or_else(|e| e.into_inner());
+            let _ = o.write_all(&l);
+            if *TTY {
+                let _ = o.flush();
+            }
+            l.clear();
+        });
     }
     fn firefly_flush() {
         flush();
     }
     fn firefly_panic(msg: i64, line: i64) {
+        crate::recover::unwind(&format!("{} (line {})", text(msg), line & 0xFFFFF));
         flush();
         eprintln!("panic (line {}): {}", line & 0xFFFFF, text(msg));
+        crate::trace::print_current();
         std::process::exit(1);
     }
     fn firefly_panic_bounds(idx: i64, len: i64, line: i64) {
@@ -168,11 +200,13 @@ crate::rt_functions! { table_sys;
     fn firefly_hypot(a: f64, b: f64) -> f64 { a.hypot(b) }
     fn firefly_fmod(a: f64, b: f64) -> f64 { a % b }
     fn firefly_rand() -> f64 {
-        let mut x = RNG.load(Ordering::Relaxed);
-        x ^= x >> 12;
-        x ^= x << 25;
-        x ^= x >> 27;
-        RNG.store(x, Ordering::Relaxed);
+        let step = |mut x: u64| {
+            x ^= x >> 12;
+            x ^= x << 25;
+            x ^= x >> 27;
+            x
+        };
+        let x = step(RNG.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |x| Some(step(x))).unwrap_or(0));
         let v = x.wrapping_mul(0x2545_F491_4F6C_DD1D);
         (v >> 11) as f64 / (1u64 << 53) as f64
     }
@@ -184,13 +218,14 @@ crate::rt_functions! { table_sys;
         SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
     }
     fn firefly_args_count() -> i64 {
-        ARGS.lock().unwrap().len() as i64
+        ARGS.lock().unwrap_or_else(|e| e.into_inner()).len() as i64
     }
     // argument i (0-based, program arguments only); "" (null) when out of range
     fn firefly_arg(i: i64) -> i64 {
-        let a = ARGS.lock().unwrap();
-        match usize::try_from(i).ok().and_then(|i| a.get(i)) {
-            Some(s) => mk_string(s),
+        // copy first: never allocate (a possible safepoint) while holding a runtime lock
+        let a = usize::try_from(i).ok().and_then(|i| ARGS.lock().unwrap_or_else(|e| e.into_inner()).get(i).cloned());
+        match a {
+            Some(s) => mk_string(&s),
             None => 0,
         }
     }
@@ -218,7 +253,7 @@ crate::rt_functions! { table_sys;
     }
     fn firefly_args() -> i64 {
         let l = crate::coll::firefly_list_new(1);
-        let args = ARGS.lock().unwrap().clone();
+        let args = ARGS.lock().unwrap_or_else(|e| e.into_inner()).clone();
         for a in args {
             let s = mk_string(&a);
             crate::coll::firefly_list_push(l, s);
@@ -229,7 +264,8 @@ crate::rt_functions! { table_sys;
     fn firefly_read_line() -> i64 {
         flush();
         let mut line = String::new();
-        match std::io::stdin().lock().read_line(&mut line) {
+        let r = crate::thread::blocking(|| std::io::stdin().lock().read_line(&mut line));
+        match r {
             Ok(0) | Err(_) => 0,
             Ok(_) => {
                 while line.ends_with('\n') || line.ends_with('\r') {

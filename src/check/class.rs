@@ -160,6 +160,63 @@ impl Checker {
         self.static_mangled(c, field)
     }
 
+    // ------------------------------------------------ statics of generic classes
+
+    /// The global behind the per-instantiation static `mangled` of `class<args>` (created, with
+    /// its initialiser queued for the start of main, on first use).
+    pub fn gstatic_global(&mut self, mangled: &str, args: &[Ty], line: u32, col: u32) -> Result<(usize, Ty)> {
+        let gs = self.gstatics.get(mangled).cloned().expect("generic static");
+        let args: Vec<Ty> = args.iter().map(|a| self.deep(a)).collect();
+        if args.len() != gs.generics.len() || args.iter().any(super::zonk::has_var) {
+            return err(line, col, format!("cannot tell which instantiation of '{}' the static field '{}' belongs to; write {}<...>.{}", gs.class, gs.field, gs.class, gs.field));
+        }
+        let key = (mangled.to_string(), args.clone());
+        if let Some(&g) = self.gstatic_globals.get(&key) {
+            return Ok((g, self.global_tys[g].clone()));
+        }
+        let env: HashMap<String, Ty> = gs.generics.iter().cloned().zip(args.iter().cloned()).collect();
+        let ty = self.with_env(env, |s| s.resolve_ty(&gs.ty))?;
+        let ty = self.deep(&ty);
+        let g = self.global_tys.len();
+        self.global_tys.push(ty.clone());
+        self.gstatic_globals.insert(key, g);
+        if let Some(m) = &gs.init {
+            let cty = Ty::Adt(gs.class.clone(), args.clone());
+            let Some((decl, vars)) = self.find_method(&cty, m) else { return err(line, col, "static initialiser not found") };
+            let (targs, _, _) = self.decl_sig(decl, vars)?;
+            let targs: Vec<Ty> = targs.iter().map(|t| self.deep(t)).collect();
+            let idx = self.instance(decl, targs);
+            let call = mk(TK::Call(FnRef::Done(idx), vec![]), ty.clone(), line);
+            self.gstatic_inits.push(TStmt::SetGlobal(g, call));
+        }
+        Ok((g, ty))
+    }
+
+    /// A per-instantiation static named inside its class: the instantiation is `Self`'s.
+    pub fn gstatic_in_scope(&mut self, mangled: &str, line: u32, col: u32) -> Result<(usize, Ty)> {
+        let class = self.gstatics[mangled].class.clone();
+        let args = match self.st.env.get("Self").map(|t| self.shallow(t)) {
+            Some(Ty::Adt(n, a)) if n == class => a,
+            _ => vec![],
+        };
+        self.gstatic_global(mangled, &args, line, col)
+    }
+
+    /// `Box<int>.field`: the global holding that static (per-instantiation or shared).
+    pub fn static_via_type(&mut self, te: &crate::ast::TypeExpr, field: &str, line: u32, col: u32) -> Result<Option<(usize, Ty)>> {
+        let t = self.resolve_ty(te)?;
+        let Ty::Adt(c, args) = self.shallow(&t) else { return Ok(None) };
+        let Some(m) = self.static_mangled(&c, field) else { return Ok(None) };
+        if self.gstatics.contains_key(&m) {
+            let owner = self.gstatics[&m].class.clone();
+            if owner != c {
+                return err(line, col, format!("the static field '{field}' belongs to '{owner}'; write {owner}<...>.{field}"));
+            }
+            return self.gstatic_global(&m, &args, line, col).map(Some);
+        }
+        Ok(self.globals.get(&m).map(|&g| (g, self.global_tys[g].clone())))
+    }
+
     pub fn current_class(&self) -> Option<String> {
         match self.st.env.get("Self").map(|t| self.shallow(t)) {
             Some(Ty::Adt(n, _)) if self.is_class(&n) || self.is_iface(&n) => Some(n),
@@ -259,7 +316,7 @@ impl Checker {
         let Ty::Adt(n, _) = &t else { return None };
         if self.is_class(n) {
             if let Some(p) = self.parent_ty(&t) {
-                if let Some(r) = self.find_method(&p, name) {
+                if let Some(r) = self.find_method_exact(&p, name) {
                     return Some(r);
                 }
             }
@@ -271,7 +328,7 @@ impl Checker {
                 None => vec![],
             };
             for i in ifaces {
-                if let Some(r) = self.find_method(&Ty::Adt(i, vec![]), name) {
+                if let Some(r) = self.find_method_exact(&Ty::Adt(i, vec![]), name) {
                     return Some(r);
                 }
             }
@@ -398,11 +455,15 @@ impl Checker {
                     for e in &d.extends {
                         match Self::te_name(e) {
                             Some(x) if self.is_iface(&x) => {}
-                            _ => return err(e.line, e.col, format!("interface '{n}' can only extend interfaces")),
+                            _ => super::diag::report(crate::error::FireflyError::new(e.line, e.col, format!("interface '{n}' can only extend interfaces"))),
                         }
                     }
                 }
-                AdtKind::Class(cd) => self.check_one_class(&n, cd)?,
+                AdtKind::Class(cd) => {
+                    if let Err(e) = self.check_one_class(&n, cd) {
+                        super::diag::report(e);
+                    }
+                }
                 _ => {}
             }
         }
@@ -527,7 +588,7 @@ impl Checker {
             self.try_unify(&ty, h);
         }
         let tmp = self.new_var(ty.clone());
-        let Some((decl, vars)) = self.pick_ctor(&ty, args.len()) else {
+        let Some((decl, vars)) = self.pick_ctor_args(&ty, args, name, line, col)? else {
             return err(line, col, format!("class '{name}' has no constructor taking {} argument(s)", args.len()));
         };
         let owner = self.decl_owner(decl).unwrap_or_default();
@@ -536,6 +597,7 @@ impl Checker {
         let dummy = Expr { kind: ExprKind::Bool(true), line, col };
         let this = mk(TK::Var(tmp), ty.clone(), line);
         let call = self.call_decl(decl, vars, Some(this), args, &dummy, name)?;
+        let call = self.after_call(call)?;
         let stmts = vec![TStmt::Let(tmp, Some(mk(TK::ClassAlloc, ty.clone(), line))), TStmt::Expr(call)];
         Ok(mk(TK::Block(stmts, bx(mk(TK::Var(tmp), ty.clone(), line))), ty, line))
     }

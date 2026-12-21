@@ -45,12 +45,48 @@ impl Checker {
                 return self.lit_retype(e, &t, line, col);
             }
         }
-        // numbers convert to constant dual numbers
-        if matches!(&t, Ty::Adt(n, a) if n == "Dual" && a.is_empty()) && matches!(from, Ty::Int | Ty::Float) {
-            if let Some(&decl) = self.free_fns.get("__dual_const") {
+        // numbers convert to "number-like" types that define `__lift_<Type>(float)` (Dual, Var, ...)
+        let lift = match &t {
+            Ty::Adt(n, a) if a.is_empty() && matches!(from, Ty::Int | Ty::Float) => self.free_fns.get(&format!("__lift_{n}")).copied(),
+            _ => None,
+        };
+        {
+            if let Some(decl) = lift {
                 let arg = if from == Ty::Int { let l = e.line; mk(TK::IntToFloat(bx(e)), Ty::Float, l) } else { e };
                 let (targs, _, r) = self.decl_sig(decl, vec![])?;
                 return Ok(mk(TK::Call(FnRef::Pending(decl, targs), vec![arg]), r, line));
+            }
+        }
+        // plain values (and lists of them) convert to `Json` (std/json.firefly)
+        if matches!(&t, Ty::Adt(n, a) if n == "Json" && a.is_empty()) {
+            let conv = match &from {
+                Ty::Int => Some("__json_from_int"),
+                Ty::Float => Some("__json_from_float"),
+                Ty::Str => Some("__json_from_str"),
+                Ty::Bool => Some("__json_from_bool"),
+                Ty::List(el) => match self.shallow(el) {
+                    Ty::Int => Some("__json_from_ints"),
+                    Ty::Float => Some("__json_from_floats"),
+                    Ty::Str => Some("__json_from_strs"),
+                    Ty::Adt(n, _) if n == "Json" => Some("__json_from_list"),
+                    _ => None,
+                },
+                Ty::Array(el) => match self.shallow(el) {
+                    Ty::Int => Some("__json_from_int_arr"),
+                    Ty::Float => Some("__json_from_float_arr"),
+                    Ty::Str => Some("__json_from_str_arr"),
+                    Ty::Bool => Some("__json_from_bool_arr"),
+                    Ty::Adt(n, _) if n == "Json" => Some("__json_from_arr"),
+                    _ => None,
+                },
+                Ty::Map(k, v) if self.shallow(k) == Ty::Str && matches!(self.shallow(v), Ty::Adt(n, _) if n == "Json") => {
+                    Some("__json_from_map")
+                }
+                _ => None,
+            };
+            if let Some(&decl) = conv.and_then(|c| self.free_fns.get(c)) {
+                let (targs, _, r) = self.decl_sig(decl, vec![])?;
+                return Ok(mk(TK::Call(FnRef::Pending(decl, targs), vec![e]), r, line));
             }
         }
         // lossless widening
@@ -91,7 +127,7 @@ impl Checker {
         match (&inner.kind, to) {
             (TK::Int(v), Ty::Sized(k)) if inner.ty == Ty::Int => {
                 let v = if neg { v.wrapping_neg() } else { *v };
-                let ok = if *k == Sk::U64 { v >= 0 || !neg } else { v >= k.min() && v <= k.max() };
+                let ok = if k.bits() == 64 { v >= 0 || !neg } else { v >= k.min() && v <= k.max() };
                 if !ok {
                     return err(line, col, format!("the literal {v} does not fit in {}", k.name()));
                 }
@@ -143,6 +179,7 @@ impl Checker {
             }
             ExprKind::Char(v) => Ok(mk(TK::Int(*v), Ty::Char, line)),
             ExprKind::UnitLit { value, unit } => self.check_unit_lit(value, unit),
+            ExprKind::TypeName(_) => err(e.line, e.col, "a type is not a value here; use it as `Type<...>.field` or `Type<...>.method()`"),
             ExprKind::UnitRef(n) => match self.unit_const(n, line) {
                 Some(c) => Ok(c),
                 None => err(e.line, e.col, format!("unknown unit '{n}'")),
@@ -350,6 +387,10 @@ impl Checker {
         if let Some(m) = self.static_in_scope(name) {
             return self.check_ident(&m, e, hint);
         }
+        if self.gstatics.contains_key(name) {
+            let (g, t) = self.gstatic_in_scope(name, line, e.col)?;
+            return Ok(mk(TK::Global(g), t, line));
+        }
         if let Some(&g) = self.globals.get(name) {
             return Ok(mk(TK::Global(g), self.global_tys[g].clone(), line));
         }
@@ -388,6 +429,12 @@ impl Checker {
         }
         if let Some((en, vi)) = self.global_variants.get(name).cloned() {
             return self.make_variant(&en, vi, None, hint, e.line, e.col);
+        }
+        if let Some(ds) = self.fn_overloads.get(name).cloned() {
+            let cands = ds.into_iter().map(|d| (d, vec![])).collect();
+            let (decl, vars) = self.pick_fn_value(cands, hint, name, e.line, e.col)?;
+            let (targs, ps, r) = self.decl_sig(decl, vars)?;
+            return Ok(mk(TK::FuncValue(FnRef::Pending(decl, targs)), Ty::Fn(ps, Box::new(r)), line));
         }
         if let Some(&decl) = self.free_fns.get(name) {
             let (targs, ps, r) = self.decl_sig(decl, vec![])?;
@@ -457,6 +504,14 @@ impl Checker {
         if let Ty::Adt(n, _) = &ty {
             if let Some(vi) = self.variant_index(n, &p[1]) {
                 return self.make_variant(&n.clone(), vi, None, hint, e.line, e.col);
+            }
+        }
+        if self.method_variants.contains_key(&p[1]) {
+            let cands = self.method_cands(&ty, &p[1]);
+            if cands.len() > 1 {
+                let (decl, vars) = self.pick_fn_value(cands, hint, &p[1], e.line, e.col)?;
+                let (targs, ps, r) = self.decl_sig(decl, vars)?;
+                return Ok(mk(TK::FuncValue(FnRef::Pending(decl, targs)), Ty::Fn(ps, Box::new(r)), e.line));
             }
         }
         if let Some((decl, vars)) = self.find_method(&ty, &p[1]) {
@@ -560,13 +615,19 @@ impl Checker {
             ExprKind::Ident(n) if n == "self" && self.lookup_var("self").is_some() && self.current_class().is_some() => {
                 // `this(...)`: delegate to another constructor of the same class
                 let cur = self.st.env.get("Self").cloned().unwrap();
-                let Some((decl, vars)) = self.pick_ctor(&cur, args.len()) else {
+                let Some((decl, vars)) = self.pick_ctor_args(&cur, args, "this", e.line, e.col)? else {
                     return err(e.line, e.col, format!("no constructor takes {} argument(s)", args.len()));
                 };
                 let (id, ty) = self.lookup_var("self").unwrap();
                 let this = mk(TK::Var(id), ty, e.line);
-                self.call_decl(decl, vars, Some(this), args, e, "this")
+                let c = self.call_decl(decl, vars, Some(this), args, e, "this")?;
+                self.after_call(c)
             }
+            ExprKind::Ident(n) if n == "__throws_lambda" && args.len() == 1 => match &args[0].value.kind {
+                ExprKind::Lambda { params, body } => self.check_throwing_lambda(params, body, hint, e.line, e.col),
+                _ => err(e.line, e.col, "`throws` marks a lambda"),
+            },
+            ExprKind::Ident(n) if n == "__to_exception" && self.lookup_var(n).is_none() => self.check_to_exception(args, e.line, e.col),
             ExprKind::Ident(name) => {
                 if let Some((id, ty)) = self.lookup_var(name) {
                     let f = self.var_expr(id, ty, callee.line);
@@ -582,8 +643,15 @@ impl Checker {
                 if let Some(&xi) = self.externs.get(name) {
                     return self.call_extern(xi, args, e);
                 }
+                if let Some(ds) = self.fn_overloads.get(name).cloned() {
+                    let cands = ds.into_iter().map(|d| (d, vec![])).collect();
+                    let (decl, vars) = self.resolve_overload(cands, 0, args, name, e.line, e.col)?;
+                    let c = self.call_decl(decl, vars, None, args, e, name)?;
+                    return self.after_call(c);
+                }
                 if let Some(&decl) = self.free_fns.get(name) {
-                    return self.call_decl(decl, vec![], None, args, e, name);
+                    let c = self.call_decl(decl, vec![], None, args, e, name)?;
+                    return self.after_call(c);
                 }
                 if let Some(d) = self.adts.get(name).cloned() {
                     return match d.kind {
@@ -595,6 +663,15 @@ impl Checker {
                 }
                 if let Some((en, vi)) = self.global_variants.get(name).cloned() {
                     return self.make_variant(&en, vi, Some(args), hint, e.line, e.col);
+                }
+                if let Some(r) = self.check_asm_call(name, args, e.line, e.col)? {
+                    return Ok(r);
+                }
+                if let Some(r) = self.check_reflect_call(name, args, e.line, e.col, hint)? {
+                    return Ok(r);
+                }
+                if let Some(r) = self.check_serde_call(name, args, e.line, e.col, hint)? {
+                    return Ok(r);
                 }
                 if let Some(r) = self.check_builtin_call(name, args, e.line, e.col, hint)? {
                     return Ok(r);
@@ -609,9 +686,19 @@ impl Checker {
                         return self.make_variant(&n.clone(), vi, Some(args), hint, e.line, e.col);
                     }
                 }
-                if let Some((decl, vars)) = self.find_method(&ty, &p[1]) {
+                let found = match self.pick_static(&ty, &p[1], args, e.line, e.col)? {
+                    Some(x) => Some(x),
+                    None => self.find_method(&ty, &p[1]),
+                };
+                if let Some((decl, vars)) = found {
                     self.check_decl_access(decl, &p[1], e.line, e.col)?;
-                    return self.call_decl(decl, vars, None, args, e, &p[1]);
+                    let c = self.call_decl(decl, vars, None, args, e, &p[1])?;
+                    return self.after_call(c);
+                }
+                if p[1] == "from_json" && args.len() == 1 {
+                    // derived: `T::from_json(json_or_text) -> Result<T, string>`
+                    let v = self.check_expr(&args[0].value, None)?;
+                    return self.serde_from_json(&ty, v, e.line, e.col);
                 }
                 err(callee.line, callee.col, format!("type '{}' has no function or variant '{}'", self.show(&ty), p[1]))
             }
@@ -622,41 +709,13 @@ impl Checker {
         }
     }
 
-    fn call_extern(&mut self, xi: usize, args: &[Arg], e: &Expr) -> Result<TExpr> {
-        let item = self.extern_items[xi].clone();
-        let mut ptys = Vec::new();
-        for p in &item.item.params {
-            let te = p.ty.clone().ok_or_else(|| FireflyError::new(p.line, p.col, "extern parameters need types"))?;
-            let t = self.resolve_ty(&te)?;
-            if !(t.is_intlike() || t.is_floatlike() || t == Ty::Bool) {
-                return err(te.line, te.col, "extern functions can only take numbers, chars and bools");
-            }
-            ptys.push(t);
-        }
-        let ret = self.resolve_ty(&item.item.ret)?;
-        if !(ret.is_intlike() || ret.is_floatlike() || ret == Ty::Bool || ret == Ty::Void) {
-            return err(item.item.ret.line, item.item.ret.col, "extern functions can only return numbers, chars, bools or void");
-        }
-        if args.len() != ptys.len() {
-            return err(e.line, e.col, format!("'{}' expects {} argument(s), but {} were given", item.item.name, ptys.len(), args.len()));
-        }
-        let mut xs = Vec::new();
-        for (a, p) in args.iter().zip(&ptys) {
-            xs.push(self.check_to(&a.value, p)?);
-        }
-        let sig_ptys: Vec<Ty> = ptys.iter().map(|t| super::units::erase_units(t.clone())).collect();
-        // one signature per symbol
-        let idx = match self.extern_sigs.iter().position(|s| s.sym == item.symbol && s.params == sig_ptys && s.ret == ret) {
-            Some(i) => i,
-            None => {
-                self.extern_sigs.push(crate::hir::ExternSig { sym: item.symbol.clone(), params: sig_ptys, ret: ret.clone() });
-                self.extern_sigs.len() - 1
-            }
-        };
-        Ok(mk(TK::Intr(Intr::Extern(idx), xs), ret, e.line))
+    /// A call of a function value; a throwing one propagates its exception where it can.
+    pub fn call_value(&mut self, f: TExpr, args: &[Arg], e: &Expr) -> Result<TExpr> {
+        let c = self.call_value_raw(f, args, e)?;
+        self.after_call_mode(c, true)
     }
 
-    pub fn call_value(&mut self, f: TExpr, args: &[Arg], e: &Expr) -> Result<TExpr> {
+    fn call_value_raw(&mut self, f: TExpr, args: &[Arg], e: &Expr) -> Result<TExpr> {
         let ft = self.shallow(&f.ty);
         let (ps, r) = match ft {
             Ty::Fn(ps, r) => (ps, *r),
@@ -779,7 +838,13 @@ impl Checker {
             return err(e.line, e.col, "this class has no parent class, so `super` cannot be used");
         };
         let name = method.unwrap_or("__init");
-        let found = if method.is_some() { self.find_method(&parent, name) } else { self.pick_ctor(&parent, args.len()) };
+        let found = match method {
+            Some(m) => match self.pick_method(&parent, m, args, e.line, e.col)? {
+                Some(x) => Some(x),
+                None => self.find_method(&parent, name),
+            },
+            None => self.pick_ctor_args(&parent, args, "super", e.line, e.col)?,
+        };
         let Some((decl, vars)) = found else {
             return err(e.line, e.col, format!("the parent class has no method '{}'", name));
         };
@@ -791,16 +856,35 @@ impl Checker {
             return err(e.line, e.col, "`super` can only be used in an instance method");
         };
         let this = mk(TK::Var(id), ty, e.line);
-        self.call_decl(decl, vars, Some(this), args, e, method.unwrap_or("super"))
+        let c = self.call_decl(decl, vars, Some(this), args, e, method.unwrap_or("super"))?;
+        self.after_call(c)
     }
 
     fn check_method_call(&mut self, recv: &Expr, name: &str, args: &[Arg], e: &Expr) -> Result<TExpr> {
         if matches!(recv.kind, ExprKind::Super) {
             return self.call_super(Some(name), args, e);
         }
+        // `q.to(km)` / `q.show(km/hour)` on quantities with units
+        if (name == "to" || name == "show") && args.len() == 1 && args[0].name.is_none() {
+            if let Some(r) = self.check_unit_to(recv, &args[0].value, name == "show", e.line, e.col)? {
+                return Ok(r);
+            }
+        }
+        // `Box<int>.method(args)`: a static method of that instantiation
+        if let ExprKind::TypeName(te) = &recv.kind {
+            let t = self.resolve_ty(te)?;
+            let found = self.find_method(&t, name);
+            return match found {
+                Some((decl, vars)) if self.fns[decl].item.params.first().map(|p| p.name.as_str()) != Some("self") => {
+                    let c = self.call_decl(decl, vars, None, args, e, name)?;
+                    self.after_call(c)
+                }
+                _ => err(e.line, e.col, format!("type '{}' has no static method '{name}'", self.show(&t))),
+            };
+        }
         // `ClassName.method(args)` calls a static method
         if let ExprKind::Ident(c) = &recv.kind {
-            if self.lookup_var(c).is_none() && self.is_class(c) && self.implicit_field(c, recv).is_none() {
+            if self.lookup_var(c).is_none() && (self.is_class(c) || self.adts.contains_key(c)) && self.implicit_field(c, recv).is_none() {
                 let callee = Expr { kind: ExprKind::Path(vec![c.clone(), name.to_string()]), line: recv.line, col: recv.col };
                 return self.check_call(&callee, args, e, None);
             }
@@ -826,7 +910,11 @@ impl Checker {
                 return Ok(mk(TK::Intr(k, vec![r]), Ty::Int, e.line));
             }
         }
-        if let Some((decl, vars)) = self.find_method(&rt, name) {
+        let found = match self.pick_method(&rt, name, args, e.line, e.col)? {
+            Some(x) => Some(x),
+            None => self.find_method(&rt, name),
+        };
+        if let Some((decl, vars)) = found {
             if self.fns[decl].item.params.first().map(|p| p.name.as_str()) != Some("self") {
                 return err(
                     e.line,
@@ -836,7 +924,8 @@ impl Checker {
             }
             self.check_decl_access(decl, name, e.line, e.col)?;
             let call = self.call_decl(decl, vars, Some(r), args, e, name)?;
-            return Ok(self.maybe_virtual(decl, call));
+            let call = self.maybe_virtual(decl, call);
+            return self.after_call(call);
         }
         if let Some((i, ps, ret)) = self.builtin_method(&rt, name) {
             if args.len() + 1 != ps.len() {
@@ -860,12 +949,24 @@ impl Checker {
                 }
             }
         }
+        if name == "to_map" && args.is_empty() {
+            return self.reflect_to_map(r, e.line, e.col);
+        }
+        if name == "to_json" && args.is_empty() {
+            return self.serde_to_json(r, e.line, e.col);
+        }
         err(e.line, e.col, format!("type '{}' has no method '{name}'", self.show(&rt)))
     }
 
     // ------------------------------------------------------ fields, index
 
     fn check_field(&mut self, obj: &Expr, name: &str, e: &Expr) -> Result<TExpr> {
+        if let ExprKind::TypeName(te) = &obj.kind {
+            return match self.static_via_type(te, name, e.line, e.col)? {
+                Some((g, t)) => Ok(mk(TK::Global(g), t, e.line)),
+                None => err(e.line, e.col, format!("no static field '{name}' here")),
+            };
+        }
         if let Some(m) = self.static_via_class(obj, name) {
             let id = Expr { kind: ExprKind::Ident(m), line: e.line, col: e.col };
             return self.check_expr(&id, None);
@@ -915,6 +1016,13 @@ impl Checker {
                 let idx = self.check_to(i, &Ty::Int)?;
                 Ok(mk(TK::Intr(Intr::Rt("firefly_str_char_at", true), vec![base, idx]), Ty::Str, e.line))
             }
+            Ty::Adt(..) => {
+                // `x[i]` calls the type's `index(self, K)` method (`index_int` for int keys, if defined)
+                let idx = self.check_expr(i, None)?;
+                let bt = self.shallow(&base.ty);
+                let int_key = self.shallow(&idx.ty) == Ty::Int && self.find_method(&bt, "index_int").is_some();
+                self.operator_method(if int_key { "index_int" } else { "index" }, base, Some(idx), e.line, e.col)
+            }
             Ty::Var(_) => err(a.line, a.col, "the type of this value is not known yet, so it cannot be indexed"),
             t => err(e.line, e.col, format!("cannot index a value of type {}", self.show(&t))),
         }
@@ -941,7 +1049,8 @@ impl Checker {
                 // a static `new` function acts as the constructor of a struct
                 if let Some((decl, vars)) = self.find_method(&t, "new") {
                     if self.fns[decl].item.params.first().map(|p| p.name.as_str()) != Some("self") {
-                        return self.call_decl(decl, vars, None, args, e, "new");
+                        let c = self.call_decl(decl, vars, None, args, e, "new")?;
+                        return self.after_call(c);
                     }
                 }
                 self.make_struct(&n, args, hint.or(Some(&t)), e.line, e.col)
@@ -1115,8 +1224,8 @@ impl Checker {
             return Ok(mk(TK::ArrBin(op, shape, bx(l), bx(r)), arr_ty, line));
         }
 
-        // `2.0 * x` where x is a Dual: lift the number
-        if matches!(&rt, Ty::Adt(n, a) if n == "Dual" && a.is_empty()) && matches!(lt, Ty::Int | Ty::Float) {
+        // `2.0 * x` where x is number-like (Dual, Var, ...): lift the number
+        if matches!(&rt, Ty::Adt(n, a) if a.is_empty() && self.free_fns.contains_key(&format!("__lift_{n}"))) && matches!(lt, Ty::Int | Ty::Float) {
             let dt = rt.clone();
             let l = self.coerce(l, &dt, line, col)?;
             return self.bin_typed(op, l, r, line, col);
@@ -1248,6 +1357,11 @@ impl Checker {
     // ------------------------------------------------------------- lambdas
 
     fn check_lambda(&mut self, params: &[LParam], body: &LambdaBody, hint: Option<&Ty>, line: u32, col: u32) -> Result<TExpr> {
+        if let Some(Ty::Fn(ps, r)) = hint.map(|h| self.shallow(h)) {
+            if ps.len() == params.len() && self.is_throws_ty(&r).is_some() {
+                return self.check_throwing_lambda(params, body, hint, line, col);
+            }
+        }
         let h = hint.map(|h| self.shallow(h));
         let (hps, hret) = match h {
             Some(Ty::Fn(ps, r)) if ps.len() == params.len() => (Some(ps), Some(*r)),
@@ -1291,8 +1405,9 @@ impl Checker {
                     }
                 }
                 LambdaBody::Block(stmts) => {
+                    let n_errors = super::diag::count();
                     let ss = self.check_stmts(stmts)?;
-                    if !returns_stmts(&ss) && !self.try_unify(&ret, &Ty::Void) {
+                    if !returns_stmts(&ss) && super::diag::count() == n_errors && !self.try_unify(&ret, &Ty::Void) {
                         return err(line, col, format!("this lambda must return {}", self.show(&ret)));
                     }
                     Ok(ss)
@@ -1311,6 +1426,7 @@ impl Checker {
             stmts.push(TStmt::Let(c.local_id, Some(load)));
         }
         stmts.extend(body_stmts);
+        super::diag::note_fn(self.funcs.len(), None, line, &ctx);
         let tf = TFunc { name: "lambda".into(), params: pids, ret: ret.clone(), body: stmts, var_tys: ctx.var_tys };
         let fidx = self.funcs.len();
         self.funcs.push(Some(tf));

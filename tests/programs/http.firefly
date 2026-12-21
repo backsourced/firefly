@@ -1,0 +1,94 @@
+// HTTP round trip: a server on a free port in a background thread, requests from the client.
+Server app = new Server()
+app.max_body = 1000
+List<string> seen = []
+app.before(req -> {
+    seen.push(req.method + " " + req.path)
+    if req.path == "/private" && req.header("authorization") != "Bearer s3cret" {
+        return Some(Response.error(401, "no entry"))
+    }
+    return None
+})
+app.after((req, resp) -> { resp.with_header("X-Powered-By", "firefly") })
+app.get("/", req -> Response.text("hello"))
+app.get("/private", req -> Response.text("welcome"))
+app.get("/users/:id/posts/:post", req -> Response.json(Json.object()
+    .set("user", req.param("id")).set("post", req.param("post"))
+    .set("q", req.query_param("q")).set("page", req.query_param("page", "1"))))
+app.post("/echo", req -> {
+    return match req.json() {
+        Ok(body) => Response.json(Json.object().set("got", body).set("ct", req.header("CONTENT-TYPE"))),
+        Err(e) => Response.bad_request("bad JSON: " + e)
+    }
+})
+app.post("/form", req -> Response.text("name=" + req.form().get_or("name", "?")))
+app.get("/cookies", req -> Response.text("theme=" + req.cookie("theme")).set_cookie("seen", "yes"))
+app.get("/old", req -> Response.redirect("/"))
+app.get("/files/*path", req -> Response.text("file " + req.param("path")))
+app.put("/thing", req -> Response.empty(204))
+app.get("/crash", req -> {
+    Map<string, int> m = new Map<string, int>()
+    return Response.text("value {m.get("missing")}")
+})
+app.static_dir("/static", "tests/programs/www")      // relative to the repository root
+
+int port = app.start(0)
+string base = "http://127.0.0.1:{port}"
+void show(Result<Response, string> r) {
+    match r {
+        Ok(resp) => print(resp.status, resp.header("content-type"), resp.body),
+        Err(e) => print("error:", e)
+    }
+}
+show(http_get(base + "/"))
+show(http_get(base + "/users/7/posts/hello%20world?q=a+b%26c"))
+show(http_post(base + "/echo", "\{\"items\": [1, 2, 3], \"ok\": true\}", "application/json"))
+show(http_post(base + "/echo", "not json", "application/json"))
+show(http_post_json(base + "/echo", Json.array().push("x")))
+show(http_post(base + "/form", "name=Ada+Lovelace&x=1", "application/x-www-form-urlencoded"))
+Map<string, string> h = new Map<string, string>()
+h["Cookie"] = "theme=dark; lang=en"
+Response c = http_request("GET", base + "/cookies", h, "").unwrap()
+print(c.status, c.body, c.set_cookies, c.header("x-powered-by"))
+show(http_get(base + "/private"))
+h = new Map<string, string>()
+h["Authorization"] = "Bearer s3cret"
+show(http_request("GET", base + "/private", h, ""))
+Response red = http_get(base + "/old").unwrap()
+print(red.status, red.header("location"))
+show(http_get(base + "/files/a/b/c.txt"))
+show(http_request("PUT", base + "/thing", new Map<string, string>(), "x"))
+show(http_request("DELETE", base + "/thing", new Map<string, string>(), ""))
+Response allow = http_request("POST", base + "/", new Map<string, string>(), "").unwrap()
+print(allow.status, allow.header("allow"))
+show(http_get(base + "/nothing/here"))
+show(http_get(base + "/crash"))
+show(http_get(base + "/"))
+show(http_get(base + "/static/index.html"))
+show(http_get(base + "/static/"))
+show(http_get(base + "/static/missing.css"))
+show(http_get(base + "/static/../etc/passwd"))
+Response head = http_request("HEAD", base + "/", new Map<string, string>(), "").unwrap()
+print(head.status, head.header("content-length"), head.body.len())
+show(http_post(base + "/echo", "x".repeat(5000), "text/plain"))
+show(http_get("http://127.0.0.1:1/"))
+show(http_get("ftp://example.com/"))
+
+// raw socket: two pipelined keep-alive requests on one connection, then a malformed one
+int s = __net_connect("127.0.0.1", port, 2000)
+__net_write(s, "GET / HTTP/1.1\r\nHost: x\r\n\r\nGET /users/1/posts/2 HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+string all = ""
+while true {
+    string chunk = __net_read(s, 65536)
+    if chunk.len() == 0 { break }
+    all += chunk
+}
+__net_close(s)
+print(all.split("HTTP/1.1 200 OK").len() - 1, all.contains("Connection: keep-alive"), all.contains("Connection: close"))
+s = __net_connect("127.0.0.1", port, 2000)
+__net_write(s, "BLAH\r\n\r\n")
+print(__net_read(s, 65536).split("\r\n")[0])
+__net_close(s)
+
+app.stop()
+print(seen.len(), seen[0], seen[1])

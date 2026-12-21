@@ -1,0 +1,26 @@
+// CPU-bound work split over 2 workers with parallel_for, versus the same work sequentially.
+// Usage: firefly run bench/parallel_sum.firefly   (or build it; prints times and the speedup)
+float work(int lo, int hi) {
+    float s = 0.0
+    for i in lo..hi {
+        float x = float(i) * 0.000001
+        s += sqrt(x) * sin(x) + 1.0 / (1.0 + x * x)
+    }
+    return s
+}
+
+int N = 40000000
+int W = 2
+
+var sw = new Stopwatch()
+float seq = work(0, N)
+int t_seq = sw.elapsed_ms()
+
+float[] part = new float[W]
+sw = new Stopwatch()
+parallel_for(0, W, c -> { part[c] = work(N * c / W, N * (c + 1) / W) })
+float par = part[0] + part[1]
+int t_par = sw.elapsed_ms()
+
+print("sequential {t_seq} ms, parallel ({W} workers) {t_par} ms, speedup {float(t_seq) / float(max(t_par, 1)):.2}x")
+print("results agree:", abs(seq - par) < 1e-6 * abs(seq), "{seq:.6}")

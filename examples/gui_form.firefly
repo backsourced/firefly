@@ -1,0 +1,43 @@
+// A form: text fields, a dropdown, radio buttons, a checkbox and validation.
+//   firefly run examples/gui_form.firefly
+//   FIREFLY_UI_SNAPSHOT=form.png FIREFLY_UI_SCRIPT="type:Your name=Ada Lovelace;type:Email=ada@example.com;click:Country" \
+//       firefly run examples/gui_form.firefly
+
+string name = ""
+string email = ""
+bool newsletter = true
+int country = -1
+int plan = 1
+string message = ""
+List<string> countries = ["Canada", "Germany", "Japan", "United Kingdom", "United States"]
+List<string> plans = ["Free", "Pro", "Team"]
+
+string check() {
+    if name.trim() == "" { return "Please enter your name." }
+    if !email.contains("@") { return "That email address does not look right." }
+    if country < 0 { return "Please choose a country." }
+    return "Welcome, {name}! Plan: {plans[plan]}, country: {countries[country]}."
+}
+
+ui_app("Sign up", 520, 560, ui -> {
+    ui.heading("Create an account")
+    ui.text("Fields")
+    name = ui.text_input("Your name", name)
+    email = ui.text_input("Email", email)
+    country = ui.select("Country", countries, country)
+    ui.separator()
+    ui.text("Plan")
+    plan = ui.radio("Plan", plans, plan)
+    newsletter = ui.checkbox("Send me the newsletter", newsletter)
+    ui.separator()
+    ui.row(() -> {
+        if ui.button("Submit") { message = check() }
+        if ui.button("Clear") {
+            name = ""
+            email = ""
+            country = -1
+            message = ""
+        }
+    })
+    if message != "" { ui.text(message) }
+})

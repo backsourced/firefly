@@ -1,0 +1,2 @@
+// expect: only Exception objects can be thrown
+void g() throws { throw "oops" }

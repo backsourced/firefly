@@ -32,11 +32,15 @@ fn errors_are_reported() {
         let p = entry.unwrap().path();
         if p.extension().map_or(false, |e| e == "firefly") {
             let src = fs::read_to_string(&p).unwrap();
-            let want = src.lines().next().unwrap().trim_start_matches("// expect:").trim().to_string();
+            // one or more leading `// expect: <substring>` lines (several errors in one file)
+            let wants: Vec<String> = src.lines().take_while(|l| l.starts_with("// expect:")).map(|l| l.trim_start_matches("// expect:").trim().to_string()).collect();
             let out = firefly(&p);
             let stderr = String::from_utf8_lossy(&out.stderr);
             assert!(!out.status.success(), "{} should fail", p.display());
-            assert!(stderr.contains(&want), "{}: expected '{want}' in stderr, got:\n{stderr}", p.display());
+            assert_eq!(out.status.code(), Some(1), "{} should exit with status 1", p.display());
+            for want in &wants {
+                assert!(stderr.contains(want.as_str()), "{}: expected '{want}' in stderr, got:\n{stderr}", p.display());
+            }
             n += 1;
         }
     }
@@ -64,4 +68,57 @@ fn compiled_executables_match_expected_output() {
     }
     let _ = fs::remove_dir_all(&tmp);
     assert!(n >= 8, "expected at least 8 programs, found {n}");
+}
+
+/// Stack traces from native executables (both backends) match the JIT's, and `--no-trace` drops them.
+#[test]
+fn stack_traces_in_executables() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/errors");
+    let tmp = std::env::temp_dir().join(format!("firefly-trace-test-{}", std::process::id()));
+    fs::create_dir_all(&tmp).unwrap();
+    for name in ["rt_trace", "rt_trace_exception"] {
+        let src = dir.join(format!("{name}.firefly"));
+        let text = fs::read_to_string(&src).unwrap();
+        let wants: Vec<&str> = text.lines().take_while(|l| l.starts_with("// expect:")).map(|l| l.trim_start_matches("// expect:").trim()).collect();
+        for (backend, extra) in [("c", None), ("cranelift", None), ("c", Some("--no-trace"))] {
+            let exe = tmp.join(format!("{name}_{backend}{}", if extra.is_some() { "_nt" } else { "" }));
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_firefly"));
+            cmd.arg("build").arg(&src).arg("-o").arg(&exe).arg("--backend").arg(backend);
+            if let Some(x) = extra {
+                cmd.arg(x);
+            }
+            let b = cmd.output().unwrap();
+            assert!(b.status.success(), "build failed: {}", String::from_utf8_lossy(&b.stderr));
+            let out = Command::new(&exe).output().unwrap();
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert_eq!(out.status.code(), Some(1));
+            for w in &wants {
+                if extra.is_some() && w.starts_with("at ") {
+                    assert!(!stderr.contains(w), "{name} ({backend}, --no-trace): unexpected '{w}' in:\n{stderr}");
+                } else {
+                    assert!(stderr.contains(w), "{name} ({backend}): expected '{w}' in:\n{stderr}");
+                }
+            }
+        }
+    }
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+/// `firefly debug --batch` stops at a Firefly line in gdb, shows locals by name and Firefly frames.
+#[test]
+fn debugger_maps_to_firefly_sources() {
+    let have_gdb = Command::new("gdb").arg("--version").output().map(|o| o.status.success()).unwrap_or(false);
+    if !have_gdb {
+        eprintln!("gdb not installed: skipped");
+        return;
+    }
+    let tmp = std::env::temp_dir().join(format!("firefly-debug-test-{}.firefly", std::process::id()));
+    fs::write(&tmp, "int fib(int n) {\n    if n < 2 { return n }\n    int a = fib(n - 1)\n    int b = fib(n - 2)\n    return a + b\n}\nprint(fib(5))\n").unwrap();
+    let file = tmp.file_name().unwrap().to_string_lossy().into_owned();
+    let out = Command::new(env!("CARGO_BIN_EXE_firefly")).arg("debug").arg(&tmp).arg("--break").arg(format!("{file}:5")).arg("--batch").output().unwrap();
+    let _ = fs::remove_file(&tmp);
+    let text = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
+    assert!(text.contains(&format!("fn_fib (n=2) at {}", tmp.display())), "breakpoint not hit at a Firefly line:\n{text}");
+    assert!(text.contains(&format!("{file}:5")) && text.contains("a = 1") && text.contains("b = 0"), "locals/lines missing:\n{text}");
+    assert!(text.contains("in firefly_user_main () at"), "backtrace lacks Firefly frames:\n{text}");
 }

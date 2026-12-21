@@ -129,6 +129,9 @@ pub enum ExprKind {
     UnitLit { value: Box<Expr>, unit: Box<Expr> },
     /// a unit name inside a unit expression
     UnitRef(String),
+    /// a generic class named with type arguments, `Box<int>`: only as the receiver of
+    /// `.field` / `.method(...)` (static members of that instantiation)
+    TypeName(TypeExpr),
 }
 
 #[derive(Clone, Debug)]
@@ -182,6 +185,20 @@ pub enum StmtKind {
     /// `unsafe { ... }`: a transparent scope in which raw-memory builtins are allowed
     Unsafe(Vec<Stmt>),
     Return(Option<Expr>),
+    /// `throw expr` (an Exception object)
+    Throw(Expr),
+    /// `try { } catch (Type name) { } ... finally { }`
+    Try { body: Vec<Stmt>, catches: Vec<CatchClause>, finally: Option<Vec<Stmt>> },
+}
+
+/// `catch (Type name) { body }`; `ty` is None for a catch-all (`catch e`, `catch (e)`, `catch`).
+#[derive(Clone, Debug)]
+pub struct CatchClause {
+    pub ty: Option<TypeExpr>,
+    pub name: String,
+    pub body: Vec<Stmt>,
+    pub line: u32,
+    pub col: u32,
 }
 
 #[derive(Clone, Debug)]
@@ -333,6 +350,8 @@ pub struct ImportItem {
 pub struct Items {
     pub externs: Vec<ExternItem>,
     pub links: Vec<String>,
+    /// structs declared `extern struct`: C layout, passable to `extern` functions by pointer
+    pub c_structs: Vec<String>,
     pub units: Vec<UnitItem>,
     pub fns: Vec<FnItem>,
     pub structs: Vec<StructItem>,
@@ -358,6 +377,7 @@ impl Items {
         self.units.extend(o.units);
         self.externs.extend(o.externs);
         self.links.extend(o.links);
+        self.c_structs.extend(o.c_structs);
     }
 }
 
@@ -382,4 +402,6 @@ pub struct UnitItem {
 pub struct ExternItem {
     pub item: FnItem,
     pub symbol: String,
+    /// `extern int printf(string fmt, ...)`
+    pub variadic: bool,
 }

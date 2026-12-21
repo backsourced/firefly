@@ -1,0 +1,69 @@
+// SQLite: schema, parameterized statements, typed getters, NULLs, JSON rows, transactions.
+Db db = Db.memory()
+db.exec_script("CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL, age INT, score REAL, bio TEXT); " +
+               "CREATE INDEX users_age ON users(age);").unwrap()
+print(db.exec("INSERT INTO users (name, age, score, bio) VALUES (?, ?, ?, ?)", ["Ada", 36, 9.5, "first programmer"]))
+print(db.last_insert_id())
+db.exec("INSERT INTO users (name, age, score, bio) VALUES (?, ?, ?, ?)", ["Grace", 85, 8.25, JNull]).unwrap()
+// values are never spliced into the SQL text
+string evil = "Robert'); DROP TABLE users;--"
+db.exec("INSERT INTO users (name, age) VALUES (?, ?)", [evil, 10]).unwrap()
+print(db.last_insert_id(), db.changes())
+
+for r in db.query("SELECT id, name, age, score, bio FROM users ORDER BY id").unwrap() {
+    print(r.get_int("id"), r.get_str("name"), r.get_int("age"), r.get_float("score"), r.is_null("bio"), r.get_str("bio"))
+}
+List<Row> rows = db.query("SELECT name, age FROM users WHERE age > ? ORDER BY age DESC", [20]).unwrap()
+print(rows.len(), rows[0].columns(), rows[0].to_json(), rows_to_json(rows))
+print(db.query_one("SELECT count(*) AS n, avg(age) AS mean FROM users").unwrap().unwrap().to_json())
+print(db.query_one("SELECT * FROM users WHERE id = ?", [99]).unwrap().is_none())
+print(db.exec("UPDATE users SET age = age + 1 WHERE age < ?", [50]))
+print(db.exec("DELETE FROM users WHERE name = ?", [evil]))
+
+// errors come back as Err values
+print(db.exec("INSERT INTO nowhere VALUES (1)"))
+print(db.query("SELEC 1"))
+print(db.exec("INSERT INTO users (name) VALUES (?)", [JNull]))
+
+// transactions: Ok commits, Err (or a panic) rolls back
+var ok = db.transaction(() -> {
+    db.exec("INSERT INTO users (name, age) VALUES (?, ?)", ["Linus", 54])?
+    db.exec("INSERT INTO users (name, age) VALUES (?, ?)", ["Ken", 81])?
+    return Ok(true)
+})
+var failed = db.transaction(() -> {
+    db.exec("INSERT INTO users (name, age) VALUES (?, ?)", ["Ghost", 1])?
+    db.exec("INSERT INTO users (nope) VALUES (?)", [1])?
+    return Ok(true)
+})
+var panicked = db.transaction(() -> {
+    db.exec("INSERT INTO users (name, age) VALUES (?, ?)", ["Phantom", 2])?
+    List<int> empty = []
+    print(empty[1])
+    return Ok(true)
+})
+print(ok, failed.is_err(), panicked.is_err(), db.in_transaction())
+List<string> names = []
+for r in db.query("SELECT name FROM users ORDER BY id").unwrap() { names.push(r.get_str("name")) }
+print(names)
+
+// manual transactions and booleans / blobs-as-text
+db.begin().unwrap()
+db.exec("CREATE TABLE flags (k TEXT, on_ INT)").unwrap()
+db.exec("INSERT INTO flags VALUES (?, ?), (?, ?)", ["a", true, "b", false]).unwrap()
+print(db.in_transaction())
+db.commit().unwrap()
+for r in db.query("SELECT k, on_ FROM flags").unwrap() { print(r.get_str("k"), r.get_bool("on_")) }
+
+// file databases persist (a table of its own, so parallel test runs do not collide)
+string path = "/tmp/firefly_db_test.sqlite"
+string table = "kv_{int(clock() * 1000000.0)}"
+Db f = Db.open(path).unwrap()
+f.exec("CREATE TABLE {table} (k TEXT PRIMARY KEY, v TEXT)").unwrap()
+f.exec("INSERT INTO {table} VALUES (?, ?)", ["greeting", "héllo wörld"]).unwrap()
+f.close()
+Db g = Db.open(path).unwrap()
+print(g.query("SELECT v FROM {table} WHERE k = ?", ["greeting"]).unwrap()[0].get_str("v"))
+g.exec("DROP TABLE {table}").unwrap()
+g.close()
+print(Db.open("/nonexistent/dir/x.db").is_err())

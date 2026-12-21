@@ -1,0 +1,80 @@
+/* Firefly runtime for WebAssembly (C implementation of the Rust runtime in rt/).
+ *
+ * Compiled with `zig cc -target wasm32-wasi`. Every value crosses the boundary to generated
+ * code as i64 (integers, raw bits, pointers zero-extended from 32 bits) or double, exactly
+ * like the native runtime; heap layouts are identical (8-byte slots).
+ *
+ * GC contract (see gc.c): a collection only happens when a runtime entry point polls
+ * (`ff_gc_poll`) *before* it allocates anything, so runtime C code never has to root its
+ * own temporaries: all live pointers at a poll are in the generated code's shadow-stack
+ * root slots, in registered globals or reachable from them. */
+#ifndef FIREFLY_RT_H
+#define FIREFLY_RT_H
+#include <stdint.h>
+#include <stddef.h>
+#include <string.h>
+
+typedef int64_t i64;
+typedef uint64_t u64;
+typedef uint32_t u32;
+typedef uint8_t u8;
+
+#define P(x) ((char *)(uintptr_t)(x))
+#define W(x) ((i64)(uintptr_t)(x))
+#define NORETURN __attribute__((noreturn))
+#define EXPORT(n) __attribute__((export_name(n), used))
+#define IMPORT(m, n) __attribute__((import_module(m), import_name(n)))
+
+/* gc.c */
+void ff_gc_poll(void);
+void *ff_alloc(size_t size, int scan); /* zeroed; never collects */
+void ff_gc_collect(void);
+i64 ff_heap_bytes(void);
+extern int ff_gc_inhibit;
+void ff_root_add(i64 p);
+void ff_root_remove(i64 p);
+void firefly_gc_collect(void);
+
+/* text.c */
+i64 ff_mk_str(const void *b, size_t n);
+static inline const u8 *ff_bytes(i64 s, size_t *n) {
+    if (s == 0) {
+        *n = 0;
+        return (const u8 *)"";
+    }
+    *n = (size_t) * (i64 *)P(s);
+    return (const u8 *)P(s) + 8;
+}
+size_t ff_fmt_debug(double v, int is_f32, char *out); /* Rust `{:?}` of f64 / f32 */
+int ff_utf8_next(const u8 *s, size_t n, size_t *i);  /* lossy decode: U+FFFD on errors */
+size_t ff_utf8_put(u32 c, char *out);
+
+/* fmath.c: correctly rounded / glibc-compatible libm replacements */
+double ff_m_sin(double), ff_m_cos(double), ff_m_tan(double), ff_m_asin(double), ff_m_acos(double), ff_m_atan(double);
+double ff_m_atan2(double, double), ff_m_sinh(double), ff_m_cosh(double), ff_m_tanh(double), ff_m_exp(double);
+double ff_m_log(double), ff_m_log10(double), ff_m_cbrt(double), ff_m_pow(double, double), ff_m_hypot(double, double);
+
+/* sys.c */
+NORETURN void ff_rt_error(i64 line, const char *msg);
+void ff_out(const void *b, size_t n);
+void ff_err(const void *b, size_t n);
+void ff_flush(void);
+
+/* coll.c */
+i64 ff_list_new(i64 flags);         /* never collects */
+void ff_list_push(i64 l, i64 v);     /* never collects */
+
+/* growable byte buffer (malloc, not GC) */
+typedef struct {
+    char *p;
+    size_t n, cap;
+} Buf;
+void buf_put(Buf *b, const void *s, size_t n);
+static inline void buf_puts(Buf *b, const char *s) { buf_put(b, s, strlen(s)); }
+static inline void buf_free(Buf *b) {
+    extern void free(void *);
+    free(b->p);
+    b->p = 0;
+    b->n = b->cap = 0;
+}
+#endif

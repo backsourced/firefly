@@ -1,0 +1,39 @@
+// Static fields of generic classes. A static whose type mentions a type parameter exists once
+// per instantiation (Box<int> and Box<string> each have their own `all` and `last`, like C#);
+// a static whose type does not mention one (`made`) is a single variable shared by all.
+class Box<T> {
+    static int made = 0
+    static List<T> all = new List<T>()
+    static T last
+    T v
+    Box(T v) { this.v = v; made += 1; all.push(v); last = v }
+    static int count() { return all.len() }
+    int shared() { return made }
+}
+Box<int> a = new Box<int>(1)
+Box<int> a2 = new Box<int>(2)
+Box<string> b = new Box<string>("x")
+print(Box.made, a.shared(), b.shared())
+print(Box<int>.count(), Box<string>.count())
+print(Box<int>.all, Box<string>.all, Box<int>.last, Box<string>.last)
+Box<string>.last = "changed"
+Box<int>.last += 40
+// an instantiation never constructed still has its statics (zero / initialiser values)
+print(Box<string>.last, Box<int>.last, Box<float>.count(), Box<float>.last)
+
+// reached through a type parameter of a generic function
+class Reg<K> {
+    static Map<string, K> items = new Map<string, K>()
+    static int hits = 0
+    static void put(string n, K v) { items[n] = v; hits += 1 }
+}
+void remember<T>(string n, T v) { Reg<T>.put(n, v) }
+remember("a", 1)
+remember("b", 2.5)
+remember("c", 3)
+print(Reg<int>.items, Reg<float>.items, Reg.hits)
+
+// `<` after a capitalised name is still a comparison when no `.member` follows
+int Lo = 1
+int Hi = 2
+print(Lo < Hi, Lo > Hi)

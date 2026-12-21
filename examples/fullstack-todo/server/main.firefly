@@ -1,0 +1,62 @@
+// Back end: a JSON API over SQLite, plus the built client in public/.
+import "shared/model"
+
+string db_path = if env("TODO_DB") != "" { env("TODO_DB") } else { "todos.db" }
+Db db = Db.open(db_path).unwrap()
+db.exec("CREATE TABLE IF NOT EXISTS todos (id INTEGER PRIMARY KEY, title TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0)").unwrap()
+
+Todo row_todo(Row r) { return Todo(r.get_int("id"), r.get_str("title"), r.get_int("done") != 0) }
+
+Option<Todo> find(int id) {
+    return match db.query_one("SELECT id, title, done FROM todos WHERE id = ?", [id]).unwrap() {
+        Some(r) => Some(row_todo(r)),
+        None => None
+    }
+}
+
+Server app = new Server()
+app.log_requests(env("FIREFLY_DEV") != "")
+
+app.get("/api/todos", req -> {
+    List<Todo> out = []
+    for r in db.query("SELECT id, title, done FROM todos ORDER BY id").unwrap() { out.push(row_todo(r)) }
+    return Response.json(to_json(out))
+})
+
+app.post("/api/todos", req -> {
+    return match NewTodo::from_json(req.body) {
+        Ok(n) => {
+            string title = n.title.trim()
+            if title == "" { return Response.bad_request("title is empty") }
+            db.exec("INSERT INTO todos (title, done) VALUES (?, 0)", [title]).unwrap()
+            Response.json(to_json(Todo(db.last_insert_id(), title, false))).with_status(201)
+        },
+        Err(e) => Response.bad_request(e)
+    }
+})
+
+app.patch("/api/todos/:id", req -> {
+    int id = parse_int(req.param("id")).unwrap_or(-1)
+    TodoPatch p = match TodoPatch::from_json(req.body) {
+        Ok(p) => p,
+        Err(e) => { return Response.bad_request(e) }
+    }
+    if let Some(t) = p.title { db.exec("UPDATE todos SET title = ? WHERE id = ?", [t, id]).unwrap() }
+    if let Some(d) = p.done { db.exec("UPDATE todos SET done = ? WHERE id = ?", [if d { 1 } else { 0 }, id]).unwrap() }
+    return match find(id) {
+        Some(t) => Response.json(to_json(t)),
+        None => Response.not_found()
+    }
+})
+
+app.delete("/api/todos/:id", req -> {
+    int id = parse_int(req.param("id")).unwrap_or(-1)
+    db.exec("DELETE FROM todos WHERE id = ?", [id]).unwrap()
+    return Response.empty(204)
+})
+
+app.static_dir("/", "public")
+
+int port = parse_int(env("PORT")).unwrap_or(8080)
+print("fullstack-todo: http://localhost:{port}/  (database {db_path})")
+app.listen(port)

@@ -1,0 +1,14 @@
+12 0
+bright 0
+unset -> None
+bright
+1.4142135 7 2147483647
+true
+[-3, 0, 7, 7, 19, 42, 100]
+100 -3
+true
+2000-2-29 1:2:3 wday=2 yday=59
+951958923 3/2
+round trip
+-5 1.5 true
+true

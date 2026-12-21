@@ -72,7 +72,17 @@ impl Scan {
             }
             StmtKind::Unsafe(body) => self.stmts(body, lam),
             StmtKind::Labeled(_, inner) => self.stmt(inner, lam),
-            StmtKind::Return(Some(e)) => self.expr(e, lam),
+            StmtKind::Return(Some(e)) | StmtKind::Throw(e) => self.expr(e, lam),
+            StmtKind::Try { body, catches, finally } => {
+                self.stmts(body, lam);
+                for c in catches {
+                    self.declared.insert(c.name.clone());
+                    self.stmts(&c.body, lam);
+                }
+                if let Some(f) = finally {
+                    self.stmts(f, lam);
+                }
+            }
             StmtKind::Return(None) | StmtKind::Break | StmtKind::Continue | StmtKind::BreakTo(_) | StmtKind::ContinueTo(_) => {}
         }
     }
@@ -82,7 +92,7 @@ impl Scan {
             ExprKind::Ident(n) => {
                 self.used.insert(n.clone());
             }
-            ExprKind::Int(_) | ExprKind::Char(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Path(_) | ExprKind::Super | ExprKind::UnitRef(_) => {}
+            ExprKind::Int(_) | ExprKind::Char(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Path(_) | ExprKind::Super | ExprKind::UnitRef(_) | ExprKind::TypeName(_) => {}
             ExprKind::UnitLit { value, .. } => self.expr(value, lam),
             ExprKind::Interp(parts) => {
                 for p in parts {

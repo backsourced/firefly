@@ -16,7 +16,7 @@ timeit() { # exe outfile
 printf "%-8s %9s | %9s %6s | %9s %6s | %9s %6s   %s\n" bench "rust ms" "cranelift" ratio "c+gcc" ratio "c+clang" ratio "outputs match"
 for n in ${BENCHES:-fib matmul sieve mandel}; do
   rustc -C opt-level=3 -o $OUT/rs_$n $n.rs 2>/dev/null || exit 1
-  $FIREFLY build $n.firefly -o $OUT/cl_$n >/dev/null || exit 1
+  $FIREFLY build $n.firefly -o $OUT/cl_$n --backend cranelift >/dev/null || exit 1
   CC=gcc $FIREFLY build $n.firefly -o $OUT/gcc_$n --backend c $FLAGS >/dev/null || exit 1
   have_clang=1; CC=clang $FIREFLY build $n.firefly -o $OUT/clang_$n --backend c $FLAGS >/dev/null 2>&1 || have_clang=0
   rs=$(timeit $OUT/rs_$n $OUT/rs_out_$n)

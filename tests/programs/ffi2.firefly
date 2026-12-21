@@ -1,0 +1,86 @@
+// posix-only: uses setenv, gmtime_r and timegm, which the Windows C library lacks
+// Richer C FFI against libc/libm only: strings, pointers, C-layout structs, callbacks
+// (runs on the JIT, Cranelift AOT and C back ends; variadics are in ffi_variadic.firefly).
+link "m"
+
+extern int strlen(string s)
+extern i32 setenv(string name, string value, i32 overwrite)
+extern string getenv(string name)                        // NULL -> ""
+extern Option<string> getenv_opt(string name) = "getenv" // NULL -> None
+extern f32 sqrtf(f32 x)
+extern i32 abs32(i32 x) = "abs"
+extern ptr malloc(int n)
+extern void free(ptr p)
+extern void qsort(ptr base, int n, int size, fn(ptr, ptr) -> i32 cmp)
+
+// struct tm (glibc x86-64/aarch64 layout)
+extern struct Tm { i32 sec; i32 min; i32 hour; i32 mday; i32 mon; i32 year; i32 wday; i32 yday; i32 isdst; int gmtoff; ptr zone }
+extern ptr gmtime_r(ptr t, Tm out)   // out-parameter
+extern int timegm(Tm tm)             // reads the struct and normalizes it in place
+
+extern struct Pair { i32 a; f32 b; u8 c; float d }
+
+print(strlen("hello, world"), strlen(""))
+setenv("FIREFLY_FFI2", "bright", 1)
+print(getenv("FIREFLY_FFI2"), getenv("FIREFLY_FFI2_UNSET").len())
+match getenv_opt("FIREFLY_FFI2_UNSET") {
+    Some(v) => print("set:", v)
+    None => print("unset -> None")
+}
+print(getenv_opt("FIREFLY_FFI2").unwrap_or("?"))
+print(sqrtf(2.0), abs32(-7), abs32(-2147483647))
+
+// qsort with a Firefly comparator
+i32 by_value(ptr a, ptr b) {
+    unsafe {
+        int x = load_int(a, 0)
+        int y = load_int(b, 0)
+        if x < y { return -1 }
+        if x > y { return 1 }
+        return 0
+    }
+}
+i32 descending(ptr a, ptr b) { return -by_value(a, b) }
+List<int> nums = [42, 7, -3, 19, 0, 7, 100]
+unsafe {
+    ptr buf = malloc(8 * nums.len())
+    print(buf != 0)
+    for i in 0..nums.len() { store_int(buf, 8 * i, nums[i]) }
+    qsort(buf, nums.len(), 8, by_value)
+    List<int> out = []
+    for i in 0..nums.len() { out.push(load_int(buf, 8 * i)) }
+    print(out)
+    qsort(buf, nums.len(), 8, descending)
+    print(load_int(buf, 0), load_int(buf, 8 * (nums.len() - 1)))
+    free(buf)
+}
+
+// struct out-parameter
+Tm tm = Tm(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+unsafe {
+    ptr t = alloc(8)
+    store_int(t, 0, 951782400 + 3723)   // 2000-02-29 01:02:03 UTC
+    ptr r = gmtime_r(t, tm)
+    print(r != 0)
+}
+print("{tm.year + 1900}-{tm.mon + 1}-{tm.mday} {tm.hour}:{tm.min}:{tm.sec} wday={tm.wday} yday={tm.yday}")
+// in/out: day 31 of February is normalized by timegm
+tm.mday = 31
+tm.mon = 1
+int secs = timegm(tm)
+print(secs, "{tm.mon + 1}/{tm.mday}")
+
+// raw C memory helpers
+unsafe {
+    ptr c = to_cstr("round trip")
+    print(from_cstr(c))
+    c_free(c)
+    ptr p = c_alloc(32)
+    store_i32(p, 0, -5)
+    store_f32(p, 4, 1.5)
+    store_ptr(p, 8, p)
+    print(load_i32(p, 0), load_f32(p, 4), load_ptr(p, 8) == p)
+    c_free(p)
+}
+ptr nothing = 0
+print(nothing == 0)

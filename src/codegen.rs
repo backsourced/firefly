@@ -26,6 +26,24 @@ fn cl_ty(t: &Ty) -> Option<Type> {
     }
 }
 
+/// Register type of a C-level extern parameter/result (narrow ints travel normalized in 64 bits).
+fn c_abi_ty(t: &Ty) -> Type {
+    match t {
+        Ty::F32 => types::F32,
+        t if t.is_floatlike() => types::F64,
+        _ => types::I64,
+    }
+}
+
+/// An index operand proven in bounds by `bce.rs` (`InBounds`) needs no check: returns the inner
+/// expression and whether a check is still required.
+fn unwrap_in_bounds(e: &TExpr) -> (&TExpr, bool) {
+    match &e.kind {
+        TK::InBounds(x) => (x, false),
+        _ => (e, true),
+    }
+}
+
 fn is_ptr(t: &Ty) -> bool {
     !matches!(t, Ty::Int | Ty::Float | Ty::Char | Ty::Sized(_) | Ty::F32 | Ty::Bool | Ty::Void | Ty::Never)
 }
@@ -63,10 +81,37 @@ struct Shared {
     globals: Vec<DataId>,
     devirt: Vec<Option<usize>>,
     externs: Vec<FuncId>,
+    /// safepoint flag: its address (JIT) or an imported data symbol (object files)
+    sp_flag: (usize, Option<DataId>),
+    /// register-preserving slow path of a poll (x86-64), else `firefly_safepoint` is called
+    sp_stub: Option<FuncId>,
+    /// object files: the stack-trace table the entry point registers (see `define_trace_table`)
+    trace_tab: Option<DataId>,
+    /// first global to register as a collector root (REPL: earlier ones already are)
+    roots_from: usize,
 }
 
-fn compile_all<M: Module>(module: &mut M, prog: &Program, table: &[RtFn]) -> Result<Vec<FuncId>, String> {
-    let mut sh = Shared { rt: HashMap::new(), fids: Vec::new(), strs: HashMap::new(), classes: HashMap::new(), globals: Vec::new(), devirt: prog.slot_single.clone(), externs: Vec::new() };
+fn compile_all<M: Module>(module: &mut M, prog: &Program, table: &[RtFn], jit_flag: Option<usize>) -> Result<Vec<FuncId>, String> {
+    compile_all_repl(module, prog, table, jit_flag, None)
+}
+
+/// `repl`: globals live in caller-provided cells (imported symbols `ffrepl_cell_<k>`), and only
+/// globals from index `.0` on are registered as new collector roots.
+fn compile_all_repl<M: Module>(module: &mut M, prog: &Program, table: &[RtFn], jit_flag: Option<usize>, repl: Option<usize>) -> Result<Vec<FuncId>, String> {
+    let sp_flag = match jit_flag {
+        Some(a) => (a, None),
+        None => (0, Some(module.declare_data("firefly_safepoint_flag", Linkage::Import, true, false).map_err(|e| e.to_string())?)),
+    };
+    let mut sh = Shared { rt: HashMap::new(), fids: Vec::new(), strs: HashMap::new(), classes: HashMap::new(), globals: Vec::new(), devirt: prog.slot_single.clone(), externs: Vec::new(), sp_flag, sp_stub: None, trace_tab: None, roots_from: repl.unwrap_or(0) };
+    TRACE_LINES.with(|t| t.borrow_mut().clear());
+    if jit_flag.is_none() && crate::debuginfo::trace_on() {
+        sh.trace_tab = Some(module.declare_data("firefly_trace_tab", Linkage::Local, false, false).map_err(|e| e.to_string())?);
+    }
+    if let Some((name, _)) = firefly_rt::thread::safepoint_stub() {
+        let mut sig = module.make_signature();
+        sig.call_conv = cranelift_codegen::isa::CallConv::PreserveAll;
+        sh.sp_stub = Some(module.declare_function(name, Linkage::Import, &sig).map_err(|e| e.to_string())?);
+    }
     for f in table {
         let mut sig = module.make_signature();
         for p in &f.params {
@@ -87,25 +132,32 @@ fn compile_all<M: Module>(module: &mut M, prog: &Program, table: &[RtFn]) -> Res
     for x in &prog.externs {
         let mut sig = module.make_signature();
         for p in &x.params {
-            sig.params.push(AbiParam::new(if p.is_floatlike() { types::F64 } else { types::I64 }));
+            sig.params.push(AbiParam::new(c_abi_ty(p)));
         }
         if x.ret != Ty::Void {
-            sig.returns.push(AbiParam::new(if x.ret.is_floatlike() { types::F64 } else { types::I64 }));
+            sig.returns.push(AbiParam::new(c_abi_ty(&x.ret)));
         }
         let id = module.declare_function(&x.sym, Linkage::Import, &sig).map_err(|e| e.to_string())?;
         sh.externs.push(id);
     }
+    let symbols = crate::debuginfo::symbol_names(prog);
     for (i, f) in prog.funcs.iter().enumerate() {
         let ptys: Vec<Ty> = f.params.iter().map(|&p| f.var_tys[p].clone()).collect();
         let sig = make_sig(module, &ptys, &f.ret);
         let (name, linkage) = if i == prog.main {
             ("firefly_user_main".to_string(), Linkage::Export)
         } else {
-            (format!("ff_{i}"), Linkage::Local)
+            // readable symbol names (debuggers show them): fn_<name>
+            (symbols[i].clone(), Linkage::Local)
         };
         sh.fids.push(module.declare_function(&name, linkage, &sig).map_err(|e| e.to_string())?);
     }
     for k in 0..prog.globals.len() {
+        if repl.is_some() {
+            let id = module.declare_data(&format!("ffrepl_cell_{k}"), Linkage::Import, true, false).map_err(|e| e.to_string())?;
+            sh.globals.push(id);
+            continue;
+        }
         let id = module.declare_data(&format!("ffglobal_{k}"), Linkage::Local, true, false).map_err(|e| e.to_string())?;
         let mut d = DataDescription::new();
         d.define(vec![0u8; 8].into_boxed_slice());
@@ -163,6 +215,8 @@ fn compile_all<M: Module>(module: &mut M, prog: &Program, table: &[RtFn]) -> Res
                 term: false,
                 refs: HashMap::new(),
                 nstr: 0,
+                called: false,
+                cur_line: 0,
             };
             g.gen_function(f, i == prog.main);
             let cfg = g.module.target_config();
@@ -173,21 +227,37 @@ fn compile_all<M: Module>(module: &mut M, prog: &Program, table: &[RtFn]) -> Res
         module
             .define_function(id, &mut ctx)
             .map_err(|e| format!("code generation failed for '{}': {e:?}", f.name))?;
+        if crate::debuginfo::trace_on() {
+            let r = line_ranges(&ctx);
+            TRACE_LINES.with(|t| t.borrow_mut().push(r));
+        }
+    }
+    if let Some(tab) = sh.trace_tab {
+        define_trace_table(module, prog, &sh.fids, tab)?;
     }
     module.clear_context(&mut ctx);
     Ok(sh.fids)
 }
 
 pub fn jit_run(prog: &Program, args: Vec<String>) -> Result<i32, String> {
+    no_asm(prog)?;
     let table = firefly_rt::table();
-    let mut builder = JITBuilder::with_flags(&[("opt_level", "speed")], default_libcall_names())
-        .map_err(|e| format!("cannot configure the JIT: {e}"))?;
+    // the JIT always runs on this machine: tune for its CPU (AVX, BMI, FMA, ... as detected)
+    let pic = if cfg!(target_arch = "x86_64") { "true" } else { "false" };
+    let isa = target_isa(true, &[("is_pic", pic), ("use_colocated_libcalls", "false")]).map_err(|e| format!("cannot configure the JIT: {e}"))?;
+    let mut builder = JITBuilder::with_isa(isa, default_libcall_names());
     for f in &table {
         builder.symbol(f.name, f.addr as *const u8);
     }
+    if let Some((name, addr)) = firefly_rt::thread::safepoint_stub() {
+        builder.symbol(name, addr as *const u8);
+    }
     let mut module = JITModule::new(builder);
-    let fids = compile_all(&mut module, prog, &table)?;
+    let fids = compile_all(&mut module, prog, &table, Some(firefly_rt::thread::safepoint_flag_addr()))?;
     module.finalize_definitions().map_err(|e| e.to_string())?;
+    if crate::debuginfo::trace_on() {
+        register_jit_traces(&module, prog, &fids);
+    }
     let ptr = module.get_finalized_function(fids[prog.main]);
     firefly_rt::sys::set_args(args);
     let entry: extern "C" fn() = unsafe { std::mem::transmute(ptr) };
@@ -196,18 +266,98 @@ pub fn jit_run(prog: &Program, args: Vec<String>) -> Result<i32, String> {
     Ok(0)
 }
 
-pub fn compile_object(prog: &Program) -> Result<Vec<u8>, String> {
+/// Inline assembly is compiled only by the C backend.
+/// REPL: run one input's program in this process. Global `k` lives in the 8-byte cell at
+/// `cells[k]` (cells persist across inputs); `new_from` globals are already collector roots.
+/// The compiled code is kept alive forever (later inputs may hold its closures and strings).
+/// Returns the message of a runtime error, which is caught instead of ending the process.
+pub fn jit_run_repl(prog: &Program, cells: &[usize], new_from: usize) -> Result<Option<String>, String> {
+    no_asm(prog)?;
+    if let Err(e) = crate::driver::jit_load_links(&prog.links) {
+        return Err(format!("cannot load a linked library in the REPL: {e}"));
+    }
     let table = firefly_rt::table();
+    let mut builder = JITBuilder::with_flags(&[("opt_level", "speed")], default_libcall_names())
+        .map_err(|e| format!("cannot configure the JIT: {e}"))?;
+    for f in &table {
+        builder.symbol(f.name, f.addr as *const u8);
+    }
+    if let Some((name, addr)) = firefly_rt::thread::safepoint_stub() {
+        builder.symbol(name, addr as *const u8);
+    }
+    for (k, &c) in cells.iter().enumerate() {
+        builder.symbol(format!("ffrepl_cell_{k}"), c as *const u8);
+    }
+    let mut module = JITModule::new(builder);
+    let fids = compile_all_repl(&mut module, prog, &table, Some(firefly_rt::thread::safepoint_flag_addr()), Some(new_from))?;
+    module.finalize_definitions().map_err(|e| e.to_string())?;
+    let ptr = module.get_finalized_function(fids[prog.main]);
+    std::mem::forget(module);
+    REPL_ENTRY.store(ptr as usize, std::sync::atomic::Ordering::SeqCst);
+    *REPL_ERR.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    firefly_rt::sys::set_args(vec![]);
+    firefly_rt::run_big_stack(repl_main);
+    Ok(REPL_ERR.lock().unwrap_or_else(|e| e.into_inner()).take())
+}
+
+static REPL_ENTRY: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static REPL_ERR: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+extern "C" fn repl_trampoline(_closure: i64) {
+    let f: extern "C" fn() = unsafe { std::mem::transmute(REPL_ENTRY.load(std::sync::atomic::Ordering::SeqCst)) };
+    f();
+}
+
+extern "C" fn repl_main() {
+    // a closure object is [code pointer, captures...]
+    let clo: Box<usize> = Box::new(repl_trampoline as *const () as usize);
+    if firefly_rt::recover::firefly_catch(&*clo as *const usize as i64) != 0 {
+        let m = firefly_rt::text::text(firefly_rt::recover::firefly_panic_message()).into_owned();
+        *REPL_ERR.lock().unwrap_or_else(|e| e.into_inner()) = Some(m);
+    }
+}
+
+pub fn no_asm(prog: &Program) -> Result<(), String> {
+    if prog.uses_asm {
+        return Err("error: this program uses inline assembly (asm/asm_int/asm_float), which only the C backend supports; build with `--backend c` (the default) or use `firefly run`".into());
+    }
+    if let Some(x) = prog.externs.iter().find(|x| x.variadic) {
+        return Err(format!("error: '{}' is a variadic C function (`...`), which only the C backend can call; build with `--backend c` (the default) or use `firefly run`", x.sym));
+    }
+    Ok(())
+}
+
+/// Target ISA for the host architecture, optimising for speed. `native`: use every instruction-set
+/// extension this CPU has (like `-march=native`); otherwise the portable baseline of the
+/// architecture (x86-64: SSE2), so the executable runs on any machine of that architecture.
+fn target_isa(native: bool, extra: &[(&str, &str)]) -> Result<cranelift_codegen::isa::OwnedTargetIsa, String> {
     let mut flags = settings::builder();
     flags.set("opt_level", "speed").map_err(|e| e.to_string())?;
-    flags.set("is_pic", "true").map_err(|e| e.to_string())?;
-    let isa = cranelift_native::builder()
+    // the IR is generated, not hand-written: skip the verifier pass (compile time only)
+    flags.set("enable_verifier", "false").map_err(|e| e.to_string())?;
+    // 32-byte function alignment: run times no longer depend on where a function happens to land
+    flags.set("log2_min_function_alignment", "5").map_err(|e| e.to_string())?;
+    if crate::debuginfo::trace_on() {
+        // stack traces walk the frame-pointer chain
+        flags.set("preserve_frame_pointers", "true").map_err(|e| e.to_string())?;
+    }
+    for (k, v) in extra {
+        flags.set(k, v).map_err(|e| e.to_string())?;
+    }
+    cranelift_native::builder_with_options(native)
         .map_err(|e| e.to_string())?
         .finish(settings::Flags::new(flags))
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| e.to_string())
+}
+
+/// Object file for `firefly build --backend cranelift` (`native`: `--native`, tune for this CPU).
+pub fn compile_object(prog: &Program, native: bool) -> Result<Vec<u8>, String> {
+    no_asm(prog)?;
+    let table = firefly_rt::table();
+    let isa = target_isa(native, &[("is_pic", "true")])?;
     let builder = ObjectBuilder::new(isa, "firefly_program", default_libcall_names()).map_err(|e| e.to_string())?;
     let mut module = ObjectModule::new(builder);
-    compile_all(&mut module, prog, &table)?;
+    compile_all(&mut module, prog, &table, None)?;
     let product = module.finish();
     product.emit().map_err(|e| e.to_string())
 }
@@ -225,6 +375,104 @@ struct FnGen<'a, 'm, M: Module> {
     term: bool,
     refs: HashMap<FuncId, FuncRef>,
     nstr: usize,
+    /// a call to a Firefly (or foreign) function has been emitted: returns from here on poll
+    called: bool,
+    /// source line of the code being generated (instruction source locations, for traces)
+    cur_line: u32,
+}
+
+thread_local! {
+    /// per compiled function: code size and `(start, end, line)` ranges (see `trace_tables`)
+    static TRACE_LINES: std::cell::RefCell<Vec<(u32, Vec<(u32, u32, u32)>)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Source line ranges of a just-compiled function, for stack traces.
+fn line_ranges(ctx: &cranelift_codegen::Context) -> (u32, Vec<(u32, u32, u32)>) {
+    let Some(cc) = ctx.compiled_code() else { return (0, vec![]) };
+    let base = ctx.func.params.base_srcloc();
+    let mut v = Vec::new();
+    for l in cc.buffer.get_srclocs_sorted() {
+        let loc = if l.loc.is_rel() { l.loc.relocate(base) } else { l.loc.as_abs() };
+        if !loc.is_default() && loc.bits() != 0 {
+            v.push((l.start, l.end, loc.bits()));
+        }
+    }
+    (cc.code_info().total_size, v)
+}
+
+/// Trace table of the program: register it with the runtime (JIT).
+fn register_jit_traces(module: &JITModule, prog: &Program, fids: &[FuncId]) {
+    firefly_rt::trace::clear_code();
+    firefly_rt::trace::register_files(prog.dbg.files.clone());
+    TRACE_LINES.with(|t| {
+        for (i, (size, lines)) in t.borrow_mut().drain(..).enumerate() {
+            let addr = module.get_finalized_function(fids[i]) as usize;
+            firefly_rt::trace::register_code(addr, size as usize, &crate::debuginfo::display_name(prog, i), lines);
+        }
+    });
+}
+
+/// Trace table of the program as data in an object file (layout: `firefly_trace_init` in
+/// rt/src/trace.rs), registered by the entry point at start-up.
+fn define_trace_table<M: Module>(module: &mut M, prog: &Program, fids: &[FuncId], tab: DataId) -> Result<(), String> {
+    let e = |e: cranelift_module::ModuleError| e.to_string();
+    let cstr = |module: &mut M, name: String, s: &str| -> Result<DataId, String> {
+        let id = module.declare_data(&name, Linkage::Local, false, false).map_err(e)?;
+        let mut d = DataDescription::new();
+        let mut b = s.as_bytes().to_vec();
+        b.push(0);
+        d.define(b.into_boxed_slice());
+        module.define_data(id, &d).map_err(e)?;
+        Ok(id)
+    };
+    let files: Vec<DataId> = prog.dbg.files.iter().enumerate().map(|(k, f)| cstr(module, format!("fftrf_{k}"), f)).collect::<Result<_, _>>()?;
+    let fl = module.declare_data("fftr_files", Linkage::Local, false, false).map_err(e)?;
+    let mut d = DataDescription::new();
+    d.define(vec![0u8; 8 * files.len().max(1)].into_boxed_slice());
+    d.set_align(8);
+    for (k, f) in files.iter().enumerate() {
+        let gv = module.declare_data_in_data(*f, &mut d);
+        d.write_data_addr(8 * k as u32, gv, 0);
+    }
+    module.define_data(fl, &d).map_err(e)?;
+    let lines = TRACE_LINES.with(|t| std::mem::take(&mut *t.borrow_mut()));
+    let mut words = vec![0u8; 8 * (3 + 5 * lines.len())];
+    words[..8].copy_from_slice(&(lines.len() as i64).to_le_bytes());
+    words[16..24].copy_from_slice(&(files.len() as i64).to_le_bytes());
+    let mut relocs: Vec<(u32, DataId)> = vec![(8, fl)];
+    let mut frelocs: Vec<(u32, FuncId)> = Vec::new();
+    for (i, (size, ls)) in lines.iter().enumerate() {
+        let o = 8 * (3 + 5 * i);
+        frelocs.push((o as u32, fids[i]));
+        words[o + 8..o + 16].copy_from_slice(&(*size as i64).to_le_bytes());
+        relocs.push(((o + 16) as u32, cstr(module, format!("fftrn_{i}"), &crate::debuginfo::display_name(prog, i))?));
+        let lt = module.declare_data(&format!("fftrl_{i}"), Linkage::Local, false, false).map_err(e)?;
+        let mut ld = DataDescription::new();
+        let mut b = Vec::with_capacity(12 * ls.len() + 4);
+        for (a, z, l) in ls {
+            b.extend_from_slice(&a.to_le_bytes());
+            b.extend_from_slice(&z.to_le_bytes());
+            b.extend_from_slice(&l.to_le_bytes());
+        }
+        b.resize(b.len().max(4), 0);
+        ld.define(b.into_boxed_slice());
+        ld.set_align(4);
+        module.define_data(lt, &ld).map_err(e)?;
+        relocs.push(((o + 24) as u32, lt));
+        words[o + 32..o + 40].copy_from_slice(&(ls.len() as i64).to_le_bytes());
+    }
+    let mut d = DataDescription::new();
+    d.define(words.into_boxed_slice());
+    d.set_align(8);
+    for (off, id) in relocs {
+        let gv = module.declare_data_in_data(id, &mut d);
+        d.write_data_addr(off, gv, 0);
+    }
+    for (off, f) in frelocs {
+        let fr = module.declare_func_in_data(f, &mut d);
+        d.write_function_addr(off, fr);
+    }
+    module.define_data(tab, &d).map_err(e)
 }
 
 impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
@@ -240,9 +488,13 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
         for (i, &p) in f.params.iter().enumerate() {
             self.b.def_var(self.vars[p], params[i]);
         }
+        if let (true, Some(tab)) = (is_main, self.sh.trace_tab) {
+            let a = self.global_addr(tab);
+            self.call_rt("firefly_trace_init", &[a]);
+        }
         if is_main {
             // globals may hold heap pointers: tell the collector where they live
-            for k in 0..self.sh.globals.len() {
+            for k in self.sh.roots_from..self.sh.globals.len() {
                 let id = self.sh.globals[k];
                 let a = self.global_addr(id);
                 self.call_rt("firefly_gc_add_root", &[a]);
@@ -251,6 +503,7 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
         self.stmts(&f.body);
         self.open();
         if f.ret == Ty::Void {
+            self.return_poll();
             self.b.ins().return_(&[]);
         } else {
             let line = self.iconst(0);
@@ -276,7 +529,56 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
         self.b.ins().symbol_value(types::I64, gv)
     }
 
+    /// Safepoint polls sit at loop headers and at the returns of functions that call other
+    /// functions (like HotSpot's return polls); returns reached before any call need none.
+    /// Every path between two polls is then bounded: straight-line code, plus at most a
+    /// stack-depth's worth of calls descending. (Polling at function entry instead costs
+    /// up to ~60% in call-heavy code such as `fib` with the C backend.)
+    fn return_poll(&mut self) {
+        if self.called {
+            self.safepoint_poll();
+        }
+    }
+
+    /// Safepoint poll: one load of the global flag and a branch to a cold block that calls
+    /// into the runtime when a collection is pending. An atomic load, so the optimizer never
+    /// merges polls.
+    fn safepoint_poll(&mut self) {
+        if std::env::var_os("FIREFLY_NO_POLL").is_some_and(|v| v == "1") {
+            return; // measuring the cost of polls only (see cgen.rs)
+        }
+        let a = match self.sh.sp_flag {
+            (_, Some(id)) => {
+                let gv = self.module.declare_data_in_func(id, self.b.func);
+                // the flag lives in the runtime library linked into the same executable
+                if let cranelift_codegen::ir::GlobalValueData::Symbol { colocated, .. } = &mut self.b.func.global_values[gv] {
+                    *colocated = true;
+                }
+                self.b.ins().symbol_value(types::I64, gv)
+            }
+            (addr, None) => self.iconst(addr as i64),
+        };
+        let f = self.b.ins().atomic_load(types::I64, TRUSTED, a);
+        let slow = self.b.create_block();
+        let cont = self.b.create_block();
+        self.b.ins().brif(f, slow, &[], cont, &[]);
+        self.b.set_cold_block(slow);
+        self.b.switch_to_block(slow);
+        match self.sh.sp_stub {
+            Some(id) => {
+                let r = self.module.declare_func_in_func(id, self.b.func);
+                self.b.ins().call(r, &[]);
+            }
+            None => {
+                self.call_rt("firefly_safepoint", &[]);
+            }
+        }
+        self.b.ins().jump(cont, &[]);
+        self.b.switch_to_block(cont);
+    }
+
     fn fref(&mut self, id: FuncId) -> FuncRef {
+        self.called = true;
         if let Some(&r) = self.refs.get(&id) {
             return r;
         }
@@ -287,7 +589,9 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
 
     fn call_rt(&mut self, name: &str, args: &[Value]) -> Option<Value> {
         let id = self.sh.rt.get(name).unwrap_or_else(|| panic!("missing runtime function {name}")).id;
+        let called = self.called; // runtime functions do not count as calls for return polls
         let r = self.fref(id);
+        self.called = called;
         let call = self.b.ins().call(r, args);
         self.b.inst_results(call).first().copied()
     }
@@ -355,22 +659,66 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
         self.call_rt("firefly_alloc", &[s, f]).unwrap()
     }
 
-    /// Bounds-check an array index; returns the address of slot `idx` relative to the array
-    /// header (the caller adds 8).
-    fn arr_addr(&mut self, arr: Value, idx: Value, line: u32) -> Value {
-        if checks_on() {
+    /// Bounds-check an array index (unless `checked` is false: proven in bounds); returns the
+    /// address of element `idx` (of `elem_size(el)` bytes) relative to the array header (the
+    /// caller adds 8).
+    fn arr_addr(&mut self, arr: Value, idx: Value, line: u32, el: &Ty, checked: bool) -> Value {
+        if checked && checks_on() {
             let len = self.b.ins().load(types::I64, TRUSTED, arr, 0);
             let bad = self.b.ins().icmp(IntCC::UnsignedGreaterThanOrEqual, idx, len);
             let l = self.iconst(line as i64);
             self.fail_if(bad, "firefly_panic_bounds", &[idx, len, l]);
         }
-        let off = self.b.ins().ishl_imm_s(idx, 3);
+        let sh = elem_shift(el);
+        let off = if sh == 0 { idx } else { self.b.ins().ishl_imm_s(idx, sh) };
         self.b.ins().iadd(arr, off)
     }
 
+    /// Load an array element of type `el` stored in its compact width (see `hir::elem_size`).
+    fn load_elem(&mut self, el: &Ty, addr: Value, off: i32) -> Value {
+        let ins = self.b.ins();
+        match el {
+            Ty::Bool => ins.load(types::I8, TRUSTED, addr, off),
+            Ty::Sized(Sk::I8) => ins.sload8(types::I64, TRUSTED, addr, off),
+            Ty::Sized(Sk::U8) => ins.uload8(types::I64, TRUSTED, addr, off),
+            Ty::Sized(Sk::I16) => ins.sload16(types::I64, TRUSTED, addr, off),
+            Ty::Sized(Sk::U16) => ins.uload16(types::I64, TRUSTED, addr, off),
+            Ty::Sized(Sk::I32) => ins.sload32(TRUSTED, addr, off),
+            Ty::Sized(Sk::U32) | Ty::Char => ins.uload32(TRUSTED, addr, off),
+            Ty::F32 => {
+                let x = ins.load(types::F32, TRUSTED, addr, off);
+                self.b.ins().fpromote(types::F64, x)
+            }
+            _ => self.load_slot(el, addr, off),
+        }
+    }
+
+    /// Store an array element of type `el` in its compact width.
+    fn store_elem(&mut self, v: Value, el: &Ty, addr: Value, off: i32) {
+        match elem_size(el) {
+            1 if *el == Ty::Bool => {
+                self.b.ins().store(TRUSTED, v, addr, off);
+            }
+            1 => {
+                self.b.ins().istore8(TRUSTED, v, addr, off);
+            }
+            2 => {
+                self.b.ins().istore16(TRUSTED, v, addr, off);
+            }
+            4 if *el == Ty::F32 => {
+                let x = self.b.ins().fdemote(types::F32, v);
+                self.b.ins().store(TRUSTED, x, addr, off);
+            }
+            4 => {
+                self.b.ins().istore32(TRUSTED, v, addr, off);
+            }
+            _ => self.store_slot(v, el, addr, off),
+        }
+    }
+
     /// Bounds-check a list index; returns the address of the element.
-    fn list_addr(&mut self, l: Value, idx: Value, line: u32) -> Value {
-        if checks_on() {
+    fn list_addr(&mut self, l: Value, idx: Value, line: u32, checked: bool) -> Value {
+        if checked && checks_on() {
             let len = self.b.ins().load(types::I64, TRUSTED, l, 0);
             let bad = self.b.ins().icmp(IntCC::UnsignedGreaterThanOrEqual, idx, len);
             let ln = self.iconst(line as i64);
@@ -607,6 +955,24 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
     }
 
     fn stmt(&mut self, s: &TStmt) {
+        match crate::cgen::stmt_line(s) {
+            Some(l) if l != self.cur_line => {
+                let saved = self.cur_line;
+                self.set_line(l);
+                self.stmt_at(s);
+                self.set_line(saved);
+            }
+            _ => self.stmt_at(s),
+        }
+    }
+
+    /// Source location of the instructions emitted from here on.
+    fn set_line(&mut self, l: u32) {
+        self.cur_line = l;
+        self.b.set_srcloc(if l == 0 { cranelift_codegen::ir::SourceLoc::default() } else { cranelift_codegen::ir::SourceLoc::new(l) });
+    }
+
+    fn stmt_at(&mut self, s: &TStmt) {
         self.open();
         match s {
             TStmt::Let(id, init) => {
@@ -630,21 +996,22 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
             }
             TStmt::SetIndex { arr, idx, op, val, line } => {
                 let a = self.val(arr);
+                let (idx, checked) = unwrap_in_bounds(idx);
                 let i = self.val(idx);
                 let v = self.val(val);
-                let addr = self.arr_addr(a, i, *line);
                 let el = match &arr.ty {
                     Ty::Array(t) => (**t).clone(),
                     t => unreachable!("SetIndex on {t:?}"),
                 };
+                let addr = self.arr_addr(a, i, *line, &el, checked);
                 let nv = match op {
                     None => v,
                     Some(bop) => {
-                        let old = self.load_slot(&el, addr, 8);
+                        let old = self.load_elem(&el, addr, 8);
                         self.binop(*bop, &el, old, v, *line)
                     }
                 };
-                self.store_slot(nv, &el, addr, 8);
+                self.store_elem(nv, &el, addr, 8);
             }
             TStmt::SetField { obj, idx, val } => {
                 let o = self.val(obj);
@@ -660,6 +1027,7 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
                 let exit = self.b.create_block();
                 self.b.ins().jump(head, &[]);
                 self.b.switch_to_block(head);
+                self.safepoint_poll();
                 let cv = self.val(c);
                 self.b.ins().brif(cv, bb, &[], exit, &[]);
                 self.b.switch_to_block(bb);
@@ -682,6 +1050,7 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
                 let exit = self.b.create_block();
                 self.b.ins().jump(head, &[]);
                 self.b.switch_to_block(head);
+                self.safepoint_poll();
                 let cur = self.b.use_var(self.vars[*var]);
                 let cc = match (*step > 0, *inclusive) {
                     (true, false) => IntCC::SignedLessThan,
@@ -732,9 +1101,11 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
                     Some(e) => {
                         let v = self.val(e);
                         self.open();
+                        self.return_poll();
                         self.b.ins().return_(&[v]);
                     }
                     None => {
+                        self.return_poll();
                         self.b.ins().return_(&[]);
                     }
                 }
@@ -801,6 +1172,17 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
     // --------------------------------------------------------- expressions
 
     fn expr(&mut self, e: &TExpr) -> Option<Value> {
+        if e.line == 0 || e.line == self.cur_line {
+            return self.expr_at(e);
+        }
+        let saved = self.cur_line;
+        self.set_line(e.line);
+        let r = self.expr_at(e);
+        self.set_line(saved);
+        r
+    }
+
+    fn expr_at(&mut self, e: &TExpr) -> Option<Value> {
         self.open();
         let line = e.line;
         match &e.kind {
@@ -884,6 +1266,7 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
                 let sig = make_sig(&*self.module, &ptys, &e.ty);
                 let sigref = self.b.import_signature(sig);
                 let fptr = self.b.ins().load(types::I64, TRUSTED, fv, 0);
+                self.called = true;
                 let call = self.b.ins().call_indirect(sigref, fptr, &vals);
                 self.b.inst_results(call).first().copied()
             }
@@ -899,6 +1282,7 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
                 let sigref = self.b.import_signature(sig);
                 let vt = self.b.ins().load(types::I64, TRUSTED, vals[0], 0);
                 let fptr = self.b.ins().load(types::I64, TRUSTED, vt, 8 * (1 + *slot as i32));
+                self.called = true;
                 let call = self.b.ins().call_indirect(sigref, fptr, &vals);
                 self.b.inst_results(call).first().copied()
             }
@@ -928,18 +1312,25 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
             TK::Intr(i, args) => self.intr(i, args, e),
             TK::Index(a, i) => {
                 let av = self.val(a);
+                let (i, checked) = unwrap_in_bounds(i);
                 let iv = self.val(i);
-                let addr = self.arr_addr(av, iv, line);
-                Some(self.load_slot(&e.ty, addr, 8))
+                let addr = self.arr_addr(av, iv, line, &e.ty, checked);
+                Some(self.load_elem(&e.ty, addr, 8))
             }
+            TK::InBounds(x) => self.expr(x),
             TK::ArrLit(xs) => {
                 let n = self.iconst(xs.len() as i64);
-                let flags = self.iconst(matches!(&e.ty, Ty::Array(t) if is_ptr(t)) as i64);
+                let el = match &e.ty {
+                    Ty::Array(t) => (**t).clone(),
+                    _ => Ty::Int,
+                };
+                let flags = self.iconst(arr_flags(&el));
                 let l = self.iconst(line as i64);
                 let arr = self.call_rt("firefly_arr_new", &[n, flags, l]).unwrap();
+                let esz = elem_size(&el) as i32;
                 for (k, x) in xs.iter().enumerate() {
                     let v = self.val(x);
-                    self.store_slot(v, &x.ty, arr, 8 + 8 * k as i32);
+                    self.store_elem(v, &el, arr, 8 + esz * k as i32);
                 }
                 Some(arr)
             }
@@ -1130,12 +1521,26 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
                 }
                 None
             }
+            Intr::Asm(_) => unreachable!("inline assembly is rejected before Cranelift code generation"),
             Intr::Extern(xi) => {
-                let argv: Vec<Value> = args.iter().map(|a| self.val(a)).collect();
+                let mut argv: Vec<Value> = args.iter().map(|a| self.val(a)).collect();
+                for (k, a) in args.iter().enumerate() {
+                    if a.ty == Ty::F32 {
+                        argv[k] = self.b.ins().fdemote(types::F32, argv[k]);
+                    }
+                }
                 let id = self.sh.externs[*xi];
                 let r = self.fref(id);
                 let call = self.b.ins().call(r, &argv);
-                self.b.inst_results(call).first().copied()
+                let res = self.b.inst_results(call).first().copied();
+                match res {
+                    Some(v) if e.ty == Ty::F32 => Some(self.b.ins().fpromote(types::F64, v)),
+                    r => r,
+                }
+            }
+            Intr::FnAddr(f) => {
+                let r = self.fref(self.sh.fids[*f]);
+                Some(self.b.ins().func_addr(types::I64, r))
             }
             Intr::Rt(name, with_line) => {
                 let (params, ret) = {
@@ -1193,21 +1598,26 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
             }
             Intr::ListGet => {
                 let l = self.val(&args[0]);
-                let ix = self.val(&args[1]);
-                let addr = self.list_addr(l, ix, line);
+                let (i, checked) = unwrap_in_bounds(&args[1]);
+                let ix = self.val(i);
+                let addr = self.list_addr(l, ix, line, checked);
                 Some(self.load_slot(&e.ty, addr, 0))
             }
             Intr::ListSet => {
                 let l = self.val(&args[0]);
-                let ix = self.val(&args[1]);
+                let (i, checked) = unwrap_in_bounds(&args[1]);
+                let ix = self.val(i);
                 let v = self.val(&args[2]);
-                let addr = self.list_addr(l, ix, line);
+                let addr = self.list_addr(l, ix, line, checked);
                 self.store_slot(v, &args[2].ty, addr, 0);
                 None
             }
             Intr::ArrNew => {
                 let n = self.val(&args[0]);
-                let flags = self.iconst(matches!(&e.ty, Ty::Array(t) if is_ptr(t)) as i64);
+                let flags = self.iconst(match &e.ty {
+                    Ty::Array(t) => arr_flags(t),
+                    _ => 0,
+                });
                 let l = self.iconst(line as i64);
                 self.call_rt("firefly_arr_new", &[n, flags, l])
             }

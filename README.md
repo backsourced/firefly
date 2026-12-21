@@ -1,18 +1,26 @@
-# Firefly 0.3
+# Firefly 0.4
 
-A statically typed, compiled, object-oriented language for numeric and back-end work,
-written in Rust. Java-flavoured syntax with the ceremony stripped out. Three code paths
-share one front end: an in-memory JIT for `run`, and two native compilers for `build` —
-[Cranelift](https://cranelift.dev) and a **C backend** that hands off to `gcc`/`clang -O3`.
+A statically typed, compiled, object-oriented language written in Rust, meant to cover every
+layer of an application in one language: numeric and scientific code, back-end services,
+desktop GUIs, and browser front-ends (WebAssembly) that share types with their server.
+Java-flavoured syntax with the ceremony stripped out. One front end feeds an in-memory JIT
+for `run`, two native compilers for `build` — a **C backend** (gcc/clang `-O3`, the default)
+and [Cranelift](https://cranelift.dev) — a WebAssembly target, and cross-compilation to
+Linux, Windows and macOS.
 
 ```
 firefly run    prog.firefly [args]     compile in memory and run (JIT)
 firefly build  prog.firefly -o prog    compile to one native executable
-firefly bundle prog.firefly -o app     one portable file (.ffx), or --exe for a self-contained binary
+firefly bundle prog.firefly -o app     one portable source file (.ffx), or --exe for a native binary
 firefly new    myapp                    start a project        firefly test    run tests/
 firefly repl                            interactive session    firefly fmt     format source
 firefly doc *.firefly -o api.md         API docs               firefly check   type-check only
 firefly emit-c prog.firefly             show the generated C   firefly info    toolchain & platform
+firefly debug  prog.firefly --break prog.firefly:12          debug build, opened in gdb (or lldb)
+firefly build --target wasm prog.firefly -o web/app   WebAssembly: app.wasm + app.js + app.html
+firefly new --web app                   full-stack project      firefly dev     client + server, rebuilt on change
+firefly build --target windows-x64 app.firefly          cross-compile (also linux-arm64, macos-arm64, ...)
+firefly lsp                             language server (VS Code extension in editors/vscode)
 ```
 
 ## Install
@@ -61,6 +69,13 @@ Classes with single inheritance, interfaces (with default methods) for multiple 
 virtual dispatch, `this`/`super`, access control, `abstract`/`final`/`override`, static
 fields and methods, and several constructors.
 
+Static fields of a **generic** class: a static whose type mentions a type parameter
+(`static List<T> all`) exists once per instantiation, like C# — `Box<int>.all` and
+`Box<string>.all` are separate. A static whose type does not (`static int made`) is one variable
+shared by every instantiation (`Box.made`). Inside the class both are plain names; outside, name
+the instantiation: `Box<int>.all`, `Box<int>.count()` (also `Box<T>.x` inside generic code).
+Per-instantiation statics are initialised at program start, before the other statics.
+
 ```firefly
 interface Comparable<T> { int compare_to(T other) }
 
@@ -103,29 +118,291 @@ float<s> t = 9.58 s
 float<m/s> v = d / t                       // `d + t` would be a compile error
 print("{v / (km / hour):.1} km/h")
 
-// forward-mode automatic differentiation (exact derivatives)
-float slope = diff(x -> x * x + sin(x), 2.0)
-List<float> g = grad(v -> v[0] * v[0] * v[1], [3.0, 4.0])
+print(d.to(km), v.show(km/hour))              // conversions: 0.1  37.57... km/hour
+float<K> room = 20 degC                         // offset units: stored as 293.15 K
+print(room.to(degF))
+
+// automatic differentiation: exact derivatives, no finite differences
+float slope = diff(x -> x * x + sin(x), 2.0)               // forward mode (dual numbers)
+List<float> g = gradient(v -> v[0] * v[1] + sin(v[2]), [1.0, 2.0, 3.0])   // reverse mode
+float curv = diff2(x -> x ** 3 + sin(x), 1.0)              // exact second derivative
+List<List<float>> h = hessian(v -> v[0] * v[0] * v[1], [1.0, 2.0])
 float root = newton(x -> x * x - 2.0, 1.0, 50)
 
-// concurrency: threads, channels, mutexes, atomics, async/await
-Channel<int> ch = new Channel<int>()
+// concurrency: threads run in parallel on all cores
+Channel<int> ch = Channel::bounded(16)        // or new Channel<int>() (unbounded)
 var worker = go(() -> { for i in 1..=10 { ch.send(i * i) } ch.close() })
 async int fetch(int id) { sleep_ms(10); return id * 2 }
 print(await fetch(21))
-parallel_for(0, n, i -> { out[i] = heavy(i) })
+parallel_for(0, n, i -> { out[i] = heavy(i) })   // also parallel_map(xs, f)
+Mutex m = new Mutex();  Atomic hits = new Atomic(0);  WaitGroup wg = new WaitGroup()
+with_lock(m, () -> { shared.push(1) });  hits.add(1)    // + Condition, RwLock
 
-// C FFI and raw memory
+// C FFI (strings, pointers, C structs, callbacks; see "C FFI" below) and raw memory
 extern float cbrt(float x)
+extern int strlen(string s)
 link "m"
-unsafe { int p = alloc(64); store_int(p, 0, 42); print(load_int(p, 0)) }
+unsafe { ptr p = alloc(64); store_int(p, 0, 42); print(load_int(p, 0)) }
 
-// text-substitution macros
+// hygienic token macros (names declared inside are renamed per use), variadic, $line/$file
 macro square(x) => x * x
 macro swap(a, b) { var t = a; a = b; b = t }
+macro log(args...) { print("[{$file}:{$line}]", args) }
 ```
 
+### Overloading
+
+Free functions, methods (instance, static, interface) and constructors can share a name when
+their parameter lists differ. A call picks by arity (defaults, variadics and named arguments
+counted), then by argument types: an exact match beats a widening one (int→float, sized→int,
+subclass→superclass), a non-generic candidate beats a generic one, and a remaining tie is a
+compile error listing the candidates. Each method overload has its own virtual slot; an
+`override` replaces the overload with the same parameter types. An overloaded function used as
+a value needs an expected type: `fn(int) -> string f = describe`.
+
+```firefly
+string describe(int x) { return "int {x}" }
+string describe(float x, string unit = "") { return "float {x}{unit}" }
+print(describe(3), describe(2.5, unit: "m"))
+```
+
+### Exceptions
+
+```firefly
+class BadDigit extends ParseError { BadDigit(string m) { super(m) } }
+int digit(string c) throws {                 // `throws` marks functions, methods, ctors, lambdas
+    if !c.is_int() { throw new BadDigit("bad digit '{c}'") }
+    return parse_int(c).unwrap()
+}
+try {
+    int a = digit("7")
+    int b = digit("x")                      // throws: skips the rest of the block
+} catch (BadDigit e) {                       // by class, in order; `catch e` catches everything
+    print(e.message, e.line)
+} finally {
+    print("always runs")                     // also on return / break / continue / rethrow
+}
+var r = try_result(() -> digit("x"))         // Result<int, Exception>
+fn(int) -> int throws f = x throws -> { if x < 0 { throw new ValueError("neg") } return x }
+```
+
+* std classes: `Exception { string message; int line }` and `ValueError`, `ParseError`
+  (a ValueError), `IOError`, `IndexError`, `KeyError`, `StateError`. Only `Exception`
+  subclasses can be thrown or caught.
+* A call of a throwing function **propagates automatically** (no `try` prefix): it is allowed
+  inside a `try` block, inside a `throws` function/lambda, and in top-level code. Anywhere else
+  it is a compile error. An exception that reaches the top level prints
+  `uncaught ParseError: bad digit` with its line and the call stack **where it was thrown**,
+  and exits with status 1.
+* Throwing helpers: `parse_int_or_throw`, `parse_float_or_throw`, `read_file_or_throw`,
+  `write_file_or_throw`, `list.at(i)`, `map.get_or_throw(k)`, `opt.unwrap_or_throw(msg)`,
+  `result.unwrap_or_throw()`, and `try_result(() -> f())` to turn an exception into a `Result`.
+* Implementation: purely in the front end (Swift-style typed error returns, no unwinding): a
+  `throws` function returns an internal `__Throws<T>` (value or exception) that each call site
+  unwraps; `try` blocks are one-shot loops left by `break`, and `finally` re-issues pending
+  `return`/`break`/`continue` after running. Zero cost for code that does not throw.
+* Runtime faults (index out of bounds, division by zero, failed `as` casts, `unwrap` of `None`)
+  are **not** exceptions: they stay fatal errors.
+
+### Reflection
+
+```firefly
+Shape s = new Circle(2.0)
+print(type_name(s), fields(s), field_value(s, "r"), methods(s), is_instance(s, "Circle"))
+print(debug(Point(1.0, 2.0)), s.to_map())    // Point { x: 1.0, y: 2.0 }  {"label": "circle", "r": "2.0"}
+```
+
+`type_name` gives the dynamic class of objects; `get_field(x, "r")` (typed by the expected
+type) and `set_field(x, "r", 5.0)` read and write by name. Everything is generated at compile time
+from the static type (an `is` chain over the possible classes for class/interface values), so
+programs that do not use reflection pay nothing. Printing an object without `to_string()` now
+shows its fields like `debug`.
+
+### Inline assembly (C backend, x86-64 examples)
+
+```firefly
+asm("nop")
+int tsc = asm_int("rdtsc; shl $32, %%rdx; or %%rdx, %%rax", out: "=a", clobbers: "rdx")
+float r = asm_float("sqrtsd %1, %0", 2.0)        // operands: output %0, then inputs %1, %2, ...
+int s = asm_int("lea (%1,%2), %0", a, b, out: "=r", inputs: "r,r")
+```
+
+GCC extended-asm syntax, passed through to the C compiler: `out:` output constraint (default
+`=&r`, or `=&x` for floats — early-clobber, so the output never shares a register with an input), `inputs:` constraints per input (default `r` for int/bool, `x` for
+float), `clobbers:` comma-separated. A bare `asm("...")` is basic asm; with operands write
+registers as `%%rax`. The template must be a string literal. Assembly is architecture specific:
+the code above is x86-64 only. `firefly run` compiles such programs through the C backend into
+a temporary executable (arguments and exit code are passed through); `--backend cranelift`
+reports an error.
+
 A fuller tour is in [`examples/`](examples/) and the test programs in [`tests/programs/`](tests/programs/).
+
+### Desktop GUI (immediate mode)
+
+```firefly
+int count = 0
+ui_app("Counter", 400, 300, ui -> {         // the view runs every frame
+    ui.heading("Counter")
+    ui.text("Clicked {count} times")
+    ui.row(() -> {
+        if ui.button("+1") { count += 1 }   // widgets return what the user did
+        if ui.button("Reset") { count = 0 }
+    })
+    Canvas c = ui.canvas(300, 120)          // drawing surface: line, rect, circle, text, plot
+    c.clear(rgb(255, 255, 255))
+    c.fill_circle(60, 60, 20 + count, rgb(37, 99, 235))
+})
+```
+
+Widgets: `heading text button checkbox slider text_input select radio progress separator
+spacer canvas`, `row`/`column` groups, `dark_mode`, `request_redraw` (animation), `close`.
+A real window (winit + softbuffer, X11/Wayland/Windows; software-rendered, own font) or
+headless: `FIREFLY_UI_SNAPSHOT=out.png` renders offscreen to a PNG and `FIREFLY_UI_SCRIPT=
+"click:+1;type:name=Ada"` drives the UI for tests. See `examples/gui_*.firefly` and
+[`docs/ui-protocol.md`](docs/ui-protocol.md) (the runtime contract, also for a future web backend).
+### Back-end services: HTTP, JSON, SQLite, HTML
+
+```firefly
+Db db = Db.open("app.db").unwrap()                      // SQLite (bundled), always parameterized
+db.exec("CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY, text TEXT)").unwrap()
+
+Server app = new Server()                               // HTTP/1.1, a thread per connection
+app.log_requests(true)
+app.get("/notes/:id", req -> {
+    return match db.query_one("SELECT * FROM notes WHERE id = ?", [req.param("id")]).unwrap() {
+        Some(row) => Response.json(row.to_json()),
+        None => Response.not_found()
+    }
+})
+app.post("/notes", req -> {
+    Json body = req.json().unwrap()                     // a panicking handler answers 500
+    db.exec("INSERT INTO notes (text) VALUES (?)", [body["text"].as_str()]).unwrap()
+    return Response.json(Json.object().set("id", db.last_insert_id())).with_status(201)
+})
+app.get("/", req -> Response.html(Html.el("h1").text("<escaped> automatically").render()))
+app.static_dir("/assets", "public")
+app.listen(8080)                                        // or: int port = app.start(0); ...; app.stop()
+
+Response r = http_get("http://localhost:8080/notes/1").unwrap()  // also http_post, http_request; https
+Json j = json_parse(r.body).unwrap()                    // j["a"][0].as_int(), j.pretty(), Json.object().set(...)
+```
+
+`examples/todo_server.firefly` is a complete JSON + HTML to-do service. Middleware: `app.before`,
+`app.after`; cookies, query/form parsing; `render_template(tpl, vars)` fills `{{name}}` (escaped) and
+`{{{name}}}` (raw) placeholders (inside a string literal write them as `\{\{name\}\}`).
+
+### C FFI
+
+```
+link "m"                                   // -lm; also link "lib/libfoo.a" or "lib/libfoo.so"
+extern int strlen(string s)                // string -> temporary NUL-terminated copy (freed after the call)
+extern string getenv(string name)          // const char* -> copied string; NULL -> ""
+extern Option<string> getenv_opt(string name) = "getenv"   //   ... or NULL -> None; `= "sym"` renames
+extern ptr malloc(int n)                   // ptr = void* (64-bit, compares with 0, widens to int)
+extern i32 abs32(i32 x) = "abs"            // i8..u64, f32, float (double), bool (C _Bool), char
+extern struct Tm { i32 sec; i32 min; i32 hour; i32 mday; i32 mon; i32 year; i32 wday; i32 yday; i32 isdst; int gmtoff; ptr zone }
+extern ptr gmtime_r(ptr t, Tm out)         // struct -> pointer to a C-layout copy, copied back after the call
+extern void qsort(ptr base, int n, int size, fn(ptr, ptr) -> i32 cmp)
+i32 by_value(ptr a, ptr b) { unsafe { return (load_int(a, 0) - load_int(b, 0)) as i32 } }
+qsort(buf, n, 8, by_value)                 // a top-level function becomes a C function pointer
+extern i32 snprintf(ptr buf, int n, string fmt, ...)       // variadic: C backend only (see below)
+```
+
+* **Types.** `int` is C `int64_t`/`long`; use `i32` for C `int`, `u64` for `size_t`, `f32` for
+  `float`, `float` for `double`. Narrow integer results are sign/zero-extended correctly.
+* **Strings** are copied into a `malloc`'d NUL-terminated buffer that lives exactly for the call
+  (a C function must not keep the pointer; a string containing NUL bytes is cut there). Returned
+  `const char*` are copied (never freed — declare the result `ptr` and free it yourself when C
+  hands you ownership, e.g. `strdup`).
+* **`ptr`** is an untyped pointer: `ptr p = 0` is NULL, `p == 0` tests it, it widens to `int`
+  implicitly, `x as ptr` converts back. Raw memory (inside `unsafe { }`): `alloc(n)` (GC-managed),
+  `c_alloc(n)`/`c_free(p)` (C heap), `load_int/store_int`, `load_i32/store_i32`,
+  `load_float/store_float`, `load_f32/store_f32`, `load_ptr/store_ptr`, `load_byte/store_byte`,
+  `from_cstr(p)` → string, `to_cstr(s)` → `ptr` (free with `c_free`).
+* **`extern struct`** gives a struct C layout (natural alignment) for fields of type `int`,
+  `i8`..`u64`, `ptr`, `float`, `f32`, `bool`, `char` (no nested structs/arrays/strings). Passing
+  one to an extern passes a pointer to a temporary C copy; after the call every field is copied
+  back, so out-parameters and in/out structs work. Structs are not returned by value.
+* **Callbacks**: a parameter of type `fn(...) -> R` takes the *name* of a top-level function
+  (closures and lambdas are rejected: C has no slot for their captures — pass state through the
+  C function's `void*` user-data argument instead). Parameters may be integers, `ptr`, `float`,
+  `bool`, `char` (not `f32` or `string`). The callback runs on the calling thread, as ordinary
+  Firefly code (safepoints and the GC work as usual). Works on the JIT, Cranelift AOT and C.
+* **Variadic** functions (`...`) are called with C's default promotions (`i32` → `int`, `int` →
+  `int64_t` (print it with `%lld`: `long` is only 32 bits on Windows), `float` → `double`,
+  `string` → `char*`). Only the C backend can make variadic calls:
+  `firefly run` switches to it automatically; `--backend cranelift` reports an error.
+* **Linking.** `link "name"` passes `-lname`; `link "path/libfoo.a"` / `"path/libfoo.so"` (relative
+  to the file that says it) passes the file (plus an rpath for shared libraries). `firefly run`
+  loads shared libraries into the JIT with `dlopen`; a static library makes it run the program
+  through the C backend instead.
+* **WebAssembly**: only numeric externs (JS imports or libm); pointer-carrying or variadic externs
+  are refused with a clear error. The raw-memory helpers work.
+
+### REPL
+
+`firefly repl` keeps one process and one heap for the whole session. Each input is compiled
+to a new JIT module and runs **exactly once**: top-level variables live in session cells that
+later inputs bind to (`int n = 0`, then `n += 1` really increments), definitions (functions,
+classes, structs, enums, interfaces, traits, impls, consts, macros, externs) are kept and can
+be redefined (variables of a redefined type are dropped with a note), and an expression prints
+its value and static type and is stored in `it`. A runtime error is reported and the session
+continues. Commands: `:type expr`, `:vars`, `:defs`, `:load file` (definitions kept,
+statements run once), `:reset`, `:quit`.
+
+```
+» int counter = 0
+» int bump() { counter += 10; return counter }
+defined bump
+» bump()
+10 : int
+» counter
+10 : int
+» List<string> names = ["a", "b"]
+» names[5]
+runtime error: index 5 is out of bounds for length 2 (line 1)
+» :type names.len() > 1
+bool
+```
+
+## Full-stack: one language for the browser and the server
+
+```
+firefly new --web todo   # shared/model.firefly, server/main.firefly, client/main.firefly, public/
+cd todo && firefly dev   # client -> WebAssembly in public/, server on http://localhost:8080, rebuilt on change
+firefly build            # dist/: native server executable + public/ with the client
+```
+
+```firefly
+// shared/model.firefly — imported by both sides
+struct Todo { int id, string title, bool done }
+
+// server/main.firefly
+import "shared/model"
+app.get("/api/todos", req -> Response.json(to_json(todos)))
+app.post("/api/todos", req -> match NewTodo::from_json(req.body) {
+    Ok(n) => Response.json(to_json(create(n.title))).with_status(201),
+    Err(e) => Response.bad_request(e)            // "$.title: expected a string, found null"
+})
+
+// client/main.firefly — runs in the browser
+import "shared/model"
+fetch_json("/api/todos", resp -> {               // non-blocking; the UI redraws after the callback
+    Result<List<Todo>, string> r = from_json(resp.body)
+    if let Ok(xs) = r { todos = xs }
+})
+post_json("/api/todos", to_json(NewTodo(draft)), resp -> reload())
+```
+
+* **Derived JSON**: `to_json(x)` / `x.to_json()` and `T::from_json(json_or_text)` (or
+  `from_json(x)` with a known `Result<T, string>`) for structs, classes, enums, tuples, lists,
+  arrays, maps and `Option`, generated at compile time; errors name the JSON path.
+* **`fetch`**: `fetch`, `fetch_json`, `post_json`, `put_json`, `send_json`, `fetch_delete` with a
+  callback getting `status`, `body`, `headers`, `json()`, `error`. Same API natively (background
+  thread + delivery in the next UI frame, or synchronous without a UI), so client code runs and
+  is tested on the desktop too.
+* `examples/fullstack-todo/`: SQLite-backed API + browser UI (add/toggle/delete), tested end to end
+  in headless Chrome by `tests/fullstack.sh`. Details: [docs/fullstack.md](docs/fullstack.md).
 
 ## Projects
 
@@ -133,15 +410,105 @@ A fuller tour is in [`examples/`](examples/) and the test programs in [`tests/pr
 firefly new myapp        # scaffolds firefly.toml, src/main.firefly, src/lib.firefly, tests/
 cd myapp
 firefly run              # runs the project's main
-firefly add mylib ../mylib          # or  git:https://host/mylib.git
-firefly install          # fetch git dependencies
+firefly add mylib ../mylib          # or  git:https://host/mylib.git#v1.2  (tag, branch or commit)
+firefly add mathx        # a name alone is looked up in the package registry
+firefly search plot      # search the registry
+firefly install          # fetch dependencies, pinned to the commits in firefly.lock
+firefly update [name]    # move git dependencies to their newest commit and rewrite firefly.lock
 firefly test             # runs tests/*.firefly and every `void test_*()` function
 firefly build -o myapp   # native build (writes build/myapp)
-firefly bundle --exe     # one self-contained executable
+firefly bundle --exe     # native executable from the C backend (no compiler inside)
+firefly bundle --strip   # .ffx without comments / doc comments / indentation
 ```
+
+A `.ffx` bundle **carries source code** (every file of the program, plus a SHA-256 checksum
+that is verified before running, so a truncated or corrupted bundle is refused — integrity, not
+secrecy or authenticity). It runs on any OS with Firefly installed. `--strip` removes comments,
+doc comments and indentation but renames nothing and keeps line breaks (error line numbers stay
+right); it is light minification, not obfuscation. `bundle --exe` compiles a native executable
+with the default C backend (e.g. 6.3 MB for `examples/physics.firefly`, 0.45 MB after `strip`,
+versus 77 MB for the old compiler-plus-source form). Without a C compiler it falls back to that
+old form automatically and says so; `--embed-compiler` asks for it explicitly.
+
+The **package registry** is any git repository holding an `index.txt` of
+`name = git:<url>  # description` lines; point Firefly at it with `FIREFLY_REGISTRY=<url or path>`
+or `registry = "<url>"` in `~/.firefly/config`. There is no central hosted registry.
+
+**Editor support**: `firefly lsp` is a Language Server (live errors — every error, not just the
+first —, hover with signatures and `///` docs, completion, go to definition including into the
+standard library, document outline, formatting). `editors/vscode` is a VS Code extension using
+it (syntax highlighting, commands to run/build the current file); install the packaged
+`firefly-lang-0.4.0.vsix` with `code --install-extension`. `firefly fmt` fixes indentation,
+blank lines and spacing inside lines (strings, chars and comments are left as written).
 
 `import "name"` pulls in another file; the importing file's directory, the project `src/`,
 each dependency and `$FIREFLY_HOME/lib` are searched in turn.
+
+## Errors and debugging
+
+**Compile errors**: `check`, `run` and `build` report every independent error in one pass,
+sorted by position (the first 20, then `... and N more errors`), and exit with status 1. The
+parser resumes at the next statement or top-level item after a syntax error; the checker
+resumes at the next statement, function and class. One mistake gives one error: a variable
+whose declaration failed is still declared, and later statements that use it are not
+reported again. The language server (`firefly lsp`) shows the same list.
+
+```
+error: expected int, found string
+ --> app.firefly:2:13
+...
+error: undefined function 'mystery'
+ --> app.firefly:9:9
+...
+2 errors found
+```
+
+**Stack traces**: a runtime error (bounds, division by zero, `panic`, unwrap of `None`, ...) or
+an uncaught exception prints the Firefly call stack, innermost first, with `run` (JIT) and with
+executables from both backends; each thread prints its own stack, recursion is folded, and
+library frames show as `(std)`:
+
+```
+runtime error (line 12): index 5 is out of bounds for length 3
+  at boom (app.firefly:12)
+  at middle (app.firefly:15)
+  at main.<lambda> (app.firefly:19)
+  at List.map (std)
+  at main (app.firefly:19)
+```
+
+Nothing is recorded while the program runs: the stack is walked only when the error ends the
+process (or once per exception, at its first `throw`, so the trace shows the throw site). C
+executables carry line tables (`-g1`, `#line` directives) read by the symbolizer; Cranelift
+code keeps frame pointers and a table of call-site lines. The hot code is byte-identical with
+and without traces (fib, sieve, mandel, matmul measured equal within noise); executables grow
+by ~20 KB. `--no-trace` (for `build` and `run`) leaves the tables out; `FIREFLY_TRACE=0`
+silences traces at run time. A runtime error caught by the HTTP server (turned into a 500)
+prints nothing. The WebAssembly target prints the message only.
+
+**Debuggers**: `firefly build --debug` (C backend) compiles with `-O0 -g3`; the debug info maps
+to the `.firefly` sources, functions are named `fn_<name>` (`fn_Point_norm`, the entry point is
+`firefly_user_main`) and locals keep their Firefly names. `firefly debug` builds that way and
+starts gdb (lldb if there is no gdb, or with `--lldb`):
+
+```
+firefly debug app.firefly --break app.firefly:12 --break fib -- arg1 arg2
+firefly debug app.firefly --break app.firefly:5 --batch   # stop, print bt + locals, continue
+```
+
+```
+Thread 2 "app" hit Breakpoint 1, fn_fib (n=2) at app.firefly:5
+5	    return a + b
+#0  fn_fib (n=2) at app.firefly:5
+#1  fn_fib (n=3) at app.firefly:3
+#2  firefly_user_main () at app.firefly:10
+(gdb) print a
+$1 = 1
+```
+
+Values are raw 64-bit words: ints and floats print as themselves, strings and objects as
+addresses. Cranelift executables (`--backend cranelift`) give gdb/lldb function names and
+complete backtraces (frame pointers) but no line numbers or locals.
 
 ## How it works
 
@@ -154,73 +521,168 @@ monomorphization) → typed IR (HIR) → { Cranelift JIT | Cranelift object | C 
   when a slot has a single implementation program-wide.
 * Memory is managed by a conservative mark-sweep garbage collector (scans stacks and
   registers; x86-64 and ARM64). There is no borrow checker — the GC makes one unnecessary.
+* Threads are OS threads running in parallel. A collection stops the world: compiled code
+  polls a global flag at loop back-edges and at returns after calls (one load and a
+  never-taken branch), and threads waiting in `join`, a lock, a channel, `sleep_ms` or a
+  blocking OS call are in a *safe region* and need not stop. Each thread registers new
+  objects in a thread-local buffer, so allocation rarely touches the shared heap lock.
+* `Mutex`, `Condition`, `Atomic` (sequentially consistent), `Channel`, `WaitGroup` and
+  `RwLock` are thread-safe; **`List`, `Map`, `Set`, arrays and objects are not** — guard
+  shared mutable collections with a `Mutex`. If every thread is blocked waiting on the others
+  the program stops with `deadlock: all threads are blocked`. Closures copy captured locals they
+  do not themselves assign, so share state between threads through objects, arrays or
+  `Atomic`s rather than plain local variables.
 * Units of measure are checked then erased, so they cost nothing at run time.
 * The runtime is a small Rust crate (`rt/`) linked into every native binary; `firefly build`
   needs no Rust at run time, only a C compiler as the linker.
 
 ## Performance
 
-Same algorithm in each language; Rust compiled with `rustc -C opt-level=3`; best of 5 wall-clock
-runs on a 2-core x86-64 Linux box. Ratio is relative to Rust (lower is better; **< 1.0 means
-faster than Rust**). Reproduce with `cd bench && ./run_bench_c.sh`.
+Same algorithm in each language; Rust compiled with `rustc -C opt-level=3`. Wall-clock time,
+best of 9 runs, on a shared 2-core x86-64 Linux box (load average ~1–1.6 during the runs) —
+treat differences under ~10% as noise. Reproduce with `cd bench && ./run_bench_c.sh`.
 
-Default `firefly build` (bounds-checked, portable, no CPU tuning):
+| benchmark | Rust ms | Firefly, C backend (default) | ratio | Firefly, Cranelift | ratio |
+|-----------|--------:|-----------------------------:|------:|-------------------:|------:|
+| fib       | 286     | 132                          | **0.46×** | 445            | 1.56× |
+| sieve     | 900     | 832                          | **0.92×** | 815            | 0.91× |
+| mandel    | 245     | 239                          | **0.98×** | 274            | 1.12× |
+| matmul    | 36      | 48                           | 1.33× | 185                | 5.1×  |
 
-| benchmark | Rust | Cranelift | C + gcc | C + clang |
-|-----------|-----:|----------:|--------:|----------:|
-| fib       | 1.00 | 0.52×     | 0.53×   | 0.82×     |
-| sieve     | 1.00 | 0.93×     | 1.16×   | 1.10×     |
-| mandel    | 1.00 | 0.97×     | 0.98×   | 1.00×     |
-| matmul    | 1.00 | 2.32×     | 2.35×   | 2.70×     |
+Ratio < 1.0 means **faster than Rust**. With the default build Firefly beats Rust on fib (more
+than 2×) and sieve, ties on mandel, and is a third slower on matmul. `--native` (`-march=native`)
+made no consistent difference on this machine (Rust with `target-cpu=native`: matmul 30 ms).
 
-With `firefly build --backend c --native --no-bounds-checks`:
-
-| benchmark | Rust | C + gcc | note |
-|-----------|-----:|--------:|------|
-| fib       | 1.00 | 0.51×   | ~2× faster than Rust |
-| sieve     | 1.00 | 0.87×   | faster than Rust |
-| mandel    | 1.00 | 1.00×   | matches Rust |
-| matmul    | 1.00 | 1.14×   | within 14% |
-
-Honest reading: on scalar and recursive code (fib, sieve, mandel) Firefly's C backend is already
-**at or faster than Rust**. The one case where it lagged — the triply-nested matmul — is dominated
-by per-element array bounds checks that keep the C compiler from vectorizing the inner loop. With
-those checks off and CPU tuning on it closes to within 14%. The Cranelift backend does not tune for
-the host CPU, so it trails on the vectorizable loops but builds fastest and needs no external
-`-O3` pass. Nothing here promises Firefly beats hand-tuned C++ everywhere; it reports what was
+How matmul got here: array bounds checks are removed automatically where provable (below), and
+counted loops are *strip-mined* — the safepoint poll that lets the garbage collector stop
+parallel threads runs once per chunk of up to 4096 iterations instead of every iteration, so
+gcc/clang can vectorize the inner loop (matmul went 104 → 72 → 48 ms across these two changes).
+Cranelift does not auto-vectorize, so its matmul stays slow; it is the fast-compiling backend and
+the JIT. Nothing here promises Firefly beats hand-tuned C++ everywhere; it reports what was
 measured.
 
-`--no-bounds-checks` removes array/list bounds checking program-wide — faster, but an out-of-range
-index is then undefined behaviour instead of a clean error. Use it only on code you have tested.
+**Bounds-check elimination** (`src/bce.rs`, both back ends): in a counted `for` loop whose
+variable is not assigned in the body, an index `x[i + k]` in `for i in c..x.len() - d` (also via
+`int n = x.len()`, and for-each loops) is proven statically. Otherwise, accesses executed on every
+iteration whose index is affine in the loop variable (`x[i]`, `x[i + c]`, `x[i * n + j]` with
+loop-invariant `n`, `c`) get one combined test before the loop (null, range of the first and last
+index, and overflow bounds); if it passes, a copy of the loop without those checks runs, else the
+original checked loop runs — same results and same errors either way. The indexed value must be a
+local not assigned in the loop; for a `List`, the loop may not call anything that could change its
+length (Firefly functions, methods, closures, or runtime calls taking non-scalar arguments).
+Accesses under `if`/`match`/`&&`/`||` are only eliminated when statically proven; `while` loops,
+fields and globals are not analysed.
+
+`--no-bounds-checks` still removes all remaining array/list bounds checks program-wide — an
+out-of-range index is then undefined behaviour instead of a clean error. Use it only on tested code.
+
+**Compact arrays**: `u8`/`i8`/`bool` arrays use 1 byte per element, `i16`/`u16` 2,
+`i32`/`u32`/`f32`/`char` 4 (`f32` stored as real 32-bit floats); a 100-million-element `u8[]`
+takes ~100 MB peak RSS instead of ~785 MB. Lists still use 8-byte slots.
 
 ## Platforms
 
 | Platform | Status |
 |----------|--------|
-| Linux x86-64 | fully tested — all suites and benchmarks run here |
-| macOS, Windows, ARM64 | **code paths written but not tested in this environment.** The runtime is pure Rust `std` plus register-scan assembly for x86-64/ARM64, so it is portable by construction; the driver has per-OS linker flags and executable naming. `firefly build` targets the host OS (it links a runtime built for the host), so a Windows or macOS binary must be produced on that OS. The `.ffx` bundle is the cross-OS format. |
+| Linux x86-64 | fully tested — all suites and benchmarks run here (also in a real X11 window and headless Chrome) |
+| macOS, Windows, ARM64 (full runtime) | **code paths written but not tested in this environment.** The runtime is pure Rust `std` plus register-scan assembly for x86-64/ARM64, so it is portable by construction; the driver has per-OS linker flags and executable naming. Building *on* those systems uses this path. |
+| Linux arm64, Windows, macOS (cross-compiled) | `firefly build --target <os-arch>` from any host, with the C runtime — see "Cross-compiling" below. |
 
 If you build on macOS or Windows and hit a problem, it is almost certainly in the linker flags
 in `src/driver.rs` (`link_libs`) rather than the language itself.
+
+## WebAssembly
+
+`firefly build --target wasm prog.firefly -o out` writes `out.wasm`, `out.js` (an ES module
+that runs it in browsers and Node.js) and `out.html` (a page with a console panel);
+`firefly run --target wasm prog.firefly` runs it under Node. It needs zig as the C-to-Wasm
+compiler (`zig` on PATH, `pip install ziglang`, or `FIREFLY_ZIG`). Output is byte-identical
+to native builds for every test program that does not use threads, sockets or SQLite (those
+are rejected with a clear error); JSON works, and GUI programs (`ui_app`) run in the page on
+real DOM controls and canvases. `extern` functions become JavaScript imports and
+`// @export` functions are callable from JavaScript (numbers, bools, strings). The garbage
+collector finds roots through per-frame slots in linear memory. Details, interop API and
+limitations: [docs/wasm.md](docs/wasm.md). Tests: `tests/wasm.sh`; benchmarks:
+`bench/run_bench_wasm.sh`.
+
+## Cross-compiling
+
+```
+firefly build --target windows-x64 app.firefly -o app      # app.exe
+firefly build --target linux-arm64 app.firefly -o app-arm64
+firefly build --target macos-arm64 app.firefly -o app-mac   # also macos-x64, windows-arm64
+firefly build --target linux-x64-static app.firefly        # fully static, runs on any x86-64 Linux
+```
+
+zig (`zig` on PATH, `pip install ziglang`, or `FIREFLY_ZIG`) is the cross C compiler, linker
+and libc for every target; no SDK is needed. Cross builds use the C runtime shared with the
+wasm target (`rt-c/` + `rt-c/native.c`): Linux binaries are static (musl), Windows ones are
+console `.exe`s, macOS ones need macOS 11+. They support everything the wasm target does —
+the whole language, collections, strings, JSON, files, args/env, stdin, time, libc/libm
+`extern`s, x86-64 `asm` on x86-64 targets — and output is byte-identical to host builds.
+Threads, networking/HTTP, SQLite, the desktop GUI and `link`ed C libraries are rejected with
+an error naming the feature (build on the target OS for those). Executables are small: hello
+world is 63 KB (linux-x64), 71 KB (linux-arm64), 108 KB (windows-x64).
+
+What was actually verified here (`tests/cross.sh`; each run repeated with a 4 KiB GC threshold):
+
+| target | built | actually run | how |
+|---|---|---|---|
+| linux-x64 (static) | 45 programs | 45, output identical | natively |
+| linux-arm64 | 44 | 44, output identical | qemu-aarch64 user-mode emulation |
+| windows-x64 | 44 | 44, output identical | Wine 9.0 — not real Windows |
+| macos-x64 / macos-arm64 | 36 / 35 | **not run** (no macOS here) | Mach-O header, architecture and signature checked |
+| windows-arm64 | spot check | not run | PE header checked |
+
+Details: [docs/cross.md](docs/cross.md).
 
 ## Not included (honest list)
 
 * **No borrow checker / compile-time memory safety** — intentional; the GC handles memory.
   `unsafe { }` raw-memory access is genuinely unsafe.
-* **Threads share one interpreter lock** (released at every `join`/channel/mutex/sleep/yield), so
-  concurrency is real but there is **no multi-core speedup**; `async`/`await` is built on the same
-  threads. `parallel_for` is concurrent, not parallel.
-* **Autodiff is forward-mode only** (great for few inputs; no reverse-mode/backprop).
-* **Macros are token substitution** (not hygienic, not AST macros).
-* **Sized-int and char arrays still use 8 bytes per element** (values are normalized in an i64).
-* `firefly build` does not cross-compile; `extern` FFI covers numeric/char/bool C functions only.
+* **Collections are not thread-safe** (`List`/`Map`/objects need a `Mutex` when shared and
+  mutated). The heap is one global structure: allocation scales through thread-local buffers but
+  collection is stop-the-world and single-threaded. `async`/`await` is one OS thread per task
+  (no green threads / event loop).
+* **Autodiff**: reverse mode records one global tape, so run one `gradient` at a time (not from
+  several threads at once); there is no GPU and no tensor library.
+* **Macros are token macros** (hygienic for names they declare, but not AST macros; parameters
+  are not substituted inside string interpolations).
+* **Exceptions are checked by the compiler, not unwound**: a throwing call inside a non-throwing
+  lambda is a compile error (mark the lambda `x throws -> ...`); runtime faults are not catchable.
+* **Inline assembly** needs the C backend and a GCC-compatible compiler (gcc/clang).
+* **Lists use 8 bytes per element** whatever the element type (arrays are compact: `u8`/`i8`/`bool`
+  1 byte, `i16`/`u16` 2, `i32`/`u32`/`f32`/`char` 4). Use an array for large byte/short data.
+* **GUI**: no windows on macOS yet (it requires the main thread; snapshots work), no IME
+  composition, no accessibility tree, one window per `ui_app`, fixed (non-stretching) layout.
+* **HTTP**: no HTTP/2, no TLS on the server side (put a proxy in front), the server reads whole
+  request bodies into memory, and a handler panic is turned into a 500 only on x86-64/AArch64
+  Unix (elsewhere it ends the process).
+* **FFI**: no structs by value (returned or passed), no nested structs/arrays in `extern struct`,
+  no capturing closures as C callbacks, variadic calls only through the C backend, pointer-carrying
+  externs not on WebAssembly.
+* **REPL**: redefining a struct/class drops variables of that type; overloads share a name, so
+  redefining one replaces all of them; destructuring declarations (`var (a, b) = ...`) at top
+  level are not kept between inputs; inline assembly and variadic externs are not available.
+* **Units**: printing shows base units (`5 km` prints `5000.0 m`; use `.to(km)` / `.show(km)`);
+  offset units such as `degC` cannot be combined with other units in one expression.
+* **Diagnostics**: a stack overflow (very deep recursion) crashes without a trace; stack traces
+  need Unix on x86-64/AArch64 (not Windows or the wasm target); a debugger shows top-level
+  variables as `ffglobal_N`, compiler temporaries as `tN`, and strings/objects as addresses;
+  `--debug` and source-level stepping are C-backend only.
+* **Cross-compiling** (`--target <os-arch>`): those executables have no threads, networking,
+  SQLite, GUI or `link`ed libraries, and the macOS ones were never run here (Windows only under Wine).
+* **Web**: no WebSocket API yet; `firefly dev` restarts the server on every change and does not
+  live-reload the browser; derived JSON encodes class values by their static type.
 
 ## Repository layout
 
 ```
 src/            compiler: lexer, macros, parser, checker (src/check/), HIR, codegen.rs (Cranelift), cgen.rs (C)
 rt/             runtime: GC, threads, collections, strings, I/O (linked into every native binary)
-src/prelude.firefly   standard library written in Firefly (collections, Set, units, Dual/autodiff, concurrency)
+rt-c/           the runtime in C (wasm and cross targets)     web/  JS glue, page template, DOM UI backend
+src/std/*.firefly     standard library written in Firefly (collections, units, autodiff, concurrency, GUI, HTTP, JSON, SQL, HTML)
+editors/vscode/ VS Code extension      docs/  ui-protocol, wasm, cross, fullstack
 examples/       sample programs      tests/programs/  golden-output tests      tests/errors/  expected errors
 bench/          benchmarks vs Rust
 ```

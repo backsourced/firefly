@@ -1,0 +1,2 @@
+// expect: `throw` must be inside
+void g() { throw new ValueError("x") }

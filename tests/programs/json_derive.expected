@@ -1,0 +1,23 @@
+{"id":1,"title":"write \"docs\"","done":false}
+{"id":1,"title":"write \"docs\"","done":false}
+Ok(Todo { id: 1, title: "write \"docs\"", done: false })
+Ok(Todo { id: 2, title: "x", done: true })
+Err("$.id: expected an integer, found string")
+Err("$.title: expected a string, found null")
+Err("$: expected an object, found array")
+Err("invalid JSON: unexpected 'n', expected a value at line 1, column 1")
+[7,"seven"]
+{"name":"home","todos":[{"id":1,"title":"a","done":true},{"id":2,"title":"b","done":false}],"counts":{"x":3},"shape":{"tag":"Rect","values":[2.0,3.5]},"tags":[{"name":"red","color":"#f00"},{"name":"plain","color":null}],"ids":[4,5,6]}
+home [Todo { id: 1, title: "a", done: true }, Todo { id: 2, title: "b", done: false }] {"x": 3} Rect(2.0, 3.5) [Tag { name: "red", color: Some("#f00") }, Tag { name: "plain", color: None }] [4, 5, 6]
+true
+Err("$[1].id: expected an integer, found string")
+[{"tag":"Circle","values":[1.0]},"Empty"]
+Err("$[2]: 'Hexagon' is not a variant of Shape")
+{"a":[1,2]}
+{"label":"root","kids":[{"label":"a","kids":[]},{"label":"b","kids":[{"label":"c","kids":[]}]}]}
+true
+{"items":[{"id":9,"title":"nine","done":true}],"total":1}
+Ok(Page { items: [Todo { id: 9, title: "nine", done: true }], total: 1 })
+{"name":"ann","boss":null}
+ann bob true
+{"3":1.5} Ok({3: 1.5})

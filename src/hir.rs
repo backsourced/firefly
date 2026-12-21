@@ -39,6 +39,8 @@ pub enum Sk {
     U16,
     U32,
     U64,
+    /// `ptr`: an untyped C pointer (`void*`); 64-bit, unsigned, no implicit conversion from int
+    Ptr,
 }
 
 impl Sk {
@@ -47,7 +49,7 @@ impl Sk {
             Sk::I8 | Sk::U8 => 8,
             Sk::I16 | Sk::U16 => 16,
             Sk::I32 | Sk::U32 => 32,
-            Sk::U64 => 64,
+            Sk::U64 | Sk::Ptr => 64,
         }
     }
     pub fn signed(self) -> bool {
@@ -62,6 +64,7 @@ impl Sk {
             Sk::U16 => "u16",
             Sk::U32 => "u32",
             Sk::U64 => "u64",
+            Sk::Ptr => "ptr",
         }
     }
     pub fn from_name(n: &str) -> Option<Sk> {
@@ -73,6 +76,7 @@ impl Sk {
             "u16" => Sk::U16,
             "u32" => Sk::U32,
             "u64" => Sk::U64,
+            "ptr" => Sk::Ptr,
             _ => return None,
         })
     }
@@ -82,7 +86,7 @@ impl Sk {
     /// largest value (as i64 bits; for u64 this is -1 = all ones)
     pub fn max(self) -> i64 {
         match self {
-            Sk::U64 => -1,
+            Sk::U64 | Sk::Ptr => -1,
             _ if self.signed() => (1i64 << (self.bits() - 1)) - 1,
             _ => (1i64 << self.bits()) - 1,
         }
@@ -166,7 +170,7 @@ pub enum FnRef {
     Done(usize),
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum TStmt {
     /// Declare (and optionally initialise); `None` means zero-initialise.
     Let(usize, Option<TExpr>),
@@ -185,7 +189,7 @@ pub enum TStmt {
     Return(Option<TExpr>),
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct TExpr {
     pub kind: TK,
     pub ty: Ty,
@@ -210,8 +214,11 @@ pub enum Intr {
     /// call a runtime function; floats/bools in integer slots are converted by code generation;
     /// `true` appends the source line as the last argument
     Rt(&'static str, bool),
-    /// call a C function declared with `extern` (index into `Program::externs`)
+    /// call a C function declared with `extern` (index into `Program::externs`); the checker
+    /// has already lowered strings/structs/callbacks to pointers (see check/ffi.rs)
     Extern(usize),
+    /// the machine address of function `n` (a C callback); set by the checker after inference
+    FnAddr(usize),
     Sqrt,
     Floor,
     Ceil,
@@ -235,22 +242,36 @@ pub enum Intr {
     ToStr(bool),
     /// `==` / `!=` on non-scalar values; lowered after type inference (`true` = negate)
     EqOp(bool),
+    /// GCC-style inline assembly (C backend only); the args are the input operands
+    Asm(Box<AsmSpec>),
 }
 
-#[derive(Debug)]
+/// `asm(...)` / `asm_int(...)` / `asm_float(...)`: operands are numbered outputs first (`%0`),
+/// then inputs in order.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AsmSpec {
+    pub template: String,
+    /// output constraint (e.g. `=a`, `=r`, `=x`); None for the statement form
+    pub out: Option<String>,
+    /// one constraint per input argument (e.g. `r`, `x`)
+    pub ins: Vec<String>,
+    pub clobbers: Vec<String>,
+}
+
+#[derive(Clone, Debug)]
 pub struct TArm {
     pub pat: TPatN,
     pub guard: Option<TExpr>,
     pub body: TExpr,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct TPatN {
     pub pat: TPat,
     pub ty: Ty,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum TPat {
     Wild,
     Bind(usize),
@@ -264,7 +285,7 @@ pub enum TPat {
     Range(i64, i64),
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum TK {
     Int(i64),
     Float(f64),
@@ -307,6 +328,9 @@ pub enum TK {
     /// wrap an integer result to the width of its (sized) type
     Wrap(Box<TExpr>),
     FloatToInt(Box<TExpr>),
+    /// an index expression proven to be within bounds (see `bce.rs`); only appears as the index
+    /// operand of `Index`, `SetIndex`, `ListGet` and `ListSet`, whose bounds check is then omitted
+    InBounds(Box<TExpr>),
 }
 
 /// Virtual method table of one concrete class type.
@@ -332,13 +356,57 @@ pub struct Program {
     pub externs: Vec<ExternSig>,
     /// libraries named by `link "name"`
     pub links: Vec<String>,
+    /// the program contains inline assembly (only the C backend can compile it)
+    pub uses_asm: bool,
+    /// source names for debuggers and stack traces
+    pub dbg: DebugInfo,
+}
+
+/// Source-level names, for debuggers and runtime stack traces.
+#[derive(Clone, Debug, Default)]
+pub struct DebugInfo {
+    /// source file name by file id (see `error::file_of`); filled in by the driver
+    pub files: Vec<String>,
+    /// per function: its name in the source (`fib`, `Point.norm`, `main.<lambda>`)
+    pub fn_names: Vec<String>,
+    /// per function: the (encoded) line where it is defined, 0 if unknown
+    pub fn_lines: Vec<u32>,
+    /// per function, per local variable id: its source name ("" for compiler temporaries)
+    pub var_names: Vec<Vec<String>>,
 }
 
 #[derive(Clone, Debug)]
 pub struct ExternSig {
     pub sym: String,
+    /// C-level types: Int (int64_t), Sized (exact width; `ptr` = void*), Float (double),
+    /// F32 (float), Char (int64_t). Never strings, structs or bools (lowered by the checker).
     pub params: Vec<Ty>,
     pub ret: Ty,
+    /// `extern int printf(string fmt, ...)`: C variadic (C backend only)
+    pub variadic: bool,
+}
+
+/// Bytes per element of an array of `t` (compact arrays): `u8`/`i8`/`bool` 1, `i16`/`u16` 2,
+/// `i32`/`u32`/`f32`/`char` 4, everything else (int, float, u64, pointers) 8. Lists keep 8-byte slots.
+pub fn elem_size(t: &Ty) -> i64 {
+    match t {
+        Ty::Bool | Ty::Sized(Sk::I8 | Sk::U8) => 1,
+        Ty::Sized(Sk::I16 | Sk::U16) => 2,
+        Ty::Sized(Sk::I32 | Sk::U32) | Ty::F32 | Ty::Char => 4,
+        _ => 8,
+    }
+}
+
+/// `log2(elem_size(t))`
+pub fn elem_shift(t: &Ty) -> i64 {
+    elem_size(t).trailing_zeros() as i64
+}
+
+/// The `flags` argument of `firefly_arr_new` / `firefly_arr_copy` for an array of `el`:
+/// bit 0 = elements are heap pointers (the GC scans the array), bits 8.. = element size in bytes.
+pub fn arr_flags(el: &Ty) -> i64 {
+    let ptr = !matches!(el, Ty::Int | Ty::Float | Ty::Char | Ty::Sized(_) | Ty::F32 | Ty::Bool | Ty::Void | Ty::Never);
+    ptr as i64 | (elem_size(el) << 8)
 }
 
 /// Human-readable dimension, e.g. `kg*m/s^2`.

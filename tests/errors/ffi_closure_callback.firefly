@@ -1,0 +1,3 @@
+// expect: a C callback must be the name of a top-level function
+extern void qsort(ptr base, int n, int size, fn(ptr, ptr) -> i32 cmp)
+qsort(0, 0, 8, (a, b) -> 0)

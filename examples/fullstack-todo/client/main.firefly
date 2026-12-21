@@ -1,0 +1,60 @@
+// Front end: compiled to WebAssembly, runs in the browser, talks to the server's JSON API.
+// (It also runs natively: `fetch_base("http://localhost:8080")`, then `firefly run`.)
+import "shared/model"
+
+List<Todo> todos = []
+string draft = ""
+string status = "loading..."
+
+void reload() {
+    fetch_json(api_todos(), resp -> {
+        Result<List<Todo>, string> r = from_json(resp.body)
+        match r {
+            Ok(xs) => {
+                todos = xs
+                status = ""
+            },
+            Err(e) => { status = "could not load: " + (if resp.error != "" { resp.error } else { e }) }
+        }
+    })
+}
+
+void add(string title) {
+    post_json(api_todos(), to_json(NewTodo(title)), resp -> {
+        if resp.ok() { reload() } else { status = "add failed: " + resp.body }
+    })
+}
+
+void set_done(Todo t, bool done) {
+    send_json("PATCH", api_todo(t.id), to_json(TodoPatch(None, Some(done))), resp -> reload())
+}
+
+void remove(Todo t) {
+    fetch_delete(api_todo(t.id), resp -> reload())
+}
+
+if env("TODO_API") != "" { fetch_base(env("TODO_API")) }
+reload()
+
+ui_app("Firefly to-do", 560, 480, ui -> {
+    ui.heading("To-do")
+    ui.row(() -> {
+        draft = ui.text_input("What needs doing?", draft)
+        if ui.button("Add") && draft.trim() != "" {
+            add(draft.trim())
+            draft = ""
+        }
+    })
+    ui.separator()
+    int left = 0
+    for t in todos {
+        if !t.done { left += 1 }
+        ui.row(() -> {
+            bool now = ui.checkbox(t.title, t.done)
+            if now != t.done { set_done(t, now) }
+            if ui.button("Delete #{t.id}") { remove(t) }
+        })
+    }
+    if todos.len() > 0 { ui.text("{left} of {todos.len()} left") }
+    if status != "" { ui.text(status) }
+})

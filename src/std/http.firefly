@@ -1,0 +1,551 @@
+// ------------------------------------------------------------------ HTTP
+// An HTTP/1.1 server with a router, and a client.
+//     Server app = new Server()
+//     app.get("/users/:id", req -> Response.json(Json.object().set("id", req.param("id"))))
+//     app.post("/echo", req -> Response.text(req.body))
+//     app.static_dir("/assets", "public")
+//     app.listen(8080)
+// Every connection is served on its own thread, in parallel (keep-alive supported); handlers
+// that share mutable state must synchronize it (Mutex, Atomic). A handler that panics
+// produces a 500 response; the server keeps running.
+//     Response r = http_get("http://localhost:8080/users/7")?
+//     print(r.status, r.header("content-type"), r.body)
+
+class Request {
+    string method
+    /// Path without the query string, as sent (percent-escapes intact).
+    string path
+    /// Path and query string, as sent.
+    string target
+    string query_string
+    string version
+    /// Header names are lower-case; use `header(name)` for case-insensitive lookup.
+    Map<string, string> headers
+    /// Route parameters (`:id` in the pattern), decoded.
+    Map<string, string> params
+    /// Query-string parameters, decoded.
+    Map<string, string> query
+    string body
+    /// Address of the client ("ip:port").
+    string remote
+    Request() {
+        method = "GET"
+        path = "/"
+        target = "/"
+        query_string = ""
+        version = "HTTP/1.1"
+        headers = new Map<string, string>()
+        params = new Map<string, string>()
+        query = new Map<string, string>()
+        body = ""
+        remote = ""
+    }
+    /// Header value ("" when missing); the name is case-insensitive.
+    string header(string name) { return headers.get_or(name.lower(), "") }
+    bool has_header(string name) { return headers.has(name.lower()) }
+    /// Route parameter ("" when missing).
+    string param(string name) { return params.get_or(name, "") }
+    /// Query parameter, or `fallback` when missing.
+    string query_param(string name, string fallback = "") { return query.get_or(name, fallback) }
+    /// The body parsed as JSON.
+    Result<Json, string> json() { return json_parse(body) }
+    /// Cookies sent by the client.
+    Map<string, string> cookies() {
+        Map<string, string> out = new Map<string, string>()
+        for part in header("cookie").split(";") {
+            int eq = part.find("=")
+            if eq > 0 { out[part.substr(0, eq).trim()] = part.substr(eq + 1, part.len()).trim() }
+        }
+        return out
+    }
+    string cookie(string name) { return cookies().get_or(name, "") }
+    /// The body as an HTML form (application/x-www-form-urlencoded).
+    Map<string, string> form() { return parse_query(body) }
+}
+
+class Response {
+    int status
+    /// Headers as set (lookups through `header(name)` ignore case).
+    Map<string, string> headers
+    /// `Set-Cookie` values (one header each).
+    List<string> set_cookies
+    string body
+    Response(int status, string body) {
+        this.status = status
+        this.body = body
+        headers = new Map<string, string>()
+        set_cookies = new List<string>()
+    }
+    static Response text(string s) { return new Response(200, s).with_header("Content-Type", "text/plain; charset=utf-8") }
+    static Response html(string s) { return new Response(200, s).with_header("Content-Type", "text/html; charset=utf-8") }
+    static Response json(Json j) { return new Response(200, j.to_string()).with_header("Content-Type", "application/json") }
+    /// An empty response with the given status (204, 201, ...).
+    static Response empty(int status) { return new Response(status, "") }
+    /// A plain-text error response.
+    static Response error(int status, string message) { return Response.text(message).with_status(status) }
+    static Response not_found() { return Response.error(404, "Not Found") }
+    static Response bad_request(string message) { return Response.error(400, message) }
+    /// 302 redirect (use `.with_status(301)` for a permanent one).
+    static Response redirect(string url) { return new Response(302, "").with_header("Location", url) }
+    /// The contents of a file, with a content type from its extension (404 if it cannot be read).
+    static Response file(string path) {
+        return match read_file(path) {
+            Ok(data) => new Response(200, data).with_header("Content-Type", content_type_for(path)),
+            Err(_) => Response.not_found()
+        }
+    }
+    Response with_status(int status) {
+        this.status = status
+        return this
+    }
+    /// Sets a header (replacing one of the same name, whatever its case).
+    Response with_header(string name, string value) {
+        string low = name.lower()
+        for k in headers.keys() { if k.lower() == low { headers.remove(k) } }
+        headers[name] = value
+        return this
+    }
+    /// Adds a cookie (`Path=/; HttpOnly; SameSite=Lax` unless `attrs` says otherwise).
+    Response set_cookie(string name, string value, string attrs = "Path=/; HttpOnly; SameSite=Lax") {
+        string c = name + "=" + value
+        if attrs.len() > 0 { c += "; " + attrs }
+        set_cookies.push(c)
+        return this
+    }
+    /// Header value ("" when missing); the name is case-insensitive.
+    string header(string name) {
+        string low = name.lower()
+        for k, v in headers { if k.lower() == low { return v } }
+        return ""
+    }
+    bool has_header(string name) {
+        string low = name.lower()
+        for k in headers.keys() { if k.lower() == low { return true } }
+        return false
+    }
+    /// The body parsed as JSON (for client responses).
+    Result<Json, string> json_body() { return json_parse(body) }
+    bool ok() { return status >= 200 && status < 300 }
+    string to_string() { return "Response({status}, {body.len()} bytes)" }
+}
+
+/// Decodes `a=1&b=x%20y` into a map ("+" is a space).
+Map<string, string> parse_query(string q) {
+    Map<string, string> out = new Map<string, string>()
+    if q.len() == 0 { return out }
+    for part in q.split("&") {
+        if part.len() == 0 { continue }
+        int eq = part.find("=")
+        if eq < 0 {
+            out[__url_decode(part, true)] = ""
+        } else {
+            out[__url_decode(part.substr(0, eq), true)] = __url_decode(part.substr(eq + 1, part.len()), true)
+        }
+    }
+    return out
+}
+
+/// Decodes %XX escapes (and "+" as a space).
+string url_decode(string s) { return __url_decode(s, true) }
+
+/// Encodes a map as `a=1&b=x%20y`.
+string encode_query(Map<string, string> m) {
+    List<string> parts = new List<string>()
+    for k, v in m { parts.push(url_encode(k) + "=" + url_encode(v)) }
+    return parts.join("&")
+}
+
+/// MIME type for a file name, by extension.
+string content_type_for(string path) {
+    int dot = -1
+    int i = path.len() - 1
+    while i >= 0 {
+        string c = path.char_at(i)
+        if c == "." { dot = i; break }
+        if c == "/" { break }
+        i -= 1
+    }
+    if dot < 0 { return "application/octet-stream" }
+    string ext = path.substr(dot + 1, path.len()).lower()
+    return match ext {
+        "html" | "htm" => "text/html; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "js" | "mjs" => "text/javascript; charset=utf-8",
+        "json" | "map" => "application/json",
+        "txt" | "md" => "text/plain; charset=utf-8",
+        "csv" => "text/csv; charset=utf-8",
+        "xml" => "application/xml",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "ico" => "image/x-icon",
+        "wasm" => "application/wasm",
+        "pdf" => "application/pdf",
+        "woff" => "font/woff",
+        "woff2" => "font/woff2",
+        "ttf" => "font/ttf",
+        "mp4" => "video/mp4",
+        "mp3" => "audio/mpeg",
+        "zip" => "application/zip",
+        _ => "application/octet-stream"
+    }
+}
+
+string http_status_text(int code) {
+    return match code {
+        100 => "Continue", 101 => "Switching Protocols",
+        200 => "OK", 201 => "Created", 202 => "Accepted", 204 => "No Content", 206 => "Partial Content",
+        301 => "Moved Permanently", 302 => "Found", 303 => "See Other", 304 => "Not Modified",
+        307 => "Temporary Redirect", 308 => "Permanent Redirect",
+        400 => "Bad Request", 401 => "Unauthorized", 403 => "Forbidden", 404 => "Not Found",
+        405 => "Method Not Allowed", 409 => "Conflict", 410 => "Gone", 411 => "Length Required",
+        413 => "Payload Too Large", 415 => "Unsupported Media Type", 422 => "Unprocessable Entity",
+        429 => "Too Many Requests", 431 => "Request Header Fields Too Large",
+        500 => "Internal Server Error", 501 => "Not Implemented", 502 => "Bad Gateway",
+        503 => "Service Unavailable", 504 => "Gateway Timeout",
+        _ => "Status"
+    }
+}
+
+// ---------------------------------------------------------------- server internals
+
+struct __Route { string method, List<string> segs, fn(Request) -> Response handler }
+
+List<string> __path_segments(string path) {
+    List<string> out = new List<string>()
+    for s in path.split("/") { if s.len() > 0 { out.push(s) } }
+    return out
+}
+
+/// Matches path segments against a pattern (`:name` captures one segment, `*` or `*name`
+/// captures the rest of the path).
+bool __route_match(List<string> pat, List<string> segs, Map<string, string> params) {
+    int i = 0
+    while i < pat.len() {
+        string p = pat[i]
+        if p.starts_with("*") {
+            string name = if p.len() > 1 { p.substr(1, p.len()) } else { "*" }
+            List<string> rest = new List<string>()
+            for j in i..segs.len() { rest.push(__url_decode(segs[j], false)) }
+            params[name] = rest.join("/")
+            return true
+        }
+        if i >= segs.len() { return false }
+        if p.starts_with(":") {
+            params[p.substr(1, p.len())] = __url_decode(segs[i], false)
+        } else if p != segs[i] {
+            return false
+        }
+        i += 1
+    }
+    return i == segs.len()
+}
+
+Request __http_request(List<string> m, string remote) {
+    Request req = new Request()
+    req.method = m[0].upper()
+    req.target = m[1]
+    req.version = m[2]
+    int q = req.target.find("?")
+    if q >= 0 {
+        req.path = req.target.substr(0, q)
+        req.query_string = req.target.substr(q + 1, req.target.len())
+        req.query = parse_query(req.query_string)
+    } else {
+        req.path = req.target
+    }
+    int n = m.len()
+    int i = 3
+    while i + 1 < n - 1 {
+        string k = m[i].lower()
+        if req.headers.has(k) {
+            string sep = if k == "cookie" { "; " } else { ", " }
+            req.headers[k] = req.headers.get(k) + sep + m[i + 1]
+        } else {
+            req.headers[k] = m[i + 1]
+        }
+        i += 2
+    }
+    req.body = m[n - 1]
+    req.remote = remote
+    return req
+}
+
+string __http_serialize(Response r, bool head, bool keep_alive) {
+    List<string> out = new List<string>()
+    out.push("HTTP/1.1 {r.status} {http_status_text(r.status)}\r\n")
+    for k, v in r.headers {
+        string low = k.lower()
+        if low != "content-length" && low != "connection" && low != "transfer-encoding" {
+            out.push(k)
+            out.push(": ")
+            out.push(v)
+            out.push("\r\n")
+        }
+    }
+    for c in r.set_cookies {
+        out.push("Set-Cookie: ")
+        out.push(c)
+        out.push("\r\n")
+    }
+    if !r.has_header("content-type") && r.body.len() > 0 { out.push("Content-Type: text/plain; charset=utf-8\r\n") }
+    if !r.has_header("date") { out.push("Date: " + http_date() + "\r\n") }
+    if !r.has_header("server") { out.push("Server: firefly\r\n") }
+    bool bodiless = r.status == 204 || r.status == 304 || (r.status >= 100 && r.status < 200)
+    if !bodiless { out.push("Content-Length: {r.body.len()}\r\n") }
+    out.push(if keep_alive { "Connection: keep-alive\r\n\r\n" } else { "Connection: close\r\n\r\n" })
+    if !head && !bodiless { out.push(r.body) }
+    return concat_all(out)
+}
+
+void __http_conn(Server app, int c) {
+    __net_set_timeout(c, app.keep_alive_ms)
+    string remote = __net_peer(c)
+    while true {
+        List<string> m = __http_read_request(c, app.max_body)
+        if m.len() == 0 { break }
+        if m[0] == "!" {
+            int code = parse_int(m[1]).unwrap_or(400)
+            __net_write(c, __http_serialize(Response.error(code, m[2]), false, false))
+            break
+        }
+        Request req = __http_request(m, remote)
+        Response resp = app.handle(req)
+        string conn = req.header("connection").lower()
+        bool keep = if req.version == "HTTP/1.0" { conn == "keep-alive" } else { conn != "close" }
+        // connections are served in parallel: the count is atomic
+        int n = app.served.add(1)
+        if app.max_requests > 0 && n >= app.max_requests { keep = false }
+        if app.stopped { keep = false }
+        if !__net_write(c, __http_serialize(resp, req.method == "HEAD", keep)) { break }
+        if app.max_requests > 0 && n >= app.max_requests { app.stop() }
+        if !keep { break }
+    }
+    __net_close(c)
+}
+
+class Server {
+    List<__Route> routes
+    List<string> static_prefixes
+    List<string> static_dirs
+    List<fn(Request) -> Option<Response>> befores
+    List<fn(Request, Response) -> void> afters
+    /// Print one line per request to stderr ("GET /path 200 0.4ms").
+    bool logging
+    /// Stop after this many requests (0 = never); handy for tests and benchmarks.
+    int max_requests
+    /// Largest accepted request body in bytes.
+    int max_body
+    /// How long an idle keep-alive connection stays open.
+    int keep_alive_ms
+    /// Requests answered so far (`served.get()`); updated by all connection threads.
+    Atomic served
+    bool stopped
+    // 1 once stop() has begun (only one caller performs it)
+    Atomic stopping
+    int listener
+    string host
+    int port
+    Server() {
+        routes = new List<__Route>()
+        static_prefixes = new List<string>()
+        static_dirs = new List<string>()
+        befores = new List<fn(Request) -> Option<Response>>()
+        afters = new List<fn(Request, Response) -> void>()
+        logging = false
+        max_requests = 0
+        max_body = 16 * 1024 * 1024
+        keep_alive_ms = 5000
+        served = new Atomic(0)
+        stopped = false
+        stopping = new Atomic(0)
+        listener = -1
+        host = "0.0.0.0"
+        port = 0
+    }
+    /// Adds a route. Patterns: "/users/:id" (named segment), "/files/*path" (rest of the path).
+    void route(string method, string pattern, fn(Request) -> Response handler) {
+        routes.push(__Route(method.upper(), __path_segments(pattern), handler))
+    }
+    void get(string pattern, fn(Request) -> Response h) { route("GET", pattern, h) }
+    void post(string pattern, fn(Request) -> Response h) { route("POST", pattern, h) }
+    void put(string pattern, fn(Request) -> Response h) { route("PUT", pattern, h) }
+    void patch(string pattern, fn(Request) -> Response h) { route("PATCH", pattern, h) }
+    void delete(string pattern, fn(Request) -> Response h) { route("DELETE", pattern, h) }
+    /// Serves files under `dir` at URL paths starting with `prefix` (GET and HEAD).
+    void static_dir(string prefix, string dir) {
+        string p = prefix
+        while p.ends_with("/") && p.len() > 0 { p = p.substr(0, p.len() - 1) }
+        static_prefixes.push(p)
+        static_dirs.push(dir)
+    }
+    /// Middleware run before routing; returning Some(response) answers the request directly.
+    void before(fn(Request) -> Option<Response> f) { befores.push(f) }
+    /// Middleware run after every request (may change the response, e.g. add headers).
+    void after(fn(Request, Response) -> void f) { afters.push(f) }
+    void log_requests(bool on) { logging = on }
+
+    Option<Response> __static(Request req) {
+        if req.method != "GET" && req.method != "HEAD" { return None }
+        for i, prefix in static_prefixes {
+            if req.path == prefix || req.path.starts_with(prefix + "/") {
+                string rel = __url_decode(req.path.substr(prefix.len(), req.path.len()), false)
+                for seg in rel.split("/") { if seg == ".." { return Some(Response.error(403, "Forbidden")) } }
+                if rel.len() == 0 || rel.ends_with("/") { rel += "/index.html" }
+                string file = static_dirs[i] + rel
+                if file_exists(file) {
+                    Response r = Response.file(file)
+                    if r.status == 200 { return Some(r) }
+                }
+            }
+        }
+        return None
+    }
+    Response __dispatch(Request req) {
+        for b in befores {
+            match b(req) {
+                Some(r) => { return r },
+                None => {}
+            }
+        }
+        List<string> segs = __path_segments(req.path)
+        List<string> allowed = new List<string>()
+        for r in routes {
+            Map<string, string> params = new Map<string, string>()
+            if __route_match(r.segs, segs, params) {
+                if r.method == req.method || (req.method == "HEAD" && r.method == "GET") {
+                    req.params = params
+                    return r.handler(req)
+                }
+                if !allowed.contains(r.method) { allowed.push(r.method) }
+            }
+        }
+        match __static(req) {
+            Some(r) => { return r },
+            None => {}
+        }
+        if allowed.len() > 0 {
+            return Response.error(405, "Method Not Allowed").with_header("Allow", allowed.join(", "))
+        }
+        return Response.not_found()
+    }
+    /// Answers one request: middleware, routing, static files, 404/405, and a 500 response when
+    /// the handler panics. Usable directly in tests, without a network.
+    Response handle(Request req) {
+        float t0 = clock()
+        List<Response> slot = new List<Response>()
+        bool failed = __catch(() -> { slot.push(this.__dispatch(req)) })
+        Response resp = if failed || slot.len() == 0 {
+            eprint("error: handler for {req.method} {req.path} panicked: {__panic_message()}")
+            Response.error(500, "Internal Server Error")
+        } else {
+            slot[0]
+        }
+        for a in afters {
+            bool bad = __catch(() -> { a(req, resp) })
+            if bad { eprint("error: after-middleware panicked: {__panic_message()}") }
+        }
+        if logging {
+            float ms = (clock() - t0) * 1000.0
+            eprint("{req.method} {req.target} {resp.status} {ms:.2}ms")
+        }
+        return resp
+    }
+    /// Starts listening on `port` (0 = any free port) without serving yet; returns the port.
+    Result<int, string> bind(int port) { return bind_host(host, port) }
+    Result<int, string> bind_host(string host, int port) {
+        int l = __net_listen(host, port)
+        if l < 0 { return Err(__net_error()) }
+        this.host = host
+        this.listener = l
+        this.port = __net_local_port(l)
+        this.stopped = false
+        this.stopping.set(0)
+        return Ok(this.port)
+    }
+    /// Accepts connections until `stop()` is called (or `max_requests` is reached).
+    void serve() {
+        if listener < 0 { panic("Server.serve: call bind(port) first") }
+        while !stopped {
+            int c = __net_accept(listener)
+            if stopped {
+                if c >= 0 { __net_close(c) }
+                break
+            }
+            if c < 0 {
+                sleep_ms(10)
+                continue
+            }
+            go(() -> { __http_conn(this, c) })
+        }
+        __net_close(listener)
+        listener = -1
+    }
+    /// Binds and serves forever (prints the address first).
+    void listen(int port) {
+        match bind(port) {
+            Ok(p) => {
+                print("Listening on http://localhost:{p}")
+                flush()
+            },
+            Err(e) => panic("cannot listen on port {port}: {e}")
+        }
+        serve()
+    }
+    /// Binds and serves on a background thread; returns the port (handy with port 0 in tests).
+    int start(int port) {
+        int p = bind(port).unwrap()
+        go(() -> { this.serve() })
+        return p
+    }
+    /// Stops accepting connections; `serve()`/`listen()` return soon after.
+    void stop() {
+        if !stopping.compare_swap(0, 1) { return }
+        stopped = true
+        if listener >= 0 {
+            string h = if host == "0.0.0.0" || host == "::" || host == "" { "127.0.0.1" } else { host }
+            int c = __net_connect(h, port, 1000)
+            if c >= 0 { __net_close(c) }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- client
+
+/// Sends a request and waits for the whole response (http:// and https://).
+Result<Response, string> http_request(string method, string url, Map<string, string> headers, string body, int timeout_ms = 30000) {
+    List<string> hs = new List<string>()
+    for k, v in headers {
+        hs.push(k)
+        hs.push(v)
+    }
+    List<string> m = __http_fetch(method, url, hs, body, timeout_ms)
+    if m.len() == 0 { return Err(__net_error()) }
+    Response r = new Response(parse_int(m[1]).unwrap_or(0), m[m.len() - 1])
+    int i = 3
+    while i < m.len() - 1 {
+        string k = m[i].lower()
+        if k == "set-cookie" {
+            r.set_cookies.push(m[i + 1])
+        } else if r.headers.has(k) {
+            r.headers[k] = r.headers.get(k) + ", " + m[i + 1]
+        } else {
+            r.headers[k] = m[i + 1]
+        }
+        i += 2
+    }
+    return Ok(r)
+}
+
+Result<Response, string> http_get(string url) { return http_request("GET", url, new Map<string, string>(), "") }
+
+Result<Response, string> http_post(string url, string body, string content_type) {
+    Map<string, string> h = new Map<string, string>()
+    h["Content-Type"] = content_type
+    return http_request("POST", url, h, body)
+}
+
+/// POSTs a JSON document.
+Result<Response, string> http_post_json(string url, Json body) { return http_post(url, body.to_string(), "application/json") }

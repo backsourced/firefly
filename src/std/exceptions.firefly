@@ -1,0 +1,87 @@
+// Exceptions: the class hierarchy, conversion helpers and throwing versions of library functions.
+// (`throw`, `try`/`catch`/`finally` and `throws` are lowered by the checker; see src/check/exc.rs)
+
+class Exception {
+    string message
+    int line
+    Exception(string message) { this.message = message }
+    string name() { return type_name(this) }
+    string to_string() { return type_name(this) + ": " + message }
+}
+class ValueError extends Exception { ValueError(string message) { super(message) } }
+class ParseError extends ValueError { ParseError(string message) { super(message) } }
+class IOError extends Exception { IOError(string message) { super(message) } }
+class IndexError extends Exception { IndexError(string message) { super(message) } }
+class KeyError extends Exception { KeyError(string message) { super(message) } }
+class StateError extends Exception { StateError(string message) { super(message) } }
+
+// the outcome of a throwing function
+enum __Throws<T> { __Val(T), __Exc(Exception) }
+
+void __uncaught(Exception e, int at) {
+    int l = e.line
+    if l == 0 { l = at }
+    __panic_uncaught("uncaught " + e.to_string(), l)
+}
+
+// run a throwing function and capture its exception as a Result
+Result<T, Exception> try_result<T>(fn() -> T throws f) {
+    try {
+        return Ok(f())
+    } catch (Exception e) {
+        return Err(e)
+    }
+}
+
+impl<T, E> Result<T, E> {
+    // the Ok value, or throw: an Exception error is rethrown, anything else becomes a ValueError
+    T unwrap_or_throw(self) throws {
+        return match self {
+            Ok(x) => x,
+            Err(e) => { throw __to_exception(e) }
+        }
+    }
+}
+
+impl<T> Option<T> {
+    T unwrap_or_throw(self, string msg) throws {
+        return match self {
+            Some(x) => x,
+            None => { throw new ValueError(msg) }
+        }
+    }
+}
+
+int parse_int_or_throw(string s) throws {
+    if s.is_int() { return s.__to_int() }
+    throw new ParseError("invalid integer: " + repr(s))
+}
+
+float parse_float_or_throw(string s) throws {
+    if s.is_float() { return s.__to_float() }
+    throw new ParseError("invalid float: " + repr(s))
+}
+
+string read_file_or_throw(string path) throws {
+    string s = __read_file(path)
+    if __is_null(s) { throw new IOError(path + ": " + last_error()) }
+    return s
+}
+
+void write_file_or_throw(string path, string content) throws {
+    if !__write_file(path, content, false) { throw new IOError(path + ": " + last_error()) }
+}
+
+impl<T> List<T> {
+    T at(self, int i) throws {
+        if i < 0 || i >= self.len() { throw new IndexError("index {i} is out of bounds for length {self.len()}") }
+        return self[i]
+    }
+}
+
+impl<K, V> Map<K, V> {
+    V get_or_throw(self, K key) throws {
+        if !self.has(key) { throw new KeyError("key not found: " + repr(key)) }
+        return self[key]
+    }
+}

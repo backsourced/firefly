@@ -1,0 +1,20 @@
+int 3
+float 2.5
+string hi
+two ints 3
+flag=true
+done=false
+16 12.0
+2.5 1.5
+int-specific 7 generic seven generic 7.5
+6 30 0
+int 10 float 0.5
+(0.0, 0.0) (2.0, 2.0) (1.0, 3.0) (4.5, 6.0)
+(3.0, 5.0) (2.0, 4.0) (2.0, 6.0) (2.0, 9.0)
+(9.0, 9.0) (1.0, 2.0)
+... | ...... | animal says hi
+woof | woof woof | animal says hi
+[5] [2.2] ...[7]
+12
+animal dog
+animal

@@ -1,0 +1,3 @@
+// expect: macro 'pair' takes at least 1 argument(s), but 0 were given
+macro pair(a, rest...) => a
+print(pair())

@@ -91,12 +91,107 @@ pub const TABLE: &[Entry] = &[
     ("values", "firefly_map_values", "M<A,B>->L<B>", false, true),
     // arrays
     ("copy", "firefly_arr_copy", "[A]->[A]", false, true),
+    // == section: threads/runtime ==
+    ("__sync_new", "firefly_sync_new", "i->[i]", false, false),
+    ("__mutex_lock", "firefly_mutex_lock", "[i]->v", false, false),
+    ("__mutex_try_lock", "firefly_mutex_try_lock", "[i]->b", false, false),
+    ("__mutex_unlock", "firefly_mutex_unlock", "[i]->v", false, false),
+    ("__condvar_wait", "firefly_condvar_wait", "[i],[i]->v", false, false),
+    ("__condvar_notify", "firefly_condvar_notify", "[i]->v", false, false),
+    ("__atomic_load", "firefly_atomic_load", "[i]->i", false, false),
+    ("__atomic_store", "firefly_atomic_store", "[i],i->v", false, false),
+    ("__atomic_add", "firefly_atomic_add", "[i],i->i", false, false),
+    ("__atomic_swap", "firefly_atomic_swap", "[i],i->i", false, false),
+    ("__atomic_cas", "firefly_atomic_cas", "[i],i,i->b", false, false),
+    ("__thread_done", "firefly_thread_done", "i->b", false, false),
+    // == section: net/json/db ==
+    ("__json_parse", "firefly_json_parse", "s,L<s>->L<i>", false, false),
+    ("__json_error", "firefly_json_error", "->s", false, false),
+    ("__json_quote", "firefly_json_quote", "s->s", false, false),
+    ("__json_fmt_float", "firefly_json_fmt_float", "f->s", false, false),
+    ("__f64_from_bits", "firefly_f64_from_bits", "i->f", false, false),
+    ("__f64_to_bits", "firefly_f64_to_bits", "f->i", false, false),
+    ("concat_all", "firefly_str_concat_all", "L<s>->s", false, false),
+    ("html_escape", "firefly_html_escape", "s->s", false, false),
+    ("url_encode", "firefly_url_encode", "s->s", false, false),
+    ("__url_decode", "firefly_url_decode", "s,b->s", false, false),
+    ("__catch", "firefly_catch", "z->b", false, false),
+    ("__panic_message", "firefly_panic_message", "->s", false, false),
+    ("eprint", "firefly_eprint", "s->v", false, false),
+    ("__net_error", "firefly_net_error", "->s", false, false),
+    ("__net_listen", "firefly_net_listen", "s,i->i", false, false),
+    ("__net_local_port", "firefly_net_local_port", "i->i", false, false),
+    ("__net_accept", "firefly_net_accept", "i->i", false, false),
+    ("__net_connect", "firefly_net_connect", "s,i,i->i", false, false),
+    ("__net_set_timeout", "firefly_net_set_timeout", "i,i->v", false, false),
+    ("__net_peer", "firefly_net_peer", "i->s", false, false),
+    ("__net_read", "firefly_net_read", "i,i->s", false, false),
+    ("__net_read_line", "firefly_net_read_line", "i->s", false, false),
+    ("__net_write", "firefly_net_write", "i,s->b", false, false),
+    ("__net_close", "firefly_net_close", "i->v", false, false),
+    ("__http_read_request", "firefly_http_read_request", "i,i->L<s>", false, false),
+    ("__http_fetch", "firefly_http_fetch", "s,s,L<s>,s,i->L<s>", false, false),
+    ("http_date", "firefly_http_date", "->s", false, false),
+    ("__db_error", "firefly_db_error", "->s", false, false),
+    ("__db_open", "firefly_db_open", "s->i", false, false),
+    ("__db_close", "firefly_db_close", "i->v", false, false),
+    ("__db_exec", "firefly_db_exec", "i,s,L<i>,L<i>,L<s>->i", false, false),
+    ("__db_exec_batch", "firefly_db_exec_batch", "i,s->b", false, false),
+    ("__db_query", "firefly_db_query", "i,s,L<i>,L<i>,L<s>,L<s>->L<i>", false, false),
+    ("__db_last_insert_id", "firefly_db_last_insert_id", "i->i", false, false),
+    ("__db_changes", "firefly_db_changes", "i->i", false, false),
+    ("__db_in_transaction", "firefly_db_in_transaction", "i->b", false, false),
+    // == section: gui ==
+    ("__ui_run", "firefly_ui_run", "s,i,i,z->v", false, false),
+    ("__ui_script", "firefly_ui_script", "s->v", false, false),
+    ("__ui_heading", "firefly_ui_heading", "s->v", false, false),
+    ("__ui_text", "firefly_ui_text", "s->v", false, false),
+    ("__ui_button", "firefly_ui_button", "s->b", false, false),
+    ("__ui_checkbox", "firefly_ui_checkbox", "s,b->b", false, false),
+    ("__ui_slider", "firefly_ui_slider", "s,f,f,f->f", false, false),
+    ("__ui_text_input", "firefly_ui_text_input", "s,s->s", false, false),
+    ("__ui_select", "firefly_ui_select", "s,L<s>,i->i", false, false),
+    ("__ui_radio", "firefly_ui_radio", "s,L<s>,i->i", false, false),
+    ("__ui_separator", "firefly_ui_separator", "->v", false, false),
+    ("__ui_spacer", "firefly_ui_spacer", "i->v", false, false),
+    ("__ui_progress", "firefly_ui_progress", "f->v", false, false),
+    ("__ui_begin_row", "firefly_ui_begin_row", "->v", false, false),
+    ("__ui_begin_column", "firefly_ui_begin_column", "->v", false, false),
+    ("__ui_end_group", "firefly_ui_end_group", "->v", false, false),
+    ("__ui_request_redraw", "firefly_ui_request_redraw", "->v", false, false),
+    ("__ui_close", "firefly_ui_close", "->v", false, false),
+    ("__ui_set_dark", "firefly_ui_set_dark", "b->v", false, false),
+    ("__ui_is_dark", "firefly_ui_is_dark", "->b", false, false),
+    ("__ui_time", "firefly_ui_time", "->f", false, false),
+    ("__ui_width", "firefly_ui_width", "->i", false, false),
+    ("__ui_height", "firefly_ui_height", "->i", false, false),
+    ("__ui_canvas", "firefly_ui_canvas", "i,i->i", false, false),
+    ("__ui_cv_clear", "firefly_ui_cv_clear", "i,i->v", false, false),
+    ("__ui_cv_line", "firefly_ui_cv_line", "i,f,f,f,f,i->v", false, false),
+    ("__ui_cv_rect", "firefly_ui_cv_rect", "i,f,f,f,f,i->v", false, false),
+    ("__ui_cv_fill_rect", "firefly_ui_cv_fill_rect", "i,f,f,f,f,i->v", false, false),
+    ("__ui_cv_circle", "firefly_ui_cv_circle", "i,f,f,f,i->v", false, false),
+    ("__ui_cv_fill_circle", "firefly_ui_cv_fill_circle", "i,f,f,f,i->v", false, false),
+    ("__ui_cv_text", "firefly_ui_cv_text", "i,f,f,s,i->v", false, false),
+    ("__ui_cv_polyline", "firefly_ui_cv_polyline", "i,[f],[f],i->v", false, false),
+    ("__ui_cv_mouse_x", "firefly_ui_cv_mouse_x", "i->f", false, false),
+    ("__ui_cv_mouse_y", "firefly_ui_cv_mouse_y", "i->f", false, false),
+    ("__ui_cv_down", "firefly_ui_cv_down", "i->b", false, false),
+    // == section: wasm/web ==
+    ("__fetch_start", "firefly_fetch_start", "s,s,L<s>,s,z,b->i", false, false),
+    ("__fetch_next", "firefly_fetch_next", "->L<s>", false, false),
+    ("__fetch_inflight", "firefly_fetch_inflight", "->i", false, false),
+    // == section: language/tooling ==
+    ("__panic_at", "firefly_panic", "s,i->v", false, false),
+    ("__panic_uncaught", "firefly_panic_uncaught", "s,i->v", false, false),
+    ("__trace_throw", "firefly_trace_throw", "->v", false, false),
 ];
 
 const HAND_CODED: &[&str] = &[
     "print", "write", "len", "str", "repr", "fmt", "int", "float", "sqrt", "floor", "ceil", "abs", "min", "max", "sum",
     "dot", "copy", "panic", "__is_null", "__arr_alloc",
     "alloc", "load_int", "store_int", "load_byte", "store_byte", "load_float", "store_float", "addr_of",
+    "load_i32", "store_i32", "load_f32", "store_f32", "load_ptr", "store_ptr", "from_cstr", "to_cstr", "c_alloc", "c_free",
 ];
 
 impl Checker {
@@ -213,10 +308,11 @@ impl Checker {
         }
         const DUAL_FNS: &[&str] =
             &["sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "exp", "ln", "log10", "sqrt", "abs"];
-        if args.len() == 1 && DUAL_FNS.contains(&name) && self.free_fns.contains_key("__dual_const") {
-            // a dual number takes its own derivative-aware version of the function
+        if args.len() == 1 && DUAL_FNS.contains(&name) {
+            // number-like types (Dual, Var, HyperDual, user types with `__lift_T`) use their own
+            // derivative-aware method of the same name
             let probe = self.check_expr(&args[0].value, Some(&Ty::Float))?;
-            if matches!(self.shallow(&probe.ty), Ty::Adt(ref n, ref a) if n == "Dual" && a.is_empty()) {
+            if matches!(self.shallow(&probe.ty), Ty::Adt(ref n, ref a) if a.is_empty() && self.free_fns.contains_key(&format!("__lift_{n}"))) {
                 let dt = self.shallow(&probe.ty);
                 if let Some((decl, vars)) = self.find_method(&dt, name) {
                     let (targs, _, ret) = self.decl_sig(decl, vars)?;
@@ -403,23 +499,81 @@ impl Checker {
                 }
                 mk(TK::Intr(Intr::ArrNew, vec![n]), t, line)
             }
-            "alloc" | "load_int" | "store_int" | "load_byte" | "store_byte" | "load_float" | "store_float" | "addr_of" => {
+            "alloc" | "load_int" | "store_int" | "load_byte" | "store_byte" | "load_float" | "store_float" | "addr_of" | "load_i32"
+            | "store_i32" | "load_f32" | "store_f32" | "load_ptr" | "store_ptr" | "from_cstr" | "to_cstr" | "c_alloc" | "c_free" => {
                 if self.ctx().unsafe_depth == 0 {
                     return err(line, col, format!("'{name}' is a raw-memory operation; it can only be used inside an `unsafe {{ }}` block"));
                 }
                 let intr = |rt: &'static str| Intr::Rt(rt, false);
+                let ptr = Ty::Sized(Sk::Ptr);
+                let int = |v: i64| mk(TK::Int(v), Ty::Int, line);
+                match name {
+                    "load_i32" | "load_ptr" | "load_f32" => {
+                        arity(2)?;
+                        let p = self.check_to(&args[0].value, &Ty::Int)?;
+                        let o = self.check_to(&args[1].value, &Ty::Int)?;
+                        return Ok(Some(match name {
+                            "load_i32" => {
+                                let l = mk(TK::Intr(intr("firefly_ffi_load"), vec![p, o, int(5)]), Ty::Int, line);
+                                mk(TK::Conv(Box::new(l)), Ty::Sized(Sk::I32), line)
+                            }
+                            "load_ptr" => {
+                                let l = mk(TK::Intr(intr("firefly_ffi_load"), vec![p, o, int(7)]), Ty::Int, line);
+                                mk(TK::Conv(Box::new(l)), ptr, line)
+                            }
+                            _ => mk(TK::Intr(intr("firefly_ffi_loadf"), vec![p, o, int(8)]), Ty::F32, line),
+                        }));
+                    }
+                    "store_i32" | "store_ptr" | "store_f32" => {
+                        arity(3)?;
+                        let p = self.check_to(&args[0].value, &Ty::Int)?;
+                        let o = self.check_to(&args[1].value, &Ty::Int)?;
+                        return Ok(Some(match name {
+                            "store_f32" => {
+                                let v = self.check_to(&args[2].value, &Ty::F32)?;
+                                mk(TK::Intr(intr("firefly_ffi_storef"), vec![p, o, int(8), v]), Ty::Void, line)
+                            }
+                            _ => {
+                                let (vt, k) = if name == "store_i32" { (Ty::Sized(Sk::I32), 5) } else { (ptr, 7) };
+                                let v = self.check_to(&args[2].value, &vt)?;
+                                mk(TK::Intr(intr("firefly_ffi_store"), vec![p, o, int(k), v]), Ty::Void, line)
+                            }
+                        }));
+                    }
+                    "from_cstr" => {
+                        arity(1)?;
+                        let p = self.check_to(&args[0].value, &Ty::Int)?;
+                        return Ok(Some(mk(TK::Intr(intr("firefly_ffi_str"), vec![p]), Ty::Str, line)));
+                    }
+                    "to_cstr" => {
+                        arity(1)?;
+                        let s = self.check_to(&args[0].value, &Ty::Str)?;
+                        return Ok(Some(mk(TK::Intr(intr("firefly_ffi_cstr"), vec![s]), ptr, line)));
+                    }
+                    "c_alloc" => {
+                        arity(1)?;
+                        let n = self.check_to(&args[0].value, &Ty::Int)?;
+                        return Ok(Some(mk(TK::Intr(intr("firefly_ffi_calloc"), vec![n]), ptr, line)));
+                    }
+                    "c_free" => {
+                        arity(1)?;
+                        let p = self.check_to(&args[0].value, &Ty::Int)?;
+                        return Ok(Some(mk(TK::Intr(intr("firefly_ffi_free"), vec![p]), Ty::Void, line)));
+                    }
+                    _ => {}
+                }
                 match name {
                     "alloc" => {
                         arity(1)?;
                         let n = self.check_to(&args[0].value, &Ty::Int)?;
                         let scan = mk(TK::Int(0), Ty::Int, line);
-                        mk(TK::Intr(intr("firefly_raw_alloc"), vec![n, scan]), Ty::Int, line)
+                        mk(TK::Intr(intr("firefly_raw_alloc"), vec![n, scan]), Ty::Sized(Sk::Ptr), line)
                     }
                     "addr_of" => {
                         arity(1)?;
                         // the raw address of a heap value (string, array, list, object)
                         let v = self.check_expr(&args[0].value, None)?;
-                        mk(TK::Intr(Intr::Rt("firefly_identity", false), vec![v]), Ty::Int, line)
+                        mk(TK::Intr(Intr::Rt("firefly_identity", false), vec![v]), Ty::Sized(Sk::Ptr), line)
                     }
                     "load_int" | "load_byte" => {
                         arity(2)?;
@@ -481,4 +635,16 @@ impl Checker {
             (t, _) => (a, b, t),
         }
     }
+}
+
+/// Names of every built-in free function (for editor completion).
+pub(crate) fn builtin_names() -> Vec<&'static str> {
+    let mut v: Vec<&'static str> = HAND_CODED.to_vec();
+    for e in TABLE {
+        if !e.4 && !e.0.starts_with("__") && !v.contains(&e.0) {
+            v.push(e.0);
+        }
+    }
+    v.retain(|n| !n.starts_with("__"));
+    v
 }

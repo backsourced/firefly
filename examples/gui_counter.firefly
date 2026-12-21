@@ -1,0 +1,20 @@
+// A desktop app in a dozen lines: a counter with a dark-mode switch.
+//   firefly run examples/gui_counter.firefly
+//   FIREFLY_UI_SNAPSHOT=counter.png firefly run examples/gui_counter.firefly   (offscreen, saves a PNG)
+
+int count = 0
+bool dark = false
+
+ui_app("Counter", 420, 280, ui -> {
+    ui.dark_mode(dark)
+    ui.heading("Counter")
+    ui.text("Clicked {count} times")
+    ui.row(() -> {
+        if ui.button("+1") { count += 1 }
+        if ui.button("-1") { count -= 1 }
+        if ui.button("Reset") { count = 0 }
+    })
+    ui.progress(float(count % 10) / 10.0)
+    ui.separator()
+    dark = ui.checkbox("Dark mode", dark)
+})

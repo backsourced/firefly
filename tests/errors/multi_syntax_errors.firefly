@@ -1,0 +1,13 @@
+// expect: expected an expression, found star
+// expect: expected ')', found kwint
+// expect: expected an expression, found ')'
+// expect: 3 errors found
+int f(int x) {
+    int y = x +* 2
+    return y
+}
+print(f(1)
+int g() {
+    return )
+}
+print(1)

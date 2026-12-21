@@ -21,7 +21,11 @@ impl Checker {
     pub fn check_stmts_noscope(&mut self, stmts: &[Stmt]) -> Result<Vec<TStmt>> {
         let mut out = Vec::new();
         for s in stmts {
-            self.check_stmt(s, &mut out)?;
+            let m = self.diag_mark();
+            if let Err(e) = self.check_stmt(s, &mut out) {
+                // report it and go on with the next statement (see diag.rs)
+                self.recover_stmt(m, s, e);
+            }
         }
         Ok(out)
     }
@@ -43,7 +47,7 @@ impl Checker {
                 let t = self.resolve_ty(ty)?;
                 let is_global = self.global_names.contains(name) && self.ctx().is_main && self.ctx().scopes.len() == 1;
                 let is_boxed = !is_global && self.boxed_names.contains(name);
-                if is_global && self.globals.contains_key(name) {
+                if is_global && self.globals.contains_key(name) && !self.repl {
                     return err(s.line, s.col, format!("'{name}' is already declared in this scope"));
                 }
                 match init {
@@ -120,8 +124,11 @@ impl Checker {
                     let w = if matches!(s.kind, StmtKind::Break) { "break" } else { "continue" };
                     return err(s.line, s.col, format!("'{w}' can only be used inside a loop"));
                 }
-                out.push(if matches!(s.kind, StmtKind::Break) { TStmt::Break } else { TStmt::Continue });
+                // (crossing try blocks: see exc.rs)
+                self.emit_loop_jump(matches!(s.kind, StmtKind::Break), out);
             }
+            StmtKind::Throw(x) => self.check_throw(x, s, out)?,
+            StmtKind::Try { body, catches, finally } => self.check_try_stmt(body, catches, finally.as_deref(), s, out)?,
             StmtKind::Unsafe(body) => {
                 self.ctx().unsafe_depth += 1;
                 let r = self.check_stmts(body);
@@ -140,30 +147,33 @@ impl Checker {
                 let Some(pos) = labels.iter().rposition(|x| x.as_deref() == Some(l.as_str())) else {
                     return err(s.line, s.col, format!("there is no enclosing loop labelled '{l}'"));
                 };
-                let n = labels.len() - 1 - pos;
-                out.push(match (is_break, n) {
-                    (true, 0) => TStmt::Break,
-                    (false, 0) => TStmt::Continue,
-                    (true, n) => TStmt::BreakN(n),
-                    (false, n) => TStmt::ContinueN(n),
-                });
+                self.emit_jump(is_break, pos, out);
+            }
+            StmtKind::Return(e) if self.ctx().throws_inner.is_some() => {
+                let v = self.throws_return(e.as_ref(), s)?;
+                self.emit_return(Some(v), out);
             }
             StmtKind::Return(e) => {
                 let ret = self.ctx().ret.clone();
+                let mut rs = Vec::new();
                 match e {
                     None => {
                         if !self.try_unify(&ret, &Ty::Void) {
                             return err(s.line, s.col, format!("this function must return a {} value", self.show(&ret)));
                         }
-                        out.push(TStmt::Return(None));
+                        rs.push(TStmt::Return(None));
                     }
                     Some(e) => {
                         if self.shallow(&ret) == Ty::Void {
                             return err(e.line, e.col, "a function that returns void cannot return a value");
                         }
                         let v = self.check_to(e, &ret)?;
-                        out.push(TStmt::Return(Some(v)));
+                        rs.push(TStmt::Return(Some(v)));
                     }
+                }
+                // (leaving try blocks with `finally`: see exc.rs)
+                if let Some(TStmt::Return(v)) = rs.pop() {
+                    self.emit_return(v, out);
                 }
             }
         }
@@ -232,7 +242,8 @@ impl Checker {
                         let id = Expr { kind: ExprKind::Ident(m), line: target.line, col: target.col };
                         return self.check_assign(&id, op, value, s, out);
                     }
-                    if let Some(&g) = self.globals.get(name) {
+                    let gid = if self.gstatics.contains_key(name) { Some(self.gstatic_in_scope(name, target.line, target.col)?.0) } else { self.globals.get(name).copied() };
+                    if let Some(g) = gid {
                         let ty = self.global_tys[g].clone();
                         let v = match op {
                             None => self.check_to(value, &ty)?,
@@ -332,6 +343,23 @@ impl Checker {
                 }
             }
             ExprKind::Field(obj, name) => {
+                if let ExprKind::TypeName(te) = &obj.kind {
+                    let Some((g, _)) = self.static_via_type(te, name, target.line, target.col)? else {
+                        return err(target.line, target.col, format!("no static field '{name}' here"));
+                    };
+                    let ty = self.global_tys[g].clone();
+                    let v = match op {
+                        None => self.check_to(value, &ty)?,
+                        Some(op) => {
+                            let rhs = self.check_expr(value, Some(&ty))?;
+                            let cur = mk(TK::Global(g), ty.clone(), line);
+                            let r = self.bin_typed(op, cur, rhs, value.line, value.col)?;
+                            self.coerce(r, &ty, value.line, value.col)?
+                        }
+                    };
+                    out.push(TStmt::SetGlobal(g, v));
+                    return Ok(());
+                }
                 if let Some(m) = self.static_via_class(obj, name) {
                     let id = Expr { kind: ExprKind::Ident(m), line: target.line, col: target.col };
                     return self.check_assign(&id, op, value, s, out);

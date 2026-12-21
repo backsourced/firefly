@@ -1,0 +1,36 @@
+// JavaScript interop on the wasm target (see docs/wasm.md); driven by tests/wasm/interop.mjs.
+extern float js_scale(float x)
+extern int js_add(int a, int b)
+extern void js_log_int(int v)
+extern float sin(float x)          // a C math function: bound to the runtime's libm, not to JS
+
+// @export
+int add(int a, int b) { return a + b }
+
+// @export
+float hyp(float a, float b) { return sqrt(a * a + b * b) }
+
+// @export
+string greet(string name) { return "Hello, " + name + "!" }
+
+// @export
+int count_words(string s) { return s.split(" ").len() }
+
+// @export
+bool is_even(int n) { return n % 2 == 0 }
+
+List<string> history = new List<string>()
+
+// @export
+int remember(string s) {
+    history.push(s + "/" + str(history.len()))
+    return history.len()
+}
+
+// @export
+string recall(int i) { return history[i] }
+
+print(js_add(2, 40), js_scale(1.5))
+js_log_int(7)
+print(sin(0.5))
+print("main done")

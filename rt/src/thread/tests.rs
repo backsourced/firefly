@@ -29,13 +29,16 @@ static IDS_OK: AtomicI64 = AtomicI64::new(0);
 
 extern "C" fn counter_worker(c: i64) {
     let want_id = cap(c, 0);
+    let m = cap(c, 1);
     if firefly_thread_current() == want_id {
         IDS_OK.fetch_add(1, SeqCst);
     }
     for i in 0..1000 {
-        // read-modify-write without a release point in between: must be atomic under the GIL
+        // read-modify-write protected by a Firefly mutex (threads run in parallel)
+        firefly_mutex_lock(m);
         let v = COUNTER.load(SeqCst);
         COUNTER.store(v + 1, SeqCst);
+        firefly_mutex_unlock(m);
         if i % 50 == 0 {
             firefly_thread_yield();
         }
@@ -44,11 +47,12 @@ extern "C" fn counter_worker(c: i64) {
 
 extern "C" fn spawn_join_entry() {
     assert_eq!(firefly_thread_current(), 0);
+    let m = firefly_sync_new(1);
     let mut ids = Vec::new();
     for _ in 0..6 {
         // the thread id is only known after spawning: pass the expected id (next id)
         let expected = ids.len() as i64 + 1;
-        let c = closure(counter_worker, &[expected]);
+        let c = closure(counter_worker, &[expected, m]);
         let id = firefly_thread_spawn(c);
         assert_eq!(id, expected);
         ids.push(id);
@@ -60,6 +64,7 @@ extern "C" fn spawn_join_entry() {
     firefly_thread_join(12345); // unknown: no-op
     assert_eq!(COUNTER.load(SeqCst), 6000);
     assert_eq!(IDS_OK.load(SeqCst), 6);
+    std::hint::black_box(m);
 }
 
 #[test]
@@ -78,22 +83,24 @@ static CONSUMED: AtomicI64 = AtomicI64::new(0);
 static SUM: AtomicI64 = AtomicI64::new(0);
 static BAD: AtomicI64 = AtomicI64::new(0);
 
-// state object: [list, c_items, c_space]
+// state object: [list, mutex, c_items, c_space]
 extern "C" fn producer(c: i64) {
     let st = cap(c, 0);
-    let (list, items, space) = (word(st, 0), word(st, 1), word(st, 2));
+    let (list, m, items, space) = (word(st, 0), word(st, 1), word(st, 2), word(st, 3));
     let base = cap(c, 1);
     for i in 0..PER_PRODUCER {
-        while word(list, 0) >= QCAP {
-            firefly_cond_wait(space);
-        }
         let b = alloc(16, false) as *mut i64;
         unsafe {
             *b = base + i;
             *b.add(1) = 0x5EED;
         }
+        firefly_mutex_lock(m);
+        while word(list, 0) >= QCAP {
+            firefly_condvar_wait(space, m);
+        }
         firefly_list_push(list, b as i64);
-        firefly_cond_notify_all(items);
+        firefly_condvar_notify(items);
+        firefly_mutex_unlock(m);
         if i % 50 == 0 {
             firefly_gc_collect();
         }
@@ -102,37 +109,41 @@ extern "C" fn producer(c: i64) {
 
 extern "C" fn consumer(c: i64) {
     let st = cap(c, 0);
-    let (list, items, space) = (word(st, 0), word(st, 1), word(st, 2));
+    let (list, m, items, space) = (word(st, 0), word(st, 1), word(st, 2), word(st, 3));
     loop {
+        firefly_mutex_lock(m);
         while word(list, 0) == 0 {
             if CONSUMED.load(SeqCst) >= TOTAL {
+                firefly_mutex_unlock(m);
                 return;
             }
-            firefly_cond_wait(items);
+            firefly_condvar_wait(items, m);
         }
         let b = firefly_list_remove(list, 0, 0);
+        let n = CONSUMED.fetch_add(1, SeqCst) + 1;
+        firefly_condvar_notify(space);
+        if n >= TOTAL {
+            firefly_condvar_notify(items);
+        }
+        firefly_mutex_unlock(m);
         if word(b, 1) != 0x5EED {
             BAD.fetch_add(1, SeqCst);
         }
         SUM.fetch_add(word(b, 0), SeqCst);
-        let n = CONSUMED.fetch_add(1, SeqCst) + 1;
         if n % 40 == 0 {
             firefly_gc_collect();
-        }
-        firefly_cond_notify_all(space);
-        if n >= TOTAL {
-            firefly_cond_notify_all(items);
         }
     }
 }
 
 extern "C" fn prodcons_entry() {
     let list = firefly_list_new(1);
-    let st = alloc(24, true) as *mut i64;
+    let st = alloc(32, true) as *mut i64;
     unsafe {
         *st = list;
-        *st.add(1) = firefly_cond_new();
-        *st.add(2) = firefly_cond_new();
+        *st.add(1) = firefly_sync_new(1);
+        *st.add(2) = firefly_sync_new(2);
+        *st.add(3) = firefly_sync_new(2);
     }
     let mut ids = Vec::new();
     for k in 0..CONSUMERS {
@@ -163,27 +174,33 @@ static TURN: AtomicI64 = AtomicI64::new(0);
 const ROUNDS: i64 = 2000;
 
 extern "C" fn pong(c: i64) {
-    let cv = cap(c, 0);
+    let (cv, m) = (cap(c, 0), cap(c, 1));
     for _ in 0..ROUNDS {
+        firefly_mutex_lock(m);
         while TURN.load(SeqCst) != 1 {
-            firefly_cond_wait(cv);
+            firefly_condvar_wait(cv, m);
         }
         TURN.store(0, SeqCst);
-        firefly_cond_notify_all(cv);
+        firefly_condvar_notify(cv);
+        firefly_mutex_unlock(m);
     }
 }
 
 extern "C" fn pingpong_entry() {
-    let cv = firefly_cond_new();
-    let id = firefly_thread_spawn(closure(pong, &[cv]));
+    let cv = firefly_sync_new(2);
+    let m = firefly_sync_new(1);
+    let id = firefly_thread_spawn(closure(pong, &[cv, m]));
     for _ in 0..ROUNDS {
+        firefly_mutex_lock(m);
         TURN.store(1, SeqCst);
-        firefly_cond_notify_all(cv);
+        firefly_condvar_notify(cv);
         while TURN.load(SeqCst) != 0 {
-            firefly_cond_wait(cv);
+            firefly_condvar_wait(cv, m);
         }
+        firefly_mutex_unlock(m);
     }
     firefly_thread_join(id);
+    std::hint::black_box((cv, m));
 }
 
 #[test]
@@ -275,6 +292,7 @@ fn gc_keeps_objects_held_only_on_other_threads_stacks() {
 static PAYLOAD_OK: AtomicBool = AtomicBool::new(false);
 
 extern "C" fn payload_thread(c: i64) {
+    firefly_thread_sleep_ms(20); // let the spawner collect first
     let p = cap(c, 0);
     PAYLOAD_OK.store(word(p, 0) == 4242 && word(p, 1) == 99, SeqCst);
 }
@@ -292,9 +310,8 @@ fn spawn_with_payload() -> (i64, i64) {
 
 extern "C" fn unstarted_entry() {
     let (id, c) = spawn_with_payload();
-    // The new thread cannot run before this one releases the GIL.
-    let (_, words) = gc_roots();
-    assert!(words.contains(&(c as usize)), "closure of a pending thread is not a root");
+    // The closure is only referenced by the thread registry (and maybe the new thread).
+    std::hint::black_box(c);
     for _ in 0..5 {
         alloc(1 << 20, false);
         firefly_gc_collect();
@@ -347,7 +364,7 @@ extern "C" fn sleep_misc_entry() {
     assert_eq!(crate::sys::firefly_arg(-1), 0);
     crate::sys::set_args(Vec::new());
 
-    // yield alternates between threads that are both waiting for the GIL
+    // two threads that yield often both make progress
     LOG.lock().unwrap().clear();
     let a = firefly_thread_spawn(closure(yielder, &[1]));
     let b = firefly_thread_spawn(closure(yielder, &[2]));
@@ -355,8 +372,8 @@ extern "C" fn sleep_misc_entry() {
     firefly_thread_join(b);
     let log = LOG.lock().unwrap().clone();
     assert_eq!(log.len(), 400);
-    let switches = log.windows(2).filter(|w| w[0] != w[1]).count();
-    assert!(switches >= 380, "yield is not fair: only {switches} switches");
+    // threads run in parallel: no particular interleaving is guaranteed
+    assert_eq!(log.iter().filter(|&&t| t == 1).count(), 200);
 }
 
 #[test]
@@ -374,14 +391,31 @@ extern "C" fn late_thread(_c: i64) {
 }
 
 extern "C" fn waiter_thread(c: i64) {
-    firefly_cond_wait(cap(c, 0)); // never notified
+    let m = cap(c, 1);
+    firefly_mutex_lock(m);
+    firefly_condvar_wait(cap(c, 0), m); // never notified
+    AFTER_END.fetch_add(1, SeqCst);
+}
+
+extern "C" fn spinner_thread(_c: i64) {
+    // pure computation: stopped at a safepoint when the program ends
+    loop {
+        firefly_safepoint();
+        let p = alloc(64, false);
+        std::hint::black_box(p);
+        if AFTER_END.load(SeqCst) > 1000 {
+            break;
+        }
+    }
     AFTER_END.fetch_add(1, SeqCst);
 }
 
 extern "C" fn leaving_entry() {
-    let cv = firefly_cond_new();
+    let cv = firefly_sync_new(2);
+    let m = firefly_sync_new(1);
     firefly_thread_spawn(closure(late_thread, &[]));
-    firefly_thread_spawn(closure(waiter_thread, &[cv]));
+    firefly_thread_spawn(closure(waiter_thread, &[cv, m]));
+    firefly_thread_spawn(closure(spinner_thread, &[]));
     firefly_thread_sleep_ms(5);
 }
 
@@ -399,7 +433,8 @@ static SECOND_RAN: AtomicBool = AtomicBool::new(false);
 fn process_ends_when_main_returns() {
     let t = std::time::Instant::now();
     crate::run_program(leaving_entry);
-    assert!(t.elapsed().as_millis() < 140, "run_program waited for other threads");
+    let ms = t.elapsed().as_millis();
+    assert!(ms < 140, "run_program waited for other threads ({ms} ms)");
     crate::run_program(second_program);
     assert!(SECOND_RAN.load(SeqCst));
     std::thread::sleep(std::time::Duration::from_millis(250));
@@ -409,7 +444,15 @@ fn process_ends_when_main_returns() {
 // ------------------------------------------------------------ fatal paths (subprocess)
 
 extern "C" fn blocker(c: i64) {
-    firefly_cond_wait(cap(c, 0));
+    let m = firefly_sync_new(1);
+    firefly_mutex_lock(m);
+    firefly_condvar_wait(cap(c, 0), m);
+}
+
+fn wait_forever(cv: i64) {
+    let m = firefly_sync_new(1);
+    firefly_mutex_lock(m);
+    firefly_condvar_wait(cv, m);
 }
 extern "C" fn short_lived(_c: i64) {
     firefly_thread_sleep_ms(50);
@@ -422,26 +465,37 @@ extern "C" fn div_thread(_c: i64) {
 }
 
 extern "C" fn s_deadlock_main() {
-    let cv = firefly_cond_new();
-    firefly_cond_wait(cv);
+    let cv = firefly_sync_new(2);
+    wait_forever(cv);
 }
 extern "C" fn s_deadlock_join() {
-    let cv = firefly_cond_new();
+    let cv = firefly_sync_new(2);
     let id = firefly_thread_spawn(closure(blocker, &[cv]));
     firefly_thread_join(id);
 }
 extern "C" fn s_deadlock_on_exit() {
-    let cv = firefly_cond_new();
+    let cv = firefly_sync_new(2);
     firefly_thread_spawn(closure(short_lived, &[]));
-    firefly_cond_wait(cv); // the only other thread ends without notifying
+    wait_forever(cv); // the only other thread ends without notifying
 }
 extern "C" fn s_self_join_cycle() {
     // two threads join/wait on each other's progress forever
-    let cv = firefly_cond_new();
+    let cv = firefly_sync_new(2);
     firefly_thread_spawn(closure(blocker, &[cv]));
     firefly_thread_spawn(closure(blocker, &[cv]));
     firefly_thread_sleep_ms(20);
-    firefly_cond_wait(cv);
+    wait_forever(cv);
+}
+extern "C" fn lock_holder(c: i64) {
+    firefly_mutex_lock(cap(c, 0));
+    firefly_thread_sleep_ms(10);
+    // ends while holding the mutex
+}
+extern "C" fn s_deadlock_mutex() {
+    let m = firefly_sync_new(1);
+    let id = firefly_thread_spawn(closure(lock_holder, &[m]));
+    firefly_thread_join(id);
+    firefly_mutex_lock(m);
 }
 extern "C" fn s_thread_error() {
     let id = firefly_thread_spawn(closure(exploder, &[]));
@@ -450,7 +504,7 @@ extern "C" fn s_thread_error() {
 }
 extern "C" fn s_thread_div() {
     firefly_thread_spawn(closure(div_thread, &[]));
-    firefly_cond_wait(firefly_cond_new());
+    wait_forever(firefly_sync_new(2));
 }
 
 #[test]
@@ -462,6 +516,7 @@ fn child_scenarios() {
         "deadlock_join" => s_deadlock_join,
         "deadlock_on_exit" => s_deadlock_on_exit,
         "deadlock_many" => s_self_join_cycle,
+        "deadlock_mutex" => s_deadlock_mutex,
         "thread_error" => s_thread_error,
         "thread_div" => s_thread_div,
         _ => panic!("unknown scenario"),
@@ -478,6 +533,7 @@ fn fatal_paths_exit_with_runtime_errors() {
         ("deadlock_join", "runtime error: deadlock: all threads are blocked"),
         ("deadlock_on_exit", "runtime error: deadlock: all threads are blocked"),
         ("deadlock_many", "runtime error: deadlock: all threads are blocked"),
+        ("deadlock_mutex", "runtime error: deadlock: all threads are blocked"),
         ("thread_error", "runtime error: boom in thread"),
         ("thread_div", "runtime error: integer division by zero"),
     ];
@@ -501,7 +557,8 @@ fn table_registers_thread_functions() {
         "firefly_thread_spawn", "firefly_thread_join", "firefly_thread_yield", "firefly_thread_sleep_ms",
         "firefly_thread_current", "firefly_cond_new", "firefly_cond_wait", "firefly_cond_notify_all",
         "firefly_cpu_count", "firefly_now_ms", "firefly_unix_time_ms", "firefly_env_var",
-        "firefly_args_count", "firefly_arg",
+        "firefly_args_count", "firefly_arg", "firefly_safepoint", "firefly_mutex_lock", "firefly_condvar_wait",
+        "firefly_atomic_cas", "firefly_sync_new", "firefly_thread_done",
     ] {
         assert!(t.iter().any(|f| f.name == n), "{n} missing from the table");
     }
@@ -509,4 +566,52 @@ fn table_registers_thread_functions() {
     names.sort();
     names.dedup();
     assert_eq!(names.len(), t.len(), "duplicate names in table");
+}
+
+// ------------------------------------------------------------ atomics and parallel allocation
+
+static ATOMIC_CELL: AtomicI64 = AtomicI64::new(0);
+
+extern "C" fn atomic_worker(c: i64) {
+    let a = cap(c, 0);
+    let keep = alloc(48, true) as *mut i64;
+    unsafe { *keep = 31337 };
+    for i in 0..20_000 {
+        firefly_atomic_add(a, 1);
+        // CAS loop doubling as a second counter
+        loop {
+            let v = firefly_atomic_load(a);
+            let _ = v;
+            let old = ATOMIC_CELL.load(SeqCst);
+            if firefly_atomic_cas(a, v, v) == 1 {
+                ATOMIC_CELL.store(old, SeqCst);
+                break;
+            }
+        }
+        if i % 64 == 0 {
+            let p = alloc(256, false) as *mut i64; // concurrent allocation (and collections)
+            unsafe { *p = i };
+        }
+        firefly_safepoint();
+    }
+    assert_eq!(unsafe { *std::hint::black_box(keep) }, 31337);
+}
+
+extern "C" fn atomic_entry() {
+    let a = firefly_sync_new(1);
+    let ids: Vec<i64> = (0..4).map(|_| firefly_thread_spawn(closure(atomic_worker, &[a]))).collect();
+    for id in ids {
+        firefly_thread_join(id);
+    }
+    assert_eq!(firefly_atomic_load(a), 80_000);
+    assert_eq!(firefly_atomic_swap(a, 5), 80_000);
+    assert_eq!(firefly_atomic_cas(a, 4, 9), 0);
+    assert_eq!(firefly_atomic_cas(a, 5, 9), 1);
+    assert_eq!(firefly_atomic_load(a), 9);
+    assert_eq!(firefly_mutex_try_lock(firefly_sync_new(1)), 1);
+}
+
+#[test]
+fn atomics_under_contention_with_parallel_allocation() {
+    crate::run_program(atomic_entry);
 }

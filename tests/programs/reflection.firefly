@@ -1,0 +1,41 @@
+// reflection: type_name, fields, field_value, methods, is_instance, to_map, debug
+struct Point { float x, float y }
+class Shape {
+    string label = "shape"
+    float area() { return 0.0 }
+}
+class Circle extends Shape {
+    float r
+    Circle(float r) { this.r = r; label = "circle" }
+    float area() { return 3.0 * r * r }
+    void grow(float k) { r *= k }
+}
+class Named { string name; List<int> tags }
+enum Color { Red, Green, Rgb(int, int, int) }
+
+Point p = Point(1.0, 2.0)
+print(type_name(p), type_name(42), type_name("s"), type_name([1, 2]), type_name(Rgb(1, 2, 3)))
+Shape s = new Circle(2.0)
+print(type_name(s), is_instance(s, "Circle"), is_instance(s, "Shape"), is_instance(s, "Point"), is_instance(p, "Point"))
+print(fields(p), fields(s))
+print(field_value(p, "y"), field_value(s, "r"), field_value(s, "label"))
+print(methods(s))
+print(methods(p))
+print(p.to_map())
+Map<string, string> m = s.to_map()
+for k in m.keys().sorted() { print(k, "=", m[k]) }
+print(debug(p))
+print(debug(s))
+print(debug(Rgb(1, 2, 3)), debug(Red), debug(3.5), debug("q"))
+print(debug(new Named()))
+print(s)
+float v = get_field(s, "r")
+set_field(s, "r", 5.0)
+print(v, field_value(s, "r"))
+interface Greeter { string hi() }
+class En implements Greeter { string word = "hello"  string hi() { return word } }
+class Box<T> { T item  Box(T i) { item = i } }
+Greeter g = new En()
+print(type_name(g), fields(g), debug(g), is_instance(g, "En"))
+Box<int> b = new Box<int>(4)
+print(type_name(b), fields(b), debug(b), b.to_map())

@@ -1,0 +1,59 @@
+123
+finally 123
+BadDigit at 1: bad digit 'x'
+finally 4x6
+inner body
+inner finally
+outer caught disk
+outer finally
+top caught rethrown as key KeyError
+  visit 0
+  visit 1
+  visit 2
+2
+  visit 0
+  visit 1
+-1
+error: insufficient funds balance 6.0
+8
+lambda threw negative
+true false
+err bad digit 'a'
+77
+again bad digit 'a'
+13
+ParseError: invalid integer: "zz"
+index 5 is out of bounds for length 2
+line 1
+line 2
+done: eof
+g finally 2
+g finally 0
+5 -1
+skip even 0
+f 0
+odd 1
+f 1
+skip even 2
+f 2
+odd 3
+f 3
+3
+generic: empty
+ok job
+job failed: k KeyError
+1
+KeyError: key not found: "b"
+nothing here
+base Exception: plain
+w 0
+w 1
+w 2
+caught lim 3
+after
+caught2 lim 7
+false
+caught3 three
+3
+ctor neg
+match lim 9 1

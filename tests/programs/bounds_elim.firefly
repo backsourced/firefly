@@ -1,0 +1,100 @@
+// Automatic bounds-check elimination (bce.rs): results must be identical with and without it,
+// and every genuine out-of-range access must still be reported.
+
+bool fails(fn() -> void f) {
+    bool bad = __catch(f)
+    if bad { print("  error:", __panic_message()) }
+    return bad
+}
+
+int[] a = [3, 1, 4, 1, 5, 9, 2, 6]
+int n = a.len()
+
+// static proofs: 0..len, for-each, len - 1 with i + 1
+int s = 0
+for i in 0..a.len() { s += a[i] }
+for x in a { s += x }
+for i in 0..a.len() - 1 { s += a[i + 1] - a[i] }
+for i in 1..n { s += a[i - 1] }
+print("sums", s)
+
+// versioned: affine indices, row-major 2-D, negative step, inclusive ranges
+int R = 3
+int C = 4
+float[] m = new float[R * C]
+for i in 0..R {
+    for j in 0..C { m[i * C + j] = float(i * 10 + j) }
+}
+float t = 0.0
+for j in 0..C {
+    for i in 0..R { t += m[i * C + j] * 2.0 }
+}
+print("matrix", t, m[R * C - 1])
+int r = 0
+for i in n - 1..=0 step -1 { r = r * 2 + a[i] % 2 }
+for i in 0..n step 3 { r += a[i] }
+for i in 0..=n / 2 - 1 { r += a[2 * i + 1] }
+print("steps", r)
+
+// conditional accesses stay checked but do not block the others
+int q = 0
+for i in 0..n {
+    if i > 0 { q += a[i - 1] }
+    q += a[i]
+}
+print("cond", q)
+
+// genuine errors are still caught, with the same message
+print("off by one:"); fails(() -> { int z = 0; for i in 0..=a.len() { z += a[i] } })
+print("short row:"); fails(() -> { float z = 0.0; for i in 0..4 { for j in 0..C { z += m[i * C + j] } } })
+print("negative:"); fails(() -> { int z = 0; for i in 0..3 { z += a[i - 1] } })
+print("big offset:"); fails(() -> { int z = 0; int k = 1 << 62; for i in 0..3 { z += a[i + k] } })
+print("huge index:"); fails(() -> { int z = 0; int k = 1 << 40; for i in 0..3 { z += a[i * k] } })
+
+// the indexed variable is reassigned in the loop: not eliminated, still correct
+int[] b = [1, 2, 3, 4]
+int[] c2 = [10, 20]
+print("reassigned:"); fails(() -> {
+    int[] cur = b
+    int z = 0
+    for i in 0..4 { z += cur[i]; cur = c2 }
+})
+
+// lists: a body that can change the length keeps its checks
+List<int> l = [5, 6, 7, 8]
+int ls = 0
+for i in 0..l.len() { ls += l[i]; l[i] = l[i] * 2 }
+for x in l { ls += x }
+print("list", ls, l)
+List<int> shrink = [1, 2, 3, 4, 5]
+print("list shrinks:"); fails(() -> {
+    int n2 = shrink.len()
+    for i in 0..n2 { if shrink[i] > 2 { shrink.pop() } }
+})
+List<int> grow = [1, 2]
+for i in 0..grow.len() { grow.push(grow[i] * 10) }
+print("list grows", grow)
+
+// compact element types through the same paths
+u8[] bytes = new u8[300]
+for i in 0..bytes.len() { bytes[i] = i as u8 }
+int bs = 0
+for i in 0..bytes.len() / 2 { bs += bytes[2 * i] as int }
+print("bytes", bs, bytes[255], bytes[299])
+
+// labelled break / continue out of a versioned loop
+int found = -1
+outer: for i in 0..R {
+    for j in 0..C {
+        if m[i * C + j] == 21.0 { found = i * C + j; break outer }
+        if j > 5 { continue outer }
+    }
+}
+print("found", found)
+
+// loop variable shadowing and a body that returns early
+int first_neg(int[] xs) {
+    for i in 0..xs.len() { if xs[i] < 0 { return i } }
+    return -1
+}
+print(first_neg([1, 2, -3]), first_neg([]))

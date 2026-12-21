@@ -1,0 +1,17 @@
+Point int string int[] Color
+Circle true true false true
+["x", "y"] ["label", "r"]
+2.0 2.0 circle
+["area", "grow"]
+[]
+{"x": "1.0", "y": "2.0"}
+label = circle
+r = 2.0
+Point { x: 1.0, y: 2.0 }
+Circle { label: "circle", r: 2.0 }
+Rgb(1, 2, 3) Red 3.5 "q"
+Named { name: null, tags: null }
+Circle { label: "circle", r: 2.0 }
+2.0 5.0
+En ["word"] En { word: "hello" } true
+Box<int> ["item"] Box { item: 4 } {"item": "4"}

@@ -1,0 +1,185 @@
+// exceptions: throw, try/catch/finally, throws functions, methods and lambdas
+class BadDigit extends ParseError {
+    int pos
+    BadDigit(string m, int pos) { super(m); this.pos = pos }
+}
+
+int digit(string s, int i) throws {
+    string c = s[i..i + 1]
+    if !c.is_int() { throw new BadDigit("bad digit '{c}'", i) }
+    return parse_int(c).unwrap()
+}
+
+int parse_num(string s) throws {
+    int v = 0
+    for i in 0..s.len() { v = v * 10 + digit(s, i) }
+    return v
+}
+
+for s in ["123", "4x6"] {
+    try {
+        print(parse_num(s))
+    } catch (BadDigit e) {
+        print("BadDigit at {e.pos}: {e.message}")
+    } catch (Exception e) {
+        print("other", e)
+    } finally {
+        print("finally", s)
+    }
+}
+
+// finally ordering with nested try and rethrow
+void nested() throws {
+    try {
+        try {
+            print("inner body")
+            throw new IOError("disk")
+        } catch (ValueError e) {
+            print("not reached")
+        } finally {
+            print("inner finally")
+        }
+    } catch (IOError e) {
+        print("outer caught", e.message)
+        throw new KeyError("rethrown as key")
+    } finally {
+        print("outer finally")
+    }
+}
+try { nested() } catch (KeyError k) { print("top caught", k.message, type_name(k)) }
+
+// return / break / continue inside try with finally
+int find(List<int> xs, int want) {
+    for i in 0..xs.len() {
+        try {
+            if xs[i] == want { return i }
+            if xs[i] < 0 { break }
+            if xs[i] == 0 { continue }
+        } finally {
+            print("  visit", i)
+        }
+    }
+    return -1
+}
+print(find([5, 0, 7, 9], 7))
+print(find([5, -1, 7], 7))
+
+// throwing methods and lambdas
+class Account {
+    float balance
+    Account(float b) { balance = b }
+    void withdraw(float x) throws {
+        if x > balance { throw new ValueError("insufficient funds") }
+        balance -= x
+    }
+}
+Account acct = new Account(10.0)
+try {
+    acct.withdraw(4.0)
+    acct.withdraw(20.0)
+    print("not reached")
+} catch (ValueError e) {
+    print("error:", e.message, "balance", acct.balance)
+}
+
+fn(int) -> int throws checked = x throws -> {
+    if x < 0 { throw new ValueError("negative") }
+    return x * 2
+}
+try { print(checked(4)); print(checked(-1)) } catch e { print("lambda threw", e.message) }
+
+var r = try_result(() -> parse_num("77"))
+var r2 = try_result(() -> parse_num("7a"))
+print(r.is_ok(), r2.is_ok())
+match r2 { Ok(v) => print(v), Err(e) => print("err", e.message) }
+try { print(r.unwrap_or_throw()); print(r2.unwrap_or_throw()) } catch (ParseError e) { print("again", e.message) }
+try { print(parse_int_or_throw("12") + 1); parse_int_or_throw("zz") } catch (ParseError e) { print(e) }
+List<int> xs = [1, 2]
+try { print(xs.at(5)) } catch (IndexError e) { print(e.message) }
+interface Source { string next() throws }
+class Lines implements Source {
+    int n = 0
+    string next() throws {
+        n += 1
+        if n > 2 { throw new IOError("eof") }
+        return "line {n}"
+    }
+}
+Source src = new Lines()
+while true {
+    try {
+        print(src.next())
+    } catch (IOError e) {
+        print("done:", e.message)
+        break
+    }
+}
+int g(int k) {
+    try {
+        if k == 0 { throw new ValueError("zero") }
+        return 10 / k
+    } catch (ValueError e) {
+        return -1
+    } finally {
+        print("g finally", k)
+    }
+}
+int g2 = g(2)
+int g0 = g(0)
+print(g2, g0)
+for i in 0..4 {
+    try {
+        if i % 2 == 0 { throw new StateError("even {i}") }
+        print("odd", i)
+    } catch (StateError e) {
+        print("skip", e.message)
+        continue
+    } finally {
+        print("f", i)
+    }
+}
+T first<T>(List<T> xs) throws {
+    if xs.len() == 0 { throw new IndexError("empty") }
+    return xs[0]
+}
+try { print(first([3, 4])); print(first(new List<string>())) } catch (IndexError e) { print("generic:", e.message) }
+void run_all(List<fn() -> void throws> jobs) {
+    for j in jobs {
+        try { j() } catch e { print("job failed:", e.message, e.name()) }
+    }
+}
+run_all([() throws -> print("ok job"), () throws -> { throw new KeyError("k") }])
+Map<string, int> m = new Map<string, int>()
+m["a"] = 1
+try { print(m.get_or_throw("a")); print(m.get_or_throw("b")) } catch (KeyError e) { print(e) }
+Option<int> none = None
+try { print(none.unwrap_or_throw("nothing here")) } catch (ValueError e) { print(e.message) }
+try { throw new Exception("plain") } catch (ValueError e) { print("no") } catch (Exception e) { print("base", e) }
+int lim(int i) throws { if i > 2 { throw new ValueError("lim {i}") } return 5 }
+try {
+    int i = 0
+    while i < lim(i) { print("w", i); i += 1 }
+} catch (ValueError e) { print("caught", e.message) }
+print("after")
+try {
+    for k in 0..lim(7) { print(k) }
+} catch e { print("caught2", e.message) }
+bool ok(int x) throws { if x == 3 { throw new ValueError("three") } return true }
+try {
+    bool b = false && ok(3)
+    print(b)
+    bool c = true && ok(3)
+    print(c)
+} catch e { print("caught3", e.message) }
+class P {
+    int v
+    P(int v) throws { if v < 0 { throw new ValueError("neg") } this.v = v }
+    static P make(int v) throws { return new P(v) }
+}
+try { print(P.make(3).v); print(new P(-1).v) } catch e { print("ctor", e.message) }
+var s = 0
+try {
+    for x in [1, 2, 3] {
+        s += match x { 2 => lim(9), _ => x }
+    }
+} catch e { print("match", e.message, s) }

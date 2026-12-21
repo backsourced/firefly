@@ -1,0 +1,372 @@
+//! Runtime stack traces: a fatal runtime error or an uncaught exception prints the Firefly call
+//! stack, innermost frame first:
+//!
+//! ```text
+//! runtime error (line 9): index 5 is out of bounds for length 3
+//!   at boom (prog.firefly:9)
+//!   at main (prog.firefly:17)
+//! ```
+//!
+//! Nothing is recorded while the program runs (zero cost on the hot path); the stack is walked
+//! only when an error is about to end the process, or once per exception object at its first
+//! `throw` (so an uncaught exception shows where it was thrown, not where it surfaced):
+//!
+//! * Cranelift code (JIT and `--backend cranelift`) keeps frame pointers. The compiler
+//!   registers each function's address range, name and call-site line table (`register_code`,
+//!   or `firefly_trace_init` with a table in the executable). The walk starts with the system
+//!   unwinder (through the runtime's Rust frames) and continues along the frame-pointer chain.
+//! * C-backend executables carry DWARF line tables that map to the `.firefly` sources
+//!   (`#line` directives, `-g1`): the standard library's backtrace symbolizer resolves them and
+//!   `firefly_trace_names` maps C symbol names back to Firefly names.
+//!
+//! Each thread walks its own stack, so traces are thread-correct. A runtime error that is caught
+//! (`__catch`, used by the HTTP server for 500 responses) jumps away before anything is printed.
+//! `FIREFLY_TRACE=0` in the environment turns printing off.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::sync::RwLock;
+
+struct Code {
+    start: usize,
+    end: usize,
+    name: String,
+    /// (start offset, end offset, encoded line) of each instruction range, sorted
+    lines: Vec<(u32, u32, u32)>,
+}
+
+struct Tables {
+    code: Vec<Code>,
+    files: Vec<String>,
+    cnames: Option<HashMap<String, String>>,
+}
+
+static TABLES: RwLock<Tables> = RwLock::new(Tables { code: Vec::new(), files: Vec::new(), cnames: None });
+
+#[derive(Clone)]
+pub struct Frame {
+    pub name: String,
+    pub file: String,
+    pub line: u32,
+}
+
+enum Captured {
+    Frames(Vec<Frame>),
+    Std(std::backtrace::Backtrace),
+}
+
+thread_local! {
+    /// trace of the most recent exception at its first throw point (see `firefly_trace_throw`)
+    static LAST_THROW: RefCell<Option<Captured>> = const { RefCell::new(None) };
+}
+
+/// Register one compiled (Cranelift) function: code range, display name, and the encoded
+/// source line of each instruction range `(start, end, line)` (offsets from `start`).
+pub fn register_code(start: usize, len: usize, name: &str, mut lines: Vec<(u32, u32, u32)>) {
+    lines.sort();
+    let mut t = TABLES.write().unwrap_or_else(|e| e.into_inner());
+    let pos = t.code.partition_point(|c| c.start < start);
+    t.code.insert(pos, Code { start, end: start + len, name: name.to_string(), lines });
+}
+
+/// Source file names by file id (the high bits of an encoded line).
+pub fn register_files(files: Vec<String>) {
+    TABLES.write().unwrap_or_else(|e| e.into_inner()).files = files;
+}
+
+/// Forget registered code (a JIT module that is about to be freed).
+pub fn clear_code() {
+    TABLES.write().unwrap_or_else(|e| e.into_inner()).code.clear();
+}
+
+fn enabled() -> bool {
+    !matches!(std::env::var("FIREFLY_TRACE").as_deref(), Ok("0") | Ok("off"))
+}
+
+fn base_name(p: &str) -> String {
+    p.rsplit(['/', '\\']).next().unwrap_or(p).to_string()
+}
+
+fn file_name(t: &Tables, line: u32) -> String {
+    match t.files.get((line >> 20) as usize) {
+        Some(f) => base_name(f),
+        None => "?".into(),
+    }
+}
+
+/// The Cranelift function containing `pc` and the source line of that instruction.
+fn lookup(t: &Tables, pc: usize) -> Option<Frame> {
+    let i = t.code.partition_point(|c| c.start <= pc);
+    let c = t.code.get(i.checked_sub(1)?)?;
+    if pc >= c.end {
+        return None;
+    }
+    let off = (pc - c.start) as u32;
+    let k = c.lines.partition_point(|l| l.0 <= off);
+    let line = match k.checked_sub(1).map(|k| c.lines[k]) {
+        Some((_, _, l)) => l,
+        None => 0,
+    };
+    if line >> 20 == 1 {
+        // the standard library (prelude): its line numbers would not help
+        return Some(Frame { name: c.name.clone(), file: "std".into(), line: 0 });
+    }
+    Some(Frame { name: c.name.clone(), file: file_name(t, line), line: line & 0xF_FFFF })
+}
+
+#[cfg(all(unix, any(target_arch = "x86_64", target_arch = "aarch64")))]
+mod walk {
+    use std::ffi::c_void;
+
+    #[repr(C)]
+    pub struct UnwindContext {
+        _p: [u8; 0],
+    }
+    type Callback = extern "C" fn(*mut UnwindContext, *mut c_void) -> i32;
+    extern "C" {
+        fn _Unwind_Backtrace(cb: Callback, arg: *mut c_void) -> i32;
+        fn _Unwind_GetIP(ctx: *mut UnwindContext) -> usize;
+        fn _Unwind_GetGR(ctx: *mut UnwindContext, reg: i32) -> usize;
+    }
+    #[cfg(target_arch = "x86_64")]
+    const FP_REG: i32 = 6;
+    #[cfg(target_arch = "aarch64")]
+    const FP_REG: i32 = 29;
+
+    struct State<'a> {
+        is_code: &'a dyn Fn(usize) -> bool,
+        found: Option<(usize, usize)>,
+        n: usize,
+    }
+
+    extern "C" fn cb(ctx: *mut UnwindContext, arg: *mut c_void) -> i32 {
+        let st = unsafe { &mut *(arg as *mut State) };
+        st.n += 1;
+        let ip = unsafe { _Unwind_GetIP(ctx) };
+        if ip > 0 && (st.is_code)(ip - 1) {
+            st.found = Some((ip, unsafe { _Unwind_GetGR(ctx, FP_REG) }));
+            return 5; // _URC_END_OF_STACK: stop here
+        }
+        if st.n > 256 {
+            return 5;
+        }
+        0
+    }
+
+    /// Return addresses of the Firefly (Cranelift) frames on this thread's stack, innermost
+    /// first: unwind through the runtime's frames to the first Firefly frame, then follow the
+    /// frame-pointer chain.
+    pub fn frames(is_code: &dyn Fn(usize) -> bool, stack_hi: usize) -> Vec<usize> {
+        let mut st = State { is_code, found: None, n: 0 };
+        unsafe { _Unwind_Backtrace(cb, &mut st as *mut State as *mut c_void) };
+        let Some((ip, mut fp)) = st.found else { return vec![] };
+        let mut out = vec![ip];
+        let mut misses = 0;
+        while out.len() < 100_000 {
+            let limit = if stack_hi > fp { stack_hi } else { fp.saturating_add(1 << 24) };
+            if fp == 0 || fp % 8 != 0 || fp.saturating_add(16) > limit {
+                break;
+            }
+            let (next, ra) = unsafe { (*(fp as *const usize), *((fp + 8) as *const usize)) };
+            if ra > 0 && is_code(ra - 1) {
+                out.push(ra);
+                misses = 0;
+            } else {
+                // a runtime frame between two Firefly frames (e.g. a library call that calls back)
+                misses += 1;
+                if misses > 8 {
+                    break;
+                }
+            }
+            if next <= fp {
+                break;
+            }
+            fp = next;
+        }
+        out
+    }
+}
+
+#[cfg(not(all(unix, any(target_arch = "x86_64", target_arch = "aarch64"))))]
+mod walk {
+    pub fn frames(_is_code: &dyn Fn(usize) -> bool, _stack_hi: usize) -> Vec<usize> {
+        vec![]
+    }
+}
+
+fn capture() -> Captured {
+    let t = TABLES.read().unwrap_or_else(|e| e.into_inner());
+    if t.code.is_empty() {
+        drop(t);
+        return Captured::Std(std::backtrace::Backtrace::force_capture());
+    }
+    let is_code = |pc: usize| {
+        let i = t.code.partition_point(|c| c.start <= pc);
+        i > 0 && pc < t.code[i - 1].end
+    };
+    let ips = walk::frames(&is_code, crate::gc::stack_hi());
+    Captured::Frames(ips.iter().filter_map(|&ip| lookup(&t, ip - 1)).collect())
+}
+
+/// Frames of a backtrace taken by the standard library (C backend): keep those whose source
+/// is a `.firefly` file, innermost first.
+fn std_frames(bt: &std::backtrace::Backtrace) -> Vec<Frame> {
+    let text = format!("{bt}");
+    let t = TABLES.read().unwrap_or_else(|e| e.into_inner());
+    let mut out = Vec::new();
+    let mut name: Option<String> = None;
+    for l in text.lines() {
+        let s = l.trim();
+        if let Some(loc) = s.strip_prefix("at ") {
+            let Some(n) = name.take() else { continue };
+            // path:line[:col]
+            let mut parts = loc.rsplitn(3, ':').collect::<Vec<_>>();
+            parts.reverse();
+            let (path, line) = match parts.as_slice() {
+                [p, l, c] if c.chars().all(|x| x.is_ascii_digit()) && l.chars().all(|x| x.is_ascii_digit()) => (p.to_string(), *l),
+                [p, l, c] if c.chars().all(|x| x.is_ascii_digit()) => (format!("{p}:{l}"), *c),
+                [p, l] => (p.to_string(), *l),
+                _ => continue,
+            };
+            let std_lib = path == "<std>" || path.ends_with("/<std>");
+            if !path.ends_with(".firefly") && !std_lib {
+                continue;
+            }
+            let shown = match t.cnames.as_ref().and_then(|m| m.get(&n)) {
+                Some(x) => x.clone(),
+                None if n == "firefly_user_main" => "main".into(),
+                None => n.strip_prefix("fn_").unwrap_or(&n).to_string(),
+            };
+            if std_lib {
+                out.push(Frame { name: shown, file: "std".into(), line: 0 });
+            } else {
+                out.push(Frame { name: shown, file: base_name(&path), line: line.parse().unwrap_or(0) });
+            }
+        } else if !s.is_empty() {
+            let s = match s.split_once(": ") {
+                Some((i, rest)) if i.chars().all(|c| c.is_ascii_digit()) => rest,
+                _ => s,
+            };
+            name = Some(s.to_string());
+        }
+    }
+    out
+}
+
+fn frames_of(c: &Captured) -> Vec<Frame> {
+    match c {
+        Captured::Frames(f) => f.clone(),
+        Captured::Std(bt) => std_frames(bt),
+    }
+}
+
+/// The current thread's Firefly call stack, innermost first (empty without trace info).
+pub fn current() -> Vec<Frame> {
+    frames_of(&capture())
+}
+
+fn print_frames(fs: &[Frame]) {
+    let show = |f: &Frame| {
+        if f.line > 0 {
+            eprintln!("  at {} ({}:{})", f.name, f.file, f.line);
+        } else {
+            eprintln!("  at {} ({})", f.name, f.file);
+        }
+    };
+    // runs of the same frame (recursion) are folded
+    let mut lines = 0;
+    let mut i = 0;
+    while i < fs.len() {
+        let mut j = i + 1;
+        while j < fs.len() && fs[j].name == fs[i].name && fs[j].line == fs[i].line && fs[j].file == fs[i].file {
+            j += 1;
+        }
+        if lines >= 60 {
+            eprintln!("  ... {} more frames", fs.len() - i);
+            return;
+        }
+        show(&fs[i]);
+        lines += 1;
+        if j - i > 2 {
+            show(&fs[i]);
+            eprintln!("  ... the same frame {} more times", j - i - 2);
+            lines += 2;
+        } else if j - i == 2 {
+            show(&fs[i]);
+            lines += 1;
+        }
+        i = j;
+    }
+}
+
+/// Print the current call stack to stderr (after a fatal error's message).
+pub fn print_current() {
+    if enabled() {
+        print_frames(&current());
+    }
+}
+
+/// Print the trace recorded when the current exception was first thrown, or the current stack.
+pub fn print_uncaught() {
+    if !enabled() {
+        return;
+    }
+    match LAST_THROW.with(|t| t.borrow_mut().take()) {
+        Some(c) => print_frames(&frames_of(&c)),
+        None => print_current(),
+    }
+}
+
+crate::rt_functions! { table_trace;
+    // Called once per exception object, where it is first thrown in user code.
+    fn firefly_trace_throw() {
+        if enabled() {
+            let c = capture();
+            LAST_THROW.with(|t| *t.borrow_mut() = Some(c));
+        }
+    }
+    // Print `uncaught Type: message` with the trace of its throw point, and exit (status 1).
+    fn firefly_panic_uncaught(msg: i64, line: i64) {
+        let text = crate::text::text(msg);
+        crate::recover::unwind(&format!("{} (line {})", text, line & 0xFFFFF));
+        crate::sys::flush();
+        eprintln!("panic (line {}): {}", line & 0xFFFFF, text);
+        print_uncaught();
+        std::process::exit(1);
+    }
+    // Cranelift executables: register the trace table emitted by the compiler (see codegen.rs).
+    // Layout (8-byte words): nfuncs, files (char*[]), nfiles, then per function:
+    // address, size, name (char*), line table (u32 triples), number of triples.
+    fn firefly_trace_init(tab: i64) {
+        if tab == 0 {
+            return;
+        }
+        unsafe {
+            let w = tab as *const i64;
+            let nf = *w as usize;
+            let files = *w.add(1) as *const *const std::os::raw::c_char;
+            let nfiles = *w.add(2) as usize;
+            let cstr = |p: *const std::os::raw::c_char| std::ffi::CStr::from_ptr(p).to_string_lossy().into_owned();
+            register_files((0..nfiles).map(|i| cstr(*files.add(i))).collect());
+            for k in 0..nf {
+                let e = w.add(3 + 5 * k);
+                let (addr, size, name, lt, nl) = (*e as usize, *e.add(1) as usize, *e.add(2) as *const std::os::raw::c_char, *e.add(3) as *const u32, *e.add(4) as usize);
+                let lines = (0..nl).map(|i| (*lt.add(3 * i), *lt.add(3 * i + 1), *lt.add(3 * i + 2))).collect();
+                register_code(addr, size, &cstr(name), lines);
+            }
+        }
+    }
+    // C executables: pairs of (C symbol, Firefly name) strings, `n` pairs.
+    fn firefly_trace_names(tab: i64, n: i64) {
+        let mut m = HashMap::new();
+        unsafe {
+            let p = tab as *const *const std::os::raw::c_char;
+            for i in 0..n.max(0) as usize {
+                let c = std::ffi::CStr::from_ptr(*p.add(2 * i)).to_string_lossy().into_owned();
+                let f = std::ffi::CStr::from_ptr(*p.add(2 * i + 1)).to_string_lossy().into_owned();
+                m.insert(c, f);
+            }
+        }
+        TABLES.write().unwrap_or_else(|e| e.into_inner()).cnames = Some(m);
+    }
+}

@@ -1,0 +1,3 @@
+// expect: cannot express float<m> in float<s>
+float<m> d = 5 m
+print(d.to(s))

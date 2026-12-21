@@ -1,0 +1,42 @@
+{
+  "name": "firefly-lang",
+  "displayName": "Firefly",
+  "description": "Firefly language support: syntax highlighting, diagnostics, completion, hover, go to definition, formatting.",
+  "version": "0.4.0",
+  "publisher": "firefly",
+  "license": "MIT",
+  "engines": { "vscode": "^1.80.0" },
+  "categories": ["Programming Languages", "Linters", "Formatters"],
+  "main": "./extension.js",
+  "activationEvents": ["onLanguage:firefly"],
+  "contributes": {
+    "languages": [{
+      "id": "firefly",
+      "aliases": ["Firefly", "firefly"],
+      "extensions": [".firefly", ".ffx"],
+      "configuration": "./language-configuration.json"
+    }],
+    "grammars": [{
+      "language": "firefly",
+      "scopeName": "source.firefly",
+      "path": "./syntaxes/firefly.tmLanguage.json"
+    }],
+    "configuration": {
+      "title": "Firefly",
+      "properties": {
+        "firefly.path": {
+          "type": "string",
+          "default": "firefly",
+          "description": "Path to the firefly executable (used to start the language server: `firefly lsp`)."
+        }
+      }
+    },
+    "commands": [
+      { "command": "firefly.run", "title": "Firefly: Run current file" },
+      { "command": "firefly.build", "title": "Firefly: Build current file" }
+    ]
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
+  }
+}

@@ -1,0 +1,4 @@
+// expect: ambiguous call to 'f'
+string f(int a, float b) { return "if" }
+string f(float a, int b) { return "fi" }
+print(f(1, 2))

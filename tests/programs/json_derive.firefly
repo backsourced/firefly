@@ -1,0 +1,68 @@
+struct Todo { int id, string title, bool done }
+enum Shape { Circle(float), Rect(float, float), Empty }
+struct Tag { string name, Option<string> color }
+class Project {
+    string name
+    List<Todo> todos
+    Map<string, int> counts
+    Shape shape
+    List<Tag> tags
+    int[] ids
+    Project() { name = ""; todos = []; counts = new Map<string, int>() }
+}
+
+Todo t = Todo(1, "write \"docs\"", false)
+Json j = to_json(t)
+print(j)
+print(t.to_json())
+Result<Todo, string> back = from_json(j)
+print(back)
+print(Todo::from_json("\{\"id\": 2, \"title\": \"x\", \"done\": true\}"))
+print(Todo::from_json("\{\"id\": \"2\", \"title\": \"x\", \"done\": true\}"))
+print(Todo::from_json("\{\"id\": 2, \"done\": true\}"))
+print(Todo::from_json("[1]"))
+print(Todo::from_json("not json"))
+
+Project p = new Project()
+p.name = "home"
+p.todos = [Todo(1, "a", true), Todo(2, "b", false)]
+p.counts["x"] = 3
+p.shape = Rect(2.0, 3.5)
+p.tags = [Tag("red", Some("#f00")), Tag("plain", None)]
+print(to_json((7, "seven")))
+p.ids = [4, 5, 6]
+string text = to_json(p).to_string()
+print(text)
+Project q = Project::from_json(text).unwrap()
+print(q.name, q.todos, q.counts, q.shape, q.tags, q.ids)
+print(to_json(q).to_string() == text)
+Result<List<Todo>, string> lst = from_json(json_parse("[\{\"id\":1,\"title\":\"t\",\"done\":false\},\{\"id\":\"bad\"\}]").unwrap())
+print(lst)
+print(to_json([Circle(1.0), Empty]))
+Result<List<Shape>, string> sh = from_json("[\"Empty\", \{\"tag\":\"Circle\",\"values\":[2]\}, \"Hexagon\"]")
+print(sh)
+Map<string, List<int>> m = new Map<string, List<int>>()
+m["a"] = [1, 2]
+print(to_json(m))
+
+// recursive and generic types, a null class reference
+struct Node { string label, List<Node> kids }
+Node tree = Node("root", [Node("a", []), Node("b", [Node("c", [])])])
+string ts = to_json(tree).to_string()
+print(ts)
+print(Node::from_json(ts).unwrap() == tree)
+struct Page<T> { List<T> items, int total }
+Page<Todo> pg = Page([Todo(9, "nine", true)], 1)
+print(to_json(pg))
+Result<Page<Todo>, string> pg2 = from_json(to_json(pg))
+print(pg2)
+class Owner { string name; Owner boss; Owner(string n) { name = n } }
+Owner o = new Owner("ann")
+print(to_json(o))
+o.boss = new Owner("bob")
+Owner o2 = Owner::from_json(to_json(o)).unwrap()
+print(o2.name, o2.boss.name, __is_null(o2.boss.boss))
+Map<int, float> mi = new Map<int, float>()
+mi[3] = 1.5
+Result<Map<int, float>, string> mi2 = from_json(to_json(mi))
+print(to_json(mi), mi2)

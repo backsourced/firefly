@@ -1,0 +1,22 @@
+// inline assembly (x86-64, GCC syntax; C backend only — `firefly run` compiles through C)
+asm("nop")
+asm("mfence", clobbers: "memory")
+
+int t1 = asm_int("rdtsc; shl $32, %%rdx; or %%rdx, %%rax", out: "=a", clobbers: "rdx")
+int t2 = asm_int("rdtsc; shl $32, %%rdx; or %%rdx, %%rax", out: "=a", clobbers: "rdx")
+print("timestamp counter advances:", t2 >= t1, t1 > 0)
+
+int add(int a, int b) { return asm_int("lea (%1,%2), %0", a, b) }
+print(add(40, 2))
+int x = asm_int("mov %1, %0; imul %2, %0", 6, 7)
+print(x)
+int y = asm_int("add %1, %0", 5, out: "+r", inputs: "r")
+print(y)
+float r = asm_float("sqrtsd %1, %0", 2.0)
+print("{r:.6}")
+float s = asm_float("addsd %2, %0", 1.5, 2.25, out: "=x", inputs: "0,x")
+print(s)
+bool flag = true
+print(asm_int("mov %1, %0", flag) == 1)
+int parity(int v) { return asm_int("xor %%eax, %%eax; test %1, %1; setp %%al", v, out: "=&a") }
+print(parity(3), parity(7))

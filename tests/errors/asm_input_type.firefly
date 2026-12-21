@@ -1,0 +1,2 @@
+// expect: inline assembly inputs must be int, float or bool
+int v = asm_int("mov %1, %0", "text")

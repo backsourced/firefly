@@ -7,14 +7,18 @@
 //! containing pointers are scanned word by word. No stack maps or compiler
 //! cooperation are needed, so it works for both JIT and ahead-of-time code.
 //!
-//! With several threads (see `thread.rs`) only the holder of the global
-//! interpreter lock allocates or collects. The heap is therefore a plain global,
-//! and the collector also scans the stacks of all parked threads (from the sp
-//! they recorded when releasing the lock) and the closures of started threads.
+//! Threads run in parallel (see `thread.rs`). The heap is one global structure behind a lock;
+//! a collection holds that lock and stops the world: every other thread is either parked at a
+//! safepoint or inside a safe region, with its stack pointer recorded and its callee-saved
+//! registers spilled onto its stack. The collector then scans all those stacks (from the
+//! recorded sp to the stack top) and the closures of threads that have not finished yet.
+//! Memory for a new object is obtained from the system allocator before the lock is taken,
+//! so the critical section is only the bookkeeping.
 
 use std::alloc::{alloc_zeroed, dealloc, Layout};
 use std::cell::{Cell, UnsafeCell};
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering::*};
 
 struct Obj {
     size: usize,
@@ -27,6 +31,8 @@ struct Heap {
     since: usize,
     threshold: usize,
     live: usize,
+    /// Addresses of static word slots (program globals) that hold heap pointers.
+    roots: Vec<usize>,
 }
 
 const DEFAULT_MIN_THRESHOLD: usize = 16 << 20;
@@ -44,25 +50,116 @@ fn min_threshold() -> usize {
     v
 }
 
-/// Interior-mutable global that is only ever touched by the thread holding the
-/// global interpreter lock (see `thread.rs`), so no further locking is needed.
-struct GilCell<T>(UnsafeCell<T>);
-unsafe impl<T> Sync for GilCell<T> {}
+/// The heap, guarded by a spin lock (`lock_heap`) whose waiters keep polling for safepoints.
+/// Threads rarely take it: each Firefly thread registers its new objects in a thread-local
+/// buffer (`LocalBuf`) and hands them to the heap in batches. A collection drains the buffers
+/// of all (stopped) threads before marking.
+struct HeapCell(UnsafeCell<Heap>);
+unsafe impl Sync for HeapCell {}
 
-static HEAP: GilCell<Heap> = GilCell(UnsafeCell::new(Heap {
+static HEAP: HeapCell = HeapCell(UnsafeCell::new(Heap {
     objs: BTreeMap::new(),
     since: 0,
     threshold: 0, // 0 = not yet initialised (see `min_threshold`)
     live: 0,
+    roots: Vec::new(),
 }));
+static LOCKED: AtomicBool = AtomicBool::new(false);
 
-/// Addresses of static word slots (program globals) that hold heap pointers.
-static ROOTS: GilCell<Vec<usize>> = GilCell(UnsafeCell::new(Vec::new()));
+pub(crate) struct HeapLock(&'static mut Heap);
 
-#[inline(always)]
-fn heap() -> &'static mut Heap {
-    // SAFETY: callers hold the GIL (the program is single-threaded otherwise).
-    unsafe { &mut *HEAP.0.get() }
+impl Drop for HeapLock {
+    fn drop(&mut self) {
+        LOCKED.store(false, Release);
+    }
+}
+
+/// Take the heap lock. While it is held by someone else this thread keeps polling for
+/// safepoints, so a collector holding the lock can stop it.
+pub(crate) fn lock_heap() -> HeapLock {
+    let mut spins = 0u32;
+    while LOCKED.swap(true, Acquire) {
+        while LOCKED.load(Relaxed) {
+            crate::thread::poll();
+            spins += 1;
+            if spins < 100 {
+                std::hint::spin_loop();
+            } else {
+                std::thread::yield_now();
+            }
+        }
+    }
+    // SAFETY: the lock gives exclusive access
+    HeapLock(unsafe { &mut *HEAP.0.get() })
+}
+
+/// Objects allocated by one thread that are not registered in the heap map yet.
+pub(crate) struct LocalBuf {
+    objs: Vec<(usize, usize, bool)>,
+    bytes: usize,
+}
+
+const LOCAL_MAX_OBJS: usize = 256;
+const LOCAL_MAX_BYTES: usize = 64 << 10;
+
+thread_local! {
+    static LOCAL: UnsafeCell<LocalBuf> = const { UnsafeCell::new(LocalBuf { objs: Vec::new(), bytes: 0 }) };
+    /// Is this a registered Firefly thread (whose buffer the collector can reach)?
+    static BUFFERED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Address of this thread's allocation buffer; enables buffering. The caller registers the
+/// address with the thread registry (under the scheduler lock) so collections drain it.
+pub(crate) fn local_buf_enable() -> usize {
+    BUFFERED.with(|b| b.set(true));
+    LOCAL.with(|l| l.get() as usize)
+}
+
+/// Hand this thread's buffered objects to the heap and stop buffering (thread end).
+pub(crate) fn local_buf_disable() {
+    flush_local();
+    BUFFERED.with(|b| b.set(false));
+}
+
+/// Stop buffering without flushing (the buffer was drained by `drain_all`).
+pub(crate) fn local_buf_off() {
+    BUFFERED.with(|b| b.set(false));
+}
+
+/// Register the objects of a buffer (its owner is stopped, in a safe region or the caller).
+fn drain(h: &mut Heap, buf: usize) {
+    if buf == 0 {
+        return;
+    }
+    // SAFETY: the owner does not touch its buffer meanwhile (see callers)
+    let b = unsafe { &mut *(buf as *mut LocalBuf) };
+    for &(addr, size, scan) in &b.objs {
+        h.objs.insert(addr, Obj { size, mark: false, scan });
+    }
+    h.since += b.bytes;
+    b.objs.clear();
+    b.bytes = 0;
+}
+
+/// Drain the buffers of all threads (the world is stopped) at the end of a program.
+pub(crate) fn drain_all(h: &mut HeapLock, bufs: &[usize]) {
+    for &b in bufs {
+        drain(h.0, b);
+    }
+}
+
+fn flush_local() {
+    let g = lock_heap();
+    // taken after the lock: a collection while we waited may already have drained it
+    let buf = LOCAL.with(|l| l.get() as usize);
+    let h = &mut *g.0;
+    drain(h, buf);
+    if h.threshold == 0 {
+        h.threshold = min_threshold();
+    }
+    if h.since >= h.threshold {
+        collect_locked(h);
+    }
 }
 
 thread_local! {
@@ -74,6 +171,11 @@ thread_local! {
 pub fn set_stack_base(a: usize) {
     STACK_HI.with(|c| c.set(a));
     crate::thread::set_current_hi(a);
+}
+
+/// Highest stack address of the current thread (0 if unknown); bounds stack-trace walks.
+pub(crate) fn stack_hi() -> usize {
+    STACK_HI.try_with(|c| c.get()).unwrap_or(0)
 }
 
 /// Like `set_stack_base` but only for the thread-local fast copy (registry already has it).
@@ -157,9 +259,8 @@ impl Heap {
             self.mark_word(w, &mut work);
         }
         // program globals
-        let roots: &Vec<usize> = unsafe { &*ROOTS.0.get() };
-        for &r in roots {
-            let w = unsafe { *(r as *const usize) };
+        for i in 0..self.roots.len() {
+            let w = unsafe { *(self.roots[i] as *const usize) };
             self.mark_word(w, &mut work);
         }
         let mut a = sp;
@@ -204,32 +305,32 @@ impl Heap {
     }
 }
 
+/// Collect now (the caller holds the heap lock): stop the world, mark, sweep, resume.
 #[inline(never)]
-pub fn collect_now() {
+fn collect_locked(h: &mut Heap) {
     let base = STACK_HI.with(|c| c.get());
     if base == 0 {
-        return; // stack base unknown: never risk freeing live data
+        return; // not a Firefly thread / stack base unknown: never risk freeing live data
+    }
+    let world = crate::thread::stop_world();
+    for b in crate::thread::local_bufs(&world) {
+        drain(h, b);
     }
     let regs = dump_regs();
     let marker = 0usize;
     let sp = std::hint::black_box(&marker) as *const usize as usize;
-    // All other threads are parked at GIL-release points with their sp recorded.
-    let (ranges, words) = crate::thread::gc_roots();
-    heap().collect(sp & !7, base & !7, &regs, &ranges, &words);
+    let (ranges, words) = crate::thread::gc_roots(&world);
+    h.collect(sp & !7, base & !7, &regs, &ranges, &words);
     std::hint::black_box(&regs);
+    crate::thread::resume_world(world);
+}
+
+pub fn collect_now() {
+    let mut h = lock_heap();
+    collect_locked(&mut h.0);
 }
 
 pub fn alloc(size: usize, scan: bool) -> usize {
-    let need = {
-        let h = heap();
-        if h.threshold == 0 {
-            h.threshold = min_threshold();
-        }
-        h.since >= h.threshold
-    };
-    if need {
-        collect_now();
-    }
     // +8 so a pointer one past the last element still points inside the object
     let total = (size + 8 + 15) & !15;
     let p = unsafe { alloc_zeroed(Layout::from_size_align_unchecked(total, 16)) };
@@ -237,15 +338,37 @@ pub fn alloc(size: usize, scan: bool) -> usize {
         crate::sys::rt_error(0, "out of memory");
     }
     let addr = p as usize;
-    let h = heap();
+    if BUFFERED.with(|b| b.get()) {
+        let full = LOCAL.with(|l| {
+            // SAFETY: only this thread touches its buffer while it runs (a collector drains it
+            // only while this thread is stopped, which cannot happen inside this closure)
+            let b = unsafe { &mut *l.get() };
+            b.objs.push((addr, total, scan));
+            b.bytes += total;
+            b.objs.len() >= LOCAL_MAX_OBJS || b.bytes >= LOCAL_MAX_BYTES.min(min_threshold())
+        });
+        if full {
+            flush_local();
+        }
+        return addr;
+    }
+    let mut g = lock_heap();
+    let h = &mut g.0;
+    if h.threshold == 0 {
+        h.threshold = min_threshold();
+    }
+    if h.since >= h.threshold {
+        collect_locked(h);
+    }
     h.objs.insert(addr, Obj { size: total, mark: false, scan });
     h.since += total;
     addr
 }
 
 pub fn heap_bytes() -> usize {
-    let h = heap();
-    h.live + h.since
+    let local = LOCAL.with(|l| unsafe { (*l.get()).bytes });
+    let g = lock_heap();
+    g.0.live + g.0.since + local
 }
 
 crate::rt_functions! { table_gc;
@@ -256,7 +379,7 @@ crate::rt_functions! { table_gc;
         alloc(size as usize, flags & 1 != 0) as i64
     }
     fn firefly_gc_add_root(addr: i64) {
-        unsafe { (*ROOTS.0.get()).push(addr as usize) };
+        lock_heap().0.roots.push(addr as usize);
     }
     fn firefly_gc_collect() {
         collect_now();

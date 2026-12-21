@@ -1,0 +1,259 @@
+// ------------------------------------------------------------------ JSON
+// A JSON value. Objects keep their keys in insertion order. Plain values convert to Json
+// automatically wherever a Json is expected:
+//     Json user = Json.object().set("name", "Ada").set("age", 36).set("tags", ["a", "b"])
+//     Json doc = json_parse(text)?
+//     print(doc["users"][0]["name"].as_str(), doc.pretty())
+
+enum Json { JNull, JBool(bool), JInt(int), JFloat(float), JStr(string), JArr(List<Json>), JObj(Map<string, Json>) }
+
+Json __json_from_int(int v) { return JInt(v) }
+Json __json_from_float(float v) { return JFloat(v) }
+Json __json_from_str(string v) { return JStr(v) }
+Json __json_from_bool(bool v) { return JBool(v) }
+Json __json_from_list(List<Json> v) { return JArr(v) }
+Json __json_from_map(Map<string, Json> v) { return JObj(v) }
+Json __json_from_ints(List<int> v) {
+    List<Json> out = new List<Json>()
+    for x in v { out.push(JInt(x)) }
+    return JArr(out)
+}
+Json __json_from_floats(List<float> v) {
+    List<Json> out = new List<Json>()
+    for x in v { out.push(JFloat(x)) }
+    return JArr(out)
+}
+Json __json_from_strs(List<string> v) {
+    List<Json> out = new List<Json>()
+    for x in v { out.push(JStr(x)) }
+    return JArr(out)
+}
+
+Json __json_from_int_arr(int[] v) { return __json_from_ints(v.to_list()) }
+Json __json_from_float_arr(float[] v) { return __json_from_floats(v.to_list()) }
+Json __json_from_str_arr(string[] v) { return __json_from_strs(v.to_list()) }
+Json __json_from_bool_arr(bool[] v) {
+    List<Json> out = new List<Json>()
+    for x in v { out.push(JBool(x)) }
+    return JArr(out)
+}
+Json __json_from_arr(Json[] v) { return JArr(v.to_list()) }
+
+struct __JsonTape { List<int> tape, List<string> strs, int pos }
+
+Json __json_build(__JsonTape t) {
+    int tag = t.tape[t.pos]
+    t.pos += 1
+    if tag == 0 { return JNull }
+    if tag == 1 { return JBool(false) }
+    if tag == 2 { return JBool(true) }
+    int a = t.tape[t.pos]
+    t.pos += 1
+    if tag == 3 { return JInt(a) }
+    if tag == 4 { return JFloat(__f64_from_bits(a)) }
+    if tag == 5 { return JStr(t.strs[a]) }
+    if tag == 6 {
+        List<Json> xs = new List<Json>()
+        for i in 0..a { xs.push(__json_build(t)) }
+        return JArr(xs)
+    }
+    Map<string, Json> m = new Map<string, Json>()
+    for i in 0..a {
+        string k = t.strs[t.tape[t.pos]]
+        t.pos += 1
+        m[k] = __json_build(t)
+    }
+    return JObj(m)
+}
+
+/// Parses JSON text. Errors name the line and column.
+Result<Json, string> json_parse(string text) {
+    List<string> strs = new List<string>()
+    List<int> tape = __json_parse(text, strs)
+    if tape.len() == 0 { return Err(__json_error()) }
+    return Ok(__json_build(__JsonTape(tape, strs, 0)))
+}
+
+/// "\n" plus the indentation for `level` (cached, so pretty printing allocates little).
+string __json_indent(List<string> cache, int indent, int level) {
+    while cache.len() <= level { cache.push("\n" + " ".repeat(indent * cache.len())) }
+    return cache[level]
+}
+
+void __json_write(Json j, List<string> out, int indent, int level, List<string> cache) {
+    match j {
+        JNull => out.push("null"),
+        JBool(b) => out.push(if b { "true" } else { "false" }),
+        JInt(i) => out.push(str(i)),
+        JFloat(f) => out.push(__json_fmt_float(f)),
+        JStr(s) => out.push(__json_quote(s)),
+        JArr(xs) => {
+            if xs.len() == 0 {
+                out.push("[]")
+            } else {
+                out.push("[")
+                for i, x in xs {
+                    if i > 0 { out.push(",") }
+                    if indent > 0 { out.push(__json_indent(cache, indent, level + 1)) }
+                    __json_write(x, out, indent, level + 1, cache)
+                }
+                if indent > 0 { out.push(__json_indent(cache, indent, level)) }
+                out.push("]")
+            }
+        },
+        JObj(m) => {
+            if m.len() == 0 {
+                out.push("\{\}")
+            } else {
+                out.push("\{")
+                int i = 0
+                for k, v in m {
+                    if i > 0 { out.push(",") }
+                    if indent > 0 { out.push(__json_indent(cache, indent, level + 1)) }
+                    out.push(__json_quote(k))
+                    out.push(if indent > 0 { ": " } else { ":" })
+                    __json_write(v, out, indent, level + 1, cache)
+                    i += 1
+                }
+                if indent > 0 { out.push(__json_indent(cache, indent, level)) }
+                out.push("\}")
+            }
+        }
+    }
+}
+
+impl Json {
+    /// A new empty object `{}`.
+    Json object() { return JObj(new Map<string, Json>()) }
+    /// A new empty array `[]`.
+    Json array() { return JArr(new List<Json>()) }
+    /// The JSON `null`.
+    Json null_value() { return JNull }
+    Json from_int(int v) { return JInt(v) }
+    Json from_float(float v) { return JFloat(v) }
+    Json from_str(string v) { return JStr(v) }
+    Json from_bool(bool v) { return JBool(v) }
+
+    /// Sets a key of an object (returns the object, so calls chain).
+    Json set(self, string key, Json value) {
+        match self {
+            JObj(m) => { m[key] = value },
+            _ => panic("Json.set: not an object (it is " + self.kind() + ")")
+        }
+        return self
+    }
+    /// Appends to an array (returns the array, so calls chain).
+    Json push(self, Json value) {
+        match self {
+            JArr(xs) => { xs.push(value) },
+            _ => panic("Json.push: not an array (it is " + self.kind() + ")")
+        }
+        return self
+    }
+    /// Removes a key from an object; true if it was there.
+    bool remove(self, string key) {
+        return match self { JObj(m) => m.remove(key), _ => false }
+    }
+    /// `j["key"]`: the member, or null when missing or not an object.
+    Json index(self, string key) {
+        return match self {
+            JObj(m) => if m.has(key) { m.get(key) } else { JNull },
+            _ => JNull
+        }
+    }
+    /// `j[i]`: the array element, or null when out of range or not an array.
+    Json index_int(self, int i) {
+        return match self {
+            JArr(xs) => if i >= 0 && i < xs.len() { xs[i] } else { JNull },
+            _ => JNull
+        }
+    }
+    Option<Json> get(self, string key) {
+        return match self {
+            JObj(m) => if m.has(key) { Some(m.get(key)) } else { None },
+            _ => None
+        }
+    }
+    Option<Json> at(self, int i) {
+        return match self {
+            JArr(xs) => if i >= 0 && i < xs.len() { Some(xs[i]) } else { None },
+            _ => None
+        }
+    }
+    bool has(self, string key) { return match self { JObj(m) => m.has(key), _ => false } }
+    /// Number of array elements or object members (0 for anything else).
+    int len(self) {
+        return match self { JArr(xs) => xs.len(), JObj(m) => m.len(), _ => 0 }
+    }
+    List<string> keys(self) {
+        return match self { JObj(m) => m.keys(), _ => new List<string>() }
+    }
+    /// The elements of an array (empty for anything else).
+    List<Json> items(self) {
+        return match self { JArr(xs) => xs, _ => new List<Json>() }
+    }
+    /// The members of an object as a map (empty for anything else).
+    Map<string, Json> fields(self) {
+        return match self { JObj(m) => m, _ => new Map<string, Json>() }
+    }
+    /// "null", "bool", "int", "float", "string", "array" or "object".
+    string kind(self) {
+        return match self {
+            JNull => "null", JBool(_) => "bool", JInt(_) => "int", JFloat(_) => "float",
+            JStr(_) => "string", JArr(_) => "array", JObj(_) => "object"
+        }
+    }
+    bool is_null(self) { return match self { JNull => true, _ => false } }
+    bool is_bool(self) { return match self { JBool(_) => true, _ => false } }
+    bool is_int(self) { return match self { JInt(_) => true, _ => false } }
+    bool is_number(self) { return match self { JInt(_) => true, JFloat(_) => true, _ => false } }
+    bool is_str(self) { return match self { JStr(_) => true, _ => false } }
+    bool is_array(self) { return match self { JArr(_) => true, _ => false } }
+    bool is_object(self) { return match self { JObj(_) => true, _ => false } }
+
+    /// The value as an int (floats are truncated); panics for other kinds.
+    int as_int(self) {
+        return match self {
+            JInt(i) => i,
+            JFloat(f) => int(f),
+            _ => panic("Json: expected a number, found " + self.kind())
+        }
+    }
+    float as_float(self) {
+        return match self {
+            JInt(i) => float(i),
+            JFloat(f) => f,
+            _ => panic("Json: expected a number, found " + self.kind())
+        }
+    }
+    string as_str(self) {
+        return match self { JStr(s) => s, _ => panic("Json: expected a string, found " + self.kind()) }
+    }
+    bool as_bool(self) {
+        return match self { JBool(b) => b, _ => panic("Json: expected a bool, found " + self.kind()) }
+    }
+    int int_or(self, int fallback) {
+        return match self { JInt(i) => i, JFloat(f) => int(f), _ => fallback }
+    }
+    float float_or(self, float fallback) {
+        return match self { JInt(i) => float(i), JFloat(f) => f, _ => fallback }
+    }
+    string str_or(self, string fallback) { return match self { JStr(s) => s, _ => fallback } }
+    bool bool_or(self, bool fallback) { return match self { JBool(b) => b, _ => fallback } }
+
+    /// Compact JSON text.
+    string to_string(self) {
+        List<string> out = new List<string>()
+        __json_write(self, out, 0, 0, new List<string>())
+        return concat_all(out)
+    }
+    /// Indented JSON text (2 spaces).
+    string pretty(self) {
+        List<string> out = new List<string>()
+        __json_write(self, out, 2, 0, new List<string>())
+        return concat_all(out)
+    }
+}
+
+/// JSON text for a value (same as `j.to_string()`).
+string json_stringify(Json j) { return j.to_string() }

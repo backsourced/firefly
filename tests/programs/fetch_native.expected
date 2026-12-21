@@ -1,0 +1,9 @@
+200 true application/json
+Ok([Todo { id: 1, title: "a", done: false }, Todo { id: 2, title: "b", done: true }])
+201 {"got":{"id":3,"title":"new","done":false},"ct":"application/json"}
+deleted 204 0
+404 Not Found
+error: 0 true
+pending 0
+in a frame: pending 1 todos 0
+delivered in a later frame: true todos 2

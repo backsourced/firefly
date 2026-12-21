@@ -1,0 +1,3 @@
+// expect: has no field named nope
+struct P { int a }
+print(field_value(P(1), "nope"))

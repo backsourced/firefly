@@ -1,0 +1,119 @@
+// function and method overloading: by arity, then by argument types
+
+string describe(int x) { return "int {x}" }
+string describe(float x) { return "float {x}" }
+string describe(string s) { return "string {s}" }
+string describe(int a, int b) { return "two ints {a + b}" }
+string describe(bool b, string label = "flag") { return "{label}={b}" }
+
+print(describe(3))
+print(describe(2.5))
+print(describe("hi"))
+print(describe(1, 2))
+print(describe(true))
+print(describe(false, label: "done"))
+
+// exact match beats widening: area(int) is chosen for an int, area(float) for a float
+float area(float r) { return 3.0 * r * r }
+int area(int side) { return side * side }
+print(area(4), area(2.0))
+
+// widening when it is the only option
+float half(float x) { return x / 2.0 }
+float half(float x, float y) { return (x + y) / 2.0 }
+print(half(5), half(1, 2))
+
+// generic vs non-generic: the non-generic exact match wins
+string show<T>(T x) { return "generic {x}" }
+string show(int x) { return "int-specific {x}" }
+print(show(7), show("seven"), show(7.5))
+
+// variadic overload
+int total(int... xs) {
+    int s = 0
+    for x in xs { s += x }
+    return s
+}
+int total(string label, int... xs) { return xs.len() * 10 }
+print(total(1, 2, 3), total("x", 1, 2, 3), total())
+
+// overloaded function used as a value: the expected type picks the overload
+fn(int) -> string f1 = describe
+fn(float) -> string f2 = describe
+print(f1(10), f2(0.5))
+
+// methods, static methods, constructors
+class Vec2 {
+    float x
+    float y
+    Vec2() { x = 0.0; y = 0.0 }
+    Vec2(float v) { x = v; y = v }
+    Vec2(float x, float y) { this.x = x; this.y = y }
+    Vec2(string s) {
+        List<string> parts = s.split(",")
+        x = parse_float(parts[0]).unwrap()
+        y = parse_float(parts[1]).unwrap()
+    }
+    Vec2 add(Vec2 o) { return new Vec2(x + o.x, y + o.y) }
+    Vec2 add(float k) { return new Vec2(x + k, y + k) }
+    Vec2 scale(float k) { return new Vec2(x * k, y * k) }
+    Vec2 scale(float kx, float ky) { return new Vec2(x * kx, y * ky) }
+    static Vec2 of(float v) { return new Vec2(v) }
+    static Vec2 of(int a, int b) { return new Vec2(float(a), float(b)) }
+    string to_string() { return "({x}, {y})" }
+}
+
+Vec2 a = new Vec2()
+Vec2 b = new Vec2(2.0)
+Vec2 c = new Vec2(1.0, 3.0)
+Vec2 d = new Vec2("4.5,6")
+print(a, b, c, d)
+print(c.add(b), c.add(1.0), c.scale(2.0), c.scale(2.0, 3.0))
+print(Vec2.of(9.0), Vec2.of(1, 2))
+
+// inheritance: an override matches the overload with the same parameter types;
+// every overload has its own virtual slot
+class Animal {
+    string speak() { return "..." }
+    string speak(int times) { return "...".repeat(times) }
+    string speak(string word) { return "animal says {word}" }
+}
+class Dog extends Animal {
+    override string speak() { return "woof" }
+    override string speak(int times) {
+        string s = ""
+        for i in 0..times { s += "woof " }
+        return s.trim()
+    }
+}
+List<Animal> zoo = [new Animal(), new Dog()]
+for z in zoo {
+    print(z.speak(), "|", z.speak(2), "|", z.speak("hi"))
+}
+
+// interfaces with overloaded methods
+interface Printer {
+    string fmt(int x)
+    string fmt(float x)
+    string fmt(int x, int width) { return fmt(x).pad_left(width, ".") }
+}
+class Bracket implements Printer {
+    string fmt(int x) { return "[{x}]" }
+    string fmt(float x) { return "[{x:.1}]" }
+}
+Printer p = new Bracket()
+print(p.fmt(5), p.fmt(2.25), p.fmt(7, 6))
+
+// struct impl overloads and a subclass argument picking the closest overload
+struct Counter { int n }
+impl Counter {
+    Counter bump(self) { return Counter(self.n + 1) }
+    Counter bump(self, int k) { return Counter(self.n + k) }
+}
+print(Counter(1).bump().bump(10).n)
+
+string kind(Animal a) { return "animal" }
+string kind(Dog d) { return "dog" }
+print(kind(new Animal()), kind(new Dog()))
+Animal as_animal = new Dog()
+print(kind(as_animal))

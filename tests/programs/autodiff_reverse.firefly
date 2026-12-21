@@ -1,0 +1,11 @@
+List<float> g = gradient(v -> v[0] * v[1] + sin(v[2]), [1.0, 2.0, 3.0])
+print("{g[0]:.4} {g[1]:.4} {g[2]:.4}")
+(float, List<float>) vg = value_and_gradient(v -> v[0] * v[0] * v[1] + exp(v[1]) / v[0], [2.0, 1.0])
+print("{vg.0:.4}", "{vg.1[0]:.4} {vg.1[1]:.4}")
+print(diff2(x -> x ** 3 + sin(x), 1.0))
+print("{diff2(x -> exp(2.0 * x) / (1.0 + x * x), 0.5):.6}")
+List<List<float>> h = hessian(v -> v[0] * v[0] * v[1] + v[1] ** 3, [1.0, 2.0])
+print(h)
+// tiny neuron: loss = (sigmoid(w*x+b) - y)^2, gradient wrt w,b
+List<float> gw = gradient(p -> (((p[0] * 2.0 + p[1]).sigmoid() - 1.0) ** 2), [0.5, 0.1])
+print("{gw[0]:.6} {gw[1]:.6}")
