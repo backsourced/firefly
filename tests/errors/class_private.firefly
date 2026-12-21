@@ -1,0 +1,5 @@
+// expect: is private in class
+class A { private int x = 1
+ int get() { return x } }
+A a = A()
+print(a.x)

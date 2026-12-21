@@ -1,16 +1,26 @@
 //! Printing, panics, math, random numbers, time, files, stdin, process.
 
 use crate::text::{bytes, mk_str, mk_string, text};
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::io::{BufRead, BufWriter, IsTerminal, Write};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{LazyLock, Mutex, OnceLock};
+use std::time::Instant;
+
+// Output and the random state are shared by all Firefly threads (only one runs at a time).
+static OUT: LazyLock<Mutex<BufWriter<std::io::Stdout>>> =
+    LazyLock::new(|| Mutex::new(BufWriter::with_capacity(1 << 16, std::io::stdout())));
+static TTY: LazyLock<bool> = LazyLock::new(|| std::io::stdout().is_terminal());
+static RNG: AtomicU64 = AtomicU64::new(0x9E37_79B9_7F4A_7C15);
+static START: OnceLock<Instant> = OnceLock::new();
 
 thread_local! {
-    static OUT: RefCell<BufWriter<std::io::Stdout>> =
-        RefCell::new(BufWriter::with_capacity(1 << 16, std::io::stdout()));
-    static TTY: bool = std::io::stdout().is_terminal();
-    static RNG: Cell<u64> = const { Cell::new(0x9E37_79B9_7F4A_7C15) };
     static LAST_ERR: RefCell<String> = const { RefCell::new(String::new()) };
+}
+
+/// Start the monotonic clock used by `firefly_now_ms` (idempotent).
+pub fn init_clock() {
+    START.get_or_init(Instant::now);
 }
 
 static ARGS: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -20,15 +30,11 @@ pub fn set_args(a: Vec<String>) {
 }
 
 pub fn flush() {
-    OUT.with(|o| {
-        let _ = o.borrow_mut().flush();
-    });
+    let _ = OUT.lock().unwrap_or_else(|e| e.into_inner()).flush();
 }
 
 fn out(b: &[u8]) {
-    OUT.with(|o| {
-        let _ = o.borrow_mut().write_all(b);
-    });
+    let _ = OUT.lock().unwrap_or_else(|e| e.into_inner()).write_all(b);
 }
 
 /// Report a runtime error (file id is stripped from the encoded line) and exit.
@@ -47,9 +53,45 @@ fn set_err(s: String) {
     LAST_ERR.with(|e| *e.borrow_mut() = s);
 }
 
+/// Does the class object `obj` conform to class / interface id `id`? (vtable word 0 points to `[n, ids...]`)
+fn class_has_id(obj: i64, id: i64) -> bool {
+    if obj == 0 {
+        return false;
+    }
+    unsafe {
+        let vt = *(obj as *const i64);
+        if vt == 0 {
+            return false;
+        }
+        let ids = *(vt as *const i64) as *const i64;
+        let n = *ids;
+        (0..n).any(|k| *ids.add(1 + k as usize) == id)
+    }
+}
+
 crate::rt_functions! { table_sys;
+    fn firefly_is_instance(obj: i64, id: i64) -> i64 {
+        class_has_id(obj, id) as i64
+    }
+    fn firefly_class_cast(obj: i64, id: i64, line: i64) -> i64 {
+        if obj != 0 && !class_has_id(obj, id) {
+            rt_error(line, "invalid class cast: the object is not an instance of the requested type");
+        }
+        obj
+    }
     fn firefly_print_int(v: i64) {
         out(v.to_string().as_bytes());
+    }
+    fn firefly_print_uint(v: i64) {
+        out((v as u64).to_string().as_bytes());
+    }
+    fn firefly_print_char(v: i64) {
+        let c = char::from_u32(v as u32).unwrap_or('\u{FFFD}');
+        let mut b = [0u8; 4];
+        out(c.encode_utf8(&mut b).as_bytes());
+    }
+    fn firefly_print_f32(v: f64) {
+        out(format!("{:?}", v as f32).as_bytes());
     }
     fn firefly_print_float(v: f64) {
         out(format!("{v:?}").as_bytes());
@@ -65,7 +107,7 @@ crate::rt_functions! { table_sys;
     }
     fn firefly_print_nl() {
         out(b"\n");
-        if TTY.with(|t| *t) {
+        if *TTY {
             flush();
         }
     }
@@ -126,22 +168,53 @@ crate::rt_functions! { table_sys;
     fn firefly_hypot(a: f64, b: f64) -> f64 { a.hypot(b) }
     fn firefly_fmod(a: f64, b: f64) -> f64 { a % b }
     fn firefly_rand() -> f64 {
-        RNG.with(|r| {
-            let mut x = r.get();
-            x ^= x >> 12;
-            x ^= x << 25;
-            x ^= x >> 27;
-            r.set(x);
-            let v = x.wrapping_mul(0x2545_F491_4F6C_DD1D);
-            (v >> 11) as f64 / (1u64 << 53) as f64
-        })
+        let mut x = RNG.load(Ordering::Relaxed);
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        RNG.store(x, Ordering::Relaxed);
+        let v = x.wrapping_mul(0x2545_F491_4F6C_DD1D);
+        (v >> 11) as f64 / (1u64 << 53) as f64
     }
     fn firefly_seed(n: i64) {
-        RNG.with(|r| r.set((n as u64) ^ 0x9E37_79B9_7F4A_7C15 | 1));
+        RNG.store((n as u64) ^ 0x9E37_79B9_7F4A_7C15 | 1, Ordering::Relaxed);
     }
     fn firefly_clock() -> f64 {
         use std::time::{SystemTime, UNIX_EPOCH};
         SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
+    }
+    fn firefly_args_count() -> i64 {
+        ARGS.lock().unwrap().len() as i64
+    }
+    // argument i (0-based, program arguments only); "" (null) when out of range
+    fn firefly_arg(i: i64) -> i64 {
+        let a = ARGS.lock().unwrap();
+        match usize::try_from(i).ok().and_then(|i| a.get(i)) {
+            Some(s) => mk_string(s),
+            None => 0,
+        }
+    }
+    // milliseconds since the program started (monotonic)
+    fn firefly_now_ms() -> i64 {
+        START.get_or_init(Instant::now).elapsed().as_millis() as i64
+    }
+    fn firefly_unix_time_ms() -> i64 {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+    }
+    fn firefly_cpu_count() -> i64 {
+        std::thread::available_parallelism().map(|n| n.get() as i64).unwrap_or(1)
+    }
+    // value of an environment variable, or "" (null) when unset
+    fn firefly_env_var(name: i64) -> i64 {
+        let n = text(name);
+        if n.is_empty() || n.contains(['=', '\0']) {
+            return 0;
+        }
+        match std::env::var_os(&*n) {
+            Some(v) => mk_string(&v.to_string_lossy()),
+            None => 0,
+        }
     }
     fn firefly_args() -> i64 {
         let l = crate::coll::firefly_list_new(1);

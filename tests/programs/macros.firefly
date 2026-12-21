@@ -1,0 +1,15 @@
+macro square(x) => x * x
+macro max3(a, b, c) => max(a, max(b, c))
+macro swap(a, b) {
+    var tmp = a
+    a = b
+    b = tmp
+}
+macro check(cond, msg) { assert(cond, msg) }
+int p = 3
+int q = 4
+print(square(p + 1), square(2 + 3), max3(p, q, 10))
+swap(p, q)
+print(p, q)
+check(p == 4, "swap worked")
+print(square(square(2)))

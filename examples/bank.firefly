@@ -1,0 +1,53 @@
+// Object-oriented: interfaces with defaults, inheritance, virtual dispatch, static fields.
+interface Account {
+    float balance()
+    void deposit(float amount)
+    bool withdraw(float amount)
+    string kind() { return "account" }           // default method
+}
+
+abstract class BaseAccount implements Account {
+    static int opened = 0
+    float bal
+    string owner
+    BaseAccount(string owner, float opening) {
+        this.owner = owner
+        this.bal = opening
+        opened += 1
+    }
+    float balance() { return bal }
+    void deposit(float amount) { bal += amount }
+    bool withdraw(float amount) {
+        if amount > bal { return false }
+        bal -= amount
+        return true
+    }
+}
+
+class Checking extends BaseAccount {
+    Checking(string owner) { super(owner, 0.0) }
+    string kind() { return "checking" }
+}
+
+class Savings extends BaseAccount {
+    float rate
+    Savings(string owner, float rate) {
+        super(owner, 0.0)
+        this.rate = rate
+    }
+    string kind() { return "savings" }
+    void add_interest(self) { deposit(bal * rate) }
+}
+
+List<Account> accounts = new List<Account>()
+accounts.push(new Checking("Ada"))
+accounts.push(new Savings("Grace", 0.05))
+
+for a in accounts { a.deposit(1000.0) }
+accounts[0].withdraw(250.0)
+(accounts[1] as Savings).add_interest()
+
+for a in accounts {
+    print("{a.kind()}: {a.balance():.2}")
+}
+print("accounts opened:", BaseAccount.opened)

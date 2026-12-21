@@ -1,0 +1,65 @@
+interface Named {
+    string label()
+    string shout() { return label() + "!" }
+}
+
+abstract class Animal implements Named {
+    protected string name
+    private int legs = 4
+    static int created = 0
+
+    Animal(string name) {
+        this.name = name
+    }
+    abstract string sound()
+    string describe() { return "{name} the {kind()} says {sound()} on {legs} legs" }
+    string kind() { return "animal" }
+    string label() { return name }
+    int leg_count() { return legs }
+    protected void set_legs(int n) { legs = n }
+}
+
+class Dog extends Animal {
+    int tricks
+    Dog(string name, int tricks) {
+        super(name)
+        this.tricks = tricks
+    }
+    override string sound() { return "Woof" }
+    override string kind() { return "dog" }
+}
+
+class Bird extends Animal {
+    Bird(string name) {
+        super(name)
+        set_legs(2)
+    }
+    override string sound() { return "Tweet" }
+    override string kind() { return "bird" }
+    override string describe() { return "(bird) " + super.describe() }
+}
+
+class Counter<T> {
+    List<T> items = new List<T>()
+    void add(T x) { items.push(x) }
+    int size() { return items.len() }
+}
+
+List<Animal> zoo = [Dog("Rex", 3), Bird("Tweety"), Dog("Fido", 1)]
+for a in zoo {
+    print(a.describe())
+    print(a.shout())
+}
+Animal first = zoo[0]
+if first is Dog {
+    Dog d = first as Dog
+    print("tricks:", d.tricks)
+}
+print(zoo[1] is Dog, zoo[1] is Bird, zoo[1] is Named)
+Named n = zoo[1]
+print(n.label(), zoo[1].leg_count())
+var c = new Counter<string>()
+c.add("a")
+c.add("b")
+print(c.size())
+print(first == zoo[0], first == zoo[2])

@@ -14,6 +14,7 @@ pub enum InterpTok {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Tok {
     Int(i64),
+    Char(i64),
     Float(f64),
     Str(String),
     Interp(Vec<InterpTok>),
@@ -83,6 +84,15 @@ pub enum Tok {
     AndAnd,
     OrOr,
     Bang,
+    Amp,
+    Pipe,
+    Caret,
+    Tilde,
+    Shl,
+    AmpEq,
+    PipeEq,
+    CaretEq,
+    ShlEq,
     Eof,
 }
 
@@ -170,6 +180,29 @@ pub fn lex_at(src: &str, file: u32, line0: u32, col0: u32) -> Result<Vec<Token>>
             *nl = false;
         };
 
+        // 0x / 0b / 0o integer literals
+        if c == '0' && i + 2 < chars.len() && matches!(chars[i + 1], 'x' | 'X' | 'b' | 'B' | 'o' | 'O') && chars[i + 2].is_digit(16) {
+            let radix = match chars[i + 1] {
+                'x' | 'X' => 16,
+                'b' | 'B' => 2,
+                _ => 8,
+            };
+            adv!();
+            adv!();
+            let mut digits = String::new();
+            while i < chars.len() && (chars[i].is_digit(radix) || chars[i] == '_') {
+                if chars[i] != '_' {
+                    digits.push(chars[i]);
+                }
+                adv!();
+            }
+            match u64::from_str_radix(&digits, radix) {
+                Ok(v) => push(&mut out, Tok::Int(v as i64), &mut nl),
+                Err(_) => return Err(FireflyError::new(tline, tc, "integer literal is too large")),
+            }
+            continue;
+        }
+
         // numbers
         if c.is_ascii_digit() {
             let mut s = String::new();
@@ -255,6 +288,38 @@ pub fn lex_at(src: &str, file: u32, line0: u32, col0: u32) -> Result<Vec<Token>>
                 _ => Tok::Ident(s),
             };
             push(&mut out, tok, &mut nl);
+            continue;
+        }
+
+        // char literals
+        if c == '\'' {
+            let (el, ec) = (line, col);
+            adv!();
+            if i >= chars.len() {
+                return Err(FireflyError::new(fbits | el, ec, "unterminated char literal"));
+            }
+            let mut ch = adv!();
+            if ch == '\\' {
+                if i >= chars.len() {
+                    return Err(FireflyError::new(fbits | el, ec, "unterminated char literal"));
+                }
+                let e = adv!();
+                ch = match e {
+                    'n' => '\n',
+                    't' => '\t',
+                    'r' => '\r',
+                    '\\' => '\\',
+                    '\'' => '\'',
+                    '"' => '"',
+                    '0' => '\0',
+                    other => return Err(FireflyError::new(fbits | el, ec, format!("unknown escape '\\{other}'"))),
+                };
+            }
+            if i >= chars.len() || chars[i] != '\'' {
+                return Err(FireflyError::new(fbits | el, ec, "a char literal holds exactly one character, like 'a'"));
+            }
+            adv!();
+            push(&mut out, Tok::Char(ch as i64), &mut nl);
             continue;
         }
 
@@ -382,6 +447,11 @@ pub fn lex_at(src: &str, file: u32, line0: u32, col0: u32) -> Result<Vec<Token>>
             ('>', '=', _) => (Tok::Ge, 2),
             ('&', '&', _) => (Tok::AndAnd, 2),
             ('|', '|', _) => (Tok::OrOr, 2),
+            ('<', '<', '=') => (Tok::ShlEq, 3),
+            ('<', '<', _) => (Tok::Shl, 2),
+            ('&', '=', _) => (Tok::AmpEq, 2),
+            ('|', '=', _) => (Tok::PipeEq, 2),
+            ('^', '=', _) => (Tok::CaretEq, 2),
             (':', ':', _) => (Tok::ColonColon, 2),
             ('(', _, _) => (Tok::LParen, 1),
             (')', _, _) => (Tok::RParen, 1),
@@ -403,6 +473,10 @@ pub fn lex_at(src: &str, file: u32, line0: u32, col0: u32) -> Result<Vec<Token>>
             ('<', _, _) => (Tok::Lt, 1),
             ('>', _, _) => (Tok::Gt, 1),
             ('!', _, _) => (Tok::Bang, 1),
+            ('&', _, _) => (Tok::Amp, 1),
+            ('|', _, _) => (Tok::Pipe, 1),
+            ('^', _, _) => (Tok::Caret, 1),
+            ('~', _, _) => (Tok::Tilde, 1),
             _ => {
                 return Err(FireflyError::new(tline, tc, format!("unexpected character '{c}'")));
             }

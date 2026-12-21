@@ -1,0 +1,4 @@
+// expect: expected float<m/s>, found float<m>
+float<m> d = 5 m
+float<m/s> v = d
+print(v)

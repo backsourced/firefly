@@ -1,0 +1,16 @@
+Dual f(Dual x) { return x * x * x + 2 * x + sin(x) }
+print(diff(f, 1.5))
+print(diff(x -> x ** 3 + 2 * x + sin(x), 1.5))
+print(diff(x -> exp(2.0 * x) / (1.0 + x), 0.5))
+print(diff(x -> sqrt(x) * ln(x), 4.0))
+(float, float) vd = value_and_diff(x -> x * x, 3.0)
+print(vd.0, vd.1)
+print(diff2(x -> x ** 3, 2.0))
+List<float> g = grad(v -> v[0] * v[0] * v[1] + sin(v[1]), [2.0, 1.0])
+print(g)
+print(jacobian(v -> [v[0] * v[1], v[0] + v[1]], [3.0, 4.0]))
+print(newton(x -> x * x - 2.0, 1.0, 50))
+List<float> best = minimize(v -> (v[0] - 3.0) ** 2 + (v[1] + 1.0) ** 2, [0.0, 0.0], 0.1, 200)
+print("{best[0]:.4} {best[1]:.4}")
+float h = 0.000001
+print((sin(1.5 + h) - sin(1.5 - h)) / (2.0 * h), cos(1.5))

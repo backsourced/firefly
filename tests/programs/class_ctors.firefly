@@ -1,0 +1,26 @@
+class Point {
+    float x
+    float y
+    string tag = "pt"
+    Point() { this(0.0, 0.0) }
+    Point(float v) { this(v, v) }
+    Point(float x, float y) {
+        this.x = x
+        this.y = y
+    }
+    string show() { return "{tag}({x}, {y})" }
+}
+class Point3 extends Point {
+    float z
+    Point3(float x, float y, float z) {
+        super(x, y)
+        this.z = z
+    }
+    Point3() { this(1.0, 2.0, 3.0) }
+    string show() { return super.show() + " z={z}" }
+}
+print(new Point().show())
+print(new Point(2.5).show())
+print(new Point(1.0, 2.0).show())
+print(new Point3().show())
+print(new Point3(4.0, 5.0, 6.0).show())

@@ -1,0 +1,40 @@
+enum Shape { Circle(float), Rect(float, float), Dot }
+
+string classify(int n) {
+    return match n {
+        0 => "zero",
+        1 | 2 | 3 => "small",
+        4..=9 => "medium",
+        10..100 => "large",
+        -5..=-1 => "negative",
+        _ => "huge"
+    }
+}
+for n in [0, 2, 7, 50, -3, 500] { print(n, classify(n)) }
+
+Option<int> maybe = Some(5)
+if let Some(v) = maybe { print("got", v) } else { print("none") }
+Option<int> nothing = None
+if let Some(v) = nothing { print("got", v) } else { print("none") }
+
+List<int> stack = [1, 2, 3]
+while let Some(top) = stack.pop_opt() { print("pop", top) }
+
+Shape s = Rect(2.0, 3.0)
+string d = match s {
+    Circle(_) | Dot => "round-ish",
+    Rect(w, h) => "rect {w * h}"
+}
+print(d)
+
+outer: for i in 0..5 {
+    for j in 0..5 {
+        if j == 3 { continue outer }
+        if i == 3 { break outer }
+        print(i, j)
+    }
+}
+
+List<(string, int)> pairs = [("a", 1), ("b", 2)]
+for (name, val) in pairs { print(name, val) }
+for i, (name, val) in pairs { print(i, name, val) }

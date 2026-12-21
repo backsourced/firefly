@@ -1,0 +1,40 @@
+char c = 'a'
+print(c)
+print("c = {c}, next = {(c as int + 1) as char}")
+List<char> cs = "héllo".char_list()
+print(cs.len())
+print(from_chars(cs))
+print('x'.is_alpha(), '5'.is_digit(), 'q'.to_upper())
+
+u8 b = 250
+b = b + 10
+print(b)
+i8 s = 127
+s = s + 1
+print(s)
+u32 h = 4000000000
+h = h * 2
+print(h)
+u64 big = 0xFFFFFFFFFFFFFFFF
+print(big)
+print(u64::MAX, i32::MIN, u8::MAX, i16::BITS)
+i32 x = -7
+print(x / 2, x % 3, x >> 1, x << 28)
+u8 m = 0xF0
+print(~m, m >> 4, m & 0x3C)
+f32 f = 0.1
+f32 g = f + 0.2
+print(g, f as float)
+float d = 0.1 + 0.2
+print(d)
+int n = 300
+print(n as u8, -1 as u32, 3.99 as i8, 1e10 as i32)
+u8[] arr = [1, 2, 3]
+arr[1] = arr[1] * 100
+print(arr)
+match c {
+    'a'..='f' => print("a-f")
+    _ => print("other")
+}
+print(max(b, 3), min(s, 0))
+print(c == 'a', c < 'b')

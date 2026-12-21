@@ -35,7 +35,7 @@ impl Checker {
             return err(self.st.zline, 1, "cannot infer a type here; add a type annotation");
         }
         self.validate(&d)?;
-        Ok(d)
+        Ok(super::units::erase_units(d))
     }
 
     fn validate(&mut self, t: &Ty) -> Result<()> {
@@ -89,7 +89,7 @@ impl Checker {
 
     fn zonk_stmt(&mut self, s: &mut TStmt) -> Result<()> {
         match s {
-            TStmt::Let(_, Some(e)) | TStmt::Set(_, e) | TStmt::Expr(e) | TStmt::Return(Some(e)) => self.zonk_expr(e),
+            TStmt::Let(_, Some(e)) | TStmt::Set(_, e) | TStmt::SetGlobal(_, e) | TStmt::Expr(e) | TStmt::Return(Some(e)) => self.zonk_expr(e),
             TStmt::SetIndex { arr, idx, val, .. } => {
                 self.zonk_expr(arr)?;
                 self.zonk_expr(idx)?;
@@ -147,10 +147,21 @@ impl Checker {
 
     pub fn zonk_expr(&mut self, e: &mut TExpr) -> Result<()> {
         self.st.zline = e.line;
+        // quantities print with their unit; remember it before the types are erased
+        let labels: Vec<Option<String>> = match &e.kind {
+            TK::Intr(Intr::ToStr(_) | Intr::Print { .. }, args) => args
+                .iter()
+                .map(|a| match self.deep(&a.ty) {
+                    Ty::Unit(d) => Some(unit_label(&d)),
+                    _ => None,
+                })
+                .collect(),
+            _ => vec![],
+        };
         e.ty = self.zonk_ty(&e.ty.clone())?;
         let line = e.line;
         match &mut e.kind {
-            TK::Neg(a) | TK::Not(a) | TK::IntToFloat(a) | TK::FloatToInt(a) | TK::Field(a, _) => self.zonk_expr(a)?,
+            TK::Neg(a) | TK::Not(a) | TK::Conv(a) | TK::Wrap(a) | TK::IntToFloat(a) | TK::FloatToInt(a) | TK::Field(a, _) => self.zonk_expr(a)?,
             TK::Bin(_, a, b) | TK::ArrBin(_, _, a, b) | TK::And(a, b) | TK::Or(a, b) | TK::Index(a, b) => {
                 self.zonk_expr(a)?;
                 self.zonk_expr(b)?;
@@ -164,6 +175,15 @@ impl Checker {
                     let targs = self.concrete_targs(targs, line, &name)?;
                     *r = FnRef::Done(self.instance(*d, targs));
                 }
+            }
+            TK::CallVirtual { args, .. } => {
+                for a in args.iter_mut() {
+                    self.zonk_expr(a)?;
+                }
+            }
+            TK::ClassAlloc => {
+                let t = e.ty.clone();
+                self.register_live(&t);
             }
             TK::CallClosure(f, args) => {
                 self.zonk_expr(f)?;
@@ -224,6 +244,10 @@ impl Checker {
             TK::Intr(Intr::ToStr(q), mut args) => {
                 let a = args.pop().unwrap();
                 *e = self.lower_to_str(a, q, line)?;
+                if let Some(Some(l)) = labels.first() {
+                    let s = std::mem::replace(e, mk(TK::Unit, Ty::Void, line));
+                    *e = super::expr::concat(s, mk(TK::Str(format!(" {l}")), Ty::Str, line), line);
+                }
             }
             TK::Intr(Intr::EqOp(neg), mut args) => {
                 let b = args.pop().unwrap();
@@ -232,8 +256,11 @@ impl Checker {
             }
             TK::Intr(Intr::Print { newline }, args) => {
                 let mut out = Vec::new();
-                for a in args {
-                    if matches!(a.ty, Ty::Int | Ty::Float | Ty::Bool | Ty::Str) {
+                for (i, a) in args.into_iter().enumerate() {
+                    if let Some(Some(l)) = labels.get(i) {
+                        let s = self.lower_to_str(a, false, line)?;
+                        out.push(super::expr::concat(s, mk(TK::Str(format!(" {l}")), Ty::Str, line), line));
+                    } else if matches!(a.ty, Ty::Int | Ty::Float | Ty::Bool | Ty::Str) {
                         out.push(a);
                     } else {
                         out.push(self.lower_to_str(a, false, line)?);
@@ -293,6 +320,10 @@ impl Checker {
         Ok(match &t {
             Ty::Int => rt("firefly_str_from_int", x),
             Ty::Float => rt("firefly_str_from_float", x),
+            Ty::F32 => rt("firefly_str_from_f32", x),
+            Ty::Char => rt("firefly_str_from_char", x),
+            Ty::Sized(Sk::U64) => rt("firefly_str_from_uint", x),
+            Ty::Sized(_) => rt("firefly_str_from_int", x),
             Ty::Bool => rt("firefly_str_from_bool", x),
             Ty::Str => {
                 if quote {
@@ -303,6 +334,12 @@ impl Checker {
             }
             Ty::Void | Ty::Never => return err(line, 1, "cannot convert a void value to a string"),
             Ty::Fn(..) => mk(TK::Str("<function>".into()), Ty::Str, line),
+            _ if self.is_class_ty(&t) => {
+                match self.class_method_target(&t, "to_string", Ty::Str) {
+                    Some(target) => self.build_class_call(target, vec![x], Ty::Str, line),
+                    None => mk(TK::Str(format!("<{}>", t.display())), Ty::Str, line),
+                }
+            }
             _ => {
                 if let Some(idx) = self.method_with_self(&t, "to_string", Ty::Str) {
                     return Ok(mk(TK::Call(FnRef::Done(idx), vec![x]), Ty::Str, line));
@@ -323,10 +360,22 @@ impl Checker {
     pub fn lower_eq(&mut self, a: TExpr, b: TExpr, neg: bool, line: u32) -> Result<TExpr> {
         let t = a.ty.clone();
         let eq = match &t {
-            Ty::Int | Ty::Float | Ty::Bool => mk(TK::Bin(BinOp::Eq, bx(a), bx(b)), Ty::Bool, line),
+            Ty::Int | Ty::Float | Ty::Bool | Ty::Char | Ty::Sized(_) | Ty::F32 => mk(TK::Bin(BinOp::Eq, bx(a), bx(b)), Ty::Bool, line),
             Ty::Str => mk(TK::Intr(Intr::Rt("firefly_str_eq", false), vec![a, b]), Ty::Bool, line),
             Ty::Fn(..) => return err(line, 1, "functions cannot be compared"),
             Ty::Map(..) => return err(line, 1, "maps cannot be compared with == (compare their keys and values instead)"),
+            _ if self.is_class_ty(&t) => {
+                // `equals(other)` if the class defines it, otherwise reference identity
+                match self.class_method_target(&t, "equals", Ty::Bool) {
+                    Some(target) => self.build_class_call(target, vec![a, b], Ty::Bool, line),
+                    None => {
+                        let (mut a, mut b) = (a, b);
+                        a.ty = Ty::Int;
+                        b.ty = Ty::Int;
+                        mk(TK::Bin(BinOp::Eq, bx(a), bx(b)), Ty::Bool, line)
+                    }
+                }
+            }
             _ => {
                 if let Some(idx) = self.method_with_self(&t, "eq", Ty::Bool) {
                     mk(TK::Call(FnRef::Done(idx), vec![a, b]), Ty::Bool, line)

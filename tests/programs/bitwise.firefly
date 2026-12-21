@@ -1,0 +1,17 @@
+int a = 0b1100 + 0
+int x = 12
+int y = 10
+print(x & y, x | y, x ^ y, ~x, x << 2, x >> 1, -16 >> 2)
+x <<= 3
+x |= 1
+x &= 0xFF
+x ^= 5
+x >>= 1
+print(x)
+List<List<int>> g = [[1, 2], [3, 4]]
+print(g[1][0] << 1 | 1)
+var t = ((1, 2), (3, (4, 5)))
+print(t.0.1, t.1.1.0, t.1.1.1)
+bool p = true
+print(p & false, p | false, p ^ true)
+print(1 + 2 << 1, 1 | 2 & 3, (5 > 3) & (1 == 1))

@@ -1,0 +1,23 @@
+// Concurrency: a producer feeds squares through a channel to a consumer, deterministically.
+Channel<int> ch = new Channel<int>()
+
+var producer = go(() -> {
+    for i in 1..=10 { ch.send(i * i) }
+    ch.close()
+})
+
+int total = 0
+while true {
+    match ch.recv() {
+        Some(v) => { total += v }
+        None => { break }
+    }
+}
+producer.join()
+print("sum of squares 1..10 =", total)
+
+// Parallel map (concurrent; one interpreter lock, so correct but not multi-core).
+List<int> out = new List<int>()
+for i in 0..8 { out.push(0) }
+parallel_for(0, 8, i -> { out[i] = i * i * i })
+print(out)

@@ -126,6 +126,36 @@ crate::rt_functions! { table_text;
     fn firefly_str_from_int(v: i64) -> i64 {
         mk_string(&v.to_string())
     }
+    fn firefly_str_from_uint(v: i64) -> i64 {
+        mk_string(&(v as u64).to_string())
+    }
+    fn firefly_str_from_char(v: i64) -> i64 {
+        let c = char::from_u32(v as u32).unwrap_or('\u{FFFD}');
+        mk_string(&c.to_string())
+    }
+    fn firefly_str_from_f32(v: f64) -> i64 {
+        mk_string(&format!("{:?}", v as f32))
+    }
+    fn firefly_str_chars(s: i64) -> i64 {
+        let list = crate::coll::firefly_list_new(0);
+        let st = String::from_utf8_lossy(bytes(s)).into_owned();
+        for c in st.chars() {
+            crate::coll::firefly_list_push(list, c as i64);
+        }
+        list
+    }
+    fn firefly_str_from_chars(list: i64) -> i64 {
+        let mut out = String::new();
+        unsafe {
+            let n = *(list as *const i64);
+            let data = *((list + 16) as *const i64);
+            for i in 0..n {
+                let c = *((data + 8 * i) as *const i64);
+                out.push(char::from_u32(c as u32).unwrap_or('\u{FFFD}'));
+            }
+        }
+        mk_string(&out)
+    }
     fn firefly_str_from_float(v: f64) -> i64 {
         mk_string(&format!("{v:?}"))
     }

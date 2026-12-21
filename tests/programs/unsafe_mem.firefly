@@ -1,0 +1,20 @@
+unsafe {
+    int p = alloc(64)
+    store_int(p, 0, 123)
+    store_int(p, 8, 456)
+    store_byte(p, 16, 200)
+    store_float(p, 24, 3.14)
+    print(load_int(p, 0), load_int(p, 8), load_byte(p, 16))
+    print(load_float(p, 24))
+    // pointer arithmetic: write an array of 5 ints
+    for i in 0..5 { store_int(p, i * 8, i * i) }
+    int total = 0
+    for i in 0..5 { total += load_int(p, i * 8) }
+    print(total)
+}
+string s = "hello"
+unsafe {
+    int a = addr_of(s)
+    int n = load_int(a, 0)
+    print("string length word:", n)
+}

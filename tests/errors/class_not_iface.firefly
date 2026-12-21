@@ -1,0 +1,4 @@
+// expect: not an interface
+class A { }
+class B implements A { }
+B b = B()

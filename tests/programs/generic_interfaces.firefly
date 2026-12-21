@@ -1,0 +1,48 @@
+interface Container<T> {
+    void put(T item)
+    T take()
+    int size()
+    bool empty() { return size() == 0 }
+}
+class Stack<T> implements Container<T> {
+    List<T> items = new List<T>()
+    void put(T item) { items.push(item) }
+    T take() { return items.pop() }
+    int size() { return items.len() }
+}
+class Queue<T> implements Container<T> {
+    List<T> items = new List<T>()
+    void put(T item) { items.push(item) }
+    T take() { return items.remove(0) }
+    int size() { return items.len() }
+}
+void fill(Container<int> c, int n) {
+    for i in 1..=n { c.put(i * i) }
+}
+int drain(Container<int> c) {
+    int total = 0
+    while !c.empty() { total = total * 10 + c.take() }
+    return total
+}
+Container<int> s = new Stack<int>()
+Container<int> q = new Queue<int>()
+fill(s, 3)
+fill(q, 3)
+print(drain(s), drain(q), s.empty())
+interface Comparable<T> { int compare_to(T other) }
+class Money implements Comparable<Money> {
+    int cents
+    Money(int c) { cents = c }
+    int compare_to(Money o) { return cents - o.cents }
+}
+T max_of<T>(List<T> xs, fn(T, T) -> int cmp) {
+    T best = xs[0]
+    for x in xs { if cmp(x, best) > 0 { best = x } }
+    return best
+}
+List<Money> ms = [new Money(5), new Money(42), new Money(7)]
+print(max_of(ms, (a, b) -> a.compare_to(b)).cents)
+Container<string> words = new Stack<string>()
+words.put("a")
+words.put("b")
+print(words.take(), words.size())

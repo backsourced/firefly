@@ -1,0 +1,3 @@
+// expect: abstract class
+abstract class S { abstract int f() }
+S s = S()

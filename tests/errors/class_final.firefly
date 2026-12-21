@@ -1,0 +1,4 @@
+// expect: is final and cannot be extended
+final class A { }
+class B extends A { }
+B b = B()

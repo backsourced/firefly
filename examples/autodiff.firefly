@@ -1,0 +1,18 @@
+// Automatic differentiation: exact gradients, no finite differences.
+// Minimize f(x,y) = (x-3)^2 + (y+1)^2 by gradient descent.
+Dual loss(List<Dual> v) {
+    Dual dx = v[0] - 3.0
+    Dual dy = v[1] + 1.0
+    return dx * dx + dy * dy
+}
+
+List<float> point = [0.0, 0.0]
+for step in 0..100 {
+    List<float> g = grad(loss, point)
+    for i in 0..point.len() { point[i] = point[i] - 0.1 * g[i] }
+}
+print("minimum near ({point[0]:.3}, {point[1]:.3})")
+
+// A single derivative and a Newton root, both exact.
+print("d/dx [x^3 + sin x] at 2 = {diff(x -> x ** 3 + sin(x), 2.0):.4}")
+print("sqrt(2) via Newton = {newton(x -> x * x - 2.0, 1.0, 50):.6}")

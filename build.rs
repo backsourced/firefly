@@ -19,7 +19,12 @@ fn main() {
         .status()
         .expect("failed to run cargo to build the Firefly runtime");
     assert!(status.success(), "building the Firefly runtime library failed");
-    let lib = target_dir.join("release").join("libfirefly_rt.a");
-    assert!(lib.exists(), "runtime library not found at {}", lib.display());
+    // library file name differs by toolchain: libfirefly_rt.a (GNU/Unix) or firefly_rt.lib (MSVC)
+    let rel = target_dir.join("release");
+    let lib = ["libfirefly_rt.a", "firefly_rt.lib"]
+        .iter()
+        .map(|n| rel.join(n))
+        .find(|p| p.exists())
+        .unwrap_or_else(|| panic!("runtime library not found in {}", rel.display()));
     println!("cargo:rustc-env=FIREFLY_RT_LIB={}", lib.display());
 }

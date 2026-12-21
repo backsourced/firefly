@@ -1,0 +1,6 @@
+// expect: invalid class cast
+class A { }
+class B extends A { }
+class C extends A { }
+A a = C()
+B b = a as B

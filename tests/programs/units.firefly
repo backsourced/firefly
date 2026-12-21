@@ -1,0 +1,27 @@
+float<m> d = 100 m
+float<s> t = 9.58 s
+float<m/s> v = d / t
+print("speed:", v)
+print("in km/h: {v / (km / hour):.2}")
+float<m/s**2> g0 = 9.80665 m/s**2
+float<kg> mass = 70 kg
+float<N> weight = mass * g0
+print("weight:", weight)
+float<J> e = 0.5 * mass * v ** 2
+print("kinetic energy: {e:.1}")
+print(5 km + 300 m)
+print(d / 4.0, 2 * d, -d)
+float<m> side = sqrt(25 m**2)
+print(side, abs(-3 m), max(2 m, 5 m))
+print(d < 5 km, d == 100 m)
+float raw = d as float
+print(raw)
+struct Particle { float<m> x, float<m/s> vx }
+Particle p = Particle(1 m, 2 m/s)
+float<s> dt = 0.5 s
+p.x = p.x + p.vx * dt
+print(p.x)
+float<Hz> f = 50 Hz
+print(1 / f)
+print((1 / f) as float<s>)
+print(deg, 90 deg)

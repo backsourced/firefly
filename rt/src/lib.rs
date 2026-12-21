@@ -62,6 +62,7 @@ pub mod coll;
 pub mod gc;
 pub mod sys;
 pub mod text;
+pub mod thread;
 
 pub fn table() -> Vec<RtFn> {
     let mut v = Vec::new();
@@ -69,17 +70,16 @@ pub fn table() -> Vec<RtFn> {
     v.extend(text::table_text());
     v.extend(coll::table_coll());
     v.extend(sys::table_sys());
+    v.extend(thread::table_thread());
     v
 }
 
-/// Run a compiled program's entry point on the current thread.
-/// Records the stack base for the garbage collector and flushes output at the end.
+/// Run a compiled program's entry point on the current thread (as Firefly thread 0).
+/// Takes the global interpreter lock, records the stack base for the garbage
+/// collector and flushes output at the end. Threads still running when the entry
+/// point returns are abandoned (the process ends, like when `main` returns in Go).
 pub fn run_program(entry: extern "C" fn()) {
-    let marker = 0usize;
-    let base = std::hint::black_box(&marker) as *const usize as usize + 64;
-    gc::set_stack_base(base);
-    entry();
-    sys::flush();
+    thread::run_main(entry);
 }
 
 #[cfg(feature = "entry")]

@@ -1,0 +1,64 @@
+int counter = 0
+List<int> log = new List<int>()
+string greeting = "hi"
+
+void bump() { counter += 1; log.push(counter) }
+string hello() { return greeting + "!" }
+
+bump()
+bump()
+greeting = "yo"
+print(counter, log, hello())
+
+int x = 1
+if true {
+    int x = 2
+    print("inner", x)
+}
+print("outer", x)
+
+int total = 0
+var add = (int n) -> { total += n }
+add(5)
+add(7)
+print("total", total)
+
+int make_counter_demo() {
+    int c = 0
+    var inc = () -> { c += 1 }
+    inc()
+    inc()
+    inc()
+    return c
+}
+print(make_counter_demo())
+
+int area(int w, int h = 2, int d = 1) { return w * h * d }
+print(area(3), area(3, 4), area(3, 4, 5), area(3, d: 10))
+
+int sum_all(int first, int... rest) {
+    int s = first
+    for r in rest { s += r }
+    return s
+}
+print(sum_all(1), sum_all(1, 2, 3), sum_all(10, 20))
+
+var s = new Set<int>()
+s.add(3)
+s.add(1)
+s.add(3)
+s.add(2)
+print(s, s.len(), s.has(2), s.has(9))
+Set<int> t = new Set<int>()
+t.add(2)
+t.add(5)
+print(s.union(t), s.intersect(t), s.difference(t))
+for v in s { write(v, "") }
+print()
+
+List<int> nums = [10, 20, 30, 40, 50]
+print(nums[1..3], nums[..2], nums[3..], nums[1..=3], nums[-2..])
+string word = "firefly"
+print(word[0..4], word[4..], word[..-3])
+int[] arr = [1, 2, 3, 4]
+print(arr[1..3])

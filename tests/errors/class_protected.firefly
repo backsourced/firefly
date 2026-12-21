@@ -1,0 +1,4 @@
+// expect: protected
+class A { protected int f() { return 1 } }
+A a = A()
+print(a.f())

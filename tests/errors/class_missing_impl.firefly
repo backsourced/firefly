@@ -1,0 +1,4 @@
+// expect: must implement the abstract method
+abstract class S { abstract int f() }
+class T extends S { }
+T t = T()

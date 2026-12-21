@@ -1,0 +1,65 @@
+int fib(int n) { if n < 2 { return n } return fib(n - 1) + fib(n - 2) }
+
+var t1 = spawn(() -> fib(20))
+var t2 = spawn(() -> fib(21))
+print(t1.join(), t2.join())
+
+Channel<int> ch = new Channel<int>()
+var producer = go(() -> {
+    for i in 1..=5 { ch.send(i * i) }
+    ch.close()
+})
+int total = 0
+while true {
+    match ch.recv() {
+        Some(v) => { total += v }
+        None => { break }
+    }
+}
+print("total", total)
+producer.join()
+
+Mutex m = new Mutex()
+Atomic counter = new Atomic(0)
+List<Thread<bool>> ts = new List<Thread<bool>>()
+for k in 0..4 {
+    ts.push(go(() -> {
+        for j in 0..100 {
+            with_lock(m, () -> { counter.add(1) })
+            if j % 50 == 0 { yield_now() }
+        }
+    }))
+}
+join_all(ts)
+print("counter", counter.get())
+
+WaitGroup wg = new WaitGroup()
+List<int> results = [0, 0, 0, 0]
+wg.add(4)
+for k in 0..4 {
+    go(() -> {
+        sleep_ms(5 * (4 - k))
+        results[k] = k * 10
+        wg.done()
+    })
+}
+wg.wait()
+print(results)
+
+List<int> squares = [0, 0, 0, 0, 0, 0, 0, 0]
+parallel_for(0, 8, i -> { squares[i] = i * i })
+print(squares)
+print(cpu_count() >= 1, now_ms() >= 0, thread_id())
+Channel<string> bounded = Channel::bounded(2)
+var w = go(() -> {
+    for s in ["a", "b", "c", "d"] { bounded.send(s) }
+    bounded.close()
+})
+string got = ""
+while true {
+    match bounded.recv() {
+        Some(s) => { got += s }
+        None => { break }
+    }
+}
+print(got)

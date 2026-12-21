@@ -1,0 +1,4 @@
+// expect: final
+class A { final int f() { return 1 } }
+class B extends A { override int f() { return 2 } }
+B b = B()

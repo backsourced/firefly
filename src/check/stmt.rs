@@ -27,8 +27,11 @@ impl Checker {
     }
 
     fn in_loop<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        let lbl = self.ctx().pending_label.take();
         self.ctx().loop_depth += 1;
+        self.ctx().labels.push(lbl);
         let r = f(self);
+        self.ctx().labels.pop();
         self.ctx().loop_depth -= 1;
         r
     }
@@ -38,6 +41,11 @@ impl Checker {
         match &s.kind {
             StmtKind::Decl { ty, name, init } => {
                 let t = self.resolve_ty(ty)?;
+                let is_global = self.global_names.contains(name) && self.ctx().is_main && self.ctx().scopes.len() == 1;
+                let is_boxed = !is_global && self.boxed_names.contains(name);
+                if is_global && self.globals.contains_key(name) {
+                    return err(s.line, s.col, format!("'{name}' is already declared in this scope"));
+                }
                 match init {
                     Some(e) => {
                         let v = self.check_expr(e, Some(&t))?;
@@ -45,8 +53,17 @@ impl Checker {
                         if matches!(self.shallow(&v.ty), Ty::Void) {
                             return err(e.line, e.col, "cannot store a void value in a variable");
                         }
-                        let id = self.declare(name, t, s.line, s.col)?;
-                        out.push(TStmt::Let(id, Some(v)));
+                        if is_global {
+                            let g = self.global_tys.len();
+                            self.global_tys.push(t);
+                            self.globals.insert(name.clone(), g);
+                            out.push(TStmt::SetGlobal(g, v));
+                        } else if is_boxed {
+                            self.declare_boxed(name, t, v, s, out)?;
+                        } else {
+                            let id = self.declare(name, t, s.line, s.col)?;
+                            out.push(TStmt::Let(id, Some(v)));
+                        }
                     }
                     None => {
                         let st = self.shallow(&t);
@@ -57,8 +74,17 @@ impl Checker {
                                 format!("variable '{name}' needs an initial value (only int, float, bool and string can be left uninitialised)"),
                             );
                         }
-                        let id = self.declare(name, t, s.line, s.col)?;
-                        out.push(TStmt::Let(id, None));
+                        if is_global {
+                            let g = self.global_tys.len();
+                            self.global_tys.push(t);
+                            self.globals.insert(name.clone(), g);
+                        } else if is_boxed {
+                            let zero = zero_expr(&st, s.line);
+                            self.declare_boxed(name, t, zero, s, out)?;
+                        } else {
+                            let id = self.declare(name, t, s.line, s.col)?;
+                            out.push(TStmt::Let(id, None));
+                        }
                     }
                 }
             }
@@ -95,6 +121,32 @@ impl Checker {
                     return err(s.line, s.col, format!("'{w}' can only be used inside a loop"));
                 }
                 out.push(if matches!(s.kind, StmtKind::Break) { TStmt::Break } else { TStmt::Continue });
+            }
+            StmtKind::Unsafe(body) => {
+                self.ctx().unsafe_depth += 1;
+                let r = self.check_stmts(body);
+                self.ctx().unsafe_depth -= 1;
+                out.extend(r?);
+            }
+            StmtKind::Labeled(l, inner) => {
+                self.ctx().pending_label = Some(l.clone());
+                let r = self.check_stmt(inner, out);
+                self.ctx().pending_label = None;
+                r?;
+            }
+            StmtKind::BreakTo(l) | StmtKind::ContinueTo(l) => {
+                let is_break = matches!(s.kind, StmtKind::BreakTo(_));
+                let labels = self.ctx().labels.clone();
+                let Some(pos) = labels.iter().rposition(|x| x.as_deref() == Some(l.as_str())) else {
+                    return err(s.line, s.col, format!("there is no enclosing loop labelled '{l}'"));
+                };
+                let n = labels.len() - 1 - pos;
+                out.push(match (is_break, n) {
+                    (true, 0) => TStmt::Break,
+                    (false, 0) => TStmt::Continue,
+                    (true, n) => TStmt::BreakN(n),
+                    (false, n) => TStmt::ContinueN(n),
+                });
             }
             StmtKind::Return(e) => {
                 let ret = self.ctx().ret.clone();
@@ -155,6 +207,17 @@ impl Checker {
         }
     }
 
+    /// Declare a variable that closures assign: it lives in a one-element List shared with them.
+    fn declare_boxed(&mut self, name: &str, t: Ty, init: TExpr, s: &Stmt, out: &mut Vec<TStmt>) -> Result<()> {
+        let lt = Ty::List(Box::new(t));
+        let id = self.declare(name, lt.clone(), s.line, s.col)?;
+        self.ctx().boxed.insert(id);
+        out.push(TStmt::Let(id, Some(mk(TK::Intr(Intr::ListNew, vec![]), lt.clone(), s.line))));
+        let cell = mk(TK::Var(id), lt, s.line);
+        out.push(TStmt::Expr(mk(TK::Intr(Intr::Rt("firefly_list_push", false), vec![cell, init]), Ty::Void, s.line)));
+        Ok(())
+    }
+
     // --------------------------------------------------------- assignment
 
     fn check_assign(&mut self, target: &Expr, op: Option<BinOp>, value: &Expr, s: &Stmt, out: &mut Vec<TStmt>) -> Result<()> {
@@ -162,16 +225,56 @@ impl Checker {
         match &target.kind {
             ExprKind::Ident(name) => {
                 let Some((id, ty)) = self.lookup_var(name) else {
+                    if let Some(fe) = self.implicit_field(name, target) {
+                        return self.check_assign(&fe, op, value, s, out);
+                    }
+                    if let Some(m) = self.static_in_scope(name) {
+                        let id = Expr { kind: ExprKind::Ident(m), line: target.line, col: target.col };
+                        return self.check_assign(&id, op, value, s, out);
+                    }
+                    if let Some(&g) = self.globals.get(name) {
+                        let ty = self.global_tys[g].clone();
+                        let v = match op {
+                            None => self.check_to(value, &ty)?,
+                            Some(op) => {
+                                let rhs = self.check_expr(value, Some(&ty))?;
+                                let cur = mk(TK::Global(g), ty.clone(), line);
+                                let r = self.bin_typed(op, cur, rhs, value.line, value.col)?;
+                                self.coerce(r, &ty, value.line, value.col)?
+                            }
+                        };
+                        out.push(TStmt::SetGlobal(g, v));
+                        return Ok(());
+                    }
                     if self.consts.contains_key(name) {
                         return err(target.line, target.col, format!("cannot assign to constant '{name}'"));
                     }
                     return err(target.line, target.col, format!("undefined variable '{name}'"));
                 };
+                if self.ctx().boxed.contains(&id) {
+                    let el = match self.shallow(&ty) {
+                        Ty::List(e) => *e,
+                        t => t,
+                    };
+                    let v = match op {
+                        None => self.check_to(value, &el)?,
+                        Some(op) => {
+                            let rhs = self.check_expr(value, Some(&el))?;
+                            let cur = self.var_expr(id, ty.clone(), line);
+                            let r = self.bin_typed(op, cur, rhs, value.line, value.col)?;
+                            self.coerce(r, &el, value.line, value.col)?
+                        }
+                    };
+                    let cell = mk(TK::Var(id), ty, line);
+                    let zero = mk(TK::Int(0), Ty::Int, line);
+                    out.push(TStmt::Expr(mk(TK::Intr(Intr::ListSet, vec![cell, zero, v]), Ty::Void, line)));
+                    return Ok(());
+                }
                 if self.ctx().captured_ids.contains(&id) {
                     return err(
                         target.line,
                         target.col,
-                        format!("cannot assign to '{name}' inside a lambda: closures capture variables by value (use a List or a struct field to share state)"),
+                        format!("cannot assign to '{name}' inside a lambda: closures capture variables by value unless the variable is declared as a plain `Type name = ...` statement; this one is a parameter, loop variable or pattern binding (copy it into a local variable first)"),
                     );
                 }
                 let v = match op {
@@ -229,9 +332,13 @@ impl Checker {
                 }
             }
             ExprKind::Field(obj, name) => {
+                if let Some(m) = self.static_via_class(obj, name) {
+                    let id = Expr { kind: ExprKind::Ident(m), line: target.line, col: target.col };
+                    return self.check_assign(&id, op, value, s, out);
+                }
                 let o = self.check_expr(obj, None)?;
                 let ot = self.shallow(&o.ty);
-                let is_struct = matches!(&ot, Ty::Adt(n, _) if matches!(self.adts.get(n).map(|d| &d.kind), Some(AdtKind::Struct(_))));
+                let is_struct = matches!(&ot, Ty::Adt(n, _) if self.is_struct_like(n));
                 if matches!(ot, Ty::Tuple(_)) {
                     return err(target.line, target.col, "tuples are immutable");
                 }
@@ -242,6 +349,11 @@ impl Checker {
                 let Some(i) = fields.iter().position(|f| &f.0 == name) else {
                     return err(target.line, target.col, format!("type '{}' has no field '{name}'", self.show(&ot)));
                 };
+                if let Ty::Adt(n, _) = &ot {
+                    if let Some((vis, owner)) = self.field_owner(n, name) {
+                        self.check_access(vis, &owner, &format!("field '{name}'"), target.line, target.col)?;
+                    }
+                }
                 let fty = fields[i].1.clone();
                 match op {
                     None => {
@@ -313,6 +425,19 @@ impl Checker {
         let line = s.line;
         let it = self.check_expr(iter, None)?;
         let t = self.shallow(&it.ty);
+        // user types (e.g. Set) are iterable through their `to_list` method
+        let (it, t) = if matches!(&t, Ty::Adt(..)) && self.find_method(&t, "to_list").is_some() {
+            let call = Expr {
+                kind: ExprKind::MethodCall { recv: Box::new(iter.clone()), name: "to_list".into(), args: vec![] },
+                line: iter.line,
+                col: iter.col,
+            };
+            let it2 = self.check_expr(&call, None)?;
+            let t2 = self.shallow(&it2.ty);
+            (it2, t2)
+        } else {
+            (it, t)
+        };
         let i0 = |l| mk(TK::Int(0), Ty::Int, l);
         let (mut it, mut list_ty) = (Some(it), t.clone());
         // `kind`: 0 array, 1 list, 2 string, 3 map
@@ -417,7 +542,7 @@ impl Checker {
             Some(v) => v,
             None => {
                 let diverges = out.iter().any(|s| match s {
-                    TStmt::Return(_) | TStmt::Break | TStmt::Continue => true,
+                    TStmt::Return(_) | TStmt::Break | TStmt::Continue | TStmt::BreakN(_) | TStmt::ContinueN(_) => true,
                     TStmt::Expr(e) => e.ty == Ty::Never,
                     _ => false,
                 });
@@ -487,7 +612,13 @@ impl Checker {
         let s = self.check_expr(scrut, None)?;
         let sty = s.ty.clone();
         let mut tarms = Vec::new();
+        let mut expanded: Vec<Arm> = Vec::new();
         for arm in arms {
+            for alt in expand_alts(&arm.pat) {
+                expanded.push(Arm { pat: alt, guard: arm.guard.clone(), body: arm.body.clone() });
+            }
+        }
+        for arm in &expanded {
             self.push_scope();
             let r = self.check_arm(arm, &sty, want, line);
             self.pop_scope();
@@ -533,6 +664,16 @@ impl Checker {
         };
         let pat = match &p.kind {
             PatKind::Wild => TPat::Wild,
+            PatKind::Or(_) => return err(line, col, "or-patterns are only allowed in match arms and `if let`"),
+            PatKind::Range(lo, hi) => {
+                if matches!(self.shallow(ty), Ty::Char | Ty::Sized(_)) {
+                    return Ok(TPatN { pat: TPat::Range(*lo, *hi), ty: ty.clone() });
+                }
+                if !self.try_unify(ty, &Ty::Int) {
+                    return mismatch(self, "range");
+                }
+                TPat::Range(*lo, *hi)
+            }
             PatKind::Ident(name) => match self.unit_variant_of(name, ty) {
                 Some((en, vi)) => {
                     let aty = self.fresh_adt(&en);
@@ -548,6 +689,9 @@ impl Checker {
                 None => TPat::Bind(self.declare(name, ty.clone(), line, col)?),
             },
             PatKind::Int(v) => {
+                if matches!(self.shallow(ty), Ty::Char | Ty::Sized(_)) {
+                    return Ok(TPatN { pat: TPat::Int(*v), ty: ty.clone() });
+                }
                 if !self.try_unify(ty, &Ty::Int) {
                     return mismatch(self, "int");
                 }
@@ -714,5 +858,46 @@ impl Checker {
                 self.exh(d, rest_tys)
             }
         }
+    }
+}
+
+/// Expand or-patterns into the list of plain patterns they stand for.
+pub fn expand_alts(p: &Pattern) -> Vec<Pattern> {
+    fn product(parts: &[Pattern]) -> Vec<Vec<Pattern>> {
+        let mut acc: Vec<Vec<Pattern>> = vec![vec![]];
+        for part in parts {
+            let alts = expand_alts(part);
+            let mut next = Vec::new();
+            for a in &acc {
+                for b in &alts {
+                    let mut v = a.clone();
+                    v.push(b.clone());
+                    next.push(v);
+                }
+            }
+            acc = next;
+        }
+        acc
+    }
+    match &p.kind {
+        PatKind::Or(ps) => ps.iter().flat_map(expand_alts).collect(),
+        PatKind::Variant(path, subs) => product(subs)
+            .into_iter()
+            .map(|v| Pattern { kind: PatKind::Variant(path.clone(), v), line: p.line, col: p.col })
+            .collect(),
+        PatKind::Tuple(subs) => product(subs)
+            .into_iter()
+            .map(|v| Pattern { kind: PatKind::Tuple(v), line: p.line, col: p.col })
+            .collect(),
+        _ => vec![p.clone()],
+    }
+}
+
+fn zero_expr(t: &Ty, line: u32) -> TExpr {
+    match t {
+        Ty::Float => mk(TK::Float(0.0), Ty::Float, line),
+        Ty::Bool => mk(TK::Bool(false), Ty::Bool, line),
+        Ty::Str => mk(TK::Str(String::new()), Ty::Str, line),
+        _ => mk(TK::Int(0), Ty::Int, line),
     }
 }

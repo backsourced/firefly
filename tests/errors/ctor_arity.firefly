@@ -1,0 +1,7 @@
+// expect: no constructor taking 3 argument(s)
+class P {
+    int a
+    P() { this.a = 0 }
+    P(int a) { this.a = a }
+}
+P p = new P(1, 2, 3)

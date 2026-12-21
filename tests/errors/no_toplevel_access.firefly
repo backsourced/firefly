@@ -1,4 +1,0 @@
-// expect: undefined variable
-int g = 5
-int f() { return g }
-print(f())

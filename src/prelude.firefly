@@ -74,11 +74,6 @@ impl<T> List<T> {
         out.reverse()
         return out
     }
-    List<T> slice(self, int a, int b) {
-        List<T> out = new List<T>()
-        for i in a..b { out.push(self[i]) }
-        return out
-    }
     void swap(self, int i, int j) {
         T t = self[i]
         self[i] = self[j]
@@ -361,6 +356,14 @@ void assert(bool cond, string msg) {
     if !cond { panic("assertion failed: " + msg) }
 }
 
+void assert_eq<T>(T left, T right) {
+    if left != right { panic("assertion failed: left = {left}, right = {right}") }
+}
+
+void assert_ne<T>(T left, T right) {
+    if left == right { panic("assertion failed: both sides are {left}") }
+}
+
 // ----------------------------------------------------------------- math
 
 float clamp(float x, float lo, float hi) {
@@ -457,4 +460,450 @@ bool __eq_arr<T>(T[] a, T[] b) {
         if a[i] != b[i] { return false }
     }
     return true
+}
+
+
+// ---------------------------------------------------------------- slices
+
+int __clamp_idx(int i, int n) {
+    int j = i
+    if j < 0 { j += n }
+    if j < 0 { return 0 }
+    if j > n { return n }
+    return j
+}
+
+impl<T> List<T> {
+    List<T> slice(self, int lo, int hi) {
+        int n = self.len()
+        int a = __clamp_idx(lo, n)
+        int b = __clamp_idx(hi, n)
+        List<T> out = new List<T>()
+        for i in a..b { out.push(self[i]) }
+        return out
+    }
+    List<T> slice_from(self, int lo) { return self.slice(lo, self.len()) }
+    List<T> slice_to(self, int hi) { return self.slice(0, hi) }
+}
+
+impl<T> T[] {
+    T[] slice(self, int lo, int hi) {
+        int n = self.len()
+        int a = __clamp_idx(lo, n)
+        int b = __clamp_idx(hi, n)
+        int m = b - a
+        if m < 0 { m = 0 }
+        T[] out = __arr_alloc(m)
+        for i in 0..m { out[i] = self[a + i] }
+        return out
+    }
+    T[] slice_from(self, int lo) { return self.slice(lo, self.len()) }
+    T[] slice_to(self, int hi) { return self.slice(0, hi) }
+}
+
+impl string {
+    string slice(self, int lo, int hi) {
+        int n = self.len()
+        int a = __clamp_idx(lo, n)
+        int b = __clamp_idx(hi, n)
+        if b <= a { return "" }
+        return self.substr(a, b)
+    }
+    string slice_from(self, int lo) { return self.slice(lo, self.len()) }
+    string slice_to(self, int hi) { return self.slice(0, hi) }
+}
+
+// ------------------------------------------------------------------ Set
+
+struct Set<T> { Map<T, bool> items }
+
+impl<T> Set<T> {
+    Set<T> new() { return Set(new Map<T, bool>()) }
+    void add(self, T x) { self.items.set(x, true) }
+    bool has(self, T x) { return self.items.has(x) }
+    bool remove(self, T x) { return self.items.remove(x) }
+    int len(self) { return self.items.len() }
+    bool is_empty(self) { return self.items.len() == 0 }
+    void clear(self) { self.items.clear() }
+    List<T> to_list(self) { return self.items.keys() }
+    Set<T> copy(self) {
+        Set<T> out = new Set<T>()
+        for x in self.to_list() { out.add(x) }
+        return out
+    }
+    Set<T> union(self, Set<T> o) {
+        Set<T> out = self.copy()
+        for x in o.to_list() { out.add(x) }
+        return out
+    }
+    Set<T> intersect(self, Set<T> o) {
+        Set<T> out = new Set<T>()
+        for x in self.to_list() { if o.has(x) { out.add(x) } }
+        return out
+    }
+    Set<T> difference(self, Set<T> o) {
+        Set<T> out = new Set<T>()
+        for x in self.to_list() { if !o.has(x) { out.add(x) } }
+        return out
+    }
+    bool is_subset(self, Set<T> o) {
+        for x in self.to_list() { if !o.has(x) { return false } }
+        return true
+    }
+    bool eq(self, Set<T> o) { return self.len() == o.len() && self.is_subset(o) }
+    string to_string(self) {
+        string out = "\{"
+        bool first = true
+        for x in self.to_list() {
+            if !first { out += ", " }
+            first = false
+            out += repr(x)
+        }
+        return out + "\}"
+    }
+}
+
+// ------------------------------------------------------------------ char
+impl char {
+    bool is_digit(self) { return self >= '0' && self <= '9' }
+    bool is_lower(self) { return self >= 'a' && self <= 'z' }
+    bool is_upper(self) { return self >= 'A' && self <= 'Z' }
+    bool is_alpha(self) { return self.is_lower() || self.is_upper() }
+    bool is_alnum(self) { return self.is_alpha() || self.is_digit() }
+    bool is_whitespace(self) { return self == ' ' || self == '\t' || self == '\n' || self == '\r' }
+    char to_upper(self) {
+        if self.is_lower() { return ((self as int) - 32) as char }
+        return self
+    }
+    char to_lower(self) {
+        if self.is_upper() { return ((self as int) + 32) as char }
+        return self
+    }
+    int code(self) { return self as int }
+    int to_digit(self) {
+        if self.is_digit() { return (self as int) - 48 }
+        if self.is_lower() { return (self as int) - 87 }
+        if self.is_upper() { return (self as int) - 55 }
+        return -1
+    }
+    string to_string(self) { return "{self}" }
+}
+
+string from_chars(List<char> cs) { return __from_chars(cs) }
+char char_of(int code) { return code as char }
+
+// ------------------------------------------------------------------ threads & async
+// Threads are real OS threads sharing one interpreter lock that is handed over whenever a
+// thread waits (join, receive, lock, sleep, yield). Code between those points never
+// interleaves, so shared data needs no atomics, but threads do not run in parallel.
+
+struct Thread<T> { int id, List<T> slot }
+
+impl<T> Thread<T> {
+    /// Waits for the thread and returns its result.
+    T join(self) {
+        __thread_join(self.id)
+        return self.slot[0]
+    }
+    /// `await` on a task is the same as joining it.
+    T await(self) { return self.join() }
+    bool is_done(self) { return self.slot.len() > 0 }
+}
+
+/// Runs `f` on a new thread; `join()` returns its result.
+Thread<T> spawn<T>(fn() -> T f) {
+    List<T> slot = new List<T>()
+    int id = __thread_spawn(() -> { slot.push(f()) })
+    return Thread(id, slot)
+}
+
+/// Runs a function without a result on a new thread.
+Thread<bool> go(fn() -> void f) {
+    List<bool> slot = new List<bool>()
+    int id = __thread_spawn(() -> {
+        f()
+        slot.push(true)
+    })
+    return Thread(id, slot)
+}
+
+void join_all<T>(List<Thread<T>> ts) {
+    for t in ts { t.join() }
+}
+
+struct Channel<T> { List<T> buf, int cond, bool closed, int cap }
+
+impl<T> Channel<T> {
+    Channel<T> new() { return Channel(new List<T>(), __cond_new(), false, 0) }
+    /// A channel whose `send` waits while `cap` values are queued.
+    Channel<T> bounded(int cap) { return Channel(new List<T>(), __cond_new(), false, cap) }
+    void send(self, T v) {
+        while self.cap > 0 && self.buf.len() >= self.cap && !self.closed { __cond_wait(self.cond) }
+        if self.closed { panic("send on a closed channel") }
+        self.buf.push(v)
+        __cond_notify(self.cond)
+    }
+    /// Waits for a value; `None` once the channel is closed and drained.
+    Option<T> recv(self) {
+        while self.buf.len() == 0 {
+            if self.closed { return None }
+            __cond_wait(self.cond)
+        }
+        T v = self.buf.remove(0)
+        __cond_notify(self.cond)
+        return Some(v)
+    }
+    Option<T> try_recv(self) {
+        if self.buf.len() == 0 { return None }
+        T v = self.buf.remove(0)
+        __cond_notify(self.cond)
+        return Some(v)
+    }
+    void close(self) {
+        self.closed = true
+        __cond_notify(self.cond)
+    }
+    int len(self) { return self.buf.len() }
+}
+
+struct Mutex { bool locked, int cond }
+
+impl Mutex {
+    Mutex new() { return Mutex(false, __cond_new()) }
+    void lock(self) {
+        while self.locked { __cond_wait(self.cond) }
+        self.locked = true
+    }
+    bool try_lock(self) {
+        if self.locked { return false }
+        self.locked = true
+        return true
+    }
+    void unlock(self) {
+        self.locked = false
+        __cond_notify(self.cond)
+    }
+}
+
+void with_lock(Mutex m, fn() -> void f) {
+    m.lock()
+    f()
+    m.unlock()
+}
+
+struct Atomic { int value }
+
+impl Atomic {
+    Atomic new(int v) { return Atomic(v) }
+    int get(self) { return self.value }
+    void set(self, int v) { self.value = v }
+    int add(self, int d) {
+        self.value += d
+        return self.value
+    }
+    bool compare_swap(self, int expected, int v) {
+        if self.value != expected { return false }
+        self.value = v
+        return true
+    }
+}
+
+struct WaitGroup { int count, int cond }
+
+impl WaitGroup {
+    WaitGroup new() { return WaitGroup(0, __cond_new()) }
+    void add(self, int n) { self.count += n }
+    void done(self) {
+        self.count -= 1
+        __cond_notify(self.cond)
+    }
+    void wait(self) {
+        while self.count > 0 { __cond_wait(self.cond) }
+    }
+}
+
+/// Calls `f(i)` for every i in lo..hi, split over `cpu_count()` threads.
+void parallel_for(int lo, int hi, fn(int) -> void f) {
+    int n = hi - lo
+    if n <= 0 { return }
+    int parts = min(cpu_count(), n)
+    List<Thread<bool>> ts = new List<Thread<bool>>()
+    for p in 0..parts {
+        int a = lo + n * p / parts
+        int b = lo + n * (p + 1) / parts
+        ts.push(go(() -> {
+            for i in a..b { f(i) }
+        }))
+    }
+    join_all(ts)
+}
+
+struct Stopwatch { int start }
+
+impl Stopwatch {
+    Stopwatch new() { return Stopwatch(now_ms()) }
+    int elapsed_ms(self) { return now_ms() - self.start }
+    void reset(self) { self.start = now_ms() }
+}
+
+// ------------------------------------------------------------------ units of measure
+// Base dimensions and common derived units. Quantities are stored in base units (metres,
+// seconds, kilograms ...); `5 km` is 5000 m. Dimensions are checked at compile time.
+unit m, s, kg, A, K, mol, cd, rad
+unit km = 1000 m
+unit cm = 0.01 m
+unit mm = 0.001 m
+unit um = 0.000001 m
+unit nm = 0.000000001 m
+unit inch = 0.0254 m
+unit ft = 0.3048 m
+unit mi = 1609.344 m
+unit g = 0.001 kg
+unit mg = 0.000001 kg
+unit lb = 0.45359237 kg
+unit ms = 0.001 s
+unit us = 0.000001 s
+unit ns = 0.000000001 s
+unit minute = 60 s
+unit hour = 3600 s
+unit day = 86400 s
+unit Hz = 1 / s
+unit N = kg * m / s ** 2
+unit J = N * m
+unit W = J / s
+unit Pa = N / m ** 2
+unit C = A * s
+unit V = W / A
+unit deg = 0.017453292519943295 rad
+
+// ------------------------------------------------------------------ automatic differentiation
+// Forward-mode AD with dual numbers: a `Dual` carries a value and its derivative through every
+// operation. Numbers convert to constants automatically, and sin/cos/exp/ln/sqrt/... accept them.
+//     float slope = diff(x -> x * x * sin(x), 2.0)
+
+struct Dual { float v, float d }
+
+Dual __dual_const(float v) { return Dual(v, 0.0) }
+
+impl Dual {
+    Dual constant(float v) { return Dual(v, 0.0) }
+    /// An independent variable at `x` (derivative 1).
+    Dual variable(float x) { return Dual(x, 1.0) }
+    Dual add(self, Dual o) { return Dual(self.v + o.v, self.d + o.d) }
+    Dual sub(self, Dual o) { return Dual(self.v - o.v, self.d - o.d) }
+    Dual mul(self, Dual o) { return Dual(self.v * o.v, self.d * o.v + self.v * o.d) }
+    Dual div(self, Dual o) {
+        return Dual(self.v / o.v, (self.d * o.v - self.v * o.d) / (o.v * o.v))
+    }
+    Dual neg(self) { return Dual(-self.v, -self.d) }
+    Dual pow(self, Dual o) {
+        float p = pow(self.v, o.v)
+        float dv = o.v * pow(self.v, o.v - 1.0) * self.d
+        if o.d != 0.0 { dv += p * ln(self.v) * o.d }
+        return Dual(p, dv)
+    }
+    int cmp(self, Dual o) {
+        if self.v < o.v { return -1 }
+        if self.v > o.v { return 1 }
+        return 0
+    }
+    bool eq(self, Dual o) { return self.v == o.v }
+    Dual sin(self) { return Dual(sin(self.v), cos(self.v) * self.d) }
+    Dual cos(self) { return Dual(cos(self.v), -sin(self.v) * self.d) }
+    Dual tan(self) {
+        float c = cos(self.v)
+        return Dual(tan(self.v), self.d / (c * c))
+    }
+    Dual asin(self) { return Dual(asin(self.v), self.d / sqrt(1.0 - self.v * self.v)) }
+    Dual acos(self) { return Dual(acos(self.v), -self.d / sqrt(1.0 - self.v * self.v)) }
+    Dual atan(self) { return Dual(atan(self.v), self.d / (1.0 + self.v * self.v)) }
+    Dual sinh(self) { return Dual(sinh(self.v), cosh(self.v) * self.d) }
+    Dual cosh(self) { return Dual(cosh(self.v), sinh(self.v) * self.d) }
+    Dual tanh(self) {
+        float t = tanh(self.v)
+        return Dual(t, (1.0 - t * t) * self.d)
+    }
+    Dual exp(self) {
+        float e = exp(self.v)
+        return Dual(e, e * self.d)
+    }
+    Dual ln(self) { return Dual(ln(self.v), self.d / self.v) }
+    Dual log10(self) { return Dual(log10(self.v), self.d / (self.v * 2.302585092994046)) }
+    Dual sqrt(self) {
+        float r = sqrt(self.v)
+        return Dual(r, self.d / (2.0 * r))
+    }
+    Dual abs(self) {
+        if self.v < 0.0 { return Dual(-self.v, -self.d) }
+        return self
+    }
+    string to_string(self) { return "{self.v} + {self.d}ε" }
+}
+
+/// The derivative of `f` at `x`.
+float diff(fn(Dual) -> Dual f, float x) { return f(Dual(x, 1.0)).d }
+
+/// The value and derivative of `f` at `x`.
+(float, float) value_and_diff(fn(Dual) -> Dual f, float x) {
+    Dual r = f(Dual(x, 1.0))
+    return (r.v, r.d)
+}
+
+/// The second derivative (central difference of the exact first derivative).
+float diff2(fn(Dual) -> Dual f, float x) {
+    float h = 0.00001
+    return (diff(f, x + h) - diff(f, x - h)) / (2.0 * h)
+}
+
+/// The gradient of a function of several variables (one forward pass per variable).
+List<float> grad(fn(List<Dual>) -> Dual f, List<float> xs) {
+    List<float> out = new List<float>()
+    for i in 0..xs.len() {
+        List<Dual> args = new List<Dual>()
+        for j in 0..xs.len() {
+            if i == j { args.push(Dual(xs[j], 1.0)) } else { args.push(Dual(xs[j], 0.0)) }
+        }
+        out.push(f(args).d)
+    }
+    return out
+}
+
+/// The Jacobian matrix of a vector function: row i holds the derivatives of output i.
+List<List<float>> jacobian(fn(List<Dual>) -> List<Dual> f, List<float> xs) {
+    List<List<float>> rows = new List<List<float>>()
+    for i in 0..xs.len() {
+        List<Dual> args = new List<Dual>()
+        for j in 0..xs.len() {
+            if i == j { args.push(Dual(xs[j], 1.0)) } else { args.push(Dual(xs[j], 0.0)) }
+        }
+        List<Dual> ys = f(args)
+        for k in 0..ys.len() {
+            while rows.len() <= k { rows.push(new List<float>()) }
+            rows[k].push(ys[k].d)
+        }
+    }
+    return rows
+}
+
+/// Newton's method for a root of `f`, using the exact derivative.
+float newton(fn(Dual) -> Dual f, float x0, int max_iter) {
+    float x = x0
+    for i in 0..max_iter {
+        Dual r = f(Dual(x, 1.0))
+        if abs(r.d) < 0.000000000001 { return x }
+        float nx = x - r.v / r.d
+        if abs(nx - x) < 0.000000000001 { return nx }
+        x = nx
+    }
+    return x
+}
+
+/// Gradient descent with exact gradients; returns the final point.
+List<float> minimize(fn(List<Dual>) -> Dual f, List<float> start, float rate, int steps) {
+    List<float> x = start.copy()
+    for s in 0..steps {
+        List<float> g = grad(f, x)
+        for i in 0..x.len() { x[i] = x[i] - rate * g[i] }
+    }
+    return x
 }

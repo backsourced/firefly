@@ -13,6 +13,8 @@ pub enum TyKind {
     Named(String, Vec<TypeExpr>),
     Array(Box<TypeExpr>),
     Fn(Vec<TypeExpr>, Box<TypeExpr>),
+    /// `float<m/s^2>`: (unit name, exponent) factors
+    Unit(Vec<(String, i32)>),
     Tuple(Vec<TypeExpr>),
     /// `var`: infer from the initializer.
     Infer,
@@ -26,6 +28,11 @@ pub enum BinOp {
     Div,
     Rem,
     Pow,
+    BitAnd,
+    BitOr,
+    BitXor,
+    Shl,
+    Shr,
     Lt,
     Le,
     Gt,
@@ -40,6 +47,7 @@ pub enum BinOp {
 pub enum UnOp {
     Neg,
     Not,
+    BitNot,
 }
 
 #[derive(Clone, Debug)]
@@ -84,6 +92,7 @@ pub struct Arm {
 #[derive(Clone, Debug)]
 pub enum ExprKind {
     Int(i64),
+    Char(i64),
     Float(f64),
     Bool(bool),
     Str(String),
@@ -97,6 +106,8 @@ pub enum ExprKind {
     MethodCall { recv: Box<Expr>, name: String, args: Vec<Arg> },
     Field(Box<Expr>, String),
     Index(Box<Expr>, Box<Expr>),
+    /// `a[lo..hi]`, `a[..hi]`, `a[lo..]`, `a[lo..=hi]`
+    Slice { base: Box<Expr>, lo: Option<Box<Expr>>, hi: Option<Box<Expr>>, inclusive: bool },
     /// `new int[n]`
     NewArray { elem: TypeExpr, len: Box<Expr> },
     /// `new List<int>()`, `new Map<string, int>()`, `new Point(1, 2)`
@@ -108,6 +119,16 @@ pub enum ExprKind {
     Match { scrut: Box<Expr>, arms: Vec<Arm> },
     /// postfix `?` on Option / Result
     Try(Box<Expr>),
+    /// `x is Type`
+    Is(Box<Expr>, TypeExpr),
+    /// `x as Type` (checked down-cast)
+    As(Box<Expr>, TypeExpr),
+    /// `super` (only as `super(...)` or `super.method(...)`)
+    Super,
+    /// `9.8 m/s**2`: a number followed by a unit expression
+    UnitLit { value: Box<Expr>, unit: Box<Expr> },
+    /// a unit name inside a unit expression
+    UnitRef(String),
 }
 
 #[derive(Clone, Debug)]
@@ -129,6 +150,10 @@ pub enum PatKind {
     /// `Some(x)`, `Shape::Circle(r)`
     Variant(Vec<String>, Vec<Pattern>),
     Tuple(Vec<Pattern>),
+    /// inclusive integer range `lo..=hi` (`lo..hi` is normalised)
+    Range(i64, i64),
+    /// `a | b` alternatives
+    Or(Vec<Pattern>),
 }
 
 #[derive(Clone, Debug)]
@@ -151,6 +176,11 @@ pub enum StmtKind {
     ForEach { vars: Vec<String>, iter: Expr, body: Vec<Stmt> },
     Break,
     Continue,
+    BreakTo(String),
+    ContinueTo(String),
+    Labeled(String, Box<Stmt>),
+    /// `unsafe { ... }`: a transparent scope in which raw-memory builtins are allowed
+    Unsafe(Vec<Stmt>),
     Return(Option<Expr>),
 }
 
@@ -165,12 +195,35 @@ pub struct ParamItem {
     pub name: String,
     /// None for `self`
     pub ty: Option<TypeExpr>,
+    /// default value used when the argument is omitted
+    pub default: Option<Expr>,
+    /// `T... name`: extra arguments are collected into a List<T>
+    pub variadic: bool,
     pub line: u32,
     pub col: u32,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Vis {
+    #[default]
+    Public,
+    Protected,
+    Private,
+}
+
+/// Modifiers of class members (`private`, `abstract`, `override`, ...).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Mods {
+    pub vis: Vis,
+    pub is_static: bool,
+    pub is_abstract: bool,
+    pub is_final: bool,
+    pub is_override: bool,
+}
+
 #[derive(Clone, Debug)]
 pub struct FnItem {
+    pub mods: Mods,
     pub name: String,
     pub generics: Vec<GenericParam>,
     pub params: Vec<ParamItem>,
@@ -194,6 +247,43 @@ pub struct StructItem {
 pub struct VariantItem {
     pub name: String,
     pub fields: Vec<TypeExpr>,
+}
+
+#[derive(Clone, Debug)]
+pub struct FieldItem {
+    pub is_static: bool,
+    pub name: String,
+    pub ty: TypeExpr,
+    pub vis: Vis,
+    pub init: Option<Expr>,
+    pub line: u32,
+    pub col: u32,
+}
+
+#[derive(Clone, Debug)]
+pub struct ClassItem {
+    pub name: String,
+    pub generics: Vec<GenericParam>,
+    pub parent: Option<TypeExpr>,
+    pub interfaces: Vec<TypeExpr>,
+    pub is_abstract: bool,
+    pub is_final: bool,
+    pub fields: Vec<FieldItem>,
+    pub methods: Vec<FnItem>,
+    /// constructors (`Name(params) { ... }`)
+    pub ctors: Vec<FnItem>,
+    pub line: u32,
+    pub col: u32,
+}
+
+#[derive(Clone, Debug)]
+pub struct InterfaceItem {
+    pub name: String,
+    pub generics: Vec<GenericParam>,
+    pub extends: Vec<TypeExpr>,
+    pub methods: Vec<FnItem>,
+    pub line: u32,
+    pub col: u32,
 }
 
 #[derive(Clone, Debug)]
@@ -241,8 +331,13 @@ pub struct ImportItem {
 
 #[derive(Debug, Default)]
 pub struct Items {
+    pub externs: Vec<ExternItem>,
+    pub links: Vec<String>,
+    pub units: Vec<UnitItem>,
     pub fns: Vec<FnItem>,
     pub structs: Vec<StructItem>,
+    pub classes: Vec<ClassItem>,
+    pub interfaces: Vec<InterfaceItem>,
     pub enums: Vec<EnumItem>,
     pub traits: Vec<TraitItem>,
     pub impls: Vec<ImplItem>,
@@ -254,10 +349,15 @@ impl Items {
     pub fn merge(&mut self, o: Items) {
         self.fns.extend(o.fns);
         self.structs.extend(o.structs);
+        self.classes.extend(o.classes);
+        self.interfaces.extend(o.interfaces);
         self.enums.extend(o.enums);
         self.traits.extend(o.traits);
         self.impls.extend(o.impls);
         self.consts.extend(o.consts);
+        self.units.extend(o.units);
+        self.externs.extend(o.externs);
+        self.links.extend(o.links);
     }
 }
 
@@ -266,4 +366,20 @@ pub struct Program {
     pub items: Items,
     /// Top-level statements: the implicit main body.
     pub main: Vec<Stmt>,
+}
+
+/// `unit m` (a base dimension) or `unit km = 1000 m` (a scaled/derived unit).
+#[derive(Clone, Debug)]
+pub struct UnitItem {
+    pub name: String,
+    pub def: Option<Expr>,
+    pub line: u32,
+    pub col: u32,
+}
+
+/// `extern int abs(int x)` / `extern float cbrt_c(float x) = "cbrt"`: a function of a C library.
+#[derive(Clone, Debug)]
+pub struct ExternItem {
+    pub item: FnItem,
+    pub symbol: String,
 }

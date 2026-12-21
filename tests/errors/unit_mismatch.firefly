@@ -1,0 +1,4 @@
+// expect: unit mismatch
+float<m> d = 5 m
+float<s> t = 2 s
+print(d + t)

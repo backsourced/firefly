@@ -12,9 +12,11 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 mod builtins;
+mod class;
 mod expr;
 mod stmt;
 mod synth;
+mod units;
 mod zonk;
 
 pub struct FnDecl {
@@ -33,9 +35,26 @@ pub struct ImplDecl {
     pub methods: HashMap<String, usize>,
 }
 
+pub struct ClassDecl {
+    pub fields: Vec<FieldItem>,
+    pub parent: Option<TypeExpr>,
+    pub interfaces: Vec<TypeExpr>,
+    pub is_abstract: bool,
+    pub is_final: bool,
+    pub generic_free: bool,
+    pub line: u32,
+    pub col: u32,
+}
+
+pub struct IfaceDecl {
+    pub extends: Vec<TypeExpr>,
+}
+
 pub enum AdtKind {
     Struct(Vec<(String, TypeExpr)>),
     Enum(Vec<VariantItem>),
+    Class(ClassDecl),
+    Interface(IfaceDecl),
 }
 
 pub struct AdtDecl {
@@ -55,11 +74,19 @@ pub struct FnCtx {
     pub var_tys: Vec<Ty>,
     pub ret: Ty,
     pub loop_depth: u32,
+    /// label of each enclosing loop (innermost last)
+    pub labels: Vec<Option<String>>,
+    pub pending_label: Option<String>,
     pub is_lambda: bool,
     pub captures: Vec<Capture>,
     pub cap_names: HashMap<String, usize>,
     pub captured_ids: HashSet<usize>,
     pub ret_seen: bool,
+    /// variables stored in a shared cell (List<T> of length 1) because a closure assigns them
+    pub boxed: HashSet<usize>,
+    pub is_main: bool,
+    /// depth of enclosing `unsafe` blocks
+    pub unsafe_depth: u32,
 }
 
 impl FnCtx {
@@ -69,11 +96,16 @@ impl FnCtx {
             var_tys: Vec::new(),
             ret,
             loop_depth: 0,
+            labels: Vec::new(),
+            pending_label: None,
             is_lambda,
             captures: Vec::new(),
             cap_names: HashMap::new(),
             captured_ids: HashSet::new(),
             ret_seen: false,
+            boxed: HashSet::new(),
+            is_main: false,
+            unsafe_depth: 0,
         }
     }
 }
@@ -107,6 +139,11 @@ pub struct Checker {
     pub traits: HashMap<String, TraitItem>,
     pub impls: Vec<ImplDecl>,
     pub consts: HashMap<String, ConstItem>,
+    pub units: HashMap<String, (f64, Vec<(String, i32)>)>,
+    pub externs: HashMap<String, usize>,
+    pub extern_items: Vec<crate::ast::ExternItem>,
+    pub extern_sigs: Vec<crate::hir::ExternSig>,
+    pub links: Vec<String>,
     /// unqualified variants (`Some`, `None`, `Ok`, `Err`): name -> (enum, index)
     pub global_variants: HashMap<String, (String, usize)>,
     pub funcs: Vec<Option<TFunc>>,
@@ -116,6 +153,21 @@ pub struct Checker {
     pub repr_cache: HashMap<(Ty, bool), usize>,
     pub eq_cache: HashMap<Ty, usize>,
     pub wrappers: HashMap<usize, usize>,
+    /// class / interface name -> impl block holding its methods
+    pub class_impl: HashMap<String, usize>,
+    pub class_ids: HashMap<String, i64>,
+    /// virtual method slots: (declaring root, method name)
+    pub slots: Vec<(String, String)>,
+    pub slot_ids: HashMap<(String, String), usize>,
+    pub live_classes: Vec<Ty>,
+    pub vtables: HashMap<Ty, Vec<Option<usize>>>,
+    pub vt_done: HashSet<(Ty, usize)>,
+    pub global_names: HashSet<String>,
+    /// `static` class fields: (class, field) -> name of the global variable holding it
+    pub statics: HashMap<(String, String), String>,
+    pub boxed_names: HashSet<String>,
+    pub globals: HashMap<String, usize>,
+    pub global_tys: Vec<Ty>,
     pub st: State,
 }
 
@@ -123,7 +175,7 @@ pub fn err<T>(line: u32, col: u32, msg: impl Into<String>) -> Result<T> {
     Err(FireflyError::new(line, col, msg))
 }
 
-const BUILTIN_TYPE_NAMES: &[&str] = &["int", "float", "bool", "string", "void", "List", "Map", "Self"];
+const BUILTIN_TYPE_NAMES: &[&str] = &["int", "float", "bool", "string", "void", "List", "Map", "Self", "char", "f32", "f64", "i64", "i8", "i16", "i32", "u8", "u16", "u32", "u64", "byte"];
 
 impl Checker {
     // ------------------------------------------------------------ set-up
@@ -136,6 +188,11 @@ impl Checker {
             traits: HashMap::new(),
             impls: Vec::new(),
             consts: HashMap::new(),
+            units: HashMap::new(),
+            externs: HashMap::new(),
+            extern_items: Vec::new(),
+            extern_sigs: Vec::new(),
+            links: Vec::new(),
             global_variants: HashMap::new(),
             funcs: Vec::new(),
             inst: HashMap::new(),
@@ -144,6 +201,18 @@ impl Checker {
             repr_cache: HashMap::new(),
             eq_cache: HashMap::new(),
             wrappers: HashMap::new(),
+            class_impl: HashMap::new(),
+            class_ids: HashMap::new(),
+            slots: Vec::new(),
+            slot_ids: HashMap::new(),
+            live_classes: Vec::new(),
+            vtables: HashMap::new(),
+            vt_done: HashSet::new(),
+            global_names: HashSet::new(),
+            statics: HashMap::new(),
+            boxed_names: HashSet::new(),
+            globals: HashMap::new(),
+            global_tys: Vec::new(),
             st: State::new(HashMap::new()),
         };
 
@@ -186,6 +255,12 @@ impl Checker {
             }
             ck.traits.insert(t.name.clone(), t);
         }
+        for i in items.interfaces {
+            ck.add_interface(i)?;
+        }
+        for c in items.classes {
+            ck.add_class(c)?;
+        }
         for f in items.fns {
             if ck.free_fns.contains_key(&f.name) {
                 return err(f.line, f.col, format!("function '{}' is defined twice", f.name));
@@ -199,6 +274,15 @@ impl Checker {
         for im in items.impls {
             ck.add_impl(im)?;
         }
+        ck.register_units(items.units)?;
+        ck.links = items.links.clone();
+        for x in items.externs {
+            if ck.externs.contains_key(&x.item.name) {
+                return err(x.item.line, x.item.col, format!("extern function '{}' is declared twice", x.item.name));
+            }
+            ck.externs.insert(x.item.name.clone(), ck.extern_items.len());
+            ck.extern_items.push(x);
+        }
         for c in items.consts {
             if ck.consts.contains_key(&c.name) {
                 return err(c.line, c.col, format!("constant '{}' is defined twice", c.name));
@@ -206,6 +290,104 @@ impl Checker {
             ck.consts.insert(c.name.clone(), c);
         }
         Ok(ck)
+    }
+
+    fn named_te(name: &str, args: Vec<TypeExpr>, line: u32, col: u32) -> TypeExpr {
+        TypeExpr { kind: TyKind::Named(name.to_string(), args), line, col }
+    }
+
+    fn add_interface(&mut self, i: InterfaceItem) -> Result<()> {
+        self.check_type_name_free(&i.name, i.line, i.col)?;
+        let id = self.class_ids.len() as i64 + 1;
+        self.class_ids.insert(i.name.clone(), id);
+        self.adts.insert(
+            i.name.clone(),
+            Rc::new(AdtDecl { name: i.name.clone(), generics: i.generics.clone(), kind: AdtKind::Interface(IfaceDecl { extends: i.extends.clone() }) }),
+        );
+        let self_args: Vec<TypeExpr> = i.generics.iter().map(|g| Self::named_te(&g.name, vec![], i.line, i.col)).collect();
+        let self_ty = Self::named_te(&i.name, self_args, i.line, i.col);
+        self.class_impl.insert(i.name.clone(), self.impls.len());
+        self.add_impl(ImplItem { generics: i.generics, self_ty, trait_name: None, methods: i.methods, line: i.line, col: i.col })
+    }
+
+    fn add_class(&mut self, c: ClassItem) -> Result<()> {
+        self.check_type_name_free(&c.name, c.line, c.col)?;
+        let id = self.class_ids.len() as i64 + 1;
+        self.class_ids.insert(c.name.clone(), id);
+        // constructors: [super(...)] ; field initialisers ; body   (or `this(...)` to delegate)
+        let (line, col) = (c.line, c.col);
+        let mut ctor_list: Vec<FnItem> = c.ctors.clone();
+        if ctor_list.is_empty() {
+            ctor_list.push(FnItem {
+                mods: Mods::default(),
+                name: "__init".into(),
+                generics: vec![],
+                params: vec![ParamItem { name: "self".into(), ty: None, default: None, variadic: false, line, col }],
+                ret: Self::named_te("void", vec![], line, col),
+                body: Some(vec![]),
+                line,
+                col,
+            });
+        }
+        let mut built_ctors: Vec<FnItem> = Vec::new();
+        for (ci, mut ctor) in ctor_list.into_iter().enumerate() {
+            ctor.name = if ci == 0 { "__init".into() } else { format!("__init{ci}") };
+            let mut body = ctor.body.take().unwrap_or_default();
+            let mut stmts: Vec<Stmt> = Vec::new();
+            let delegates = matches!(
+                body.first().map(|s| &s.kind),
+                Some(StmtKind::Expr(Expr { kind: ExprKind::Call { callee, .. }, .. })) if matches!(&callee.kind, ExprKind::Ident(n) if n == "self")
+            );
+            if delegates {
+                stmts.push(body.remove(0));
+            } else {
+                let explicit_super = matches!(
+                    body.first().map(|s| &s.kind),
+                    Some(StmtKind::Expr(Expr { kind: ExprKind::Call { callee, .. }, .. })) if matches!(callee.kind, ExprKind::Super)
+                );
+                if explicit_super {
+                    stmts.push(body.remove(0));
+                } else if c.parent.is_some() {
+                    let sup = Expr { kind: ExprKind::Super, line, col };
+                    let call = Expr { kind: ExprKind::Call { callee: Box::new(sup), args: vec![] }, line, col };
+                    stmts.push(Stmt { kind: StmtKind::Expr(call), line, col });
+                }
+                for f in &c.fields {
+                    if let Some(init) = &f.init {
+                        let selfe = Expr { kind: ExprKind::Ident("self".into()), line: f.line, col: f.col };
+                        let target = Expr { kind: ExprKind::Field(Box::new(selfe), f.name.clone()), line: f.line, col: f.col };
+                        stmts.push(Stmt { kind: StmtKind::Assign { target, op: None, value: init.clone() }, line: f.line, col: f.col });
+                    }
+                }
+            }
+            stmts.extend(body);
+            ctor.body = Some(stmts);
+            built_ctors.push(ctor);
+        }
+        let generic_free = c.generics.is_empty();
+        let self_args: Vec<TypeExpr> = c.generics.iter().map(|g| Self::named_te(&g.name, vec![], line, col)).collect();
+        let self_ty = Self::named_te(&c.name, self_args, line, col);
+        let mut methods = c.methods.clone();
+        methods.extend(built_ctors);
+        self.adts.insert(
+            c.name.clone(),
+            Rc::new(AdtDecl {
+                name: c.name.clone(),
+                generics: c.generics.clone(),
+                kind: AdtKind::Class(ClassDecl {
+                    fields: c.fields.clone(),
+                    parent: c.parent.clone(),
+                    interfaces: c.interfaces.clone(),
+                    is_abstract: c.is_abstract,
+                    is_final: c.is_final,
+                    generic_free,
+                    line,
+                    col,
+                }),
+            }),
+        );
+        self.class_impl.insert(c.name.clone(), self.impls.len());
+        self.add_impl(ImplItem { generics: c.generics, self_ty, trait_name: None, methods, line, col })
     }
 
     fn check_type_name_free(&self, name: &str, line: u32, col: u32) -> Result<()> {
@@ -364,6 +546,7 @@ impl Checker {
     pub fn resolve_ty(&mut self, te: &TypeExpr) -> Result<Ty> {
         match &te.kind {
             TyKind::Infer => Ok(self.fresh()),
+            TyKind::Unit(f) => self.resolve_unit_type(f, te.line, te.col),
             TyKind::Array(inner) => Ok(Ty::Array(Box::new(self.resolve_ty(inner)?))),
             TyKind::Tuple(ts) => {
                 let mut out = Vec::new();
@@ -417,6 +600,26 @@ impl Checker {
                         need(0, &targs)?;
                         Ok(Ty::Void)
                     }
+                    "char" => {
+                        need(0, &targs)?;
+                        Ok(Ty::Char)
+                    }
+                    "f32" => {
+                        need(0, &targs)?;
+                        Ok(Ty::F32)
+                    }
+                    "f64" => {
+                        need(0, &targs)?;
+                        Ok(Ty::Float)
+                    }
+                    "i64" => {
+                        need(0, &targs)?;
+                        Ok(Ty::Int)
+                    }
+                    n if Sk::from_name(n).is_some() => {
+                        need(0, &targs)?;
+                        Ok(Ty::Sized(Sk::from_name(n).unwrap()))
+                    }
                     "List" => {
                         need(1, &targs)?;
                         Ok(Ty::List(Box::new(targs.remove(0))))
@@ -463,6 +666,20 @@ impl Checker {
                 }
                 Ok(AdtInfo::Struct { name: name.clone(), fields: out })
             }
+            AdtKind::Class(cd) => {
+                let mut out = vec![("__vt".to_string(), Ty::Int)];
+                if let Some(pte) = &cd.parent {
+                    let pty = s.resolve_ty(pte)?;
+                    if let AdtInfo::Struct { fields, .. } = s.adt_info(&pty)? {
+                        out.extend(fields.into_iter().skip(1));
+                    }
+                }
+                for f in &cd.fields {
+                    out.push((f.name.clone(), s.resolve_ty(&f.ty)?));
+                }
+                Ok(AdtInfo::Struct { name: name.clone(), fields: out })
+            }
+            AdtKind::Interface(_) => Ok(AdtInfo::Struct { name: name.clone(), fields: vec![("__vt".to_string(), Ty::Int)] }),
             AdtKind::Enum(vs) => {
                 let mut out = Vec::new();
                 for v in vs {
@@ -486,6 +703,10 @@ impl Checker {
     // ------------------------------------------------------- impl lookup
 
     /// Try to match impl `impl_id` against `ty`; on success returns the impl's type arguments.
+    pub fn match_impl_pub(&mut self, impl_id: usize, ty: &Ty) -> Option<Vec<Ty>> {
+        self.match_impl(impl_id, ty)
+    }
+
     fn match_impl(&mut self, impl_id: usize, ty: &Ty) -> Option<Vec<Ty>> {
         let snap = self.st.vars.clone();
         let generics = self.impls[impl_id].generics.clone();
@@ -516,7 +737,7 @@ impl Checker {
                 }
             }
         }
-        None
+        self.find_method_inherited(ty, name)
     }
 
     pub fn implements(&mut self, ty: &Ty, trait_name: &str) -> bool {
@@ -652,7 +873,9 @@ impl Checker {
 
     fn check_main(&mut self, stmts: &[Stmt], idx: usize) -> Result<()> {
         self.st = State::new(HashMap::new());
-        self.st.ctxs.push(FnCtx::new(Ty::Void, false));
+        let mut mc = FnCtx::new(Ty::Void, false);
+        mc.is_main = true;
+        self.st.ctxs.push(mc);
         let body = self.check_stmts_noscope(stmts)?;
         let ctx = self.st.ctxs.pop().unwrap();
         let f = TFunc { name: "__main".into(), params: vec![], ret: Ty::Void, body, var_tys: ctx.var_tys };
@@ -693,19 +916,8 @@ impl Checker {
 
     pub fn declare(&mut self, name: &str, ty: Ty, line: u32, col: u32) -> Result<usize> {
         let c = self.ctx();
-        for s in &c.scopes {
-            if s.contains_key(name) {
-                let same = c.scopes.last().unwrap().contains_key(name);
-                return err(
-                    line,
-                    col,
-                    if same {
-                        format!("'{name}' is already declared in this scope")
-                    } else {
-                        format!("'{name}' shadows a variable from an enclosing scope; pick another name")
-                    },
-                );
-            }
+        if c.scopes.last().unwrap().contains_key(name) {
+            return err(line, col, format!("'{name}' is already declared in this scope"));
         }
         let id = self.new_var(ty);
         self.ctx().scopes.last_mut().unwrap().insert(name.to_string(), id);
@@ -729,6 +941,7 @@ impl Checker {
         }
         let (l, mut id) = found?;
         let ty = self.st.ctxs[l].var_tys[id].clone();
+        let boxed = self.st.ctxs[l].boxed.contains(&id);
         for j in l + 1..=top {
             let c = &mut self.st.ctxs[j];
             let new_id = c.var_tys.len();
@@ -736,6 +949,9 @@ impl Checker {
             c.captures.push(Capture { outer_id: id, local_id: new_id, ty: ty.clone() });
             c.cap_names.insert(name.to_string(), new_id);
             c.captured_ids.insert(new_id);
+            if boxed {
+                c.boxed.insert(new_id);
+            }
             id = new_id;
         }
         Some((id, ty))
@@ -770,7 +986,7 @@ pub fn returns_expr(e: &TExpr) -> bool {
 
 fn has_break(stmts: &[TStmt]) -> bool {
     stmts.iter().any(|s| match s {
-        TStmt::Break => true,
+        TStmt::Break | TStmt::BreakN(_) => true,
         TStmt::Expr(e) => expr_has_break(e),
         _ => false,
     })
@@ -786,9 +1002,31 @@ fn expr_has_break(e: &TExpr) -> bool {
 }
 
 /// Entry point: check a parsed program (prelude and imports already merged).
-pub fn check_program(prog: Program_) -> Result<crate::hir::Program> {
+pub fn check_program(mut prog: Program_) -> Result<crate::hir::Program> {
+    // `static` fields become global variables named `Class__field`, initialised before main runs
+    let mut pre: Vec<Stmt> = Vec::new();
+    let mut statics: HashMap<(String, String), String> = HashMap::new();
+    for c in prog.items.classes.iter_mut() {
+        let cname = c.name.clone();
+        c.fields.retain(|f| {
+            if !f.is_static {
+                return true;
+            }
+            let mangled = format!("{cname}__{}", f.name);
+            pre.push(Stmt { kind: StmtKind::Decl { ty: f.ty.clone(), name: mangled.clone(), init: f.init.clone() }, line: f.line, col: f.col });
+            statics.insert((cname.clone(), f.name.clone()), mangled);
+            false
+        });
+    }
+    prog.main.splice(0..0, pre);
+    let (mut gnames, bnames) = crate::astwalk::analyse(&prog.items, &prog.main);
+    gnames.extend(statics.values().cloned());
     let mut ck = Checker::new(prog.items)?;
+    ck.statics = statics;
+    ck.global_names = gnames;
+    ck.boxed_names = bnames;
 
+    ck.check_classes()?;
     let main_idx = ck.funcs.len();
     ck.funcs.push(None);
     ck.check_main(&prog.main, main_idx)?;
@@ -803,12 +1041,38 @@ pub fn check_program(prog: Program_) -> Result<crate::hir::Program> {
             ck.instance(d, vec![]);
         }
     }
-    while let Some((decl, targs, idx)) = ck.queue.pop() {
-        ck.check_instance(decl, targs, idx)?;
+    loop {
+        while let Some((decl, targs, idx)) = ck.queue.pop() {
+            ck.check_instance(decl, targs, idx)?;
+        }
+        if !ck.build_vtables() && ck.queue.is_empty() {
+            break;
+        }
     }
 
+    let n_slots = ck.slots.len();
+    let mut vtables = Vec::new();
+    let mut live = ck.live_classes.clone();
+    live.sort_by_key(|t| t.display());
+    for ty in live {
+        let mut slots = ck.vtables.get(&ty).cloned().unwrap_or_default();
+        slots.resize(n_slots, None);
+        let Ty::Adt(cn, _) = &ty else { continue };
+        let ids = ck.class_id_list(cn);
+        vtables.push(crate::hir::VTable { ty, ids, slots });
+    }
+    let mut slot_single: Vec<Option<usize>> = vec![None; n_slots];
+    for s in 0..n_slots {
+        let mut set: Vec<usize> = vtables.iter().filter_map(|v| v.slots[s]).collect();
+        set.sort();
+        set.dedup();
+        if set.len() == 1 {
+            slot_single[s] = Some(set[0]);
+        }
+    }
+    let globals: Vec<Ty> = ck.global_tys.clone().iter().map(|t| ck.deep(t)).collect();
     let funcs: Vec<TFunc> = ck.funcs.into_iter().map(|f| f.expect("every function body is checked")).collect();
-    Ok(crate::hir::Program { funcs, main: main_idx, adts: ck.adt_cache })
+    Ok(crate::hir::Program { funcs, main: main_idx, adts: ck.adt_cache, vtables, n_slots, slot_single, globals, externs: ck.extern_sigs, links: ck.links })
 }
 
 pub type Program_ = crate::ast::Program;

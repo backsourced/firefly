@@ -39,10 +39,74 @@ impl Checker {
             let l = e.line;
             return Ok(mk(TK::IntToFloat(bx(e)), Ty::Float, l));
         }
+        // literals adopt the expected numeric type
+        if matches!(e.kind, TK::Int(_) | TK::Neg(_)) || matches!(e.kind, TK::Float(_)) {
+            if matches!(t, Ty::Sized(_) | Ty::F32) && matches!(from, Ty::Int | Ty::Float) && Self::is_literal(&e) {
+                return self.lit_retype(e, &t, line, col);
+            }
+        }
+        // numbers convert to constant dual numbers
+        if matches!(&t, Ty::Adt(n, a) if n == "Dual" && a.is_empty()) && matches!(from, Ty::Int | Ty::Float) {
+            if let Some(&decl) = self.free_fns.get("__dual_const") {
+                let arg = if from == Ty::Int { let l = e.line; mk(TK::IntToFloat(bx(e)), Ty::Float, l) } else { e };
+                let (targs, _, r) = self.decl_sig(decl, vec![])?;
+                return Ok(mk(TK::Call(FnRef::Pending(decl, targs), vec![arg]), r, line));
+            }
+        }
+        // lossless widening
+        let widen = match (&from, &t) {
+            (Ty::Sized(k), Ty::Int) => *k != Sk::U64,
+            (Ty::F32, Ty::Float) => true,
+            _ => false,
+        };
+        if widen {
+            let l = e.line;
+            return Ok(mk(TK::Conv(bx(e)), t, l));
+        }
         if self.try_unify(&e.ty, to) {
             return Ok(e);
         }
+        if matches!(from, Ty::Adt(..)) && matches!(t, Ty::Adt(..)) && self.is_subtype(&e.ty, to) {
+            let mut e = e;
+            e.ty = t;
+            return Ok(e);
+        }
         err(line, col, format!("expected {}, found {}", self.show(to), self.show(&e.ty)))
+    }
+
+    fn is_literal(e: &TExpr) -> bool {
+        match &e.kind {
+            TK::Int(_) | TK::Float(_) => true,
+            TK::Neg(a) => Self::is_literal(a),
+            _ => false,
+        }
+    }
+
+    /// Retype an int/float literal (possibly negated) to a sized integer or f32 type.
+    pub fn lit_retype(&mut self, e: TExpr, to: &Ty, line: u32, col: u32) -> Result<TExpr> {
+        let (neg, inner) = match &e.kind {
+            TK::Neg(a) => (true, &**a),
+            _ => (false, &e),
+        };
+        match (&inner.kind, to) {
+            (TK::Int(v), Ty::Sized(k)) if inner.ty == Ty::Int => {
+                let v = if neg { v.wrapping_neg() } else { *v };
+                let ok = if *k == Sk::U64 { v >= 0 || !neg } else { v >= k.min() && v <= k.max() };
+                if !ok {
+                    return err(line, col, format!("the literal {v} does not fit in {}", k.name()));
+                }
+                Ok(mk(TK::Int(v), to.clone(), e.line))
+            }
+            (TK::Int(v), Ty::F32) if inner.ty == Ty::Int => {
+                let v = if neg { -(*v as f64) } else { *v as f64 };
+                Ok(mk(TK::Float(v as f32 as f64), Ty::F32, e.line))
+            }
+            (TK::Float(v), Ty::F32) if inner.ty == Ty::Float => {
+                let v = if neg { -*v } else { *v };
+                Ok(mk(TK::Float(v as f32 as f64), Ty::F32, e.line))
+            }
+            _ => Ok(e),
+        }
     }
 
     pub fn coerce_in_place(&mut self, e: &mut TExpr, to: &Ty, line: u32, col: u32) -> Result<()> {
@@ -70,14 +134,32 @@ impl Checker {
         let hint = hint.as_ref();
         let line = e.line;
         match &e.kind {
-            ExprKind::Int(v) => Ok(mk(TK::Int(*v), Ty::Int, line)),
-            ExprKind::Float(v) => Ok(mk(TK::Float(*v), Ty::Float, line)),
+            ExprKind::Int(v) => {
+                let lit = mk(TK::Int(*v), Ty::Int, line);
+                match hint.map(|h| self.shallow(h)) {
+                    Some(t @ (Ty::Sized(_) | Ty::F32)) => self.lit_retype(lit, &t, e.line, e.col),
+                    _ => Ok(lit),
+                }
+            }
+            ExprKind::Char(v) => Ok(mk(TK::Int(*v), Ty::Char, line)),
+            ExprKind::UnitLit { value, unit } => self.check_unit_lit(value, unit),
+            ExprKind::UnitRef(n) => match self.unit_const(n, line) {
+                Some(c) => Ok(c),
+                None => err(e.line, e.col, format!("unknown unit '{n}'")),
+            },
+            ExprKind::Float(v) => {
+                let lit = mk(TK::Float(*v), Ty::Float, line);
+                match hint.map(|h| self.shallow(h)) {
+                    Some(Ty::F32) => self.lit_retype(lit, &Ty::F32, e.line, e.col),
+                    _ => Ok(lit),
+                }
+            }
             ExprKind::Bool(v) => Ok(mk(TK::Bool(*v), Ty::Bool, line)),
             ExprKind::Str(s) => Ok(mk(TK::Str(s.clone()), Ty::Str, line)),
             ExprKind::Interp(parts) => self.check_interp(parts, line),
             ExprKind::Ident(n) => self.check_ident(n, e, hint),
             ExprKind::Path(p) => self.check_path(p, e, hint),
-            ExprKind::Unary(op, x) => self.check_unary(*op, x, e),
+            ExprKind::Unary(op, x) => self.check_unary(*op, x, e, hint),
             ExprKind::Binary(op, a, b) => self.check_binary(*op, a, b, e),
             ExprKind::Call { callee, args } => self.check_call(callee, args, e, hint),
             ExprKind::MethodCall { recv, name, args } => self.check_method_call(recv, name, args, e),
@@ -85,11 +167,11 @@ impl Checker {
             ExprKind::Index(a, i) => self.check_index(a, i, e),
             ExprKind::NewArray { elem, len } => {
                 let el = self.resolve_ty(elem)?;
-                if !matches!(el, Ty::Int | Ty::Float | Ty::Bool | Ty::Str) {
+                if !matches!(el, Ty::Int | Ty::Float | Ty::Bool | Ty::Str | Ty::Char | Ty::Sized(_) | Ty::F32) {
                     return err(
                         elem.line,
                         elem.col,
-                        format!("`new {}[n]` is not supported: arrays can only be created for int, float, bool and string elements (use a List or an array literal)", self.show(&el)),
+                        format!("`new {}[n]` is not supported: arrays can only be created for number, char, bool and string elements (use a List or an array literal)", self.show(&el)),
                     );
                 }
                 let n = self.check_to(len, &Ty::Int)?;
@@ -121,7 +203,95 @@ impl Checker {
             ExprKind::If { cond, then_b, else_b } => self.check_if(cond, then_b, else_b.as_deref(), want, e),
             ExprKind::Match { scrut, arms } => self.check_match(scrut, arms, want, e),
             ExprKind::Try(x) => self.check_try(x, e),
+            ExprKind::Slice { base, lo, hi, inclusive } => self.check_slice(base, lo.as_deref(), hi.as_deref(), *inclusive, e),
+            ExprKind::Is(x, te) => self.check_is(x, te, e),
+            ExprKind::As(x, te) => self.check_as(x, te, e),
+            ExprKind::Super => err(e.line, e.col, "`super` can only be used as `super(...)` or `super.method(...)`"),
         }
+    }
+
+    /// Read of a local variable; variables kept in a shared cell are read through it.
+    pub fn var_expr(&mut self, id: usize, ty: Ty, line: u32) -> TExpr {
+        if self.ctx().boxed.contains(&id) {
+            let el = match self.shallow(&ty) {
+                Ty::List(e) => *e,
+                t => t,
+            };
+            let v = mk(TK::Var(id), ty, line);
+            return mk(TK::Intr(Intr::ListGet, vec![v, mk(TK::Int(0), Ty::Int, line)]), el, line);
+        }
+        mk(TK::Var(id), ty, line)
+    }
+
+    fn class_id_of(&self, t: &Ty) -> Option<i64> {
+        match t {
+            Ty::Adt(n, _) => self.class_ids.get(n).copied(),
+            _ => None,
+        }
+    }
+
+    fn check_slice(&mut self, base: &Expr, lo: Option<&Expr>, hi: Option<&Expr>, inclusive: bool, e: &Expr) -> Result<TExpr> {
+        let (line, col) = (e.line, e.col);
+        let arg = |x: Expr| Arg { name: None, value: x };
+        let hi = hi.map(|h| {
+            if inclusive {
+                let one = Expr { kind: ExprKind::Int(1), line, col };
+                Expr { kind: ExprKind::Binary(BinOp::Add, Box::new(h.clone()), Box::new(one)), line, col }
+            } else {
+                h.clone()
+            }
+        });
+        let (name, args) = match (lo, hi) {
+            (Some(l), Some(h)) => ("slice", vec![arg(l.clone()), arg(h)]),
+            (Some(l), None) => ("slice_from", vec![arg(l.clone())]),
+            (None, Some(h)) => ("slice_to", vec![arg(h)]),
+            (None, None) => ("copy", vec![]),
+        };
+        self.check_method_call(base, name, &args, e)
+    }
+
+    fn check_is(&mut self, x: &Expr, te: &TypeExpr, e: &Expr) -> Result<TExpr> {
+        let v = self.check_expr(x, None)?;
+        let vt = self.shallow(&v.ty);
+        let target = self.resolve_ty(te)?;
+        if !self.is_class_ty(&vt) {
+            return err(x.line, x.col, format!("`is` needs a class or interface value, found {}", self.show(&vt)));
+        }
+        let Some(id) = self.class_id_of(&target) else {
+            return err(te.line, te.col, format!("`is` needs a class or interface type, found {}", self.show(&target)));
+        };
+        let mut v = v;
+        v.ty = Ty::Int;
+        Ok(mk(TK::Intr(Intr::Rt("firefly_is_instance", false), vec![v, mk(TK::Int(id), Ty::Int, e.line)]), Ty::Bool, e.line))
+    }
+
+    fn check_as(&mut self, x: &Expr, te: &TypeExpr, e: &Expr) -> Result<TExpr> {
+        let target = self.resolve_ty(te)?;
+        let v = self.check_expr(x, None)?;
+        let vt = self.shallow(&v.ty);
+        match (&vt, &target) {
+            (Ty::Int, Ty::Float) => return Ok(mk(TK::IntToFloat(bx(v)), Ty::Float, e.line)),
+            (Ty::Float, Ty::Int) => return Ok(mk(TK::FloatToInt(bx(v)), Ty::Int, e.line)),
+            (Ty::Float | Ty::Unit(_), Ty::Float | Ty::Unit(_)) => {
+                let mut v = v;
+                v.ty = target.clone();
+                return Ok(v);
+            }
+            (Ty::Int, Ty::Unit(_)) => return Ok(mk(TK::IntToFloat(bx(v)), target.clone(), e.line)),
+            (a, b) if a == b && a.is_numeric() => return Ok(v),
+            (a, b) if a.is_numeric() && b.is_numeric() => return Ok(mk(TK::Conv(bx(v)), b.clone(), e.line)),
+            (Ty::Bool, b) if b.is_intlike() => return Ok(mk(TK::Conv(bx(v)), b.clone(), e.line)),
+            _ => {}
+        }
+        if self.is_class_ty(&vt) {
+            let Some(id) = self.class_id_of(&target) else {
+                return err(te.line, te.col, format!("cannot cast a class value to {}", self.show(&target)));
+            };
+            let mut v = v;
+            v.ty = Ty::Int;
+            return Ok(mk(TK::Intr(Intr::Rt("firefly_class_cast", true), vec![v, mk(TK::Int(id), Ty::Int, e.line)]), target, e.line));
+        }
+        err(e.line, e.col, format!("cannot convert {} to {} with `as`", self.show(&vt), self.show(&target)))
     }
 
     // ------------------------------------------------------ interpolation
@@ -132,12 +302,24 @@ impl Checker {
             let piece = match p {
                 InterpPart::Lit(s) => mk(TK::Str(s.clone()), Ty::Str, line),
                 InterpPart::Expr(x, Some(d)) => {
-                    let v = self.check_to(x, &Ty::Float)?;
-                    mk(
+                    let probe = self.check_expr(x, Some(&Ty::Float))?;
+                    let (v, label) = match self.shallow(&probe.ty) {
+                        Ty::Unit(dims) => {
+                            let mut p = probe;
+                            p.ty = Ty::Float;
+                            (p, Some(unit_label(&dims)))
+                        }
+                        _ => (self.coerce(probe, &Ty::Float, x.line, x.col)?, None),
+                    };
+                    let s = mk(
                         TK::Intr(Intr::Rt("firefly_str_fmt_float", false), vec![v, mk(TK::Int(*d), Ty::Int, line)]),
                         Ty::Str,
                         line,
-                    )
+                    );
+                    match label {
+                        Some(l) => concat(s, mk(TK::Str(format!(" {l}")), Ty::Str, line), line),
+                        None => s,
+                    }
                 }
                 InterpPart::Expr(x, None) => {
                     let v = self.check_expr(x, None)?;
@@ -160,7 +342,16 @@ impl Checker {
     fn check_ident(&mut self, name: &str, e: &Expr, hint: Option<&Ty>) -> Result<TExpr> {
         let line = e.line;
         if let Some((id, ty)) = self.lookup_var(name) {
-            return Ok(mk(TK::Var(id), ty, line));
+            return Ok(self.var_expr(id, ty, line));
+        }
+        if let Some(fe) = self.implicit_field(name, e) {
+            return self.check_expr(&fe, hint);
+        }
+        if let Some(m) = self.static_in_scope(name) {
+            return self.check_ident(&m, e, hint);
+        }
+        if let Some(&g) = self.globals.get(name) {
+            return Ok(mk(TK::Global(g), self.global_tys[g].clone(), line));
         }
         if let Some(c) = self.consts.get(name).cloned() {
             if self.st.const_depth > 8 {
@@ -202,6 +393,9 @@ impl Checker {
             let (targs, ps, r) = self.decl_sig(decl, vec![])?;
             return Ok(mk(TK::FuncValue(FnRef::Pending(decl, targs)), Ty::Fn(ps, Box::new(r)), line));
         }
+        if let Some(c) = self.unit_const(name, line) {
+            return Ok(c);
+        }
         err(e.line, e.col, format!("undefined variable '{name}'"))
     }
 
@@ -214,7 +408,14 @@ impl Checker {
             "float" => return Ok(Ty::Float),
             "string" => return Ok(Ty::Str),
             "bool" => return Ok(Ty::Bool),
+            "char" => return Ok(Ty::Char),
+            "f32" => return Ok(Ty::F32),
+            "f64" => return Ok(Ty::Float),
+            "i64" => return Ok(Ty::Int),
             _ => {}
+        }
+        if let Some(k) = Sk::from_name(name) {
+            return Ok(Ty::Sized(k));
         }
         if self.adts.contains_key(name) {
             return Ok(self.fresh_adt(name));
@@ -227,6 +428,32 @@ impl Checker {
             return err(e.line, e.col, "paths have the form Type::name");
         }
         let ty = self.resolve_head(&p[0], e.line, e.col)?;
+        let konst = match (&ty, p[1].as_str()) {
+            (Ty::Int, "MAX") => Some((i64::MAX, Ty::Int)),
+            (Ty::Int, "MIN") => Some((i64::MIN, Ty::Int)),
+            (Ty::Int, "BITS") => Some((64, Ty::Int)),
+            (Ty::Sized(k), "MAX") => Some((k.max(), ty.clone())),
+            (Ty::Sized(k), "MIN") => Some((k.min(), ty.clone())),
+            (Ty::Sized(k), "BITS") => Some((k.bits() as i64, Ty::Int)),
+            (Ty::Char, "MAX") => Some((0x10FFFF, Ty::Char)),
+            (Ty::Char, "MIN") => Some((0, Ty::Char)),
+            _ => None,
+        };
+        if let Some((v, t)) = konst {
+            return Ok(mk(TK::Int(v), t, e.line));
+        }
+        let fk = match (&ty, p[1].as_str()) {
+            (Ty::F32, "MAX") => Some(f32::MAX as f64),
+            (Ty::F32, "MIN") => Some(f32::MIN as f64),
+            (Ty::F32, "EPSILON") => Some(f32::EPSILON as f64),
+            (Ty::Float, "MAX") => Some(f64::MAX),
+            (Ty::Float, "MIN") => Some(f64::MIN),
+            (Ty::Float, "EPSILON") => Some(f64::EPSILON),
+            _ => None,
+        };
+        if let Some(v) = fk {
+            return Ok(mk(TK::Float(v), ty.clone(), e.line));
+        }
         if let Ty::Adt(n, _) = &ty {
             if let Some(vi) = self.variant_index(n, &p[1]) {
                 return self.make_variant(&n.clone(), vi, None, hint, e.line, e.col);
@@ -330,9 +557,30 @@ impl Checker {
 
     fn check_call(&mut self, callee: &Expr, args: &[Arg], e: &Expr, hint: Option<&Ty>) -> Result<TExpr> {
         match &callee.kind {
+            ExprKind::Ident(n) if n == "self" && self.lookup_var("self").is_some() && self.current_class().is_some() => {
+                // `this(...)`: delegate to another constructor of the same class
+                let cur = self.st.env.get("Self").cloned().unwrap();
+                let Some((decl, vars)) = self.pick_ctor(&cur, args.len()) else {
+                    return err(e.line, e.col, format!("no constructor takes {} argument(s)", args.len()));
+                };
+                let (id, ty) = self.lookup_var("self").unwrap();
+                let this = mk(TK::Var(id), ty, e.line);
+                self.call_decl(decl, vars, Some(this), args, e, "this")
+            }
             ExprKind::Ident(name) => {
                 if let Some((id, ty)) = self.lookup_var(name) {
-                    return self.call_value(mk(TK::Var(id), ty, callee.line), args, e);
+                    let f = self.var_expr(id, ty, callee.line);
+                    return self.call_value(f, args, e);
+                }
+                if let Some(&g) = self.globals.get(name) {
+                    let f = mk(TK::Global(g), self.global_tys[g].clone(), callee.line);
+                    return self.call_value(f, args, e);
+                }
+                if let Some(me) = self.implicit_method(name, callee, args, e) {
+                    return me;
+                }
+                if let Some(&xi) = self.externs.get(name) {
+                    return self.call_extern(xi, args, e);
                 }
                 if let Some(&decl) = self.free_fns.get(name) {
                     return self.call_decl(decl, vec![], None, args, e, name);
@@ -340,6 +588,8 @@ impl Checker {
                 if let Some(d) = self.adts.get(name).cloned() {
                     return match d.kind {
                         AdtKind::Struct(_) => self.make_struct(name, args, hint, e.line, e.col),
+                        AdtKind::Class(_) => self.make_class(name, args, hint, e.line, e.col),
+                        AdtKind::Interface(_) => err(callee.line, callee.col, format!("'{name}' is an interface and cannot be instantiated")),
                         AdtKind::Enum(_) => err(callee.line, callee.col, format!("'{name}' is an enum; construct it with {name}::Variant(...)")),
                     };
                 }
@@ -351,6 +601,7 @@ impl Checker {
                 }
                 err(callee.line, callee.col, format!("undefined function '{name}'"))
             }
+            ExprKind::Super => self.call_super(None, args, e),
             ExprKind::Path(p) if p.len() == 2 => {
                 let ty = self.resolve_head(&p[0], callee.line, callee.col)?;
                 if let Ty::Adt(n, _) = &ty {
@@ -359,6 +610,7 @@ impl Checker {
                     }
                 }
                 if let Some((decl, vars)) = self.find_method(&ty, &p[1]) {
+                    self.check_decl_access(decl, &p[1], e.line, e.col)?;
                     return self.call_decl(decl, vars, None, args, e, &p[1]);
                 }
                 err(callee.line, callee.col, format!("type '{}' has no function or variant '{}'", self.show(&ty), p[1]))
@@ -368,6 +620,40 @@ impl Checker {
                 self.call_value(f, args, e)
             }
         }
+    }
+
+    fn call_extern(&mut self, xi: usize, args: &[Arg], e: &Expr) -> Result<TExpr> {
+        let item = self.extern_items[xi].clone();
+        let mut ptys = Vec::new();
+        for p in &item.item.params {
+            let te = p.ty.clone().ok_or_else(|| FireflyError::new(p.line, p.col, "extern parameters need types"))?;
+            let t = self.resolve_ty(&te)?;
+            if !(t.is_intlike() || t.is_floatlike() || t == Ty::Bool) {
+                return err(te.line, te.col, "extern functions can only take numbers, chars and bools");
+            }
+            ptys.push(t);
+        }
+        let ret = self.resolve_ty(&item.item.ret)?;
+        if !(ret.is_intlike() || ret.is_floatlike() || ret == Ty::Bool || ret == Ty::Void) {
+            return err(item.item.ret.line, item.item.ret.col, "extern functions can only return numbers, chars, bools or void");
+        }
+        if args.len() != ptys.len() {
+            return err(e.line, e.col, format!("'{}' expects {} argument(s), but {} were given", item.item.name, ptys.len(), args.len()));
+        }
+        let mut xs = Vec::new();
+        for (a, p) in args.iter().zip(&ptys) {
+            xs.push(self.check_to(&a.value, p)?);
+        }
+        let sig_ptys: Vec<Ty> = ptys.iter().map(|t| super::units::erase_units(t.clone())).collect();
+        // one signature per symbol
+        let idx = match self.extern_sigs.iter().position(|s| s.sym == item.symbol && s.params == sig_ptys && s.ret == ret) {
+            Some(i) => i,
+            None => {
+                self.extern_sigs.push(crate::hir::ExternSig { sym: item.symbol.clone(), params: sig_ptys, ret: ret.clone() });
+                self.extern_sigs.len() - 1
+            }
+        };
+        Ok(mk(TK::Intr(Intr::Extern(idx), xs), ret, e.line))
     }
 
     pub fn call_value(&mut self, f: TExpr, args: &[Arg], e: &Expr) -> Result<TExpr> {
@@ -395,6 +681,38 @@ impl Checker {
         Ok(mk(TK::CallClosure(bx(f), xs), r, e.line))
     }
 
+    /// Apply default values and collect variadic arguments, so the call has one argument per parameter.
+    fn fill_defaults(&mut self, params: &[ParamItem], args: &[Arg], e: &Expr) -> Result<Vec<Arg>> {
+        let mut out: Vec<Arg> = args.to_vec();
+        if let Some(last) = params.last() {
+            if last.variadic {
+                let fixed = params.len() - 1;
+                let positional = out.iter().take_while(|a| a.name.is_none()).count();
+                if positional > fixed {
+                    let rest: Vec<Expr> = out.drain(fixed..positional).map(|a| a.value).collect();
+                    let lit = Expr { kind: ExprKind::ArrayLit(rest), line: e.line, col: e.col };
+                    out.insert(fixed, Arg { name: None, value: lit });
+                } else if positional == fixed && !out.iter().any(|a| a.name.as_deref() == Some(last.name.as_str())) {
+                    let lit = Expr { kind: ExprKind::ArrayLit(vec![]), line: e.line, col: e.col };
+                    out.push(Arg { name: if out.iter().any(|a| a.name.is_some()) { Some(last.name.clone()) } else { None }, value: lit });
+                }
+            }
+        }
+        if out.len() < params.len() {
+            let positional = out.iter().take_while(|a| a.name.is_none()).count();
+            for (i, p) in params.iter().enumerate() {
+                let given = i < positional || out.iter().any(|a| a.name.as_deref() == Some(p.name.as_str()));
+                if !given {
+                    if let Some(d) = &p.default {
+                        out.push(Arg { name: Some(p.name.clone()), value: d.clone() });
+                    }
+                }
+            }
+            // a positional run followed by named defaults is fine; order_args puts them in place
+        }
+        Ok(out)
+    }
+
     pub fn call_decl(
         &mut self,
         decl: usize,
@@ -411,6 +729,9 @@ impl Checker {
         if let Some(r) = recv {
             xs.push(self.coerce(r, &ptys[0], e.line, e.col)?);
         }
+        let params = self.fns[decl].item.params.clone();
+        let adjusted = self.fill_defaults(&params[skip..], args, e)?;
+        let args: &[Arg] = &adjusted;
         let ordered = self.order_args(&pnames[skip..], args, e.line, e.col, &format!("'{name}'"))?;
         for (x, p) in ordered.iter().zip(&ptys[skip..]) {
             xs.push(self.check_to(x, p)?);
@@ -418,7 +739,72 @@ impl Checker {
         Ok(mk(TK::Call(FnRef::Pending(decl, targs), xs), ret, e.line))
     }
 
+    /// Inside a class method, a bare field name means `self.name`.
+    pub fn implicit_field(&mut self, name: &str, at: &Expr) -> Option<Expr> {
+        let cls = self.current_class()?;
+        self.field_owner(&cls, name)?;
+        self.lookup_var("self")?;
+        let selfe = Expr { kind: ExprKind::Ident("self".into()), line: at.line, col: at.col };
+        Some(Expr { kind: ExprKind::Field(Box::new(selfe), name.to_string()), line: at.line, col: at.col })
+    }
+
+    /// Inside a class method, a bare `name(...)` may be a call of one of the class's own methods.
+    fn implicit_method(&mut self, name: &str, callee: &Expr, args: &[Arg], e: &Expr) -> Option<Result<TExpr>> {
+        let cur = self.st.env.get("Self").cloned()?;
+        self.current_class()?;
+        let (decl, _) = self.find_method(&cur, name)?;
+        if self.fns[decl].item.params.first().map(|p| p.name.as_str()) != Some("self") {
+            return None;
+        }
+        self.lookup_var("self")?;
+        let selfe = Expr { kind: ExprKind::Ident("self".into()), line: callee.line, col: callee.col };
+        Some(self.check_method_call(&selfe, name, args, e))
+    }
+
+    pub fn check_decl_access(&mut self, decl: usize, name: &str, line: u32, col: u32) -> Result<()> {
+        let vis = self.fns[decl].item.mods.vis;
+        if vis == Vis::Public {
+            return Ok(());
+        }
+        let owner = self.decl_owner(decl).unwrap_or_default();
+        self.check_access(vis, &owner, &format!("method '{name}'"), line, col)
+    }
+
+    /// `super(...)` (constructor, `method == None`) or `super.method(...)`: a non-virtual call to the parent.
+    fn call_super(&mut self, method: Option<&str>, args: &[Arg], e: &Expr) -> Result<TExpr> {
+        let Some(cur) = self.st.env.get("Self").cloned() else {
+            return err(e.line, e.col, "`super` can only be used inside a class");
+        };
+        let Some(parent) = self.parent_ty(&cur) else {
+            return err(e.line, e.col, "this class has no parent class, so `super` cannot be used");
+        };
+        let name = method.unwrap_or("__init");
+        let found = if method.is_some() { self.find_method(&parent, name) } else { self.pick_ctor(&parent, args.len()) };
+        let Some((decl, vars)) = found else {
+            return err(e.line, e.col, format!("the parent class has no method '{}'", name));
+        };
+        if self.fns[decl].item.body.is_none() {
+            return err(e.line, e.col, format!("'{name}' is abstract and cannot be called with `super`"));
+        }
+        self.check_decl_access(decl, name, e.line, e.col)?;
+        let Some((id, ty)) = self.lookup_var("self") else {
+            return err(e.line, e.col, "`super` can only be used in an instance method");
+        };
+        let this = mk(TK::Var(id), ty, e.line);
+        self.call_decl(decl, vars, Some(this), args, e, method.unwrap_or("super"))
+    }
+
     fn check_method_call(&mut self, recv: &Expr, name: &str, args: &[Arg], e: &Expr) -> Result<TExpr> {
+        if matches!(recv.kind, ExprKind::Super) {
+            return self.call_super(Some(name), args, e);
+        }
+        // `ClassName.method(args)` calls a static method
+        if let ExprKind::Ident(c) = &recv.kind {
+            if self.lookup_var(c).is_none() && self.is_class(c) && self.implicit_field(c, recv).is_none() {
+                let callee = Expr { kind: ExprKind::Path(vec![c.clone(), name.to_string()]), line: recv.line, col: recv.col };
+                return self.check_call(&callee, args, e, None);
+            }
+        }
         let r = self.check_expr(recv, None)?;
         let rt = self.shallow(&r.ty);
         if matches!(rt, Ty::Var(_)) {
@@ -448,7 +834,9 @@ impl Checker {
                     format!("'{name}' has no `self` parameter; call it as {}::{name}(...)", self.show(&rt)),
                 );
             }
-            return self.call_decl(decl, vars, Some(r), args, e, name);
+            self.check_decl_access(decl, name, e.line, e.col)?;
+            let call = self.call_decl(decl, vars, Some(r), args, e, name)?;
+            return Ok(self.maybe_virtual(decl, call));
         }
         if let Some((i, ps, ret)) = self.builtin_method(&rt, name) {
             if args.len() + 1 != ps.len() {
@@ -462,7 +850,7 @@ impl Checker {
         }
         // a field holding a function: obj.callback(x)
         if let Ty::Adt(n, _) = &rt {
-            if matches!(self.adts.get(n).map(|d| &d.kind), Some(AdtKind::Struct(_))) {
+            if self.is_struct_like(n) {
                 if let AdtInfo::Struct { fields, .. } = self.adt_info(&rt)? {
                     if let Some(i) = fields.iter().position(|f| f.0 == name) {
                         let fty = fields[i].1.clone();
@@ -478,11 +866,21 @@ impl Checker {
     // ------------------------------------------------------ fields, index
 
     fn check_field(&mut self, obj: &Expr, name: &str, e: &Expr) -> Result<TExpr> {
+        if let Some(m) = self.static_via_class(obj, name) {
+            let id = Expr { kind: ExprKind::Ident(m), line: e.line, col: e.col };
+            return self.check_expr(&id, None);
+        }
         let o = self.check_expr(obj, None)?;
         let t = self.shallow(&o.ty);
         match &t {
-            Ty::Adt(n, _) if matches!(self.adts.get(n).map(|d| &d.kind), Some(AdtKind::Struct(_))) => {
+            Ty::Adt(n, _) if self.is_struct_like(n) => {
                 let AdtInfo::Struct { fields, .. } = self.adt_info(&t)? else { unreachable!() };
+                if name == "__vt" {
+                    return err(e.line, e.col, format!("type '{n}' has no field '{name}'"));
+                }
+                if let Some((vis, owner)) = self.field_owner(n, name) {
+                    self.check_access(vis, &owner, &format!("field '{name}'"), e.line, e.col)?;
+                }
                 match fields.iter().position(|f| f.0 == name) {
                     Some(i) => Ok(mk(TK::Field(bx(o), i), fields[i].1.clone(), e.line)),
                     None => err(e.line, e.col, format!("type '{n}' has no field '{name}'")),
@@ -534,8 +932,18 @@ impl Checker {
                 let k = if matches!(t, Ty::List(_)) { Intr::ListNew } else { Intr::MapNew };
                 Ok(mk(TK::Intr(k, vec![]), t, e.line))
             }
-            Ty::Adt(n, _) if matches!(self.adts.get(n).map(|d| &d.kind), Some(AdtKind::Struct(_))) => {
+            Ty::Adt(n, _) if self.is_class(n) => {
                 let n = n.clone();
+                self.make_class(&n, args, hint.or(Some(&t)), e.line, e.col)
+            }
+            Ty::Adt(n, _) if self.is_struct_like(n) => {
+                let n = n.clone();
+                // a static `new` function acts as the constructor of a struct
+                if let Some((decl, vars)) = self.find_method(&t, "new") {
+                    if self.fns[decl].item.params.first().map(|p| p.name.as_str()) != Some("self") {
+                        return self.call_decl(decl, vars, None, args, e, "new");
+                    }
+                }
                 self.make_struct(&n, args, hint.or(Some(&t)), e.line, e.col)
             }
             _ => err(ty.line, ty.col, format!("cannot create a value of type {} with `new`", self.show(&t))),
@@ -589,17 +997,27 @@ impl Checker {
 
     // ---------------------------------------------------------- operators
 
-    fn check_unary(&mut self, op: UnOp, x: &Expr, e: &Expr) -> Result<TExpr> {
+    fn check_unary(&mut self, op: UnOp, x: &Expr, e: &Expr, hint: Option<&Ty>) -> Result<TExpr> {
         match op {
             UnOp::Not => {
                 let v = self.check_to(x, &Ty::Bool)?;
                 Ok(mk(TK::Not(bx(v)), Ty::Bool, e.line))
             }
+            UnOp::BitNot => {
+                let v = self.check_expr(x, hint.filter(|h| matches!(self.shallow(h), Ty::Sized(_))))?;
+                let t = self.shallow(&v.ty);
+                if !(t == Ty::Int || matches!(t, Ty::Sized(_))) {
+                    return err(e.line, e.col, format!("`~` needs an integer, found {}", self.show(&t)));
+                }
+                Ok(mk(TK::Bin(BinOp::BitXor, bx(v), bx(mk(TK::Int(-1), t.clone(), e.line))), t, e.line))
+            }
             UnOp::Neg => {
-                let v = self.check_expr(x, None)?;
+                let nh = hint.filter(|h| self.shallow(h).is_numeric());
+                let v = self.check_expr(x, nh)?;
                 let t = self.shallow(&v.ty);
                 match &t {
-                    Ty::Int | Ty::Float => Ok(mk(TK::Neg(bx(v)), t, e.line)),
+                    Ty::Int | Ty::Float | Ty::F32 | Ty::Unit(_) => Ok(mk(TK::Neg(bx(v)), t, e.line)),
+                    Ty::Sized(k) if k.signed() => Ok(mk(TK::Neg(bx(v)), t, e.line)),
                     Ty::Array(el) if self.shallow(el).is_num() => {
                         let one = if self.shallow(el) == Ty::Int { mk(TK::Int(-1), Ty::Int, e.line) } else { mk(TK::Float(-1.0), Ty::Float, e.line) };
                         Ok(mk(TK::ArrBin(BinOp::Mul, Shape::AS, bx(v), bx(one)), t, e.line))
@@ -663,8 +1081,9 @@ impl Checker {
             _ => {}
         }
         let is_cmp = matches!(op, Lt | Le | Gt | Ge | Eq | Ne);
-        let bad = |s: &Self| -> Result<TExpr> {
-            err(line, col, format!("operator cannot be applied to {} and {}", s.show(&lt), s.show(&rt)))
+        let (blt, brt) = (lt.clone(), rt.clone());
+        let bad = move |s: &Self| -> Result<TExpr> {
+            err(line, col, format!("operator cannot be applied to {} and {}", s.show(&blt), s.show(&brt)))
         };
 
         // arrays: element-wise arithmetic
@@ -696,7 +1115,75 @@ impl Checker {
             return Ok(mk(TK::ArrBin(op, shape, bx(l), bx(r)), arr_ty, line));
         }
 
+        // `2.0 * x` where x is a Dual: lift the number
+        if matches!(&rt, Ty::Adt(n, a) if n == "Dual" && a.is_empty()) && matches!(lt, Ty::Int | Ty::Float) {
+            let dt = rt.clone();
+            let l = self.coerce(l, &dt, line, col)?;
+            return self.bin_typed(op, l, r, line, col);
+        }
+        // quantities with units: check dimensions
+        if let Some(t) = self.unit_bin(op, &l, &r, line, col)? {
+            let pow_n = match r.kind {
+                TK::Int(n) => n,
+                _ => 0,
+            };
+            let fix = |s: &mut Self, x: TExpr| -> TExpr {
+                if s.shallow(&x.ty) == Ty::Int {
+                    let ln = x.line;
+                    mk(TK::IntToFloat(bx(x)), Ty::Float, ln)
+                } else {
+                    x
+                }
+            };
+            let (l2, r2) = (fix(self, l), fix(self, r));
+            return Ok(match op {
+                Pow => mk(TK::Intr(Intr::Rt("firefly_pow", false), vec![l2, mk(TK::Float(pow_n as f64), Ty::Float, line)]), t, line),
+                Rem => mk(TK::Intr(Intr::Rt("firefly_fmod", false), vec![l2, r2]), t, line),
+                _ => mk(TK::Bin(op, bx(l2), bx(r2)), t, line),
+            });
+        }
+        // literals adopt the other operand's sized/f32 type
+        let (mut l, mut r) = (l, r);
+        if matches!(lt, Ty::Sized(_) | Ty::F32) && matches!(rt, Ty::Int | Ty::Float) && Self::is_literal(&r) && !matches!(op, Shl | Shr) {
+            r = self.lit_retype(r, &lt, line, col)?;
+            rt = self.shallow(&r.ty);
+        } else if matches!(rt, Ty::Sized(_) | Ty::F32) && matches!(lt, Ty::Int | Ty::Float) && Self::is_literal(&l) {
+            l = self.lit_retype(l, &rt, line, col)?;
+            lt = self.shallow(&l.ty);
+        } else if matches!(lt, Ty::Sized(_)) && rt == Ty::Int && matches!(op, Shl | Shr) {
+            // shift amounts may be plain ints; the shifted value keeps its type
+            return Ok(mk(TK::Bin(op, bx(l), bx(r)), lt, line));
+        }
+        if lt == rt && matches!(lt, Ty::Char | Ty::Sized(_) | Ty::F32) {
+            let ok = match &lt {
+                Ty::Char => is_cmp,
+                Ty::F32 => !matches!(op, BitAnd | BitOr | BitXor | Shl | Shr),
+                _ => true,
+            };
+            if !ok {
+                return bad(self);
+            }
+            if matches!(lt, Ty::Sized(_)) && op == Pow {
+                return err(line, col, format!("`**` is not available for {}; convert to int first with `as`", self.show(&lt)));
+            }
+            let t = if is_cmp { Ty::Bool } else { lt.clone() };
+            return Ok(mk(TK::Bin(op, bx(l), bx(r)), t, line));
+        }
+        if lt.is_numeric() && rt.is_numeric() && lt != rt && (!lt.is_num() || !rt.is_num()) {
+            return err(
+                line,
+                col,
+                format!("cannot mix {} and {} in one expression; convert one side with `as`", self.show(&lt), self.show(&rt)),
+            );
+        }
         match (&lt, &rt) {
+            (a, b) if a.is_num() && b.is_num() && matches!(op, BitAnd | BitOr | BitXor | Shl | Shr) => {
+                if *a != Ty::Int || *b != Ty::Int {
+                    return err(line, col, "bitwise operators need int operands");
+                }
+                Ok(mk(TK::Bin(op, bx(l), bx(r)), Ty::Int, line))
+            }
+            (Ty::Bool, Ty::Bool) if matches!(op, BitAnd | BitOr | BitXor) => Ok(mk(TK::Bin(op, bx(l), bx(r)), Ty::Bool, line)),
             (a, b) if a.is_num() && b.is_num() => {
                 let (l, r, t) = self.promote(l, r);
                 if is_cmp {

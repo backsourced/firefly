@@ -6,11 +6,15 @@
 //! past the end of) a registered object keeps it alive, and objects flagged as
 //! containing pointers are scanned word by word. No stack maps or compiler
 //! cooperation are needed, so it works for both JIT and ahead-of-time code.
+//!
+//! With several threads (see `thread.rs`) only the holder of the global
+//! interpreter lock allocates or collects. The heap is therefore a plain global,
+//! and the collector also scans the stacks of all parked threads (from the sp
+//! they recorded when releasing the lock) and the closures of started threads.
 
 use std::alloc::{alloc_zeroed, dealloc, Layout};
-use std::cell::RefCell;
+use std::cell::{Cell, UnsafeCell};
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 struct Obj {
     size: usize,
@@ -25,26 +29,74 @@ struct Heap {
     live: usize,
 }
 
-const MIN_THRESHOLD: usize = 16 << 20;
+const DEFAULT_MIN_THRESHOLD: usize = 16 << 20;
 
-thread_local! {
-    static HEAP: RefCell<Heap> = RefCell::new(Heap {
-        objs: BTreeMap::new(),
-        since: 0,
-        threshold: MIN_THRESHOLD,
-        live: 0,
-    });
+/// Minimum collection threshold in bytes. `FIREFLY_GC_THRESHOLD=<bytes>` lowers it (GC stress testing).
+fn min_threshold() -> usize {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static CACHE: AtomicUsize = AtomicUsize::new(0);
+    let c = CACHE.load(Ordering::Relaxed);
+    if c != 0 {
+        return c;
+    }
+    let v = std::env::var("FIREFLY_GC_THRESHOLD").ok().and_then(|s| s.parse::<usize>().ok()).filter(|&n| n > 0).unwrap_or(DEFAULT_MIN_THRESHOLD);
+    CACHE.store(v, Ordering::Relaxed);
+    v
 }
 
-static STACK_BASE: AtomicUsize = AtomicUsize::new(0);
+/// Interior-mutable global that is only ever touched by the thread holding the
+/// global interpreter lock (see `thread.rs`), so no further locking is needed.
+struct GilCell<T>(UnsafeCell<T>);
+unsafe impl<T> Sync for GilCell<T> {}
 
+static HEAP: GilCell<Heap> = GilCell(UnsafeCell::new(Heap {
+    objs: BTreeMap::new(),
+    since: 0,
+    threshold: 0, // 0 = not yet initialised (see `min_threshold`)
+    live: 0,
+}));
+
+/// Addresses of static word slots (program globals) that hold heap pointers.
+static ROOTS: GilCell<Vec<usize>> = GilCell(UnsafeCell::new(Vec::new()));
+
+#[inline(always)]
+fn heap() -> &'static mut Heap {
+    // SAFETY: callers hold the GIL (the program is single-threaded otherwise).
+    unsafe { &mut *HEAP.0.get() }
+}
+
+thread_local! {
+    /// Highest stack address of the current Firefly thread (0 = unknown).
+    static STACK_HI: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Record the stack top of the current thread (and of its registry entry).
 pub fn set_stack_base(a: usize) {
-    STACK_BASE.store(a, Ordering::Relaxed);
+    STACK_HI.with(|c| c.set(a));
+    crate::thread::set_current_hi(a);
+}
+
+/// Like `set_stack_base` but only for the thread-local fast copy (registry already has it).
+pub(crate) fn set_stack_base_local(a: usize) {
+    STACK_HI.with(|c| c.set(a));
+}
+
+/// Stack pointer of the caller's frame.
+#[inline(always)]
+pub(crate) fn read_sp() -> usize {
+    let sp: usize;
+    unsafe {
+        #[cfg(target_arch = "x86_64")]
+        std::arch::asm!("mov {}, rsp", out(reg) sp, options(nomem, nostack, preserves_flags));
+        #[cfg(target_arch = "aarch64")]
+        std::arch::asm!("mov {}, sp", out(reg) sp, options(nomem, nostack, preserves_flags));
+    }
+    sp
 }
 
 #[cfg(target_arch = "x86_64")]
 #[inline(never)]
-fn dump_regs() -> [usize; 8] {
+pub(crate) fn dump_regs() -> [usize; 8] {
     let mut r = [0usize; 8];
     unsafe {
         std::arch::asm!(
@@ -62,7 +114,7 @@ fn dump_regs() -> [usize; 8] {
 
 #[cfg(target_arch = "aarch64")]
 #[inline(never)]
-fn dump_regs() -> [usize; 12] {
+pub(crate) fn dump_regs() -> [usize; 12] {
     let mut r = [0usize; 12];
     unsafe {
         std::arch::asm!(
@@ -96,16 +148,35 @@ impl Heap {
         }
     }
 
-    fn collect(&mut self, sp: usize, base: usize, regs: &[usize]) {
+    fn collect(&mut self, sp: usize, base: usize, regs: &[usize], ranges: &[(usize, usize)], words: &[usize]) {
         let mut work: Vec<usize> = Vec::new();
         for &r in regs {
             self.mark_word(r, &mut work);
+        }
+        for &w in words {
+            self.mark_word(w, &mut work);
+        }
+        // program globals
+        let roots: &Vec<usize> = unsafe { &*ROOTS.0.get() };
+        for &r in roots {
+            let w = unsafe { *(r as *const usize) };
+            self.mark_word(w, &mut work);
         }
         let mut a = sp;
         while a < base {
             let w = unsafe { *(a as *const usize) };
             self.mark_word(w, &mut work);
             a += 8;
+        }
+        // stacks of every other (parked) thread: recorded sp up to the stack top
+        for &(lo, hi) in ranges {
+            let mut a = lo & !7;
+            let hi = hi & !7;
+            while a < hi {
+                let w = unsafe { *(a as *const usize) };
+                self.mark_word(w, &mut work);
+                a += 8;
+            }
         }
         while let Some(start) = work.pop() {
             let size = self.objs[&start].size;
@@ -129,27 +200,33 @@ impl Heap {
         }
         self.live = live;
         self.since = 0;
-        self.threshold = live.max(MIN_THRESHOLD);
+        self.threshold = live.max(min_threshold());
     }
 }
 
 #[inline(never)]
 pub fn collect_now() {
-    let base = STACK_BASE.load(Ordering::Relaxed);
+    let base = STACK_HI.with(|c| c.get());
     if base == 0 {
         return; // stack base unknown: never risk freeing live data
     }
     let regs = dump_regs();
     let marker = 0usize;
     let sp = std::hint::black_box(&marker) as *const usize as usize;
-    HEAP.with(|h| h.borrow_mut().collect(sp & !7, base & !7, &regs));
+    // All other threads are parked at GIL-release points with their sp recorded.
+    let (ranges, words) = crate::thread::gc_roots();
+    heap().collect(sp & !7, base & !7, &regs, &ranges, &words);
+    std::hint::black_box(&regs);
 }
 
 pub fn alloc(size: usize, scan: bool) -> usize {
-    let need = HEAP.with(|h| {
-        let h = h.borrow();
+    let need = {
+        let h = heap();
+        if h.threshold == 0 {
+            h.threshold = min_threshold();
+        }
         h.since >= h.threshold
-    });
+    };
     if need {
         collect_now();
     }
@@ -160,19 +237,15 @@ pub fn alloc(size: usize, scan: bool) -> usize {
         crate::sys::rt_error(0, "out of memory");
     }
     let addr = p as usize;
-    HEAP.with(|h| {
-        let mut h = h.borrow_mut();
-        h.objs.insert(addr, Obj { size: total, mark: false, scan });
-        h.since += total;
-    });
+    let h = heap();
+    h.objs.insert(addr, Obj { size: total, mark: false, scan });
+    h.since += total;
     addr
 }
 
 pub fn heap_bytes() -> usize {
-    HEAP.with(|h| {
-        let h = h.borrow();
-        h.live + h.since
-    })
+    let h = heap();
+    h.live + h.since
 }
 
 crate::rt_functions! { table_gc;
@@ -182,11 +255,41 @@ crate::rt_functions! { table_gc;
         }
         alloc(size as usize, flags & 1 != 0) as i64
     }
+    fn firefly_gc_add_root(addr: i64) {
+        unsafe { (*ROOTS.0.get()).push(addr as usize) };
+    }
     fn firefly_gc_collect() {
         collect_now();
     }
     fn firefly_heap_bytes() -> i64 {
         heap_bytes() as i64
+    }
+    fn firefly_identity(v: i64) -> i64 {
+        v
+    }
+    fn firefly_raw_alloc(bytes: i64, scan: i64) -> i64 {
+        if !(0..=(1i64 << 40)).contains(&bytes) {
+            crate::sys::rt_error(0, "invalid allocation size");
+        }
+        alloc(bytes as usize, scan != 0) as i64
+    }
+    fn firefly_load64(ptr: i64, off: i64) -> i64 {
+        unsafe { *((ptr + off) as *const i64) }
+    }
+    fn firefly_store64(ptr: i64, off: i64, v: i64) {
+        unsafe { *((ptr + off) as *mut i64) = v };
+    }
+    fn firefly_load8(ptr: i64, off: i64) -> i64 {
+        unsafe { *((ptr + off) as *const u8) as i64 }
+    }
+    fn firefly_store8(ptr: i64, off: i64, v: i64) {
+        unsafe { *((ptr + off) as *mut u8) = v as u8 };
+    }
+    fn firefly_loadf64(ptr: i64, off: i64) -> f64 {
+        unsafe { *((ptr + off) as *const f64) }
+    }
+    fn firefly_storef64(ptr: i64, off: i64, v: f64) {
+        unsafe { *((ptr + off) as *mut f64) = v };
     }
 }
 

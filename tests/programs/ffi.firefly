@@ -1,0 +1,8 @@
+extern int abs(int x)
+extern float cbrt(float x)
+extern float hypot(float a, float b)
+print(abs(-42), abs(17))
+print("cbrt(27) = {cbrt(27.0):.3}")
+print("hypot(3,4) = {hypot(3.0, 4.0):.1}")
+int total = abs(-10) + abs(-20)
+print(total)

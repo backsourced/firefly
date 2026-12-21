@@ -20,14 +20,14 @@ const TRUSTED: MemFlagsData = MemFlagsData::trusted();
 fn cl_ty(t: &Ty) -> Option<Type> {
     match t {
         Ty::Void | Ty::Never => None,
-        Ty::Float => Some(types::F64),
+        Ty::Float | Ty::F32 => Some(types::F64),
         Ty::Bool => Some(types::I8),
         _ => Some(types::I64),
     }
 }
 
 fn is_ptr(t: &Ty) -> bool {
-    !matches!(t, Ty::Int | Ty::Float | Ty::Bool | Ty::Void | Ty::Never)
+    !matches!(t, Ty::Int | Ty::Float | Ty::Char | Ty::Sized(_) | Ty::F32 | Ty::Bool | Ty::Void | Ty::Never)
 }
 
 fn make_sig<M: Module>(m: &M, params: &[Ty], ret: &Ty) -> Signature {
@@ -47,14 +47,26 @@ struct RtInfo {
     ret: Option<RtTy>,
 }
 
+/// When false, array/list bounds checks are not emitted (`firefly build --no-bounds-checks`).
+pub static BOUNDS_CHECKS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+fn checks_on() -> bool {
+    BOUNDS_CHECKS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 struct Shared {
     rt: HashMap<&'static str, RtInfo>,
     fids: Vec<FuncId>,
     strs: HashMap<String, DataId>,
+    /// vtable data object and field count (incl. vtable word) per concrete class type
+    classes: HashMap<Ty, (DataId, usize)>,
+    globals: Vec<DataId>,
+    devirt: Vec<Option<usize>>,
+    externs: Vec<FuncId>,
 }
 
 fn compile_all<M: Module>(module: &mut M, prog: &Program, table: &[RtFn]) -> Result<Vec<FuncId>, String> {
-    let mut sh = Shared { rt: HashMap::new(), fids: Vec::new(), strs: HashMap::new() };
+    let mut sh = Shared { rt: HashMap::new(), fids: Vec::new(), strs: HashMap::new(), classes: HashMap::new(), globals: Vec::new(), devirt: prog.slot_single.clone(), externs: Vec::new() };
     for f in table {
         let mut sig = module.make_signature();
         for p in &f.params {
@@ -72,6 +84,17 @@ fn compile_all<M: Module>(module: &mut M, prog: &Program, table: &[RtFn]) -> Res
         let id = module.declare_function(f.name, Linkage::Import, &sig).map_err(|e| e.to_string())?;
         sh.rt.insert(f.name, RtInfo { id, params: f.params.clone(), ret: f.ret });
     }
+    for x in &prog.externs {
+        let mut sig = module.make_signature();
+        for p in &x.params {
+            sig.params.push(AbiParam::new(if p.is_floatlike() { types::F64 } else { types::I64 }));
+        }
+        if x.ret != Ty::Void {
+            sig.returns.push(AbiParam::new(if x.ret.is_floatlike() { types::F64 } else { types::I64 }));
+        }
+        let id = module.declare_function(&x.sym, Linkage::Import, &sig).map_err(|e| e.to_string())?;
+        sh.externs.push(id);
+    }
     for (i, f) in prog.funcs.iter().enumerate() {
         let ptys: Vec<Ty> = f.params.iter().map(|&p| f.var_tys[p].clone()).collect();
         let sig = make_sig(module, &ptys, &f.ret);
@@ -81,6 +104,44 @@ fn compile_all<M: Module>(module: &mut M, prog: &Program, table: &[RtFn]) -> Res
             (format!("ff_{i}"), Linkage::Local)
         };
         sh.fids.push(module.declare_function(&name, linkage, &sig).map_err(|e| e.to_string())?);
+    }
+    for k in 0..prog.globals.len() {
+        let id = module.declare_data(&format!("ffglobal_{k}"), Linkage::Local, true, false).map_err(|e| e.to_string())?;
+        let mut d = DataDescription::new();
+        d.define(vec![0u8; 8].into_boxed_slice());
+        d.set_align(8);
+        module.define_data(id, &d).map_err(|e| e.to_string())?;
+        sh.globals.push(id);
+    }
+    // vtables: [ids pointer, slot 0, slot 1, ...] and id lists [n, id...]
+    for (k, vt) in prog.vtables.iter().enumerate() {
+        let ids_id = module.declare_data(&format!("ffids_{k}"), Linkage::Local, false, false).map_err(|e| e.to_string())?;
+        let mut bytes = (vt.ids.len() as i64).to_le_bytes().to_vec();
+        for i in &vt.ids {
+            bytes.extend_from_slice(&i.to_le_bytes());
+        }
+        let mut d = DataDescription::new();
+        d.define(bytes.into_boxed_slice());
+        d.set_align(8);
+        module.define_data(ids_id, &d).map_err(|e| e.to_string())?;
+        let vt_id = module.declare_data(&format!("ffvt_{k}"), Linkage::Local, true, false).map_err(|e| e.to_string())?;
+        let mut d = DataDescription::new();
+        d.define(vec![0u8; 8 * (1 + vt.slots.len())].into_boxed_slice());
+        d.set_align(8);
+        let gv = module.declare_data_in_data(ids_id, &mut d);
+        d.write_data_addr(0, gv, 0);
+        for (s, f) in vt.slots.iter().enumerate() {
+            if let Some(f) = f {
+                let fr = module.declare_func_in_data(sh.fids[*f], &mut d);
+                d.write_function_addr(8 * (1 + s) as u32, fr);
+            }
+        }
+        module.define_data(vt_id, &d).map_err(|e| e.to_string())?;
+        let nf = match prog.adts.get(&vt.ty) {
+            Some(AdtInfo::Struct { fields, .. }) => fields.len(),
+            _ => 1,
+        };
+        sh.classes.insert(vt.ty.clone(), (vt_id, nf));
     }
     let mut ctx = module.make_context();
     let mut fctx = FunctionBuilderContext::new();
@@ -103,7 +164,7 @@ fn compile_all<M: Module>(module: &mut M, prog: &Program, table: &[RtFn]) -> Res
                 refs: HashMap::new(),
                 nstr: 0,
             };
-            g.gen_function(f);
+            g.gen_function(f, i == prog.main);
             let cfg = g.module.target_config();
             g.b.seal_all_blocks();
             g.b.finalize(cfg);
@@ -167,7 +228,7 @@ struct FnGen<'a, 'm, M: Module> {
 }
 
 impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
-    fn gen_function(&mut self, f: &TFunc) {
+    fn gen_function(&mut self, f: &TFunc, is_main: bool) {
         let entry = self.b.create_block();
         self.b.append_block_params_for_function_params(entry);
         self.b.switch_to_block(entry);
@@ -178,6 +239,14 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
         let params: Vec<Value> = self.b.block_params(entry).to_vec();
         for (i, &p) in f.params.iter().enumerate() {
             self.b.def_var(self.vars[p], params[i]);
+        }
+        if is_main {
+            // globals may hold heap pointers: tell the collector where they live
+            for k in 0..self.sh.globals.len() {
+                let id = self.sh.globals[k];
+                let a = self.global_addr(id);
+                self.call_rt("firefly_gc_add_root", &[a]);
+            }
         }
         self.stmts(&f.body);
         self.open();
@@ -200,6 +269,11 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
             self.b.switch_to_block(dead);
             self.term = false;
         }
+    }
+
+    fn global_addr(&mut self, id: DataId) -> Value {
+        let gv = self.module.declare_data_in_func(id, self.b.func);
+        self.b.ins().symbol_value(types::I64, gv)
     }
 
     fn fref(&mut self, id: FuncId) -> FuncRef {
@@ -284,20 +358,24 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
     /// Bounds-check an array index; returns the address of slot `idx` relative to the array
     /// header (the caller adds 8).
     fn arr_addr(&mut self, arr: Value, idx: Value, line: u32) -> Value {
-        let len = self.b.ins().load(types::I64, TRUSTED, arr, 0);
-        let bad = self.b.ins().icmp(IntCC::UnsignedGreaterThanOrEqual, idx, len);
-        let l = self.iconst(line as i64);
-        self.fail_if(bad, "firefly_panic_bounds", &[idx, len, l]);
+        if checks_on() {
+            let len = self.b.ins().load(types::I64, TRUSTED, arr, 0);
+            let bad = self.b.ins().icmp(IntCC::UnsignedGreaterThanOrEqual, idx, len);
+            let l = self.iconst(line as i64);
+            self.fail_if(bad, "firefly_panic_bounds", &[idx, len, l]);
+        }
         let off = self.b.ins().ishl_imm_s(idx, 3);
         self.b.ins().iadd(arr, off)
     }
 
     /// Bounds-check a list index; returns the address of the element.
     fn list_addr(&mut self, l: Value, idx: Value, line: u32) -> Value {
-        let len = self.b.ins().load(types::I64, TRUSTED, l, 0);
-        let bad = self.b.ins().icmp(IntCC::UnsignedGreaterThanOrEqual, idx, len);
-        let ln = self.iconst(line as i64);
-        self.fail_if(bad, "firefly_panic_bounds", &[idx, len, ln]);
+        if checks_on() {
+            let len = self.b.ins().load(types::I64, TRUSTED, l, 0);
+            let bad = self.b.ins().icmp(IntCC::UnsignedGreaterThanOrEqual, idx, len);
+            let ln = self.iconst(line as i64);
+            self.fail_if(bad, "firefly_panic_bounds", &[idx, len, ln]);
+        }
         let data = self.b.ins().load(types::I64, TRUSTED, l, 16);
         let off = self.b.ins().ishl_imm_s(idx, 3);
         self.b.ins().iadd(data, off)
@@ -307,7 +385,7 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
         match want {
             RtTy::F64 => v,
             RtTy::I64 => match ty {
-                Ty::Float => self.b.ins().bitcast(types::I64, MemFlagsData::new(), v),
+                Ty::Float | Ty::F32 => self.b.ins().bitcast(types::I64, MemFlagsData::new(), v),
                 Ty::Bool => self.b.ins().uextend(types::I64, v),
                 _ => v,
             },
@@ -318,16 +396,134 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
         match ret {
             RtTy::F64 => v,
             RtTy::I64 => match ty {
-                Ty::Float => self.b.ins().bitcast(types::F64, MemFlagsData::new(), v),
+                Ty::Float | Ty::F32 => self.b.ins().bitcast(types::F64, MemFlagsData::new(), v),
                 Ty::Bool => self.b.ins().icmp_imm_s(IntCC::NotEqual, v, 0),
                 _ => v,
             },
         }
     }
 
+    /// Normalise an i64 to the width/signedness of a sized integer type.
+    fn wrap_to(&mut self, ty: &Ty, v: Value) -> Value {
+        match ty {
+            Ty::Sized(k) => self.wrap_sk(*k, v),
+            _ => v,
+        }
+    }
+
+    fn wrap_sk(&mut self, k: Sk, v: Value) -> Value {
+        let b = k.bits();
+        if b == 64 {
+            v
+        } else if k.signed() {
+            let l = self.b.ins().ishl_imm_s(v, (64 - b) as i64);
+            self.b.ins().sshr_imm_s(l, (64 - b) as i64)
+        } else {
+            let m = self.iconst((1i64 << b) - 1);
+            self.b.ins().band(v, m)
+        }
+    }
+
+    fn round_f32(&mut self, v: Value) -> Value {
+        let d = self.b.ins().fdemote(types::F32, v);
+        self.b.ins().fpromote(types::F64, d)
+    }
+
     fn binop(&mut self, op: BinOp, ty: &Ty, a: Value, b: Value, line: u32) -> Value {
         use BinOp::*;
         match ty {
+            Ty::Char | Ty::Sized(_) if ty.is_unsigned() => {
+                let r = match op {
+                    Add => self.b.ins().iadd(a, b),
+                    Sub => self.b.ins().isub(a, b),
+                    Mul => self.b.ins().imul(a, b),
+                    Div | Rem => {
+                        let zero = self.b.ins().icmp_imm_s(IntCC::Equal, b, 0);
+                        let l = self.iconst(line as i64);
+                        self.fail_if(zero, "firefly_panic_div", &[l]);
+                        if op == Rem {
+                            self.b.ins().urem(a, b)
+                        } else {
+                            self.b.ins().udiv(a, b)
+                        }
+                    }
+                    BitAnd => self.b.ins().band(a, b),
+                    BitOr => self.b.ins().bor(a, b),
+                    BitXor => self.b.ins().bxor(a, b),
+                    Shl => {
+                        let m = self.b.ins().band_imm_s(b, 63);
+                        self.b.ins().ishl(a, m)
+                    }
+                    Shr => {
+                        let m = self.b.ins().band_imm_s(b, 63);
+                        self.b.ins().ushr(a, m)
+                    }
+                    Lt => return self.b.ins().icmp(IntCC::UnsignedLessThan, a, b),
+                    Le => return self.b.ins().icmp(IntCC::UnsignedLessThanOrEqual, a, b),
+                    Gt => return self.b.ins().icmp(IntCC::UnsignedGreaterThan, a, b),
+                    Ge => return self.b.ins().icmp(IntCC::UnsignedGreaterThanOrEqual, a, b),
+                    Eq => return self.b.ins().icmp(IntCC::Equal, a, b),
+                    Ne => return self.b.ins().icmp(IntCC::NotEqual, a, b),
+                    Pow | And | Or => unreachable!(),
+                };
+                self.wrap_to(ty, r)
+            }
+            Ty::F32 => {
+                let r = match op {
+                    Add => self.b.ins().fadd(a, b),
+                    Sub => self.b.ins().fsub(a, b),
+                    Mul => self.b.ins().fmul(a, b),
+                    Div => self.b.ins().fdiv(a, b),
+                    Rem => self.call_rt("firefly_fmod", &[a, b]).unwrap(),
+                    Pow => self.call_rt("firefly_pow", &[a, b]).unwrap(),
+                    Lt => return self.b.ins().fcmp(FloatCC::LessThan, a, b),
+                    Le => return self.b.ins().fcmp(FloatCC::LessThanOrEqual, a, b),
+                    Gt => return self.b.ins().fcmp(FloatCC::GreaterThan, a, b),
+                    Ge => return self.b.ins().fcmp(FloatCC::GreaterThanOrEqual, a, b),
+                    Eq => return self.b.ins().fcmp(FloatCC::Equal, a, b),
+                    Ne => return self.b.ins().fcmp(FloatCC::NotEqual, a, b),
+                    _ => unreachable!(),
+                };
+                self.round_f32(r)
+            }
+            Ty::Sized(_) => {
+                // signed sized ints: compute in 64 bits (no overflow possible for add/sub/mul of
+                // narrow values except via Shl), then wrap
+                let r = match op {
+                    Add => self.b.ins().iadd(a, b),
+                    Sub => self.b.ins().isub(a, b),
+                    Mul => self.b.ins().imul(a, b),
+                    Div | Rem => {
+                        let zero = self.b.ins().icmp_imm_s(IntCC::Equal, b, 0);
+                        let l = self.iconst(line as i64);
+                        self.fail_if(zero, "firefly_panic_div", &[l]);
+                        if op == Rem {
+                            self.b.ins().srem(a, b)
+                        } else {
+                            self.b.ins().sdiv(a, b)
+                        }
+                    }
+                    BitAnd => self.b.ins().band(a, b),
+                    BitOr => self.b.ins().bor(a, b),
+                    BitXor => self.b.ins().bxor(a, b),
+                    Shl => {
+                        let m = self.b.ins().band_imm_s(b, 63);
+                        self.b.ins().ishl(a, m)
+                    }
+                    Shr => {
+                        let m = self.b.ins().band_imm_s(b, 63);
+                        self.b.ins().sshr(a, m)
+                    }
+                    Lt => return self.b.ins().icmp(IntCC::SignedLessThan, a, b),
+                    Le => return self.b.ins().icmp(IntCC::SignedLessThanOrEqual, a, b),
+                    Gt => return self.b.ins().icmp(IntCC::SignedGreaterThan, a, b),
+                    Ge => return self.b.ins().icmp(IntCC::SignedGreaterThanOrEqual, a, b),
+                    Eq => return self.b.ins().icmp(IntCC::Equal, a, b),
+                    Ne => return self.b.ins().icmp(IntCC::NotEqual, a, b),
+                    Pow | And | Or => unreachable!(),
+                };
+                self.wrap_to(ty, r)
+            }
             Ty::Int => match op {
                 Add => self.b.ins().iadd(a, b),
                 Sub => self.b.ins().isub(a, b),
@@ -351,6 +547,11 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
                     }
                 }
                 Pow => unreachable!("lowered by the checker"),
+                BitAnd => self.b.ins().band(a, b),
+                BitOr => self.b.ins().bor(a, b),
+                BitXor => self.b.ins().bxor(a, b),
+                Shl => self.b.ins().ishl(a, b),
+                Shr => self.b.ins().sshr(a, b),
                 Lt => self.b.ins().icmp(IntCC::SignedLessThan, a, b),
                 Le => self.b.ins().icmp(IntCC::SignedLessThanOrEqual, a, b),
                 Gt => self.b.ins().icmp(IntCC::SignedGreaterThan, a, b),
@@ -366,6 +567,7 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
                 Div => self.b.ins().fdiv(a, b),
                 Rem => self.call_rt("firefly_fmod", &[a, b]).unwrap(),
                 Pow => self.call_rt("firefly_pow", &[a, b]).unwrap(),
+                BitAnd | BitOr | BitXor | Shl | Shr => unreachable!(),
                 Lt => self.b.ins().fcmp(FloatCC::LessThan, a, b),
                 Le => self.b.ins().fcmp(FloatCC::LessThanOrEqual, a, b),
                 Gt => self.b.ins().fcmp(FloatCC::GreaterThan, a, b),
@@ -375,6 +577,9 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
                 And | Or => unreachable!(),
             },
             Ty::Bool => match op {
+                BitAnd => self.b.ins().band(a, b),
+                BitOr => self.b.ins().bor(a, b),
+                BitXor => self.b.ins().bxor(a, b),
                 Eq => self.b.ins().icmp(IntCC::Equal, a, b),
                 Ne => self.b.ins().icmp(IntCC::NotEqual, a, b),
                 _ => unreachable!(),
@@ -417,6 +622,11 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
             TStmt::Set(id, e) => {
                 let v = self.val(e);
                 self.b.def_var(self.vars[*id], v);
+            }
+            TStmt::SetGlobal(g, e) => {
+                let v = self.val(e);
+                let a = self.global_addr(self.sh.globals[*g]);
+                self.store_slot(v, &e.ty, a, 0);
             }
             TStmt::SetIndex { arr, idx, op, val, line } => {
                 let a = self.val(arr);
@@ -502,6 +712,16 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
                 self.b.ins().jump(brk, &[]);
                 self.term = true;
             }
+            TStmt::BreakN(n) => {
+                let (_, brk) = self.loops[self.loops.len() - 1 - *n];
+                self.b.ins().jump(brk, &[]);
+                self.term = true;
+            }
+            TStmt::ContinueN(n) => {
+                let (cont, _) = self.loops[self.loops.len() - 1 - *n];
+                self.b.ins().jump(cont, &[]);
+                self.term = true;
+            }
             TStmt::Continue => {
                 let (cont, _) = *self.loops.last().expect("continue inside loop");
                 self.b.ins().jump(cont, &[]);
@@ -538,6 +758,12 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
             TPat::Int(n) => {
                 let c = self.b.ins().icmp_imm_s(IntCC::Equal, v, *n);
                 self.test(c, fail);
+            }
+            TPat::Range(lo, hi) => {
+                let c1 = self.b.ins().icmp_imm_s(IntCC::SignedGreaterThanOrEqual, v, *lo);
+                self.test(c1, fail);
+                let c2 = self.b.ins().icmp_imm_s(IntCC::SignedLessThanOrEqual, v, *hi);
+                self.test(c2, fail);
             }
             TPat::Float(x) => {
                 let k = self.b.ins().f64const(*x);
@@ -586,7 +812,12 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
             TK::Var(id) => Some(self.b.use_var(self.vars[*id])),
             TK::Neg(a) => {
                 let v = self.val(a);
-                Some(if a.ty == Ty::Float { self.b.ins().fneg(v) } else { self.b.ins().ineg(v) })
+                Some(if a.ty.is_floatlike() {
+                    self.b.ins().fneg(v)
+                } else {
+                    let n = self.b.ins().ineg(v);
+                    self.wrap_to(&a.ty, n)
+                })
             }
             TK::Not(a) => {
                 let v = self.val(a);
@@ -655,6 +886,33 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
                 let fptr = self.b.ins().load(types::I64, TRUSTED, fv, 0);
                 let call = self.b.ins().call_indirect(sigref, fptr, &vals);
                 self.b.inst_results(call).first().copied()
+            }
+            TK::CallVirtual { slot, args } => {
+                let vals: Vec<Value> = args.iter().map(|a| self.val(a)).collect();
+                if let Some(f) = self.sh.devirt[*slot] {
+                    let r = self.fref(self.sh.fids[f]);
+                    let call = self.b.ins().call(r, &vals);
+                    return self.b.inst_results(call).first().copied();
+                }
+                let ptys: Vec<Ty> = args.iter().map(|a| a.ty.clone()).collect();
+                let sig = make_sig(&*self.module, &ptys, &e.ty);
+                let sigref = self.b.import_signature(sig);
+                let vt = self.b.ins().load(types::I64, TRUSTED, vals[0], 0);
+                let fptr = self.b.ins().load(types::I64, TRUSTED, vt, 8 * (1 + *slot as i32));
+                let call = self.b.ins().call_indirect(sigref, fptr, &vals);
+                self.b.inst_results(call).first().copied()
+            }
+            TK::Global(g) => {
+                let a = self.global_addr(self.sh.globals[*g]);
+                Some(self.load_slot(&e.ty, a, 0))
+            }
+            TK::ClassAlloc => {
+                let (vt_id, nf) = *self.sh.classes.get(&e.ty).expect("class vtable");
+                let p = self.alloc(8 * nf as i64, true);
+                let gv = self.module.declare_data_in_func(vt_id, self.b.func);
+                let addr = self.b.ins().symbol_value(types::I64, gv);
+                self.b.ins().store(TRUSTED, addr, p, 0);
+                Some(p)
             }
             TK::MakeClosure { func, captures } => {
                 let p = self.alloc(8 * (1 + captures.len() as i64), true);
@@ -775,6 +1033,14 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
                 self.stmts(stmts);
                 self.expr(v)
             }
+            TK::Wrap(a) => {
+                let v = self.val(a);
+                Some(self.wrap_to(&e.ty, v))
+            }
+            TK::Conv(a) => {
+                let v = self.val(a);
+                Some(self.conv(v, &a.ty, &e.ty))
+            }
             TK::IntToFloat(a) => {
                 let v = self.val(a);
                 Some(self.b.ins().fcvt_from_sint(types::F64, v))
@@ -782,6 +1048,56 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
             TK::FloatToInt(a) => {
                 let v = self.val(a);
                 Some(self.b.ins().fcvt_to_sint_sat(types::I64, v))
+            }
+        }
+    }
+
+    /// numeric conversion `from` -> `to`
+    fn conv(&mut self, v: Value, from: &Ty, to: &Ty) -> Value {
+        match (from.is_floatlike(), to.is_floatlike()) {
+            (false, false) => {
+                if *from == Ty::Bool {
+                    let w = self.b.ins().uextend(types::I64, v);
+                    return self.wrap_to(to, w);
+                }
+                self.wrap_to(to, v)
+            }
+            (false, true) => {
+                let f = if from.is_unsigned() && matches!(from, Ty::Sized(Sk::U64)) {
+                    self.b.ins().fcvt_from_uint(types::F64, v)
+                } else {
+                    self.b.ins().fcvt_from_sint(types::F64, v)
+                };
+                if *to == Ty::F32 {
+                    self.round_f32(f)
+                } else {
+                    f
+                }
+            }
+            (true, false) => match to {
+                Ty::Sized(Sk::U64) => self.b.ins().fcvt_to_uint_sat(types::I64, v),
+                Ty::Sized(k) => {
+                    let i = self.b.ins().fcvt_to_sint_sat(types::I64, v);
+                    let lo = self.iconst(k.min());
+                    let hi = self.iconst(k.max());
+                    let a = self.b.ins().smax(i, lo);
+                    self.b.ins().smin(a, hi)
+                }
+                Ty::Char => {
+                    let i = self.b.ins().fcvt_to_sint_sat(types::I64, v);
+                    let lo = self.iconst(0);
+                    let hi = self.iconst(0x10FFFF);
+                    let a = self.b.ins().smax(i, lo);
+                    self.b.ins().smin(a, hi)
+                }
+                _ => self.b.ins().fcvt_to_sint_sat(types::I64, v),
+            },
+            (true, true) => {
+                if *to == Ty::F32 && *from != Ty::F32 {
+                    self.round_f32(v)
+                } else {
+                    v
+                }
             }
         }
     }
@@ -798,6 +1114,10 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
                     match &a.ty {
                         Ty::Int => self.call_rt("firefly_print_int", &[v]),
                         Ty::Float => self.call_rt("firefly_print_float", &[v]),
+                        Ty::F32 => self.call_rt("firefly_print_f32", &[v]),
+                        Ty::Char => self.call_rt("firefly_print_char", &[v]),
+                        Ty::Sized(Sk::U64) => self.call_rt("firefly_print_uint", &[v]),
+                        Ty::Sized(_) => self.call_rt("firefly_print_int", &[v]),
                         Ty::Bool => {
                             let w = self.b.ins().uextend(types::I64, v);
                             self.call_rt("firefly_print_bool", &[w])
@@ -809,6 +1129,13 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
                     self.call_rt("firefly_print_nl", &[]);
                 }
                 None
+            }
+            Intr::Extern(xi) => {
+                let argv: Vec<Value> = args.iter().map(|a| self.val(a)).collect();
+                let id = self.sh.externs[*xi];
+                let r = self.fref(id);
+                let call = self.b.ins().call(r, &argv);
+                self.b.inst_results(call).first().copied()
             }
             Intr::Rt(name, with_line) => {
                 let (params, ret) = {
@@ -836,16 +1163,24 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
             }
             Intr::Abs => {
                 let x = self.val(&args[0]);
-                Some(if e.ty == Ty::Float { self.b.ins().fabs(x) } else { self.b.ins().iabs(x) })
+                Some(if e.ty.is_floatlike() {
+                    self.b.ins().fabs(x)
+                } else {
+                    let r = self.b.ins().iabs(x);
+                    self.wrap_to(&e.ty, r)
+                })
             }
             Intr::Min | Intr::Max => {
                 let a = self.val(&args[0]);
                 let b = self.val(&args[1]);
-                Some(match (i, &e.ty) {
-                    (Intr::Min, Ty::Int) => self.b.ins().smin(a, b),
-                    (Intr::Max, Ty::Int) => self.b.ins().smax(a, b),
-                    (Intr::Min, _) => self.b.ins().fmin(a, b),
-                    _ => self.b.ins().fmax(a, b),
+                let t = &e.ty;
+                Some(match i {
+                    Intr::Min if t.is_floatlike() => self.b.ins().fmin(a, b),
+                    Intr::Max if t.is_floatlike() => self.b.ins().fmax(a, b),
+                    Intr::Min if t.is_unsigned() => self.b.ins().umin(a, b),
+                    Intr::Max if t.is_unsigned() => self.b.ins().umax(a, b),
+                    Intr::Min => self.b.ins().smin(a, b),
+                    _ => self.b.ins().smax(a, b),
                 })
             }
             Intr::ArrLen | Intr::ListLen => {
