@@ -1,9 +1,9 @@
 // The whole site: pages, router and form types, shared by the server (server-side rendering)
 // and the browser (hydration, client-side navigation).
 
-struct Post { string slug, string title, string date, string summary, string body }
-struct ContactForm { string name, string email, string message }
-struct ContactReply { bool ok, Map<string, string> errors, string message }
+data class Post { string slug, string title, string date, string summary, string body }
+data class ContactForm { string name, string email, string message }
+data class ContactReply { bool ok, Map<string, string> errors, string message }
 
 List<Post> posts() {
     return [
@@ -20,7 +20,7 @@ Option<Post> find_post(string slug) {
 
 /// Server-side validation, also run in the browser before posting.
 Map<string, string> validate(ContactForm f) {
-    Map<string, string> e = new Map<string, string>()
+    Map<string, string> e = Map<string, string>()
     if f.name.trim().len() < 2 { e["name"] = "Please enter your name." }
     if !f.email.contains("@") || !f.email.contains(".") { e["email"] = "That doesn't look like an email address." }
     if f.message.trim().len() < 10 { e["message"] = "Tell us a bit more (at least 10 characters)." }
@@ -49,7 +49,7 @@ View page(List<View> body) {
 class HomePage extends Component {
     View render() {
         Theme t = theme()
-        List<View> cards = new List<View>()
+        List<View> cards = List<View>()
         for p in posts() {
             cards.push(card([link(p.title, "/blog/" + p.slug).bold().font_size(17), caption(p.date), text(p.summary)]).key(p.slug))
         }
@@ -65,7 +65,7 @@ class HomePage extends Component {
 
 class BlogPage extends Component {
     View render() {
-        List<View> items = new List<View>()
+        List<View> items = List<View>()
         for p in posts() {
             items.push(column([link(p.title, "/blog/" + p.slug).font_size(18).bold(), caption(p.date), text(p.summary)]).gap(4).key(p.slug))
         }
@@ -91,7 +91,7 @@ class ContactPage extends Component {
     State<string> name = state("")
     State<string> email = state("")
     State<string> message = state("")
-    State<Map<string, string>> errors = state(new Map<string, string>())
+    State<Map<string, string>> errors = state(Map<string, string>())
     State<string> status = state("")
     State<bool> sending = state(false)
 
@@ -151,12 +151,12 @@ class AboutPage extends Component {
 
 /// The site's routes (used by the server for SSR and by the browser).
 Router site() {
-    return new Router()
-        .route("/", p -> new HomePage())
-        .route("/blog", p -> new BlogPage())
-        .route("/blog/:slug", p -> new PostPage(p.get("slug")))
-        .route("/contact", p -> new ContactPage())
-        .route("/about", p -> new AboutPage())
+    return Router()
+        .route("/", p -> HomePage())
+        .route("/blog", p -> BlogPage())
+        .route("/blog/:slug", p -> PostPage(p.get("slug")))
+        .route("/contact", p -> ContactPage())
+        .route("/about", p -> AboutPage())
 }
 
 List<string> site_paths() { return ["/", "/blog", "/blog/:slug", "/contact", "/about"] }

@@ -1,0 +1,56 @@
+#!/bin/sh
+# Firefly installer for Linux and macOS.
+#
+#   curl -fsSL https://raw.githubusercontent.com/OWNER/firefly/main/packaging/install.sh | sh
+#
+# Downloads the latest release for this OS/CPU from GitHub (FIREFLY_REPO=owner/name, default
+# below; FIREFLY_VERSION=v0.6.0 for a specific one) into ~/.firefly (FIREFLY_HOME), puts
+# `firefly` in ~/.firefly/bin and tells you how to add it to PATH. Run inside a Firefly source
+# checkout with --from-source to build it with cargo instead.
+set -eu
+REPO="${FIREFLY_REPO:-firefly-lang/firefly}"
+HOME_DIR="${FIREFLY_HOME:-$HOME/.firefly}"
+VERSION="${FIREFLY_VERSION:-latest}"
+
+say() { printf '%s\n' "$*"; }
+die() { printf 'firefly install: %s\n' "$*" >&2; exit 1; }
+
+if [ "${1:-}" = "--from-source" ]; then
+    command -v cargo >/dev/null || die "cargo not found (install Rust from https://rustup.rs)"
+    [ -f Cargo.toml ] && [ -d rt ] || die "run --from-source inside the Firefly source folder"
+    (cd rt && cargo build --release) && cargo build --release
+    mkdir -p "$HOME_DIR/bin"
+    cp target/release/firefly "$HOME_DIR/bin/firefly"
+else
+    os=$(uname -s); arch=$(uname -m)
+    case "$os" in Linux) os=linux ;; Darwin) os=macos ;; *) die "unsupported OS '$os' (use install.ps1 on Windows)" ;; esac
+    case "$arch" in x86_64|amd64) arch=x64 ;; aarch64|arm64) arch=arm64 ;; *) die "unsupported CPU '$arch'" ;; esac
+    asset="firefly-$os-$arch.tar.gz"
+    if [ "$VERSION" = latest ]; then
+        url="https://github.com/$REPO/releases/latest/download/$asset"
+    else
+        url="https://github.com/$REPO/releases/download/$VERSION/$asset"
+    fi
+    tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+    say "downloading $url"
+    if command -v curl >/dev/null; then curl -fL --progress-bar -o "$tmp/$asset" "$url" || die "download failed"
+    elif command -v wget >/dev/null; then wget -q -O "$tmp/$asset" "$url" || die "download failed"
+    else die "need curl or wget"; fi
+    if command -v sha256sum >/dev/null && curl -fsL -o "$tmp/$asset.sha256" "$url.sha256" 2>/dev/null; then
+        (cd "$tmp" && sha256sum -c "$asset.sha256" >/dev/null) || die "checksum mismatch"
+    fi
+    mkdir -p "$HOME_DIR"
+    tar -xzf "$tmp/$asset" -C "$HOME_DIR"
+fi
+chmod +x "$HOME_DIR/bin/firefly"
+"$HOME_DIR/bin/firefly" info >/dev/null 2>&1 || say "warning: the installed firefly did not start"
+say ""
+say "Firefly installed in $HOME_DIR/bin/firefly"
+case ":$PATH:" in
+    *":$HOME_DIR/bin:"*) ;;
+    *) say "Add it to your PATH, e.g. in ~/.bashrc or ~/.zshrc:"
+       say "    export PATH=\"$HOME_DIR/bin:\$PATH\"" ;;
+esac
+command -v cc >/dev/null || command -v gcc >/dev/null || command -v clang >/dev/null || \
+    say "note: install a C compiler (gcc or clang) for 'firefly build'; 'firefly run' works without one"
+say "Try:  firefly new --app hello && cd hello && firefly run"

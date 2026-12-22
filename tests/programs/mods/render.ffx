@@ -1,9 +1,9 @@
 import mods.physics
 
 // another Vec2, unrelated to geometry's
-struct Vec2 { int x, int y }
+data class Vec2 { int x, int y }
 
-struct Sprite { string name, int x }
+data class Sprite { string name, int x }
 
 enum Shape { Circle(float), Square(float) }
 

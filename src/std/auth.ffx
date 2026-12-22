@@ -50,7 +50,7 @@ class Session {
     bool changed
     bool destroyed
     Session() {
-        values = new Map<string, string>()
+        values = Map<string, string>()
         changed = false
         destroyed = false
     }
@@ -107,7 +107,7 @@ void __save_session(Server app, Request req, Response resp) {
         resp.set_cookie(app.session_cookie, "", "Path=/; HttpOnly; SameSite=Lax; Max-Age=0" + secure)
         return
     }
-    Map<string, Json> vals = new Map<string, Json>()
+    Map<string, Json> vals = Map<string, Json>()
     for k, v in req.session.values { vals[k] = JStr(v) }
     Json payload = Json.object().set("e", unix_time_ms() + app.session_max_age * 1000).set("v", JObj(vals))
     string value = sign_value(base64url_encode(payload.to_string()), app.session_secret)

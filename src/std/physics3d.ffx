@@ -194,8 +194,8 @@ class World3D {
     List<Body3D> bodies = []
     List<Contact3D> contacts = []
     int next_id = 1
-    Map<int, bool> touching = new Map<int, bool>()
-    Map<int, float[]> cache = new Map<int, float[]>()
+    Map<int, bool> touching = Map<int, bool>()
+    Map<int, float[]> cache = Map<int, float[]>()
     List<fn(Contact3D) -> void> begin_cbs = []
 
     Body3D add(Body3D b) {
@@ -207,20 +207,20 @@ class World3D {
         return b
     }
     Body3D add_sphere(Vec3 pos, float radius, int type) {
-        Body3D b = new Body3D(type, pos)
+        Body3D b = Body3D(type, pos)
         b.shape = 0
         b.radius = radius
         return add(b)
     }
     Body3D add_box(Vec3 pos, Vec3 size, int type) {
-        Body3D b = new Body3D(type, pos)
+        Body3D b = Body3D(type, pos)
         b.shape = 1
         b.half = size * 0.5
         return add(b)
     }
     // A capsule standing on the Y axis: total height = height (including the round caps).
     Body3D add_capsule(Vec3 pos, float radius, float height, int type) {
-        Body3D b = new Body3D(type, pos)
+        Body3D b = Body3D(type, pos)
         b.shape = 2
         b.radius = radius
         b.half_height = max(0.0, height / 2.0 - radius)
@@ -260,7 +260,7 @@ class World3D {
                 if a.type != 1 && b.type != 1 && !a.sensor && !b.sensor { continue }
                 if (a.layer & b.mask) == 0 || (b.layer & a.mask) == 0 { continue }
                 if a.lo.x > b.hi.x || b.lo.x > a.hi.x || a.lo.y > b.hi.y || b.lo.y > a.hi.y || a.lo.z > b.hi.z || b.lo.z > a.hi.z { continue }
-                Contact3D c = new Contact3D(a, b)
+                Contact3D c = Contact3D(a, b)
                 collide(c)
                 if c.points.len() > 0 {
                     c.key = a.id * 1048576 + b.id
@@ -295,7 +295,7 @@ class World3D {
             c.b.position = c.b.position + c.normal * (d * c.b.inv_mass)
         }
         cache.clear()
-        Map<int, bool> now = new Map<int, bool>()
+        Map<int, bool> now = Map<int, bool>()
         List<Contact3D> began = []
         for c in contacts {
             int m = c.points.len()
@@ -396,7 +396,7 @@ class World3D {
         List<Vec3> pts = []
         List<float> ds = []
         for p in ps {
-            Contact3D t = new Contact3D(box, cap)
+            Contact3D t = Contact3D(box, cap)
             box_sphere(t, box, p, cap.radius, false)
             if t.points.len() > 0 {
                 nsum = nsum + t.normal * t.depths[0]
@@ -633,7 +633,7 @@ class World3D {
         if axis == 1 { nl = Vec3(0.0, sign, 0.0) }
         if axis == 2 { nl = Vec3(0.0, 0.0, sign) }
         if axis < 0 { nl = -d }
-        return new RayHit3D(b, o + d * t0, b.rotation.rotate(nl), t0)
+        return RayHit3D(b, o + d * t0, b.rotation.rotate(nl), t0)
     }
     List<Body3D> touching_bodies(Body3D b) {
         List<Body3D> out = []
@@ -670,7 +670,7 @@ RayHit3D? __ray_sphere(Body3D b, Vec3 o, Vec3 d, Vec3 c, float r, float max_dist
     float t = max(0.0, -bq - sqrt(disc))
     if t > max_dist { return null }
     Vec3 p = o + d * t
-    return new RayHit3D(b, p, (p - c).normalize(), t)
+    return RayHit3D(b, p, (p - c).normalize(), t)
 }
 
 Vec3 __closest_on_seg(Vec3 a, Vec3 b, Vec3 p) {

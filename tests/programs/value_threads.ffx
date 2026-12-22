@@ -1,8 +1,10 @@
 // value structs across threads: channels, closures, parallel writes into a flat array
-value struct Vec2 { float x, float y }
-impl Vec2 { Vec2 add(self, Vec2 o) { return Vec2(self.x + o.x, self.y + o.y) } }
+value class Vec2 {
+    float x, float y
+ Vec2 add(Vec2 o) { return Vec2(self.x + o.x, self.y + o.y) }
+}
 // threads and channels
-Channel<Vec2> ch = new Channel<Vec2>()
+Channel<Vec2> ch = Channel<Vec2>()
 var w = go(() -> { for i in 1..=3 { ch.send(Vec2(float(i), 0.0)) } ch.close() })
 Vec2 acc = Vec2(0.0, 0.0)
 while true {

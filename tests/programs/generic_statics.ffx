@@ -3,16 +3,16 @@
 // a static whose type does not mention one (`made`) is a single variable shared by all.
 class Box<T> {
     static int made = 0
-    static List<T> all = new List<T>()
+    static List<T> all = List<T>()
     static T last
     T v
     Box(T v) { this.v = v; made += 1; all.push(v); last = v }
     static int count() { return all.len() }
     int shared() { return made }
 }
-Box<int> a = new Box<int>(1)
-Box<int> a2 = new Box<int>(2)
-Box<string> b = new Box<string>("x")
+Box<int> a = Box<int>(1)
+Box<int> a2 = Box<int>(2)
+Box<string> b = Box<string>("x")
 print(Box.made, a.shared(), b.shared())
 print(Box<int>.count(), Box<string>.count())
 print(Box<int>.all, Box<string>.all, Box<int>.last, Box<string>.last)
@@ -23,7 +23,7 @@ print(Box<string>.last, Box<int>.last, Box<float>.count(), Box<float>.last)
 
 // reached through a type parameter of a generic function
 class Reg<K> {
-    static Map<string, K> items = new Map<string, K>()
+    static Map<string, K> items = Map<string, K>()
     static int hits = 0
     static void put(string n, K v) { items[n] = v; hits += 1 }
 }

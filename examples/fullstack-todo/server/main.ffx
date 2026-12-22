@@ -14,7 +14,7 @@ Option<Todo> find(int id) {
     }
 }
 
-Server app = new Server()
+Server app = Server()
 app.log_requests(env("FIREFLY_DEV") != "")
 
 app.get("/api/todos", req -> {

@@ -502,13 +502,21 @@ pub fn compile_c_with(prog: &Program, opts: CgOpts) -> Result<String, String> {
     }
 
     let mut bodies = String::new();
+    let mut gen_outs: Vec<String> = Vec::with_capacity(prog.funcs.len());
     for (i, f) in prog.funcs.iter().enumerate() {
         let mut g = FnGen { sh: &mut sh, out: String::new(), nt: 0, nl: 0, loops: Vec::new(), var_tys: f.var_tys.clone(), called: false, lines_on: opts.lines, cur_line: 0 };
         if opts.lines && i == prog.main && opts.names {
             // stack traces: C symbol -> Firefly name (see rt/src/trace.rs)
             g.line(format!("firefly_trace_names((i64)ff_trace_names, {});", prog.funcs.len()));
         }
+        if i == prog.main && crate::debuginfo::profile_on() {
+            g.line(format!("firefly_prof_init((i64)ff_prof_tab, {});", prog.funcs.len()));
+        }
         g.gen_function(f, i == prog.main);
+        gen_outs.push(std::mem::take(&mut g.out));
+    }
+    for (i, f) in prog.funcs.iter().enumerate() {
+        let out = std::mem::take(&mut gen_outs[i]);
         let mut text = String::new();
         if opts.lines {
             // the function's own line (its first statement's) for the header and declarations
@@ -529,7 +537,7 @@ pub fn compile_c_with(prog: &Program, opts: CgOpts) -> Result<String, String> {
                 let _ = writeln!(text, "{} v{id} = {};", ctype(t), dummy(t));
             }
         }
-        text.push_str(&g.out);
+        text.push_str(&out);
         text.push_str("}\n\n");
         match (opts.names, prog.dbg.var_names.get(i)) {
             (true, Some(names)) => bodies.push_str(&rename_locals(&text, names)),
@@ -543,6 +551,15 @@ pub fn compile_c_with(prog: &Program, opts: CgOpts) -> Result<String, String> {
             let _ = write!(t, " \"{}\", \"{}\",", c_escape(n), c_escape(&crate::debuginfo::display_name(prog, i)));
         }
         t.push_str(" 0 };\n");
+        data.push_str(&t);
+    }
+    if crate::debuginfo::profile_on() {
+        // address -> Firefly name, for the profiler's report (rt/src/prof.rs)
+        let mut t = String::from("static const struct { void *f; const char *n; } ff_prof_tab[] = {");
+        for (i, n) in fnames.iter().enumerate() {
+            let _ = write!(t, " {{ (void *){n}, \"{}\" }},", c_escape(&crate::debuginfo::display_name(prog, i)));
+        }
+        t.push_str(" { 0, 0 } };\n");
         data.push_str(&t);
     }
     let mut src = String::new();
@@ -1498,10 +1515,94 @@ impl<'s, 'a> FnGen<'s, 'a> {
 
 /// Translate to C, compile with the system C compiler and link with the runtime library.
 /// `emit_c` additionally keeps the generated C source at that path.
+/// Flags for the C compiler (everything but the input files and output).
+fn c_flags(native: bool) -> Vec<String> {
+    let mut v: Vec<String> = Vec::new();
+    if crate::debuginfo::debug_on() {
+        // for a debugger: no optimisation, full debug info (locals, types)
+        v.extend(["-O0", "-g3", "-fno-omit-frame-pointer"].map(String::from));
+    } else {
+        v.push("-O3".into());
+        if crate::debuginfo::trace_on() {
+            // line tables only (no run-time cost): stack traces map back to .ffx lines
+            v.push("-g1".into());
+        }
+    }
+    v.extend(["-fwrapv", "-fno-strict-aliasing", "-fno-math-errno", "-ffp-contract=off", "-w"].map(String::from));
+    if native {
+        v.push("-march=native".into());
+    }
+    if crate::debuginfo::profile_on() {
+        v.push("-finstrument-functions".into());
+        let cc = crate::driver::find_cc().unwrap_or_default();
+        if !cc.contains("clang") {
+            // the runtime's C helpers (ff_*) are not the program's functions
+            v.push("-finstrument-functions-exclude-function-list=ff_,FF_".into());
+        }
+    }
+    if !crate::codegen::BOUNDS_CHECKS.load(std::sync::atomic::Ordering::Relaxed) {
+        v.push("-DFIREFLY_NO_CHECKS".into());
+    }
+    if let Ok(extra) = std::env::var("FIREFLY_CFLAGS") {
+        v.extend(extra.split_whitespace().map(String::from));
+    }
+    v
+}
+
+/// The build cache folder (`$FIREFLY_CACHE/builds` or the user's cache folder).
+fn build_cache_dir() -> Option<std::path::PathBuf> {
+    if std::env::var("FIREFLY_BUILD_CACHE").map(|v| v == "0").unwrap_or(false) {
+        return None;
+    }
+    let base = if let Some(d) = std::env::var_os("FIREFLY_CACHE") {
+        std::path::PathBuf::from(d)
+    } else if let Some(d) = std::env::var_os("LOCALAPPDATA") {
+        std::path::PathBuf::from(d).join("firefly")
+    } else if let Some(d) = std::env::var_os("XDG_CACHE_HOME") {
+        std::path::PathBuf::from(d).join("firefly")
+    } else {
+        std::path::PathBuf::from(std::env::var_os("HOME")?).join(".cache/firefly")
+    };
+    Some(base.join("builds"))
+}
+
+/// Keep the newest `keep` entries of the build cache.
+fn prune_cache(dir: &Path, keep: usize) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    let mut es: Vec<(std::time::SystemTime, std::path::PathBuf)> =
+        rd.filter_map(|e| e.ok()).filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path()))).collect();
+    if es.len() <= keep {
+        return;
+    }
+    es.sort();
+    for (_, p) in es.iter().take(es.len() - keep) {
+        let _ = std::fs::remove_file(p);
+    }
+}
+
 pub fn build_c(prog: &Program, out: &Path, rt_lib: &[u8], native: bool, emit_c: Option<&Path>) -> Result<(), String> {
     let src = compile_c_with(prog, CgOpts::for_build())?;
     if let Some(p) = emit_c {
         std::fs::write(p, &src).map_err(|e| e.to_string())?;
+    }
+    let cc = crate::driver::find_cc().ok_or("no C compiler found (install gcc or clang, or set CC)")?;
+    let flags = c_flags(native);
+    let mut links: Vec<String> = crate::driver::link_args(&prog.links);
+    links.extend(crate::driver::link_libs().into_iter().map(String::from));
+    // build cache: same C, flags, C compiler and Firefly (runtime) -> same executable
+    let cached = build_cache_dir().map(|d| {
+        let me = std::env::current_exe().ok().and_then(|p| std::fs::metadata(p).ok());
+        let stamp = me.map(|m| format!("{}:{:?}", m.len(), m.modified().ok())).unwrap_or_default();
+        let key = format!("{cc}\n{flags:?}\n{links:?}\n{stamp}\n{}\n{}", env!("CARGO_PKG_VERSION"), src);
+        let h = crate::bundle::sha256(key.as_bytes());
+        let name: String = h.iter().take(16).map(|b| format!("{b:02x}")).collect();
+        (d.clone(), d.join(if cfg!(windows) { format!("{name}.exe") } else { name }))
+    });
+    if let Some((_, hit)) = &cached {
+        if hit.is_file() && std::fs::copy(hit, out).is_ok() {
+            let _ = filetime_touch(hit);
+            return Ok(());
+        }
     }
     let tmp = std::env::temp_dir().join(format!("firefly-build-c-{}", std::process::id()));
     std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
@@ -1509,39 +1610,35 @@ pub fn build_c(prog: &Program, out: &Path, rt_lib: &[u8], native: bool, emit_c: 
     let lib_path = tmp.join("libfirefly_rt.a");
     std::fs::write(&c_path, src).map_err(|e| e.to_string())?;
     std::fs::write(&lib_path, rt_lib).map_err(|e| e.to_string())?;
-    let cc = crate::driver::find_cc().ok_or("no C compiler found (install gcc or clang, or set CC)")?;
     let mut cmd = Command::new(&cc);
-    if crate::debuginfo::debug_on() {
-        // for a debugger: no optimisation, full debug info (locals, types)
-        cmd.args(["-O0", "-g3", "-fno-omit-frame-pointer"]);
-    } else {
-        cmd.arg("-O3");
-        if crate::debuginfo::trace_on() {
-            // line tables only (no run-time cost): stack traces map back to .ffx lines
-            cmd.arg("-g1");
-        }
-    }
-    cmd.args(["-fwrapv", "-fno-strict-aliasing", "-fno-math-errno", "-ffp-contract=off", "-w"]);
-    if native {
-        cmd.arg("-march=native");
-    }
-    if !crate::codegen::BOUNDS_CHECKS.load(std::sync::atomic::Ordering::Relaxed) {
-        cmd.arg("-DFIREFLY_NO_CHECKS");
-    }
-    if let Ok(extra) = std::env::var("FIREFLY_CFLAGS") {
-        cmd.args(extra.split_whitespace());
-    }
+    cmd.args(&flags);
     cmd.arg(&c_path).arg(&lib_path).arg("-o").arg(out);
-    cmd.args(crate::driver::link_args(&prog.links));
-    cmd.args(crate::driver::link_libs());
+    cmd.args(&links);
     let status = cmd.status();
     let keep = std::env::var("FIREFLY_KEEP_C").is_ok();
     if !keep {
         let _ = std::fs::remove_dir_all(&tmp);
     }
     match status {
-        Ok(s) if s.success() => Ok(()),
+        Ok(s) if s.success() => {
+            if let Some((dir, slot)) = &cached {
+                if std::fs::create_dir_all(dir).is_ok() {
+                    let t = slot.with_extension(format!("tmp{}", std::process::id()));
+                    if std::fs::copy(out, &t).is_ok() {
+                        let _ = std::fs::rename(&t, slot);
+                    }
+                    prune_cache(dir, 30);
+                }
+            }
+            Ok(())
+        }
         Ok(s) => Err(format!("C compilation failed ({s}); is '{cc}' a working C compiler?")),
         Err(e) => Err(format!("could not run the C compiler '{cc}': {e}. Install gcc or clang, or set CC.")),
     }
+}
+
+/// Mark a cache entry as recently used (for pruning).
+fn filetime_touch(p: &Path) -> std::io::Result<()> {
+    let f = std::fs::OpenOptions::new().append(true).open(p)?;
+    f.set_modified(std::time::SystemTime::now())
 }

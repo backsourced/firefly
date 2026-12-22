@@ -133,14 +133,22 @@ jobs:
           path: "*.png"
           if-no-files-found: ignore
 
-  # A release archive of the compiler for each OS (on tags v*).
+  # Release archives for the installers (packaging/install.sh, install.ps1) on tags v*:
+  # firefly-<os>-<arch>.tar.gz / .zip (+ .sha256) attached to the GitHub release, plus a .deb.
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [linux, windows, macos]
     strategy:
       matrix:
-        os: [ubuntu-24.04, windows-latest, macos-latest]
+        include:
+          - { os: ubuntu-24.04, name: linux-x64, ext: tar.gz }
+          - { os: ubuntu-24.04-arm, name: linux-arm64, ext: tar.gz }
+          - { os: macos-13, name: macos-x64, ext: tar.gz }
+          - { os: macos-latest, name: macos-arm64, ext: tar.gz }
+          - { os: windows-latest, name: windows-x64, ext: zip }
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -149,8 +157,22 @@ jobs:
         run: |
           (cd rt && cargo build --release)
           cargo build --release
-          mkdir -p dist && cp target/release/firefly* dist/ 2>/dev/null; cp -r README.md docs examples dist/
-      - uses: actions/upload-artifact@v4
+      - name: archive
+        shell: bash
+        run: |
+          mkdir -p pkg/bin
+          if [ "${{ matrix.ext }}" = zip ]; then cp target/release/firefly.exe pkg/bin/; else cp target/release/firefly pkg/bin/ && strip pkg/bin/firefly || true; fi
+          cp -r README.md docs examples pkg/
+          cd pkg
+          if [ "${{ matrix.ext }}" = zip ]; then 7z a ../firefly-${{ matrix.name }}.zip . >/dev/null; else tar -czf ../firefly-${{ matrix.name }}.tar.gz .; fi
+          cd ..
+          f=firefly-${{ matrix.name }}.${{ matrix.ext }}
+          (sha256sum "$f" 2>/dev/null || shasum -a 256 "$f") > "$f.sha256"
+          if [ "${{ matrix.name }}" = linux-x64 ]; then bash packaging/deb/build-deb.sh .; fi
+      - uses: softprops/action-gh-release@v2
         with:
-          name: firefly-${{ matrix.os }}
-          path: dist
+          files: |
+            firefly-*.tar.gz
+            firefly-*.zip
+            firefly-*.sha256
+            firefly_*.deb

@@ -16,11 +16,11 @@ class Stats {
 }
 
 class Sfx {
-    static Sound jump = new Sound(0)
-    static Sound coin = new Sound(0)
-    static Sound hurt = new Sound(0)
-    static Sound win = new Sound(0)
-    static Music music = new Music(0)
+    static Sound jump = Sound(0)
+    static Sound coin = Sound(0)
+    static Sound hurt = Sound(0)
+    static Sound win = Sound(0)
+    static Music music = Music(0)
     static void load() {
         jump = assets.sound("assets/jump.wav")
         coin = assets.sound("assets/coin.wav")
@@ -45,7 +45,7 @@ Color hue(float h) {
 // ---------------------------------------------------------------- title
 
 class TitleScene extends Scene {
-    AnimatedSprite hero = new AnimatedSprite(new SpriteSheet(assets.texture("assets/hero.png"), 16, 16))
+    AnimatedSprite hero = AnimatedSprite(SpriteSheet(assets.texture("assets/hero.png"), 16, 16))
     float bob = 0.0
     float title_y = -40.0
     float t = 0.0
@@ -58,11 +58,11 @@ class TitleScene extends Scene {
     void update(float dt) {
         t += dt
         hero.update(dt)
-        if keys.pressed("Enter") || keys.pressed("Space") || mouse.clicked() || new Gamepad(0).pressed("A") {
+        if keys.pressed("Enter") || keys.pressed("Space") || mouse.clicked() || Gamepad(0).pressed("A") {
             Stats.coins = 0
             Stats.deaths = 0
             Stats.time = 0.0
-            scenes().switch_to(new LevelScene(), 0.6)
+            scenes().switch_to(LevelScene(), 0.6)
         }
     }
     void draw(Renderer r) {
@@ -97,18 +97,18 @@ class Coin {
 class LevelScene extends Scene {
     Tilemap map = Tilemap.load("assets/level1.tmj")
     Texture items = assets.texture("assets/items.png")
-    AnimatedSprite hero = new AnimatedSprite(new SpriteSheet(assets.texture("assets/hero.png"), 16, 16))
-    TileBody body = new TileBody(Vec2(0.0, 0.0), Vec2(10.0, 14.0))
-    World2D world = new World2D(Vec2(0.0, 900.0))
-    Body2D hero_box = new Body2D(Body2D.KINEMATIC, Vec2(0.0, 0.0))
+    AnimatedSprite hero = AnimatedSprite(SpriteSheet(assets.texture("assets/hero.png"), 16, 16))
+    TileBody body = TileBody(Vec2(0.0, 0.0), Vec2(10.0, 14.0))
+    World2D world = World2D(Vec2(0.0, 900.0))
+    Body2D hero_box = Body2D(Body2D.KINEMATIC, Vec2(0.0, 0.0))
     List<Body2D> crates = []
     Texture tiles = assets.texture("assets/tiles.png")
     List<Coin> coins = []
     Vec2 spawn = Vec2(48.0, 100.0)
     Vec2 goal = Vec2(0.0, 0.0)
-    Camera2D cam = new Camera2D()
-    ParticleEmitter sparkle = new ParticleEmitter(300)
-    ParticleEmitter dust = new ParticleEmitter(100)
+    Camera2D cam = Camera2D()
+    ParticleEmitter sparkle = ParticleEmitter(300)
+    ParticleEmitter dust = ParticleEmitter(100)
     bool facing_left = false
     float coyote = 0.0
     float buffer = 0.0
@@ -119,7 +119,7 @@ class LevelScene extends Scene {
 
     void enter() {
         for o in map.objects {
-            if o.type == "coin" { coins.push(new Coin(o.center())) }
+            if o.type == "coin" { coins.push(Coin(o.center())) }
             if o.type == "spawn" { spawn = o.position() }
             if o.type == "goal" { goal = o.center() }
         }
@@ -194,10 +194,10 @@ class LevelScene extends Scene {
     void update(float dt) {
         Stats.time += dt
         if keys.pressed("Escape") || keys.pressed("P") {
-            scenes().push(new PauseScene())
+            scenes().push(PauseScene())
             return
         }
-        Gamepad pad = new Gamepad(0)
+        Gamepad pad = Gamepad(0)
         float dir = keys.axis("Left", "Right") + keys.axis("A", "D") + pad.axis("LeftX")
         dir = clamp(dir, -1.0, 1.0)
         // horizontal: accelerate towards the target speed
@@ -249,7 +249,7 @@ class LevelScene extends Scene {
         if !won && (goal - body.center()).length() < 14.0 {
             won = true
             Sfx.win.play()
-            after(0.6, () -> { scenes().switch_to(new WinScene(), 0.8) })
+            after(0.6, () -> { scenes().switch_to(WinScene(), 0.8) })
         }
         // animation
         if !body.on_ground {
@@ -288,7 +288,7 @@ class LevelScene extends Scene {
 
     void draw(Renderer r) {
         r.clear(map.background)
-        Camera2D view = new Camera2D(cam.position)
+        Camera2D view = Camera2D(cam.position)
         if shake > 0.0 { view.position = cam.position + Vec2(sin(Stats.time * 90.0), cos(Stats.time * 70.0)) * (shake * 10.0) }
         r.camera(view)
         map.draw_with(r, view)
@@ -324,7 +324,7 @@ class PauseScene extends Scene {
     void exit() { Sfx.music.resume() }
     void update(float dt) {
         if keys.pressed("Escape") || keys.pressed("P") || keys.pressed("Enter") { scenes().pop() }
-        if keys.pressed("Q") { scenes().switch_to(new TitleScene(), 0.5) }
+        if keys.pressed("Q") { scenes().switch_to(TitleScene(), 0.5) }
     }
     void draw(Renderer r) {
         r.screen()
@@ -336,7 +336,7 @@ class PauseScene extends Scene {
 
 class WinScene extends Scene {
     float t = 0.0
-    ParticleEmitter fireworks = new ParticleEmitter(600)
+    ParticleEmitter fireworks = ParticleEmitter(600)
     void enter() {
         fireworks.rate = 0.0
         fireworks.speed = 90.0
@@ -354,7 +354,7 @@ class WinScene extends Scene {
     void update(float dt) {
         t += dt
         fireworks.update(dt)
-        if t > 1.0 && (keys.pressed("Enter") || keys.pressed("Space") || mouse.clicked()) { scenes().switch_to(new TitleScene(), 0.6) }
+        if t > 1.0 && (keys.pressed("Enter") || keys.pressed("Space") || mouse.clicked()) { scenes().switch_to(TitleScene(), 0.6) }
     }
     void draw(Renderer r) {
         r.clear(Color::hex(0x1A1C2C))
@@ -369,7 +369,7 @@ class WinScene extends Scene {
 
 class Platformer extends SceneGame {
     Platformer() {
-        super("Green Hills", new TitleScene())
+        super("Green Hills", TitleScene())
         width = 960
         height = 540
         virtual_width = 480
@@ -382,4 +382,4 @@ class Platformer extends SceneGame {
     }
 }
 
-run_game(new Platformer())
+run_game(Platformer())

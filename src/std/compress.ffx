@@ -1,0 +1,20 @@
+// ---------------------------------------------------------------- compression
+// gzip (the .gz / HTTP format) and zlib deflate, on byte strings. Level 0 (fastest, no
+// compression) .. 9 (smallest); 6 is the usual default.
+//   string packed = gzip(read_file("big.log"))
+//   string back = gunzip(packed).unwrap()
+
+string gzip(string data, int level = 6) { return __gzip(data, level) }
+Result<string, string> gunzip(string data) {
+    string out = __gunzip(data)
+    string e = __re_error()
+    if e != "" { return Err("not valid gzip data: {e}") }
+    return Ok(out)
+}
+string deflate(string data, int level = 6) { return __deflate(data, level) }
+Result<string, string> inflate(string data) {
+    string out = __inflate(data)
+    string e = __re_error()
+    if e != "" { return Err("not valid deflate (zlib) data: {e}") }
+    return Ok(out)
+}

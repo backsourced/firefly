@@ -77,6 +77,7 @@ pub mod thread;
 pub mod json;
 pub mod recover;
 pub mod trace;
+pub mod prof;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod net;
 #[cfg(not(target_arch = "wasm32"))]
@@ -85,6 +86,8 @@ pub mod db;
 pub mod fetch;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod backend;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod stdx;
 
 pub fn table() -> Vec<RtFn> {
     let mut v = Vec::new();
@@ -93,12 +96,15 @@ pub fn table() -> Vec<RtFn> {
     v.extend(coll::table_coll());
     v.extend(sys::table_sys());
     v.extend(thread::table_thread());
+    v.extend(prof::table_prof());
     // == more runtime tables (one line each) ==
     v.extend(gui::table_gui());
     #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
     v.extend(ui2::table_ui2());
     #[cfg(not(target_arch = "wasm32"))]
     v.extend(gfx::table_gfx());
+    #[cfg(not(target_arch = "wasm32"))]
+    v.extend(stdx::table_stdx());
     #[cfg(not(target_arch = "wasm32"))]
     v.extend(audio::table_audio());
     #[cfg(not(target_arch = "wasm32"))]

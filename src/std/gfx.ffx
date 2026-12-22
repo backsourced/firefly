@@ -109,13 +109,13 @@ class Texture {
     int handle
     Texture(int handle) { this.handle = handle }
     // PNG or JPEG file.
-    static Texture load(string path) { return new Texture(__gfx_texture_load(path)) }
+    static Texture load(string path) { return Texture(__gfx_texture_load(path)) }
     // w * h packed colours 0xRRGGBB (top byte = 255 - alpha; see pixel()), row by row from the top-left.
-    static Texture from_pixels(int w, int h, int[] pixels) { return new Texture(__gfx_texture_pixels(w, h, pixels)) }
+    static Texture from_pixels(int w, int h, int[] pixels) { return Texture(__gfx_texture_pixels(w, h, pixels)) }
     static Texture from_colors(int w, int h, Color[] colors) {
         int[] px = new int[len(colors)]
         for i in 0..len(colors) { px[i] = __gfx_c(colors[i]) }
-        return new Texture(__gfx_texture_pixels(w, h, px))
+        return Texture(__gfx_texture_pixels(w, h, px))
     }
     // The packed pixel value of a colour (for from_pixels).
     static int pixel(Color c) { return __gfx_c(c) }
@@ -135,9 +135,9 @@ class Font {
     int handle
     Font(int handle) { this.handle = handle }
     // A TrueType/OpenType font file.
-    static Font load(string path) { return new Font(__gfx_font_load(path)) }
+    static Font load(string path) { return Font(__gfx_font_load(path)) }
     // The built-in font (DejaVu Sans).
-    static Font builtin() { return new Font(0) }
+    static Font builtin() { return Font(0) }
     Vec2 measure(string s, float size) { return Vec2(__gfx_text_size(handle, s, size, 0), __gfx_text_size(handle, s, size, 1)) }
     float width(string s, float size) { return __gfx_text_size(handle, s, size, 0) }
 }
@@ -189,7 +189,7 @@ class SpriteSheet {
     int count() { return columns * rows }
     // A new sprite showing cell `index` (row by row from the top-left).
     Sprite sprite(int index) {
-        Sprite s = new Sprite(texture)
+        Sprite s = Sprite(texture)
         set_frame(s, index)
         return s
     }
@@ -217,14 +217,14 @@ class Mesh {
     Mesh(int handle) { this.handle = handle }
     // Unit-sized shapes centred on the origin (cube 1x1x1, sphere/cylinder diameter 1, height 1;
     // plane 1x1 in XZ facing up). `detail` = segments (0 = default).
-    static Mesh cube() { return new Mesh(__gfx_mesh_primitive("cube", 0)) }
-    static Mesh sphere(int detail = 0) { return new Mesh(__gfx_mesh_primitive("sphere", detail)) }
-    static Mesh plane(int subdivisions = 1) { return new Mesh(__gfx_mesh_primitive("plane", subdivisions)) }
-    static Mesh cylinder(int detail = 0) { return new Mesh(__gfx_mesh_primitive("cylinder", detail)) }
+    static Mesh cube() { return Mesh(__gfx_mesh_primitive("cube", 0)) }
+    static Mesh sphere(int detail = 0) { return Mesh(__gfx_mesh_primitive("sphere", detail)) }
+    static Mesh plane(int subdivisions = 1) { return Mesh(__gfx_mesh_primitive("plane", subdivisions)) }
+    static Mesh cylinder(int detail = 0) { return Mesh(__gfx_mesh_primitive("cylinder", detail)) }
     // Your own mesh: 8 floats per vertex (x, y, z, nx, ny, nz, u, v) and 3 indices per triangle
     // (counter-clockwise = front). With compute_normals the nx, ny, nz you pass are replaced.
     static Mesh create(float[] vertices, int[] indices, bool compute_normals = false) {
-        return new Mesh(__gfx_mesh_create(vertices, indices, compute_normals))
+        return Mesh(__gfx_mesh_create(vertices, indices, compute_normals))
     }
     // From positions (and optional uvs, one Vec2 per position; empty = zeros); normals computed.
     static Mesh from_points(Vec3[] positions, Vec2[] uvs, int[] indices) {
@@ -239,7 +239,7 @@ class Mesh {
                 v[i * 8 + 7] = uvs[i].y
             }
         }
-        return new Mesh(__gfx_mesh_create(v, indices, true))
+        return Mesh(__gfx_mesh_create(v, indices, true))
     }
     int vertex_count() { return __gfx_mesh_info(handle, 0) }
     int triangle_count() { return __gfx_mesh_info(handle, 1) }
@@ -252,7 +252,7 @@ class Shader {
     Shader(string wgsl) { this.handle = __gfx_shader_create(wgsl) }
     static Shader load(string path) {
         if !file_exists(path) { panic("cannot load shader '{path}': no such file") }
-        return new Shader(__read_file(path))
+        return Shader(__read_file(path))
     }
 }
 
@@ -285,25 +285,24 @@ class Material {
 
 // Position, rotation and scale (a value: builder methods return a changed copy).
 //   Transform::at(Vec3(0.0, 1.0, 0.0)).scaled(2.0).rotated_y(0.5)
-value struct Transform { Vec3 position, Quat rotation, Vec3 scale }
-
-impl Transform {
-    Transform identity() { return Transform(Vec3(0.0, 0.0, 0.0), Quat(0.0, 0.0, 0.0, 1.0), Vec3(1.0, 1.0, 1.0)) }
-    Transform at(Vec3 p) { return Transform(p, Quat(0.0, 0.0, 0.0, 1.0), Vec3(1.0, 1.0, 1.0)) }
-    Transform moved(self, Vec3 d) { return Transform(self.position + d, self.rotation, self.scale) }
-    Transform with_position(self, Vec3 p) { return Transform(p, self.rotation, self.scale) }
-    Transform with_rotation(self, Quat q) { return Transform(self.position, q, self.scale) }
-    Transform scaled(self, float s) { return Transform(self.position, self.rotation, Vec3(s, s, s)) }
-    Transform scaled3(self, Vec3 s) { return Transform(self.position, self.rotation, s) }
+value class Transform {
+    Vec3 position, Quat rotation, Vec3 scale
+    static Transform identity() { return Transform(Vec3(0.0, 0.0, 0.0), Quat(0.0, 0.0, 0.0, 1.0), Vec3(1.0, 1.0, 1.0)) }
+    static Transform at(Vec3 p) { return Transform(p, Quat(0.0, 0.0, 0.0, 1.0), Vec3(1.0, 1.0, 1.0)) }
+    Transform moved(Vec3 d) { return Transform(self.position + d, self.rotation, self.scale) }
+    Transform with_position(Vec3 p) { return Transform(p, self.rotation, self.scale) }
+    Transform with_rotation(Quat q) { return Transform(self.position, q, self.scale) }
+    Transform scaled(float s) { return Transform(self.position, self.rotation, Vec3(s, s, s)) }
+    Transform scaled3(Vec3 s) { return Transform(self.position, self.rotation, s) }
     // Rotate further by `angle` radians about a world axis.
-    Transform rotated(self, Vec3 axis, float angle) {
+    Transform rotated(Vec3 axis, float angle) {
         return Transform(self.position, (Quat::from_axis_angle(axis, angle) * self.rotation).normalize(), self.scale)
     }
-    Transform rotated_x(self, float a) { return self.rotated(Vec3(1.0, 0.0, 0.0), a) }
-    Transform rotated_y(self, float a) { return self.rotated(Vec3(0.0, 1.0, 0.0), a) }
-    Transform rotated_z(self, float a) { return self.rotated(Vec3(0.0, 0.0, 1.0), a) }
+    Transform rotated_x(float a) { return self.rotated(Vec3(1.0, 0.0, 0.0), a) }
+    Transform rotated_y(float a) { return self.rotated(Vec3(0.0, 1.0, 0.0), a) }
+    Transform rotated_z(float a) { return self.rotated(Vec3(0.0, 0.0, 1.0), a) }
     // translation * rotation * scale (column-major, column vectors)
-    Mat4 matrix(self) { return Mat4::translation(self.position) * self.rotation.to_mat4() * Mat4::scaling(self.scale) }
+    Mat4 matrix() { return Mat4::translation(self.position) * self.rotation.to_mat4() * Mat4::scaling(self.scale) }
 }
 
 // Scene graph node: a transform relative to its parent, optionally a mesh to draw, and children.
@@ -317,7 +316,7 @@ class SceneNode {
     Color tint = Color(1.0, 1.0, 1.0, 1.0)
     bool visible = true
     Skin? skin = null              // skinned mesh (glTF): drawn with the skin's joint palette
-    List<SceneNode> children = new List<SceneNode>()
+    List<SceneNode> children = List<SceneNode>()
     SceneNode() {}
     SceneNode(Mesh mesh, Material material) {
         this.mesh = mesh
@@ -365,7 +364,7 @@ class Camera3D {
 
 // Orbit camera helper: drag with the left mouse button (or arrow keys) to rotate, wheel to zoom.
 class OrbitCamera {
-    Camera3D camera = new Camera3D()
+    Camera3D camera = Camera3D()
     Vec3 center = Vec3(0.0, 0.0, 0.0)
     float yaw = 0.6
     float pitch = 0.45
@@ -395,7 +394,7 @@ class OrbitCamera {
 
 // Free-fly camera helper: WASD + Space/Shift (or E/Q) to move, mouse to look (lock the cursor).
 class FlyCamera {
-    Camera3D camera = new Camera3D()
+    Camera3D camera = Camera3D()
     float yaw = 0.0                // 0 looks towards -Z
     float pitch = 0.0
     float speed = 5.0
@@ -656,8 +655,8 @@ abstract class Game {
     // update() runs this often (seconds), however fast frames are drawn.
     float fixed_dt = 1.0 / 60.0
 
-    Keyboard keys = new Keyboard()
-    Mouse mouse = new Mouse()
+    Keyboard keys = Keyboard()
+    Mouse mouse = Mouse()
     // How far (0..1) the time is between the last update and the next: for smooth drawing.
     float alpha = 0.0
 
@@ -672,7 +671,7 @@ abstract class Game {
 
     // End the game after this frame.
     void quit() { __gfx_quit() }
-    Gamepad gamepad(int i) { return new Gamepad(i) }
+    Gamepad gamepad(int i) { return Gamepad(i) }
     int gamepad_count() { return __gfx_pad_count() }
     // Game-coordinate size (the virtual resolution, or the window size in logical pixels).
     Vec2 screen_size() { return Vec2(__gfx_size(0), __gfx_size(1)) }
@@ -695,7 +694,7 @@ abstract class Game {
 // timers), draw, present. Returns false (after stop() and shutdown) when the game ends.
 class __GameLoop {
     Game game
-    Renderer r = new Renderer()
+    Renderer r = Renderer()
     float step
     float acc = 0.0
     __GameLoop(Game game) {
@@ -748,7 +747,7 @@ void run_game(Game game) {
     __gfx_virtual(game.virtual_width, game.virtual_height)
     __gfx_open(game.title, game.width, game.height, flags, game.msaa)
     game.start()
-    __GameLoop l = new __GameLoop(game)
+    __GameLoop l = __GameLoop(game)
     if __gfx_run_async(() -> { l.frame() }) { return }
     while l.frame() {}
 }

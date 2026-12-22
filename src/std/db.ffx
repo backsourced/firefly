@@ -48,7 +48,7 @@ class Row {
     }
     /// The row as a JSON object {column: value}.
     Json to_json() {
-        Map<string, Json> m = new Map<string, Json>()
+        Map<string, Json> m = Map<string, Json>()
         for i, n in names { m[n] = vals[i] }
         return JObj(m)
     }
@@ -57,15 +57,15 @@ class Row {
 
 /// A list of rows as a JSON array of objects.
 Json rows_to_json(List<Row> rows) {
-    List<Json> out = new List<Json>()
+    List<Json> out = List<Json>()
     for r in rows { out.push(r.to_json()) }
     return JArr(out)
 }
 
-struct __DbParams { List<int> kinds, List<int> vals, List<string> strs }
+data class __DbParams { List<int> kinds, List<int> vals, List<string> strs }
 
 __DbParams __db_params(List<Json> ps) {
-    __DbParams p = __DbParams(new List<int>(), new List<int>(), new List<string>())
+    __DbParams p = __DbParams(List<int>(), List<int>(), List<string>())
     for v in ps {
         match v {
             JNull => { p.kinds.push(0); p.vals.push(0) },
@@ -84,16 +84,16 @@ __DbParams __db_params(List<Json> ps) {
 List<Row> __db_rows(List<int> tape, List<string> strs) {
     int ncols = tape[0]
     int nrows = tape[1]
-    List<string> names = new List<string>()
-    Map<string, int> index = new Map<string, int>()
+    List<string> names = List<string>()
+    Map<string, int> index = Map<string, int>()
     for i in 0..ncols {
         names.push(strs[i])
         if !index.has(strs[i]) { index[strs[i]] = i }
     }
-    List<Row> rows = new List<Row>()
+    List<Row> rows = List<Row>()
     int at = 2
     for r in 0..nrows {
-        List<Json> vals = new List<Json>()
+        List<Json> vals = List<Json>()
         for c in 0..ncols {
             int k = tape[at]
             int x = tape[at + 1]
@@ -104,7 +104,7 @@ List<Row> __db_rows(List<int> tape, List<string> strs) {
             else if k == 4 { vals.push(JBool(x != 0)) }
             else { vals.push(JStr(strs[x])) }
         }
-        rows.push(new Row(index, names, vals))
+        rows.push(Row(index, names, vals))
     }
     return rows
 }
@@ -120,13 +120,13 @@ class Db {
     static Result<Db, string> open(string path) {
         int h = __db_open(path)
         if h < 0 { return Err(__db_error()) }
-        return Ok(new Db(h, path))
+        return Ok(Db(h, path))
     }
     /// A new private in-memory database.
     static Db memory() {
         int h = __db_open(":memory:")
         if h < 0 { panic(__db_error()) }
-        return new Db(h, ":memory:")
+        return Db(h, ":memory:")
     }
     /// Runs one statement; returns the number of rows it changed.
     Result<int, string> exec(string sql, List<Json> params = []) {
@@ -143,7 +143,7 @@ class Db {
     /// Runs a query and returns all its rows.
     Result<List<Row>, string> query(string sql, List<Json> params = []) {
         __DbParams p = __db_params(params)
-        List<string> strs = new List<string>()
+        List<string> strs = List<string>()
         List<int> tape = __db_query(handle, sql, p.kinds, p.vals, p.strs, strs)
         if tape.len() == 0 { return Err(__db_error()) }
         return Ok(__db_rows(tape, strs))
@@ -165,7 +165,7 @@ class Db {
     /// Runs `f` inside a transaction: committed if it returns Ok, rolled back on Err or panic.
     Result<bool, string> transaction(fn() -> Result<bool, string> f) {
         begin()?
-        List<Result<bool, string>> slot = new List<Result<bool, string>>()
+        List<Result<bool, string>> slot = List<Result<bool, string>>()
         bool panicked = __catch(() -> { slot.push(f()) })
         if panicked {
             rollback()
@@ -195,7 +195,7 @@ class Pg {
     static Result<Pg, string> connect(string url, int pool_size = 10) {
         int h = __pg_connect(url, pool_size)
         if h < 0 { return Err(__pg_error()) }
-        return Ok(new Pg(h))
+        return Ok(Pg(h))
     }
     /// Runs one statement; returns the number of rows it changed.
     Result<int, string> exec(string sql, List<Json> params = []) {
@@ -211,7 +211,7 @@ class Pg {
     }
     Result<List<Row>, string> query(string sql, List<Json> params = []) {
         __DbParams p = __db_params(params)
-        List<string> strs = new List<string>()
+        List<string> strs = List<string>()
         List<int> tape = __pg_query(handle, sql, p.kinds, p.vals, p.strs, strs)
         if tape.len() == 0 { return Err(__pg_error()) }
         return Ok(__db_rows(tape, strs))
@@ -228,13 +228,13 @@ class Pg {
     Result<bool, string> transaction(fn(Pg) -> Result<bool, string> f) {
         int c = __pg_acquire(handle)
         if c == 0 { return Err(__pg_error()) }
-        Pg tx = new Pg(c)
+        Pg tx = Pg(c)
         Result<int, string> b = tx.exec("BEGIN")
         if b.is_err() {
             __pg_release(c)
             return Err(__pg_error())
         }
-        List<Result<bool, string>> slot = new List<Result<bool, string>>()
+        List<Result<bool, string>> slot = List<Result<bool, string>>()
         bool panicked = __catch(() -> { slot.push(f(tx)) })
         Result<bool, string> r = if panicked { Err("panic in transaction: " + __panic_message()) } else { slot[0] }
         if r.is_ok() {

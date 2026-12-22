@@ -3,35 +3,94 @@
   "name": "Firefly",
   "scopeName": "source.ffx",
   "patterns": [
-    { "include": "#comments" },
-    { "include": "#strings" },
-    { "include": "#chars" },
-    { "include": "#numbers" },
-    { "include": "#declarations" },
-    { "include": "#keywords" },
-    { "include": "#types" },
-    { "include": "#functions" },
-    { "include": "#operators" }
+    {
+      "include": "#comments"
+    },
+    {
+      "include": "#strings"
+    },
+    {
+      "include": "#chars"
+    },
+    {
+      "include": "#numbers"
+    },
+    {
+      "include": "#declarations"
+    },
+    {
+      "include": "#keywords"
+    },
+    {
+      "include": "#types"
+    },
+    {
+      "include": "#functions"
+    },
+    {
+      "include": "#operators"
+    }
   ],
   "repository": {
     "comments": {
       "patterns": [
-        { "name": "comment.line.documentation.ffx", "match": "///.*$" },
-        { "name": "comment.line.double-slash.ffx", "match": "//.*$" },
-        { "name": "comment.block.ffx", "begin": "/\\*", "end": "\\*/" }
+        {
+          "name": "comment.line.documentation.ffx",
+          "match": "///.*$"
+        },
+        {
+          "name": "comment.line.double-slash.ffx",
+          "match": "//.*$"
+        },
+        {
+          "name": "comment.block.ffx",
+          "begin": "/\\*",
+          "end": "\\*/"
+        }
       ]
     },
     "strings": {
-      "name": "string.quoted.double.ffx",
-      "begin": "\"", "end": "\"",
       "patterns": [
-        { "name": "constant.character.escape.ffx", "match": "\\\\." },
         {
-          "name": "meta.interpolation.ffx",
-          "begin": "\\{", "end": "\\}",
-          "beginCaptures": { "0": { "name": "punctuation.section.interpolation.begin.ffx" } },
-          "endCaptures": { "0": { "name": "punctuation.section.interpolation.end.ffx" } },
-          "patterns": [ { "include": "$self" } ]
+          "name": "string.quoted.raw.hashed.firefly",
+          "begin": "r#\"",
+          "end": "\"#"
+        },
+        {
+          "name": "string.quoted.raw.firefly",
+          "begin": "\\br\"",
+          "end": "\"|$"
+        },
+        {
+          "name": "string.quoted.double.ffx",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.ffx",
+              "match": "\\\\."
+            },
+            {
+              "name": "meta.interpolation.ffx",
+              "begin": "\\{",
+              "end": "\\}",
+              "beginCaptures": {
+                "0": {
+                  "name": "punctuation.section.interpolation.begin.ffx"
+                }
+              },
+              "endCaptures": {
+                "0": {
+                  "name": "punctuation.section.interpolation.end.ffx"
+                }
+              },
+              "patterns": [
+                {
+                  "include": "$self"
+                }
+              ]
+            }
+          ]
         }
       ]
     },
@@ -41,55 +100,127 @@
     },
     "numbers": {
       "patterns": [
-        { "name": "constant.numeric.hex.ffx", "match": "\\b0x[0-9A-Fa-f_]+\\b" },
-        { "name": "constant.numeric.binary.ffx", "match": "\\b0b[01_]+\\b" },
-        { "name": "constant.numeric.octal.ffx", "match": "\\b0o[0-7_]+\\b" },
-        { "name": "constant.numeric.float.ffx", "match": "\\b[0-9][0-9_]*\\.[0-9][0-9_]*([eE][+-]?[0-9]+)?\\b" },
-        { "name": "constant.numeric.float.ffx", "match": "\\b[0-9][0-9_]*[eE][+-]?[0-9]+\\b" },
-        { "name": "constant.numeric.integer.ffx", "match": "\\b[0-9][0-9_]*\\b" }
+        {
+          "name": "constant.numeric.hex.ffx",
+          "match": "\\b0x[0-9A-Fa-f_]+\\b"
+        },
+        {
+          "name": "constant.numeric.binary.ffx",
+          "match": "\\b0b[01_]+\\b"
+        },
+        {
+          "name": "constant.numeric.octal.ffx",
+          "match": "\\b0o[0-7_]+\\b"
+        },
+        {
+          "name": "constant.numeric.float.ffx",
+          "match": "\\b[0-9][0-9_]*\\.[0-9][0-9_]*([eE][+-]?[0-9]+)?\\b"
+        },
+        {
+          "name": "constant.numeric.float.ffx",
+          "match": "\\b[0-9][0-9_]*[eE][+-]?[0-9]+\\b"
+        },
+        {
+          "name": "constant.numeric.integer.ffx",
+          "match": "\\b[0-9][0-9_]*\\b"
+        }
       ]
     },
     "declarations": {
       "patterns": [
         {
           "match": "\\b(?:value\\s+)?(class|interface|struct|enum|trait)\\s+([A-Za-z_][A-Za-z0-9_]*)",
-          "captures": { "1": { "name": "keyword.declaration.ffx" }, "2": { "name": "entity.name.type.ffx" } }
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.ffx"
+            },
+            "2": {
+              "name": "entity.name.type.ffx"
+            }
+          }
         },
         {
           "match": "\\b(unit)\\s+([A-Za-z_][A-Za-z0-9_]*)",
-          "captures": { "1": { "name": "keyword.declaration.ffx" }, "2": { "name": "entity.name.type.unit.ffx" } }
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.ffx"
+            },
+            "2": {
+              "name": "entity.name.type.unit.ffx"
+            }
+          }
         },
         {
           "match": "\\b(macro)\\s+([A-Za-z_][A-Za-z0-9_]*)",
-          "captures": { "1": { "name": "keyword.declaration.ffx" }, "2": { "name": "entity.name.function.macro.ffx" } }
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.ffx"
+            },
+            "2": {
+              "name": "entity.name.function.macro.ffx"
+            }
+          }
         }
       ]
     },
     "keywords": {
       "patterns": [
-        { "name": "keyword.control.ffx", "match": "\\b(if|else|while|for|in|step|match|return|break|continue|try|catch|finally|throw|throws|await|async|go|yield)\\b" },
-        { "name": "keyword.other.ffx", "match": "\\b(var|const|fn|impl|import|new|extends|implements|this|super|self|is|as|unsafe|extern|link|asm|macro|unit|let)\\b" },
-        { "name": "storage.modifier.ffx", "match": "\\b(public|private|protected|static|abstract|final|override|value)\\b" },
-        { "name": "keyword.declaration.ffx", "match": "\\b(class|interface|struct|enum|trait)\\b" },
-        { "name": "constant.language.ffx", "match": "\\b(true|false|null|None|Some|Ok|Err|PI|E)\\b" }
+        {
+          "name": "keyword.control.ffx",
+          "match": "\\b(if|else|while|for|in|step|match|return|break|continue|try|catch|finally|throw|throws|await|async|go|yield)\\b"
+        },
+        {
+          "name": "keyword.other.ffx",
+          "match": "\\b(var|const|fn|impl|import|new|extends|implements|this|super|self|is|as|unsafe|extern|link|asm|macro|unit|let)\\b"
+        },
+        {
+          "name": "storage.modifier.ffx",
+          "match": "\\b(public|private|protected|static|abstract|final|override|value)\\b"
+        },
+        {
+          "name": "keyword.declaration.ffx",
+          "match": "\\b(class|interface|struct|enum|trait)\\b"
+        },
+        {
+          "name": "constant.language.ffx",
+          "match": "\\b(true|false|null|None|Some|Ok|Err|PI|E)\\b"
+        }
       ]
     },
     "types": {
       "patterns": [
-        { "name": "storage.type.primitive.ffx", "match": "\\b(int|float|bool|string|void|char|byte|i8|i16|i32|i64|u8|u16|u32|u64|f32|f64)\\b" },
-        { "name": "entity.name.type.ffx", "match": "\\b[A-Z][A-Za-z0-9_]*\\b" }
+        {
+          "name": "storage.type.primitive.ffx",
+          "match": "\\b(int|float|bool|string|void|char|byte|i8|i16|i32|i64|u8|u16|u32|u64|f32|f64)\\b"
+        },
+        {
+          "name": "entity.name.type.ffx",
+          "match": "\\b[A-Z][A-Za-z0-9_]*\\b"
+        }
       ]
     },
     "functions": {
       "patterns": [
-        { "name": "entity.name.function.ffx", "match": "\\b[a-z_][A-Za-z0-9_]*(?=\\s*\\()" }
+        {
+          "name": "entity.name.function.ffx",
+          "match": "\\b[a-z_][A-Za-z0-9_]*(?=\\s*\\()"
+        }
       ]
     },
     "operators": {
       "patterns": [
-        { "name": "keyword.operator.arrow.ffx", "match": "->|=>" },
-        { "name": "keyword.operator.range.ffx", "match": "\\.\\.=?" },
-        { "name": "keyword.operator.ffx", "match": "\\*\\*|==|!=|<=|>=|&&|\\|\\||<<|>>|[-+*/%=<>!&|^~?]" }
+        {
+          "name": "keyword.operator.arrow.ffx",
+          "match": "->|=>"
+        },
+        {
+          "name": "keyword.operator.range.ffx",
+          "match": "\\.\\.=?"
+        },
+        {
+          "name": "keyword.operator.ffx",
+          "match": "\\*\\*|==|!=|<=|>=|&&|\\|\\||<<|>>|[-+*/%=<>!&|^~?]"
+        }
       ]
     }
   }

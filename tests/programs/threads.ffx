@@ -4,7 +4,7 @@ var t1 = spawn(() -> fib(20))
 var t2 = spawn(() -> fib(21))
 print(t1.join(), t2.join())
 
-Channel<int> ch = new Channel<int>()
+Channel<int> ch = Channel<int>()
 var producer = go(() -> {
     for i in 1..=5 { ch.send(i * i) }
     ch.close()
@@ -19,9 +19,9 @@ while true {
 print("total", total)
 producer.join()
 
-Mutex m = new Mutex()
-Atomic counter = new Atomic(0)
-List<Thread<bool>> ts = new List<Thread<bool>>()
+Mutex m = Mutex()
+Atomic counter = Atomic(0)
+List<Thread<bool>> ts = List<Thread<bool>>()
 for k in 0..4 {
     ts.push(go(() -> {
         for j in 0..100 {
@@ -33,7 +33,7 @@ for k in 0..4 {
 join_all(ts)
 print("counter", counter.get())
 
-WaitGroup wg = new WaitGroup()
+WaitGroup wg = WaitGroup()
 List<int> results = [0, 0, 0, 0]
 wg.add(4)
 for k in 0..4 {

@@ -13,11 +13,11 @@ class Holder {
     }
 }
 int n = 1024
-List<Holder> hs = new List<Holder>()
-List<Item> items = new List<Item>()
+List<Holder> hs = List<Holder>()
+List<Item> items = List<Item>()
 for i in 0..n {
-    hs.push(new Holder(new Item(i), new Item(-i)))
-    items.push(new Item(i * 7))
+    hs.push(Holder(Item(i), Item(-i)))
+    items.push(Item(i * 7))
 }
 Item[] arr = items.to_array()
 int sum = 0

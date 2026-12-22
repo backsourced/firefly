@@ -228,9 +228,9 @@ class World2D {
     List<Body2D> bodies = []
     List<Contact2D> contacts = []
     int next_id = 1
-    Map<int, bool> touching = new Map<int, bool>()
-    Map<int, Contact2D> pairs = new Map<int, Contact2D>()
-    Map<int, Vec4> cache = new Map<int, Vec4>()       // warm start impulses per pair
+    Map<int, bool> touching = Map<int, bool>()
+    Map<int, Contact2D> pairs = Map<int, Contact2D>()
+    Map<int, Vec4> cache = Map<int, Vec4>()       // warm start impulses per pair
     List<fn(Contact2D) -> void> begin_cbs = []
     List<fn(Body2D, Body2D) -> void> end_cbs = []
     int steps = 0
@@ -247,7 +247,7 @@ class World2D {
         return b
     }
     Body2D add_circle(Vec2 pos, float radius, int type) {
-        Body2D b = new Body2D(type, pos)
+        Body2D b = Body2D(type, pos)
         b.shape = 0
         b.radius = radius
         return add(b)
@@ -278,7 +278,7 @@ class World2D {
             int k = if area > 0.0 { i } else { n - 1 - i }
             vs[i] = points[k] - c
         }
-        Body2D b = new Body2D(type, pos + c)
+        Body2D b = Body2D(type, pos + c)
         b.shape = 1
         b.verts = vs
         b.normals = new Vec2[n]
@@ -349,7 +349,7 @@ class World2D {
         }
         // 6. remember impulses, fire events
         cache.clear()
-        Map<int, bool> now = new Map<int, bool>()
+        Map<int, bool> now = Map<int, bool>()
         List<Contact2D> began = []
         for c in contacts {
             cache[c.key] = Vec4(c.pn0, c.pn1, c.pt0, c.pt1)
@@ -361,7 +361,7 @@ class World2D {
             if !now.has(k) { ended.push(k) }
         }
         Map<int, Contact2D> old_pairs = pairs
-        pairs = new Map<int, Contact2D>()
+        pairs = Map<int, Contact2D>()
         for c in contacts { pairs[c.key] = c }
         touching = now
         for c in began {
@@ -413,7 +413,7 @@ class World2D {
                     p = b
                     q = a
                 }
-                Contact2D c = new Contact2D(p, q)
+                Contact2D c = Contact2D(p, q)
                 collide(c)
                 if c.count > 0 {
                     c.key = p.id * 1048576 + q.id
@@ -711,7 +711,7 @@ class World2D {
             if t < 0.0 || t > 1.0 { return null }
             Vec2 p = from + d * t
             Vec2 nrm = (p - b.position).normalize()
-            return new RayHit2D(b, p, nrm, t, t * len_)
+            return RayHit2D(b, p, nrm, t, t * len_)
         }
         b.update_cache()
         float t0 = 0.0
@@ -735,9 +735,9 @@ class World2D {
             }
             if t1 < t0 { return null }
         }
-        if face < 0 { return new RayHit2D(b, from, (from - b.position).normalize(), 0.0, 0.0) }
+        if face < 0 { return RayHit2D(b, from, (from - b.position).normalize(), 0.0, 0.0) }
         Vec2 p = from + d * t0
-        return new RayHit2D(b, p, b.wnormals[face], t0, t0 * len_)
+        return RayHit2D(b, p, b.wnormals[face], t0, t0 * len_)
     }
     List<Body2D> query_point(Vec2 p) {
         List<Body2D> out = []

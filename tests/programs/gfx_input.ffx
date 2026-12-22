@@ -42,7 +42,7 @@ class Probe extends Game {
 }
 
 gfx_script("frames:5; hold:Right=30; key:Space; hold:W=60; mouse:100,50; click; wheel:2; wheel:1; type:hi!; pad:A; axis:LeftX=0.5; frames:3; key:Escape; frames:100")
-Probe p = new Probe()
+Probe p = Probe()
 run_game(p)
 print("x = {p.pos.x:.2}, y = {p.pos.y:.2}")
 print("jumps = {p.jumps}, clicks = {p.clicks} at {p.click_at.x},{p.click_at.y}, wheel = {p.wheel}")

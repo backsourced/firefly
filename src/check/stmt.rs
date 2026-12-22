@@ -267,7 +267,7 @@ impl Checker {
                     if self.consts.contains_key(name) {
                         return err(target.line, target.col, format!("cannot assign to constant '{name}'"));
                     }
-                    return err(target.line, target.col, format!("undefined variable '{name}'"));
+                    return err(target.line, target.col, format!("undefined variable '{name}'{}", self.hint_name(name)));
                 };
                 if self.ctx().boxed.contains(&id) {
                     let el = match self.shallow(&ty) {

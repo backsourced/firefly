@@ -45,7 +45,7 @@ impl<T> List<T> {
         return Some(self.pop())
     }
     List<T> copy(self) {
-        List<T> out = new List<T>()
+        List<T> out = List<T>()
         for x in self { out.push(x) }
         return out
     }
@@ -80,12 +80,12 @@ impl<T> List<T> {
         self[j] = t
     }
     List<U> map<U>(self, fn(T) -> U f) {
-        List<U> out = new List<U>()
+        List<U> out = List<U>()
         for x in self { out.push(f(x)) }
         return out
     }
     List<T> filter(self, fn(T) -> bool f) {
-        List<T> out = new List<T>()
+        List<T> out = List<T>()
         for x in self { if f(x) { out.push(x) } }
         return out
     }
@@ -108,12 +108,12 @@ impl<T> List<T> {
         return None
     }
     List<(int, T)> enumerate(self) {
-        List<(int, T)> out = new List<(int, T)>()
+        List<(int, T)> out = List<(int, T)>()
         for i, x in self { out.push((i, x)) }
         return out
     }
     List<(T, U)> zip<U>(self, List<U> other) {
-        List<(T, U)> out = new List<(T, U)>()
+        List<(T, U)> out = List<(T, U)>()
         int n = min(self.len(), other.len())
         for i in 0..n { out.push((self[i], other[i])) }
         return out
@@ -227,7 +227,7 @@ impl List<string> {
 
 impl<T> T[] {
     List<T> to_list(self) {
-        List<T> out = new List<T>()
+        List<T> out = List<T>()
         for x in self { out.push(x) }
         return out
     }
@@ -281,7 +281,7 @@ impl<K, V> Map<K, V> {
         return fallback
     }
     List<(K, V)> items(self) {
-        List<(K, V)> out = new List<(K, V)>()
+        List<(K, V)> out = List<(K, V)>()
         for k, v in self { out.push((k, v)) }
         return out
     }
@@ -394,7 +394,7 @@ int gcd(int a, int b) {
 }
 
 List<int> range(int a, int b) {
-    List<int> out = new List<int>()
+    List<int> out = List<int>()
     for i in a..b { out.push(i) }
     return out
 }
@@ -478,7 +478,7 @@ impl<T> List<T> {
         int n = self.len()
         int a = __clamp_idx(lo, n)
         int b = __clamp_idx(hi, n)
-        List<T> out = new List<T>()
+        List<T> out = List<T>()
         for i in a..b { out.push(self[i]) }
         return out
     }
@@ -515,43 +515,42 @@ impl string {
 
 // ------------------------------------------------------------------ Set
 
-struct Set<T> { Map<T, bool> items }
-
-impl<T> Set<T> {
-    Set<T> new() { return Set(new Map<T, bool>()) }
-    void add(self, T x) { self.items.set(x, true) }
-    bool has(self, T x) { return self.items.has(x) }
-    bool remove(self, T x) { return self.items.remove(x) }
-    int len(self) { return self.items.len() }
-    bool is_empty(self) { return self.items.len() == 0 }
-    void clear(self) { self.items.clear() }
-    List<T> to_list(self) { return self.items.keys() }
-    Set<T> copy(self) {
-        Set<T> out = new Set<T>()
+data class Set<T> {
+    Map<T, bool> items
+    static Set<T> new() { return Set(Map<T, bool>()) }
+    void add(T x) { self.items.set(x, true) }
+    bool has(T x) { return self.items.has(x) }
+    bool remove(T x) { return self.items.remove(x) }
+    int len() { return self.items.len() }
+    bool is_empty() { return self.items.len() == 0 }
+    void clear() { self.items.clear() }
+    List<T> to_list() { return self.items.keys() }
+    Set<T> copy() {
+        Set<T> out = Set<T>()
         for x in self.to_list() { out.add(x) }
         return out
     }
-    Set<T> union(self, Set<T> o) {
+    Set<T> union(Set<T> o) {
         Set<T> out = self.copy()
         for x in o.to_list() { out.add(x) }
         return out
     }
-    Set<T> intersect(self, Set<T> o) {
-        Set<T> out = new Set<T>()
+    Set<T> intersect(Set<T> o) {
+        Set<T> out = Set<T>()
         for x in self.to_list() { if o.has(x) { out.add(x) } }
         return out
     }
-    Set<T> difference(self, Set<T> o) {
-        Set<T> out = new Set<T>()
+    Set<T> difference(Set<T> o) {
+        Set<T> out = Set<T>()
         for x in self.to_list() { if !o.has(x) { out.add(x) } }
         return out
     }
-    bool is_subset(self, Set<T> o) {
+    bool is_subset(Set<T> o) {
         for x in self.to_list() { if !o.has(x) { return false } }
         return true
     }
-    bool eq(self, Set<T> o) { return self.len() == o.len() && self.is_subset(o) }
-    string to_string(self) {
+    bool eq(Set<T> o) { return self.len() == o.len() && self.is_subset(o) }
+    string to_string() {
         string out = "\{"
         bool first = true
         for x in self.to_list() {
@@ -600,29 +599,28 @@ char char_of(int code) { return code as char }
 // modify with a Mutex (or `with_lock`); threads may write *different* elements of a list or
 // array concurrently as long as nobody resizes it.
 
-struct Thread<T> { int id, List<T> slot }
-
-impl<T> Thread<T> {
+data class Thread<T> {
+    int id, List<T> slot
     /// Waits for the thread and returns its result.
-    T join(self) {
+    T join() {
         __thread_join(self.id)
         return self.slot[0]
     }
     /// `await` on a task is the same as joining it.
-    T await(self) { return self.join() }
-    bool is_done(self) { return __thread_done(self.id) }
+    T await() { return self.join() }
+    bool is_done() { return __thread_done(self.id) }
 }
 
 /// Runs `f` on a new thread; `join()` returns its result.
 Thread<T> spawn<T>(fn() -> T f) {
-    List<T> slot = new List<T>()
+    List<T> slot = List<T>()
     int id = __thread_spawn(() -> { slot.push(f()) })
     return Thread(id, slot)
 }
 
 /// Runs a function without a result on a new thread.
 Thread<bool> go(fn() -> void f) {
-    List<bool> slot = new List<bool>()
+    List<bool> slot = List<bool>()
     int id = __thread_spawn(() -> {
         f()
         slot.push(true)
@@ -635,13 +633,12 @@ void join_all<T>(List<Thread<T>> ts) {
 }
 
 /// A mutual-exclusion lock. Waiting for it lets the garbage collector run.
-struct Mutex { int[] cell }
-
-impl Mutex {
-    Mutex new() { return Mutex(__sync_new(1)) }
-    void lock(self) { __mutex_lock(self.cell) }
-    bool try_lock(self) { return __mutex_try_lock(self.cell) }
-    void unlock(self) { __mutex_unlock(self.cell) }
+data class Mutex {
+    int[] cell
+    static Mutex new() { return Mutex(__sync_new(1)) }
+    void lock() { __mutex_lock(self.cell) }
+    bool try_lock() { return __mutex_try_lock(self.cell) }
+    void unlock() { __mutex_unlock(self.cell) }
 }
 
 /// Runs `f` while holding `m`.
@@ -653,45 +650,42 @@ void with_lock(Mutex m, fn() -> void f) {
 
 /// A condition variable: `wait(m)` atomically unlocks `m`, waits for a notification and
 /// locks `m` again. Wake-ups may be spurious: always wait in a loop that re-checks.
-struct Condition { int[] cell }
-
-impl Condition {
-    Condition new() { return Condition(__sync_new(2)) }
-    void wait(self, Mutex m) { __condvar_wait(self.cell, m.cell) }
-    void notify_all(self) { __condvar_notify(self.cell) }
-    void notify_one(self) { __condvar_notify(self.cell) }
+data class Condition {
+    int[] cell
+    static Condition new() { return Condition(__sync_new(2)) }
+    void wait(Mutex m) { __condvar_wait(self.cell, m.cell) }
+    void notify_all() { __condvar_notify(self.cell) }
+    void notify_one() { __condvar_notify(self.cell) }
 }
 
 /// An integer with sequentially consistent atomic operations.
-struct Atomic { int[] cell }
-
-impl Atomic {
-    Atomic new(int v) {
+data class Atomic {
+    int[] cell
+    static Atomic new(int v) {
         int[] c = __sync_new(1)
         __atomic_store(c, v)
         return Atomic(c)
     }
-    int get(self) { return __atomic_load(self.cell) }
-    void set(self, int v) { __atomic_store(self.cell, v) }
+    int get() { return __atomic_load(self.cell) }
+    void set(int v) { __atomic_store(self.cell, v) }
     /// Adds `d` and returns the new value.
-    int add(self, int d) { return __atomic_add(self.cell, d) }
+    int add(int d) { return __atomic_add(self.cell, d) }
     /// Stores `v` and returns the previous value.
-    int swap(self, int v) { return __atomic_swap(self.cell, v) }
+    int swap(int v) { return __atomic_swap(self.cell, v) }
     /// Stores `v` if the value is `expected`; true when it did.
-    bool compare_swap(self, int expected, int v) { return __atomic_cas(self.cell, expected, v) }
+    bool compare_swap(int expected, int v) { return __atomic_cas(self.cell, expected, v) }
 }
 
 /// A FIFO channel; `bounded(cap)` makes `send` wait while `cap` values are queued.
 /// Any number of threads may send and receive.
-struct Channel<T> { List<T> buf, int head, Mutex m, Condition readable, Condition writable, bool closed, int cap }
-
-impl<T> Channel<T> {
-    Channel<T> new() { return Channel(new List<T>(), 0, new Mutex(), new Condition(), new Condition(), false, 0) }
-    Channel<T> bounded(int cap) {
+data class Channel<T> {
+    List<T> buf, int head, Mutex m, Condition readable, Condition writable, bool closed, int cap
+    static Channel<T> new() { return Channel(List<T>(), 0, Mutex(), Condition(), Condition(), false, 0) }
+    static Channel<T> bounded(int cap) {
         if cap < 1 { panic("a bounded channel needs a capacity of at least 1") }
-        return Channel(new List<T>(), 0, new Mutex(), new Condition(), new Condition(), false, cap)
+        return Channel(List<T>(), 0, Mutex(), Condition(), Condition(), false, cap)
     }
-    void send(self, T v) {
+    void send(T v) {
         self.m.lock()
         while self.cap > 0 && self.buf.len() - self.head >= self.cap && !self.closed { self.writable.wait(self.m) }
         if self.closed {
@@ -703,14 +697,14 @@ impl<T> Channel<T> {
         self.readable.notify_all()
     }
     // the caller holds the lock and the queue is not empty
-    T take(self) {
+    T take() {
         T v = self.buf[self.head]
         self.head += 1
         if self.head == self.buf.len() {
             self.buf.clear()
             self.head = 0
         } else if self.head >= 64 && self.head * 2 >= self.buf.len() {
-            List<T> rest = new List<T>()
+            List<T> rest = List<T>()
             for i in self.head..self.buf.len() { rest.push(self.buf[i]) }
             self.buf = rest
             self.head = 0
@@ -718,7 +712,7 @@ impl<T> Channel<T> {
         return v
     }
     /// Waits for a value; `None` once the channel is closed and drained.
-    Option<T> recv(self) {
+    Option<T> recv() {
         self.m.lock()
         while self.buf.len() == self.head {
             if self.closed {
@@ -732,7 +726,7 @@ impl<T> Channel<T> {
         if self.cap > 0 { self.writable.notify_all() }
         return Some(v)
     }
-    Option<T> try_recv(self) {
+    Option<T> try_recv() {
         self.m.lock()
         if self.buf.len() == self.head {
             self.m.unlock()
@@ -743,14 +737,14 @@ impl<T> Channel<T> {
         if self.cap > 0 { self.writable.notify_all() }
         return Some(v)
     }
-    void close(self) {
+    void close() {
         self.m.lock()
         self.closed = true
         self.m.unlock()
         self.readable.notify_all()
         self.writable.notify_all()
     }
-    int len(self) {
+    int len() {
         self.m.lock()
         int n = self.buf.len() - self.head
         self.m.unlock()
@@ -759,23 +753,22 @@ impl<T> Channel<T> {
 }
 
 /// Counts outstanding tasks: `add(n)`, `done()` from each task, `wait()` until zero.
-struct WaitGroup { int count, Mutex m, Condition zero }
-
-impl WaitGroup {
-    WaitGroup new() { return WaitGroup(0, new Mutex(), new Condition()) }
-    void add(self, int n) {
+data class WaitGroup {
+    int count, Mutex m, Condition zero
+    static WaitGroup new() { return WaitGroup(0, Mutex(), Condition()) }
+    void add(int n) {
         self.m.lock()
         self.count += n
         self.m.unlock()
     }
-    void done(self) {
+    void done() {
         self.m.lock()
         self.count -= 1
         bool wake = self.count <= 0
         self.m.unlock()
         if wake { self.zero.notify_all() }
     }
-    void wait(self) {
+    void wait() {
         self.m.lock()
         while self.count > 0 { self.zero.wait(self.m) }
         self.m.unlock()
@@ -783,30 +776,29 @@ impl WaitGroup {
 }
 
 /// A readers-writer lock: many readers or one writer.
-struct RwLock { int readers, bool writer, Mutex m, Condition changed }
-
-impl RwLock {
-    RwLock new() { return RwLock(0, false, new Mutex(), new Condition()) }
-    void read_lock(self) {
+data class RwLock {
+    int readers, bool writer, Mutex m, Condition changed
+    static RwLock new() { return RwLock(0, false, Mutex(), Condition()) }
+    void read_lock() {
         self.m.lock()
         while self.writer { self.changed.wait(self.m) }
         self.readers += 1
         self.m.unlock()
     }
-    void read_unlock(self) {
+    void read_unlock() {
         self.m.lock()
         self.readers -= 1
         bool wake = self.readers == 0
         self.m.unlock()
         if wake { self.changed.notify_all() }
     }
-    void write_lock(self) {
+    void write_lock() {
         self.m.lock()
         while self.writer || self.readers > 0 { self.changed.wait(self.m) }
         self.writer = true
         self.m.unlock()
     }
-    void write_unlock(self) {
+    void write_unlock() {
         self.m.lock()
         self.writer = false
         self.m.unlock()
@@ -820,7 +812,7 @@ void parallel_for(int lo, int hi, fn(int) -> void f) {
     int n = hi - lo
     if n <= 0 { return }
     int parts = min(cpu_count(), n)
-    List<Thread<bool>> ts = new List<Thread<bool>>()
+    List<Thread<bool>> ts = List<Thread<bool>>()
     int last = parts - 1
     for p in 0..last {
         int a = lo + n * p / parts
@@ -837,15 +829,15 @@ void parallel_for(int lo, int hi, fn(int) -> void f) {
 /// `[f(x) for x in xs]`, computed in parallel; the result keeps the order of `xs`.
 List<R> parallel_map<T, R>(List<T> xs, fn(T) -> R f) {
     int n = xs.len()
-    List<R> out = new List<R>()
+    List<R> out = List<R>()
     if n == 0 { return out }
     int parts = min(cpu_count(), n)
-    List<Thread<List<R>>> ts = new List<Thread<List<R>>>()
+    List<Thread<List<R>>> ts = List<Thread<List<R>>>()
     for p in 0..parts {
         int a = n * p / parts
         int b = n * (p + 1) / parts
         ts.push(spawn(() -> {
-            List<R> part = new List<R>()
+            List<R> part = List<R>()
             for i in a..b { part.push(f(xs[i])) }
             return part
         }))
@@ -856,12 +848,11 @@ List<R> parallel_map<T, R>(List<T> xs, fn(T) -> R f) {
     return out
 }
 
-struct Stopwatch { int start }
-
-impl Stopwatch {
-    Stopwatch new() { return Stopwatch(now_ms()) }
-    int elapsed_ms(self) { return now_ms() - self.start }
-    void reset(self) { self.start = now_ms() }
+data class Stopwatch {
+    int start
+    static Stopwatch new() { return Stopwatch(now_ms()) }
+    int elapsed_ms() { return now_ms() - self.start }
+    void reset() { self.start = now_ms() }
 }
 
 // ------------------------------------------------------------------ units of measure
@@ -902,64 +893,63 @@ unit degF = 0.5555555555555556 K + 255.37222222222223
 // operation. Numbers convert to constants automatically, and sin/cos/exp/ln/sqrt/... accept them.
 //     float slope = diff(x -> x * x * sin(x), 2.0)
 
-struct Dual { float v, float d }
-
-Dual __lift_Dual(float v) { return Dual(v, 0.0) }
-
-impl Dual {
-    Dual constant(float v) { return Dual(v, 0.0) }
+data class Dual {
+    float v, float d
+    static Dual constant(float v) { return Dual(v, 0.0) }
     /// An independent variable at `x` (derivative 1).
-    Dual variable(float x) { return Dual(x, 1.0) }
-    Dual add(self, Dual o) { return Dual(self.v + o.v, self.d + o.d) }
-    Dual sub(self, Dual o) { return Dual(self.v - o.v, self.d - o.d) }
-    Dual mul(self, Dual o) { return Dual(self.v * o.v, self.d * o.v + self.v * o.d) }
-    Dual div(self, Dual o) {
+    static Dual variable(float x) { return Dual(x, 1.0) }
+    Dual add(Dual o) { return Dual(self.v + o.v, self.d + o.d) }
+    Dual sub(Dual o) { return Dual(self.v - o.v, self.d - o.d) }
+    Dual mul(Dual o) { return Dual(self.v * o.v, self.d * o.v + self.v * o.d) }
+    Dual div(Dual o) {
         return Dual(self.v / o.v, (self.d * o.v - self.v * o.d) / (o.v * o.v))
     }
-    Dual neg(self) { return Dual(-self.v, -self.d) }
-    Dual pow(self, Dual o) {
+    Dual neg() { return Dual(-self.v, -self.d) }
+    Dual pow(Dual o) {
         float p = pow(self.v, o.v)
         float dv = o.v * pow(self.v, o.v - 1.0) * self.d
         if o.d != 0.0 { dv += p * ln(self.v) * o.d }
         return Dual(p, dv)
     }
-    int cmp(self, Dual o) {
+    int cmp(Dual o) {
         if self.v < o.v { return -1 }
         if self.v > o.v { return 1 }
         return 0
     }
-    bool eq(self, Dual o) { return self.v == o.v }
-    Dual sin(self) { return Dual(sin(self.v), cos(self.v) * self.d) }
-    Dual cos(self) { return Dual(cos(self.v), -sin(self.v) * self.d) }
-    Dual tan(self) {
+    bool eq(Dual o) { return self.v == o.v }
+    Dual sin() { return Dual(sin(self.v), cos(self.v) * self.d) }
+    Dual cos() { return Dual(cos(self.v), -sin(self.v) * self.d) }
+    Dual tan() {
         float c = cos(self.v)
         return Dual(tan(self.v), self.d / (c * c))
     }
-    Dual asin(self) { return Dual(asin(self.v), self.d / sqrt(1.0 - self.v * self.v)) }
-    Dual acos(self) { return Dual(acos(self.v), -self.d / sqrt(1.0 - self.v * self.v)) }
-    Dual atan(self) { return Dual(atan(self.v), self.d / (1.0 + self.v * self.v)) }
-    Dual sinh(self) { return Dual(sinh(self.v), cosh(self.v) * self.d) }
-    Dual cosh(self) { return Dual(cosh(self.v), sinh(self.v) * self.d) }
-    Dual tanh(self) {
+    Dual asin() { return Dual(asin(self.v), self.d / sqrt(1.0 - self.v * self.v)) }
+    Dual acos() { return Dual(acos(self.v), -self.d / sqrt(1.0 - self.v * self.v)) }
+    Dual atan() { return Dual(atan(self.v), self.d / (1.0 + self.v * self.v)) }
+    Dual sinh() { return Dual(sinh(self.v), cosh(self.v) * self.d) }
+    Dual cosh() { return Dual(cosh(self.v), sinh(self.v) * self.d) }
+    Dual tanh() {
         float t = tanh(self.v)
         return Dual(t, (1.0 - t * t) * self.d)
     }
-    Dual exp(self) {
+    Dual exp() {
         float e = exp(self.v)
         return Dual(e, e * self.d)
     }
-    Dual ln(self) { return Dual(ln(self.v), self.d / self.v) }
-    Dual log10(self) { return Dual(log10(self.v), self.d / (self.v * 2.302585092994046)) }
-    Dual sqrt(self) {
+    Dual ln() { return Dual(ln(self.v), self.d / self.v) }
+    Dual log10() { return Dual(log10(self.v), self.d / (self.v * 2.302585092994046)) }
+    Dual sqrt() {
         float r = sqrt(self.v)
         return Dual(r, self.d / (2.0 * r))
     }
-    Dual abs(self) {
+    Dual abs() {
         if self.v < 0.0 { return Dual(-self.v, -self.d) }
         return self
     }
-    string to_string(self) { return "{self.v} + {self.d}ε" }
+    string to_string() { return "{self.v} + {self.d}ε" }
 }
+
+Dual __lift_Dual(float v) { return Dual(v, 0.0) }
 
 /// The derivative of `f` at `x`.
 float diff(fn(Dual) -> Dual f, float x) { return f(Dual(x, 1.0)).d }
@@ -973,9 +963,9 @@ float diff(fn(Dual) -> Dual f, float x) { return f(Dual(x, 1.0)).d }
 
 /// The gradient of a function of several variables (one forward pass per variable).
 List<float> grad(fn(List<Dual>) -> Dual f, List<float> xs) {
-    List<float> out = new List<float>()
+    List<float> out = List<float>()
     for i in 0..xs.len() {
-        List<Dual> args = new List<Dual>()
+        List<Dual> args = List<Dual>()
         for j in 0..xs.len() {
             if i == j { args.push(Dual(xs[j], 1.0)) } else { args.push(Dual(xs[j], 0.0)) }
         }
@@ -986,15 +976,15 @@ List<float> grad(fn(List<Dual>) -> Dual f, List<float> xs) {
 
 /// The Jacobian matrix of a vector function: row i holds the derivatives of output i.
 List<List<float>> jacobian(fn(List<Dual>) -> List<Dual> f, List<float> xs) {
-    List<List<float>> rows = new List<List<float>>()
+    List<List<float>> rows = List<List<float>>()
     for i in 0..xs.len() {
-        List<Dual> args = new List<Dual>()
+        List<Dual> args = List<Dual>()
         for j in 0..xs.len() {
             if i == j { args.push(Dual(xs[j], 1.0)) } else { args.push(Dual(xs[j], 0.0)) }
         }
         List<Dual> ys = f(args)
         for k in 0..ys.len() {
-            while rows.len() <= k { rows.push(new List<float>()) }
+            while rows.len() <= k { rows.push(List<float>()) }
             rows[k].push(ys[k].d)
         }
     }

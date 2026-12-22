@@ -7,13 +7,13 @@
 // to the program). In the browser every asset is preloaded before the program starts.
 // assets.watch(true) (dev mode) reloads changed textures in the running game.
 
-class assets {
-    static Map<string, Texture> textures = new Map<string, Texture>()
-    static Map<string, int> stamps = new Map<string, int>()
-    static Map<string, Sound> sounds = new Map<string, Sound>()
-    static Map<string, Music> musics = new Map<string, Music>()
-    static Map<string, Font> fonts = new Map<string, Font>()
-    static Map<string, Model> models = new Map<string, Model>()
+class assets { // lint: allow L006 (used like a namespace: assets.texture(...))
+    static Map<string, Texture> textures = Map<string, Texture>()
+    static Map<string, int> stamps = Map<string, int>()
+    static Map<string, Sound> sounds = Map<string, Sound>()
+    static Map<string, Music> musics = Map<string, Music>()
+    static Map<string, Font> fonts = Map<string, Font>()
+    static Map<string, Model> models = Map<string, Model>()
     static bool hot = false
     static float since = 0.0
 

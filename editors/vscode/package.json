@@ -2,25 +2,44 @@
   "name": "firefly-lang",
   "displayName": "Firefly",
   "description": "Firefly language support: syntax highlighting, diagnostics, completion, hover, go to definition, formatting.",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "publisher": "firefly",
   "license": "MIT",
-  "engines": { "vscode": "^1.80.0" },
-  "categories": ["Programming Languages", "Linters", "Formatters"],
+  "engines": {
+    "vscode": "^1.80.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Linters",
+    "Formatters"
+  ],
   "main": "./extension.js",
-  "activationEvents": ["onLanguage:firefly"],
+  "activationEvents": [
+    "onLanguage:firefly",
+    "onDebugResolve:firefly",
+    "onDebugDynamicConfigurations:firefly"
+  ],
   "contributes": {
-    "languages": [{
-      "id": "firefly",
-      "aliases": ["Firefly", "firefly"],
-      "extensions": [".ffx"],
-      "configuration": "./language-configuration.json"
-    }],
-    "grammars": [{
-      "language": "firefly",
-      "scopeName": "source.ffx",
-      "path": "./syntaxes/firefly.tmLanguage.json"
-    }],
+    "languages": [
+      {
+        "id": "firefly",
+        "aliases": [
+          "Firefly",
+          "firefly"
+        ],
+        "extensions": [
+          ".ffx"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "firefly",
+        "scopeName": "source.ffx",
+        "path": "./syntaxes/firefly.tmLanguage.json"
+      }
+    ],
     "configuration": {
       "title": "Firefly",
       "properties": {
@@ -28,12 +47,102 @@
           "type": "string",
           "default": "firefly",
           "description": "Path to the firefly executable (used to start the language server: `firefly lsp`)."
+        },
+        "firefly.debugAdapter": {
+          "type": "string",
+          "default": "",
+          "description": "Debug adapter command: empty = 'gdb -i dap' (Linux/Windows) or 'lldb-dap' (macOS)"
         }
       }
     },
     "commands": [
-      { "command": "firefly.run", "title": "Firefly: Run current file" },
-      { "command": "firefly.build", "title": "Firefly: Build current file" }
+      {
+        "command": "firefly.run",
+        "title": "Firefly: Run current file"
+      },
+      {
+        "command": "firefly.build",
+        "title": "Firefly: Build current file"
+      },
+      {
+        "command": "firefly.debug",
+        "title": "Firefly: Debug current file"
+      },
+      {
+        "command": "firefly.test",
+        "title": "Firefly: Run tests"
+      },
+      {
+        "command": "firefly.watch",
+        "title": "Firefly: Watch (re-run on save)"
+      }
+    ],
+    "breakpoints": [
+      {
+        "language": "firefly"
+      }
+    ],
+    "debuggers": [
+      {
+        "type": "firefly",
+        "label": "Firefly",
+        "languages": [
+          "firefly"
+        ],
+        "configurationAttributes": {
+          "launch": {
+            "required": [
+              "program"
+            ],
+            "properties": {
+              "program": {
+                "type": "string",
+                "description": "The .ffx file to debug",
+                "default": "${file}"
+              },
+              "args": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Program arguments",
+                "default": []
+              },
+              "cwd": {
+                "type": "string",
+                "description": "Working folder",
+                "default": "${workspaceFolder}"
+              },
+              "stopAtEntry": {
+                "type": "boolean",
+                "description": "Stop at the start of the program",
+                "default": false
+              }
+            }
+          }
+        },
+        "initialConfigurations": [
+          {
+            "type": "firefly",
+            "request": "launch",
+            "name": "Debug Firefly program",
+            "program": "${file}",
+            "cwd": "${workspaceFolder}"
+          }
+        ],
+        "configurationSnippets": [
+          {
+            "label": "Firefly: Debug",
+            "body": {
+              "type": "firefly",
+              "request": "launch",
+              "name": "Debug Firefly program",
+              "program": "^\"\\${file}\"",
+              "cwd": "^\"\\${workspaceFolder}\""
+            }
+          }
+        ]
+      }
     ]
   },
   "dependencies": {

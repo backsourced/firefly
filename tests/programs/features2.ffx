@@ -1,5 +1,5 @@
 int counter = 0
-List<int> log = new List<int>()
+List<int> log = List<int>()
 string greeting = "hi"
 
 void bump() { counter += 1; log.push(counter) }
@@ -43,13 +43,13 @@ int sum_all(int first, int... rest) {
 }
 print(sum_all(1), sum_all(1, 2, 3), sum_all(10, 20))
 
-var s = new Set<int>()
+var s = Set<int>()
 s.add(3)
 s.add(1)
 s.add(3)
 s.add(2)
 print(s, s.len(), s.has(2), s.has(9))
-Set<int> t = new Set<int>()
+Set<int> t = Set<int>()
 t.add(2)
 t.add(5)
 print(s.union(t), s.intersect(t), s.difference(t))

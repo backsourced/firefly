@@ -32,7 +32,7 @@ class Node {
     Node(string name, Vec3 pos) {
         this.name = name
         this.pos = pos
-        this.children = new List<Node>()
+        this.children = List<Node>()
         this.data = new int[4]
     }
 }
@@ -73,13 +73,13 @@ seed(42)
 // ---- the long-lived heap: ~280 bytes per node (node, vector, name, child list, data array, index)
 int nnodes = live_mb * 1024 * 1024 / 280
 float t_build = clock()
-List<Node> all = new List<Node>()
-Map<int, Node> index = new Map<int, Node>()
-Node root = new Node("root", new Vec3(0.0, 0.0, 0.0))
+List<Node> all = List<Node>()
+Map<int, Node> index = Map<int, Node>()
+Node root = Node("root", Vec3(0.0, 0.0, 0.0))
 all.push(root)
 index[0] = root
 for i in 1..nnodes {
-    Node n = new Node("node{i}", new Vec3(rand(), rand(), rand()))
+    Node n = Node("node{i}", Vec3(rand(), rand(), rand()))
     Node parent = all[(i - 1) / 8]
     parent.children.push(n)
     all.push(n)
@@ -90,7 +90,7 @@ gc_reset_stats()
 print("built scene: {nnodes} nodes, heap {heap_bytes() / 1048576} MB in {(clock() - t_build) * 1000.0:.0} ms")
 
 // ---- the frame loop
-List<Particle> particles = new List<Particle>()
+List<Particle> particles = List<Particle>()
 float[] frame_ms = new float[frames]
 float budget = if fps > 0 { 1.0 / float(fps) } else { 0.0 }
 int hud_total = 0
@@ -99,14 +99,14 @@ for f in 0..frames {
     float t0 = clock()
     // spawn
     for k in 0..1000 {
-        Vec3 p = new Vec3(rand() * 100.0, rand() * 100.0, 0.0)
-        Vec3 v = new Vec3(rand() - 0.5, rand() - 0.5, 1.0)
-        particles.push(new Particle(p, v, 2 + int(rand() * 18.0), "p{f}_{k}"))
+        Vec3 p = Vec3(rand() * 100.0, rand() * 100.0, 0.0)
+        Vec3 v = Vec3(rand() - 0.5, rand() - 0.5, 1.0)
+        particles.push(Particle(p, v, 2 + int(rand() * 18.0), "p{f}_{k}"))
     }
     // update and cull
-    List<Particle> alive = new List<Particle>()
+    List<Particle> alive = List<Particle>()
     for p in particles {
-        p.pos = new Vec3(p.pos.x + p.vel.x, p.pos.y + p.vel.y, p.pos.z + p.vel.z)
+        p.pos = Vec3(p.pos.x + p.vel.x, p.pos.y + p.vel.y, p.pos.z + p.vel.z)
         p.life -= 1
         if p.life > 0 { alive.push(p) }
     }
@@ -114,11 +114,11 @@ for f in 0..frames {
     // mutate the old heap
     for k in 0..2000 {
         Node n = index[int(rand() * float(nnodes - 1))]
-        n.pos = new Vec3(n.pos.x + 0.01, n.pos.y, n.pos.z)
+        n.pos = Vec3(n.pos.x + 0.01, n.pos.y, n.pos.z)
         n.data[k % 4] += 1
     }
     // HUD text and temporary lists
-    List<string> hud = new List<string>()
+    List<string> hud = List<string>()
     for k in 0..50 { hud.push("particles {particles.len()} frame {f} item {k}") }
     hud_total += hud.join("|").len()
     float t1 = clock()

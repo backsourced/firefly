@@ -1,21 +1,21 @@
-struct Vec2 { float x, float y }
-impl Vec2 {
-    Vec2 add(self, Vec2 o) { return Vec2(self.x + o.x, self.y + o.y) }
-    Vec2 sub(self, Vec2 o) { return Vec2(self.x - o.x, self.y - o.y) }
-    Vec2 mul(self, float k) { return Vec2(self.x * k, self.y * k) }
-    Vec2 neg(self) { return Vec2(-self.x, -self.y) }
-    float len(self) { return sqrt(self.x * self.x + self.y * self.y) }
-    Vec2 zero() { return Vec2(0.0, 0.0) }
-    string to_string(self) { return "<{self.x:.1}, {self.y:.1}>" }
+data class Vec2 {
+    float x, float y
+    Vec2 add(Vec2 o) { return Vec2(self.x + o.x, self.y + o.y) }
+    Vec2 sub(Vec2 o) { return Vec2(self.x - o.x, self.y - o.y) }
+    Vec2 mul(float k) { return Vec2(self.x * k, self.y * k) }
+    Vec2 neg() { return Vec2(-self.x, -self.y) }
+    float len() { return sqrt(self.x * self.x + self.y * self.y) }
+    static Vec2 zero() { return Vec2(0.0, 0.0) }
+    string to_string() { return "<{self.x:.1}, {self.y:.1}>" }
 }
 var a = Vec2(1.0, 2.0)
 var b = Vec2(3.0, 5.0)
 print(a + b, a - b, a * 2.0, -a, (b - a).len())
 print(Vec2::zero(), a == Vec2(1.0, 2.0), a != b)
 
-struct Money { int cents }
-impl Money {
-    int cmp(self, Money o) { return self.cents - o.cents }
+data class Money {
+    int cents
+    int cmp(Money o) { return self.cents - o.cents }
 }
 print(Money(5) < Money(7), Money(5) >= Money(7), Money(3) == Money(3))
 
@@ -24,8 +24,8 @@ trait Animal {
     string sound(self)
     string speak(self) { return self.name() + " says " + self.sound() }
 }
-struct Dog { string n }
-struct Cat { string n }
+data class Dog { string n }
+data class Cat { string n }
 impl Animal for Dog {
     string name(self) { return self.n }
     string sound(self) { return "woof" }
@@ -39,12 +39,12 @@ void talk<A: Animal>(A a) { print(a.speak()) }
 talk(Dog("Rex"))
 talk(Cat("Tom"))
 
-struct Stack<T> { List<T> items }
-impl<T> Stack<T> {
-    Stack<T> new() { return Stack(new List<T>()) }
-    void push(self, T x) { self.items.push(x) }
-    Option<T> pop(self) { return self.items.pop_opt() }
-    int size(self) { return self.items.len() }
+data class Stack<T> {
+    List<T> items
+    static Stack<T> new() { return Stack(List<T>()) }
+    void push(T x) { self.items.push(x) }
+    Option<T> pop() { return self.items.pop_opt() }
+    int size() { return self.items.len() }
 }
 Stack<string> st = Stack::new()
 st.push("a")

@@ -21,7 +21,7 @@ class Counter extends Component {
         ]).gap(12).padding(24)
     }
 }
-run_app(new Counter(), title: "Counter")
+run_app(Counter(), title: "Counter")
 ```
 
 * `firefly run counter.ffx` opens a window.
@@ -114,9 +114,9 @@ Each distinct style becomes one CSS class (`.fXXXX`):
 
 ```firefly
 Router site() {
-    return new Router()
-        .route("/", p -> new HomePage())
-        .route("/blog/:slug", p -> new PostPage(p.get("slug")))
+    return Router()
+        .route("/", p -> HomePage())
+        .route("/blog/:slug", p -> PostPage(p.get("slug")))
         .not_found(p -> text("No page at {p.path}"))
 }
 ```

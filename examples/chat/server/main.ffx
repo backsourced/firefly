@@ -10,8 +10,8 @@ class Room extends WebSocketHandler {
     Room(Server app) {
         super()
         this.app = app
-        history = new List<Line>()
-        lock = new Mutex()
+        history = List<Line>()
+        lock = Mutex()
         next_id = 1
     }
     Line add(string name, string text) {
@@ -49,9 +49,9 @@ class Room extends WebSocketHandler {
     }
 }
 
-Server app = new Server()
+Server app = Server()
 app.log_requests(env("FIREFLY_DEV") != "")
-app.ws(chat_path(), new Room(app))
+app.ws(chat_path(), Room(app))
 app.get("/api/health", req -> Response.json(Json.object().set("online", app.room_size("lobby"))))
 app.static_dir("/", "public")
 int port = parse_int(env("PORT")).unwrap_or(8080)

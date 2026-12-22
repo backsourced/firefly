@@ -16,7 +16,7 @@ print(side, abs(-3 m), max(2 m, 5 m))
 print(d < 5 km, d == 100 m)
 float raw = d as float
 print(raw)
-struct Particle { float<m> x, float<m/s> vx }
+data class Particle { float<m> x, float<m/s> vx }
 Particle p = Particle(1 m, 2 m/s)
 float<s> dt = 0.5 s
 p.x = p.x + p.vx * dt

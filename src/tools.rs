@@ -358,9 +358,16 @@ pub fn debug(args: &[String]) -> std::process::ExitCode {
     let mut breaks: Vec<String> = Vec::new();
     let mut prog_args: Vec<String> = Vec::new();
     let (mut use_lldb, mut batch) = (false, false);
+    // `--build-only out`: just build the debug executable (for editors: VS Code launches the
+    // debugger itself through gdb's / lldb's debug adapter)
+    let mut build_only: Option<std::path::PathBuf> = None;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
+            "--build-only" if i + 1 < args.len() => {
+                build_only = Some(std::path::PathBuf::from(&args[i + 1]));
+                i += 2;
+            }
             "--break" | "-b" if i + 1 < args.len() => {
                 breaks.push(args[i + 1].clone());
                 i += 2;
@@ -405,10 +412,18 @@ pub fn debug(args: &[String]) -> std::process::ExitCode {
     let dir = std::env::temp_dir().join(format!("firefly-debug-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&dir);
     let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "program".into());
-    let exe = crate::driver::exe_path(dir.join(&stem));
+    let exe = match &build_only {
+        Some(o) => o.clone(),
+        None => crate::driver::exe_path(dir.join(&stem)),
+    };
     if let Err(e) = crate::cgen::build_c(&prog, &exe, crate::driver::RT_LIB, false, None) {
         eprintln!("{e}");
         return ExitCode::from(1);
+    }
+    if build_only.is_some() {
+        let _ = std::fs::remove_dir_all(&dir);
+        println!("{}", exe.display());
+        return ExitCode::SUCCESS;
     }
     // breakpoints: `file:line` as is; a Firefly function name -> its C symbol
     let syms = crate::debuginfo::symbol_names(&prog);

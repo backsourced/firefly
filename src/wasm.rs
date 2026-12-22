@@ -117,6 +117,8 @@ fn unsupported_reason(name: &str) -> String {
         "this UI builtin is not available on the wasm target".into()
     } else if f.starts_with("http") || f.starts_with("net_") {
         "networking (sockets, the HTTP server and client) is not available on the wasm target".into()
+    } else if f.starts_with("re_") || matches!(f, "gzip" | "gunzip" | "deflate" | "inflate") {
+        "regular expressions and gzip/deflate are not available on the wasm target yet".to_string()
     } else if f.starts_with("db_pg_") {
         "PostgreSQL is not available on the wasm target (talk to a server that uses it)".into()
     } else if f.starts_with("crypto_") {

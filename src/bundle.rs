@@ -16,7 +16,7 @@ use crate::driver::{self, MemSource};
 use crate::project;
 use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const MAGIC_V1: &[u8] = b"FFX1\n";
 const MAGIC: &[u8] = b"FFX2\n";
@@ -380,7 +380,94 @@ pub fn embedded() -> Option<Vec<u8>> {
     Some(buf)
 }
 
+/// Where natively compiled bundles are kept: `$FIREFLY_CACHE`, else the user's cache folder.
+fn app_cache_dir() -> Option<PathBuf> {
+    if let Some(d) = std::env::var_os("FIREFLY_CACHE") {
+        return Some(PathBuf::from(d).join("apps"));
+    }
+    #[cfg(windows)]
+    if let Some(d) = std::env::var_os("LOCALAPPDATA") {
+        return Some(PathBuf::from(d).join("firefly").join("apps"));
+    }
+    if let Some(d) = std::env::var_os("XDG_CACHE_HOME") {
+        return Some(PathBuf::from(d).join("firefly").join("apps"));
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(h) = std::env::var_os("HOME") {
+        return Some(PathBuf::from(h).join("Library/Caches/firefly/apps"));
+    }
+    std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache/firefly/apps"))
+}
+
+/// The cached native executable for this bundle on this machine (bundle contents, Firefly
+/// version, OS and CPU all go into the name, so any change gets a fresh build).
+pub fn cached_exe(data: &[u8]) -> Option<PathBuf> {
+    let mut key = Vec::from(data);
+    key.extend_from_slice(env!("CARGO_PKG_VERSION").as_bytes());
+    key.extend_from_slice(std::env::consts::OS.as_bytes());
+    key.extend_from_slice(std::env::consts::ARCH.as_bytes());
+    let h = hex(&sha256(&key));
+    let name = if cfg!(windows) { format!("{}.exe", &h[..32]) } else { h[..32].to_string() };
+    app_cache_dir().map(|d| d.join(name))
+}
+
+/// `firefly app.ffb`: a bundle carries portable source; the first run compiles it in memory
+/// (JIT) and meanwhile builds a native executable in the background into the cache; later
+/// runs start that executable directly (full native speed, no compile time).
+/// `FIREFLY_APP_CACHE=0` turns the cache off.
 pub fn run(data: &[u8], args: Vec<String>) -> Result<i32, String> {
+    let use_cache = std::env::var("FIREFLY_APP_CACHE").map(|v| v != "0").unwrap_or(true);
+    if use_cache {
+        if let Some(exe) = cached_exe(data) {
+            if exe.is_file() {
+                match std::process::Command::new(&exe).args(&args).status() {
+                    Ok(st) => return Ok(st.code().unwrap_or(1)),
+                    Err(_) => {
+                        let _ = std::fs::remove_file(&exe); // unusable: rebuild below
+                    }
+                }
+            }
+            // build it in the background with this same Firefly, for the next run
+            if let (Ok(me), Some(src)) = (std::env::current_exe(), std::env::var_os("FIREFLY_ASSET_PACK")) {
+                let _ = std::process::Command::new(me)
+                    .arg("__cache-build")
+                    .arg(&src)
+                    .arg(&exe)
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .spawn();
+            }
+        }
+    }
+    run_jit(data, args)
+}
+
+/// `firefly __cache-build app.ffb out`: compile a bundle to a native executable (C backend),
+/// atomically: built under a temporary name, then renamed into place.
+pub fn cache_build(bundle_path: &Path, out: &Path) -> Result<(), String> {
+    let data = std::fs::read(bundle_path).map_err(|e| e.to_string())?;
+    let b = parse(&data)?;
+    let entry_src = b.files.iter().find(|(k, _)| *k == b.entry).map(|(_, s)| s.clone()).ok_or("corrupt bundle: missing entry file")?;
+    let files: HashMap<String, String> = b.files.into_iter().collect();
+    let fs = MemSource { files, search: b.search };
+    let l = driver::load(&b.entry, entry_src, &fs).map_err(|e| e.to_string())?;
+    let prog = driver::check_loaded(l).map_err(|e| e.to_string())?;
+    if let Some(d) = out.parent() {
+        std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
+    }
+    let tmp = out.with_extension(format!("tmp{}", std::process::id()));
+    let r = driver::build_program(&prog, &tmp, driver::Backend::C, false);
+    match r {
+        Ok(()) => std::fs::rename(&tmp, out).map_err(|e| e.to_string()),
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            Err(e)
+        }
+    }
+}
+
+fn run_jit(data: &[u8], args: Vec<String>) -> Result<i32, String> {
     let b = parse(data)?;
     let entry_src = b.files.iter().find(|(k, _)| *k == b.entry).map(|(_, s)| s.clone()).ok_or("corrupt bundle: missing entry file")?;
     let files: HashMap<String, String> = b.files.into_iter().collect();

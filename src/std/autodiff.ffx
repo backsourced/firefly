@@ -3,85 +3,84 @@
 // EXACT second derivatives (no finite differences):
 //     float curvature = diff2(x -> x ** 3 + sin(x), 1.0)
 
-struct HyperDual { float v, float a, float b, float ab }
-
-HyperDual __lift_HyperDual(float v) { return HyperDual(v, 0.0, 0.0, 0.0) }
-
-impl HyperDual {
+data class HyperDual {
+    float v, float a, float b, float ab
     /// Apply a scalar function g given g(v), g'(v) and g''(v).
-    HyperDual chain(self, float f0, float f1, float f2) {
+    HyperDual chain(float f0, float f1, float f2) {
         return HyperDual(f0, f1 * self.a, f1 * self.b, f1 * self.ab + f2 * self.a * self.b)
     }
-    HyperDual add(self, HyperDual o) { return HyperDual(self.v + o.v, self.a + o.a, self.b + o.b, self.ab + o.ab) }
-    HyperDual sub(self, HyperDual o) { return HyperDual(self.v - o.v, self.a - o.a, self.b - o.b, self.ab - o.ab) }
-    HyperDual mul(self, HyperDual o) {
+    HyperDual add(HyperDual o) { return HyperDual(self.v + o.v, self.a + o.a, self.b + o.b, self.ab + o.ab) }
+    HyperDual sub(HyperDual o) { return HyperDual(self.v - o.v, self.a - o.a, self.b - o.b, self.ab - o.ab) }
+    HyperDual mul(HyperDual o) {
         return HyperDual(self.v * o.v, self.v * o.a + self.a * o.v, self.v * o.b + self.b * o.v,
             self.v * o.ab + self.a * o.b + self.b * o.a + self.ab * o.v)
     }
-    HyperDual inv(self) {
+    HyperDual inv() {
         float t = self.v
         return self.chain(1.0 / t, -1.0 / (t * t), 2.0 / (t * t * t))
     }
-    HyperDual div(self, HyperDual o) { return self.mul(o.inv()) }
-    HyperDual neg(self) { return HyperDual(-self.v, -self.a, -self.b, -self.ab) }
-    HyperDual pow(self, HyperDual o) {
+    HyperDual div(HyperDual o) { return self.mul(o.inv()) }
+    HyperDual neg() { return HyperDual(-self.v, -self.a, -self.b, -self.ab) }
+    HyperDual pow(HyperDual o) {
         if o.a == 0.0 && o.b == 0.0 && o.ab == 0.0 {
             float c = o.v
             return self.chain(pow(self.v, c), c * pow(self.v, c - 1.0), c * (c - 1.0) * pow(self.v, c - 2.0))
         }
         return o.mul(self.ln()).exp()
     }
-    int cmp(self, HyperDual o) {
+    int cmp(HyperDual o) {
         if self.v < o.v { return -1 }
         if self.v > o.v { return 1 }
         return 0
     }
-    bool eq(self, HyperDual o) { return self.v == o.v }
-    HyperDual sin(self) { return self.chain(sin(self.v), cos(self.v), -sin(self.v)) }
-    HyperDual cos(self) { return self.chain(cos(self.v), -sin(self.v), -cos(self.v)) }
-    HyperDual tan(self) {
+    bool eq(HyperDual o) { return self.v == o.v }
+    HyperDual sin() { return self.chain(sin(self.v), cos(self.v), -sin(self.v)) }
+    HyperDual cos() { return self.chain(cos(self.v), -sin(self.v), -cos(self.v)) }
+    HyperDual tan() {
         float t = tan(self.v)
         float s = 1.0 + t * t
         return self.chain(t, s, 2.0 * t * s)
     }
-    HyperDual exp(self) {
+    HyperDual exp() {
         float e = exp(self.v)
         return self.chain(e, e, e)
     }
-    HyperDual ln(self) { return self.chain(ln(self.v), 1.0 / self.v, -1.0 / (self.v * self.v)) }
-    HyperDual log10(self) {
+    HyperDual ln() { return self.chain(ln(self.v), 1.0 / self.v, -1.0 / (self.v * self.v)) }
+    HyperDual log10() {
         float k = 2.302585092994046
         return self.chain(log10(self.v), 1.0 / (self.v * k), -1.0 / (self.v * self.v * k))
     }
-    HyperDual sqrt(self) {
+    HyperDual sqrt() {
         float r = sqrt(self.v)
         return self.chain(r, 0.5 / r, -0.25 / (r * self.v))
     }
-    HyperDual sinh(self) { return self.chain(sinh(self.v), cosh(self.v), sinh(self.v)) }
-    HyperDual cosh(self) { return self.chain(cosh(self.v), sinh(self.v), cosh(self.v)) }
-    HyperDual tanh(self) {
+    HyperDual sinh() { return self.chain(sinh(self.v), cosh(self.v), sinh(self.v)) }
+    HyperDual cosh() { return self.chain(cosh(self.v), sinh(self.v), cosh(self.v)) }
+    HyperDual tanh() {
         float t = tanh(self.v)
         float s = 1.0 - t * t
         return self.chain(t, s, -2.0 * t * s)
     }
-    HyperDual atan(self) {
+    HyperDual atan() {
         float q = 1.0 + self.v * self.v
         return self.chain(atan(self.v), 1.0 / q, -2.0 * self.v / (q * q))
     }
-    HyperDual asin(self) {
+    HyperDual asin() {
         float q = 1.0 - self.v * self.v
         return self.chain(asin(self.v), 1.0 / sqrt(q), self.v / (q * sqrt(q)))
     }
-    HyperDual acos(self) {
+    HyperDual acos() {
         float q = 1.0 - self.v * self.v
         return self.chain(acos(self.v), -1.0 / sqrt(q), -self.v / (q * sqrt(q)))
     }
-    HyperDual abs(self) {
+    HyperDual abs() {
         if self.v < 0.0 { return self.neg() }
         return self
     }
-    string to_string(self) { return "{self.v} (d1={self.a}, d2={self.b}, d12={self.ab})" }
+    string to_string() { return "{self.v} (d1={self.a}, d2={self.b}, d12={self.ab})" }
 }
+
+HyperDual __lift_HyperDual(float v) { return HyperDual(v, 0.0, 0.0, 0.0) }
 
 /// The exact second derivative of `f` at `x`.
 float diff2(fn(HyperDual) -> HyperDual f, float x) { return f(HyperDual(x, 1.0, 1.0, 0.0)).ab }
@@ -89,14 +88,14 @@ float diff2(fn(HyperDual) -> HyperDual f, float x) { return f(HyperDual(x, 1.0, 
 /// The exact Hessian matrix of a function of several variables.
 List<List<float>> hessian(fn(List<HyperDual>) -> HyperDual f, List<float> xs) {
     int n = xs.len()
-    List<List<float>> h = new List<List<float>>()
+    List<List<float>> h = List<List<float>>()
     for i in 0..n {
-        List<float> row = new List<float>()
+        List<float> row = List<float>()
         for j in 0..n {
             if j < i {
                 row.push(h[j][i])
             } else {
-                List<HyperDual> args = new List<HyperDual>()
+                List<HyperDual> args = List<HyperDual>()
                 for k in 0..n {
                     float a = 0.0
                     float b = 0.0
@@ -119,11 +118,11 @@ List<List<float>> hessian(fn(List<HyperDual>) -> HyperDual f, List<float> xs) {
 // The tape is global, so run one `gradient` at a time (not from several threads at once).
 
 class Tape {
-    static List<float> vals = new List<float>()
-    static List<int> pa = new List<int>()
-    static List<int> pb = new List<int>()
-    static List<float> wa = new List<float>()
-    static List<float> wb = new List<float>()
+    static List<float> vals = List<float>()
+    static List<int> pa = List<int>()
+    static List<int> pb = List<int>()
+    static List<float> wa = List<float>()
+    static List<float> wb = List<float>()
     static void reset() {
         vals.clear()
         pa.clear()
@@ -144,7 +143,66 @@ class Tape {
 }
 
 /// A value recorded on the tape (id -1 = a constant).
-struct Var { float v, int id }
+data class Var {
+    float v, int id
+    Var add(Var o) { return __var2(self.v + o.v, self, 1.0, o, 1.0) }
+    Var sub(Var o) { return __var2(self.v - o.v, self, 1.0, o, -1.0) }
+    Var mul(Var o) { return __var2(self.v * o.v, self, o.v, o, self.v) }
+    Var div(Var o) { return __var2(self.v / o.v, self, 1.0 / o.v, o, -self.v / (o.v * o.v)) }
+    Var neg() { return __var1(-self.v, self, -1.0) }
+    Var pow(Var o) {
+        float p = pow(self.v, o.v)
+        float dx = o.v * pow(self.v, o.v - 1.0)
+        float dy = 0.0
+        if self.v > 0.0 { dy = p * ln(self.v) }
+        return __var2(p, self, dx, o, dy)
+    }
+    int cmp(Var o) {
+        if self.v < o.v { return -1 }
+        if self.v > o.v { return 1 }
+        return 0
+    }
+    bool eq(Var o) { return self.v == o.v }
+    Var sin() { return __var1(sin(self.v), self, cos(self.v)) }
+    Var cos() { return __var1(cos(self.v), self, -sin(self.v)) }
+    Var tan() {
+        float c = cos(self.v)
+        return __var1(tan(self.v), self, 1.0 / (c * c))
+    }
+    Var asin() { return __var1(asin(self.v), self, 1.0 / sqrt(1.0 - self.v * self.v)) }
+    Var acos() { return __var1(acos(self.v), self, -1.0 / sqrt(1.0 - self.v * self.v)) }
+    Var atan() { return __var1(atan(self.v), self, 1.0 / (1.0 + self.v * self.v)) }
+    Var sinh() { return __var1(sinh(self.v), self, cosh(self.v)) }
+    Var cosh() { return __var1(cosh(self.v), self, sinh(self.v)) }
+    Var tanh() {
+        float t = tanh(self.v)
+        return __var1(t, self, 1.0 - t * t)
+    }
+    Var exp() {
+        float e = exp(self.v)
+        return __var1(e, self, e)
+    }
+    Var ln() { return __var1(ln(self.v), self, 1.0 / self.v) }
+    Var log10() { return __var1(log10(self.v), self, 1.0 / (self.v * 2.302585092994046)) }
+    Var sqrt() {
+        float r = sqrt(self.v)
+        return __var1(r, self, 0.5 / r)
+    }
+    Var abs() {
+        if self.v < 0.0 { return __var1(-self.v, self, -1.0) }
+        return __var1(self.v, self, 1.0)
+    }
+    /// ReLU and sigmoid, handy for small neural networks.
+    Var relu() {
+        if self.v > 0.0 { return __var1(self.v, self, 1.0) }
+        return __var1(0.0, self, 0.0)
+    }
+    Var sigmoid() {
+        float s = 1.0 / (1.0 + exp(-self.v))
+        return __var1(s, self, s * (1.0 - s))
+    }
+    string to_string() { return "{self.v}" }
+}
 
 Var __lift_Var(float v) { return Var(v, -1) }
 
@@ -158,74 +216,14 @@ Var __var2(float v, Var x, float dx, Var y, float dy) {
     return Var(v, Tape.push(v, x.id, dx, y.id, dy))
 }
 
-impl Var {
-    Var add(self, Var o) { return __var2(self.v + o.v, self, 1.0, o, 1.0) }
-    Var sub(self, Var o) { return __var2(self.v - o.v, self, 1.0, o, -1.0) }
-    Var mul(self, Var o) { return __var2(self.v * o.v, self, o.v, o, self.v) }
-    Var div(self, Var o) { return __var2(self.v / o.v, self, 1.0 / o.v, o, -self.v / (o.v * o.v)) }
-    Var neg(self) { return __var1(-self.v, self, -1.0) }
-    Var pow(self, Var o) {
-        float p = pow(self.v, o.v)
-        float dx = o.v * pow(self.v, o.v - 1.0)
-        float dy = 0.0
-        if self.v > 0.0 { dy = p * ln(self.v) }
-        return __var2(p, self, dx, o, dy)
-    }
-    int cmp(self, Var o) {
-        if self.v < o.v { return -1 }
-        if self.v > o.v { return 1 }
-        return 0
-    }
-    bool eq(self, Var o) { return self.v == o.v }
-    Var sin(self) { return __var1(sin(self.v), self, cos(self.v)) }
-    Var cos(self) { return __var1(cos(self.v), self, -sin(self.v)) }
-    Var tan(self) {
-        float c = cos(self.v)
-        return __var1(tan(self.v), self, 1.0 / (c * c))
-    }
-    Var asin(self) { return __var1(asin(self.v), self, 1.0 / sqrt(1.0 - self.v * self.v)) }
-    Var acos(self) { return __var1(acos(self.v), self, -1.0 / sqrt(1.0 - self.v * self.v)) }
-    Var atan(self) { return __var1(atan(self.v), self, 1.0 / (1.0 + self.v * self.v)) }
-    Var sinh(self) { return __var1(sinh(self.v), self, cosh(self.v)) }
-    Var cosh(self) { return __var1(cosh(self.v), self, sinh(self.v)) }
-    Var tanh(self) {
-        float t = tanh(self.v)
-        return __var1(t, self, 1.0 - t * t)
-    }
-    Var exp(self) {
-        float e = exp(self.v)
-        return __var1(e, self, e)
-    }
-    Var ln(self) { return __var1(ln(self.v), self, 1.0 / self.v) }
-    Var log10(self) { return __var1(log10(self.v), self, 1.0 / (self.v * 2.302585092994046)) }
-    Var sqrt(self) {
-        float r = sqrt(self.v)
-        return __var1(r, self, 0.5 / r)
-    }
-    Var abs(self) {
-        if self.v < 0.0 { return __var1(-self.v, self, -1.0) }
-        return __var1(self.v, self, 1.0)
-    }
-    /// ReLU and sigmoid, handy for small neural networks.
-    Var relu(self) {
-        if self.v > 0.0 { return __var1(self.v, self, 1.0) }
-        return __var1(0.0, self, 0.0)
-    }
-    Var sigmoid(self) {
-        float s = 1.0 / (1.0 + exp(-self.v))
-        return __var1(s, self, s * (1.0 - s))
-    }
-    string to_string(self) { return "{self.v}" }
-}
-
 /// Value and gradient of `f` at `xs` by reverse-mode differentiation.
 (float, List<float>) value_and_gradient(fn(List<Var>) -> Var f, List<float> xs) {
     Tape.reset()
-    List<Var> vs = new List<Var>()
+    List<Var> vs = List<Var>()
     for x in xs { vs.push(Var(x, Tape.push(x, -1, 0.0, -1, 0.0))) }
     Var out = f(vs)
     int n = Tape.size()
-    List<float> adj = new List<float>()
+    List<float> adj = List<float>()
     for i in 0..n { adj.push(0.0) }
     if out.id >= 0 { adj[out.id] = 1.0 }
     for k in 0..n {
@@ -238,7 +236,7 @@ impl Var {
             if b >= 0 { adj[b] = adj[b] + Tape.wb[i] * g }
         }
     }
-    List<float> grad = new List<float>()
+    List<float> grad = List<float>()
     for i in 0..xs.len() { grad.push(adj[i]) }
     Tape.reset()
     return (out.v, grad)

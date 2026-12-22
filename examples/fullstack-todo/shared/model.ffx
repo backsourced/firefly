@@ -1,13 +1,13 @@
 // Shared by the browser client and the server: one definition, one JSON format.
 // `to_json(x)` and `Todo::from_json(text_or_json)` are derived by the compiler.
 
-struct Todo { int id, string title, bool done }
+data class Todo { int id, string title, bool done }
 
 // Body of POST /api/todos
-struct NewTodo { string title }
+data class NewTodo { string title }
 
 // Body of PATCH /api/todos/:id
-struct TodoPatch { Option<string> title, Option<bool> done }
+data class TodoPatch { Option<string> title, Option<bool> done }
 
 string api_todos() { return "/api/todos" }
 string api_todo(int id) { return "/api/todos/{id}" }

@@ -122,11 +122,11 @@ class Sound {
     static Sound load(string path) {
         int h = __audio_load(path, false)
         if h == 0 { panic("cannot load sound '{path}': {last_error()}") }
-        return new Sound(h)
+        return Sound(h)
     }
     // From samples in -1..1 (interleaved when channels = 2) at `rate` Hz: procedural sound effects.
     static Sound from_samples(float[] samples, int channels, int rate) {
-        return new Sound(__audio_samples(samples, max(1, min(2, channels)), max(1, rate)))
+        return Sound(__audio_samples(samples, max(1, min(2, channels)), max(1, rate)))
     }
     Voice play() { return start(volume, pitch, 0.0, false) }
     Voice play(float vol, float pitch_ = 1.0, float pan = 0.0) { return start(volume * vol, pitch * pitch_, pan, false) }
@@ -145,7 +145,7 @@ class Sound {
         return v
     }
     Voice start(float vol, float p, float pan, bool looping) {
-        Voice v = new Voice(__audio_play(handle, bus, vol, p, clamp(pan, -1.0, 1.0), looping))
+        Voice v = Voice(__audio_play(handle, bus, vol, p, clamp(pan, -1.0, 1.0), looping))
         v.base_volume = vol
         return v
     }
@@ -164,11 +164,11 @@ class Music {
     static Music load(string path) {
         int h = __audio_load(path, true)
         if h == 0 { panic("cannot load music '{path}': {last_error()}") }
-        return new Music(h)
+        return Music(h)
     }
     void play(bool looping = true) {
         stop()
-        voice = new Voice(__audio_play(handle, 1, volume, 1.0, 0.0, looping))
+        voice = Voice(__audio_play(handle, 1, volume, 1.0, 0.0, looping))
     }
     void stop() {
         if let v = voice { v.stop() }

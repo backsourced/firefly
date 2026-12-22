@@ -19,7 +19,7 @@ int count_words(string s) { return s.split(" ").len() }
 // @export
 bool is_even(int n) { return n % 2 == 0 }
 
-List<string> history = new List<string>()
+List<string> history = List<string>()
 
 // @export
 int remember(string s) {

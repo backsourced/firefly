@@ -29,6 +29,7 @@ mod nulls;
 mod units;
 mod values;
 mod zonk;
+mod suggest;
 
 pub struct FnDecl {
     pub item: FnItem,
@@ -244,7 +245,7 @@ pub fn err<T>(line: u32, col: u32, msg: impl Into<String>) -> Result<T> {
     Err(FireflyError::new(line, col, msg))
 }
 
-const BUILTIN_TYPE_NAMES: &[&str] = &["int", "float", "bool", "string", "void", "List", "Map", "Self", "char", "f32", "f64", "i64", "i8", "i16", "i32", "u8", "u16", "u32", "u64", "byte", "ptr"];
+pub(super) const BUILTIN_TYPE_NAMES: &[&str] = &["int", "float", "bool", "string", "void", "List", "Map", "Self", "char", "f32", "f64", "i64", "i8", "i16", "i32", "u8", "u16", "u32", "u64", "byte", "ptr"];
 
 impl Checker {
     // ------------------------------------------------------------ set-up
@@ -774,7 +775,7 @@ impl Checker {
                             }
                             Ok(Ty::Adt(name.clone(), targs))
                         } else {
-                            err(te.line, te.col, format!("unknown type '{name}'"))
+                            err(te.line, te.col, format!("unknown type '{name}'{}", self.hint_type(name)))
                         }
                     }
                 }
@@ -1405,6 +1406,7 @@ fn check_program_with(mut prog: Program_, prior: Option<&[(String, Ty)]>, rs: Op
     }
     let mut prog = crate::hir::Program { funcs, main: main_idx, adts: ck.adt_cache, vtables, n_slots, slot_single, globals, externs: ck.extern_sigs, links: ck.links, uses_asm: ck.uses_asm, dbg, vl: Default::default() };
     prog.vl = crate::vlayout::Layout::new(&prog.adts, &ck.values);
+    crate::gpromote::promote(&mut prog);
     crate::bce::optimize(&mut prog);
     Ok((prog, names))
 }

@@ -13,6 +13,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub static TRACE: AtomicBool = AtomicBool::new(true);
 /// Build for a debugger: no optimisation, full debug info.
 pub static DEBUG: AtomicBool = AtomicBool::new(false);
+/// `firefly profile`: instrumented C build (see rt/src/prof.rs)
+pub static PROFILE: AtomicBool = AtomicBool::new(false);
+
+pub fn profile_on() -> bool {
+    PROFILE.load(Ordering::Relaxed)
+}
 
 pub fn trace_on() -> bool {
     TRACE.load(Ordering::Relaxed)

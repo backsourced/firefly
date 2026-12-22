@@ -88,7 +88,7 @@ impl Checker {
     }
 
     /// Names of the methods (with `self`) a type has, sorted.
-    fn method_names(&mut self, t: &Ty) -> Vec<String> {
+    pub(super) fn method_names(&mut self, t: &Ty) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
         let heads: Vec<String> = match t {
             Ty::Adt(n, _) if self.is_class(n) => {

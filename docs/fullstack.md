@@ -56,7 +56,7 @@ JSON without hand-written code; the converters are generated at compile time for
 actually used.
 
 ```firefly
-struct Todo { int id, string title, bool done }
+data class Todo { int id, string title, bool done }
 
 Json j = to_json(Todo(1, "milk", false))           // or todo.to_json()
 string text = j.to_string()                          // {"id":1,"title":"milk","done":false}
@@ -97,7 +97,7 @@ fetch_json("/api/todos", resp -> {                  // GET, Accept: application/
 })
 post_json("/api/todos", to_json(NewTodo("milk")), resp -> reload())
 put_json(url, json, cb)     send_json("PATCH", url, json, cb)     fetch_delete(url, cb)
-fetch(url, cb)              fetch(url, new FetchOptions().with_method("PUT").with_header("X-A", "1").with_body(s), cb)
+fetch(url, cb)              fetch(url, FetchOptions().with_method("PUT").with_header("X-A", "1").with_body(s), cb)
 fetch_pending()             // requests whose callback has not run yet
 fetch_base("http://localhost:8080")   // natively: base for relative URLs
 ```
@@ -148,11 +148,11 @@ class Room extends WebSocketHandler {
     }
     override void on_close(WebSocket ws, int code, string reason) { ... }
 }
-app.ws("/ws", new Room())
+app.ws("/ws", Room())
 app.ws("/echo", ws -> { ws.on_message(m -> ws.send(m)) })   // closure style
 
 // client/main.ffx (browser): callbacks run from the event loop and redraw the ui_app
-WebSocket conn = ws_connect("/ws", new ChatClient())     // relative to the page (ws:/wss:)
+WebSocket conn = ws_connect("/ws", ChatClient())     // relative to the page (ws:/wss:)
 conn.send(to_json(Say(name, draft)).to_string())
 ```
 

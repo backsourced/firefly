@@ -46,7 +46,7 @@ class Bench extends Game {
         frames += 1
         if frames == 11 { t0 = clock() }
         r.clear(Color::hex(0x101018))
-        Sprite s = new Sprite(tex!!)
+        Sprite s = Sprite(tex!!)
         for i in 0..n {
             s.position = Vec2(xs[i], ys[i])
             s.rotation = float(i) * 0.01
@@ -66,4 +66,4 @@ class Bench extends Game {
 int n = 10000
 List<string> a = args()
 if a.len() > 0 { n = parse_int(a[0]).unwrap_or(10000) }
-run_game(new Bench(n))
+run_game(Bench(n))

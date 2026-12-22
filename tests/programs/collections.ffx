@@ -1,4 +1,4 @@
-List<int> xs = new List<int>()
+List<int> xs = List<int>()
 for i in 0..10 { xs.push(i * i % 7) }
 print(xs)
 xs.sort()
@@ -12,10 +12,10 @@ xs.insert(1, 99)
 xs.clear()
 print(xs.is_empty())
 
-Map<string, List<int>> groups = new Map<string, List<int>>()
+Map<string, List<int>> groups = Map<string, List<int>>()
 for i in 1..8 {
     string key = if i % 2 == 0 { "even" } else { "odd" }
-    if !groups.has(key) { groups[key] = new List<int>() }
+    if !groups.has(key) { groups[key] = List<int>() }
     groups[key].push(i)
 }
 print(groups, groups.len())

@@ -25,20 +25,20 @@ class Holder {
 int N = 4000
 int THREADS = 4
 int band = N / THREADS
-List<Item> tmp = new List<Item>()
-for i in 0..N { tmp.push(new Item(i)) }
+List<Item> tmp = List<Item>()
+for i in 0..N { tmp.push(Item(i)) }
 Item[] slots = tmp.to_array()
 tmp.clear()
-Item empty = new Item(-1)
-List<Holder> holders = new List<Holder>()
-for i in 0..N { holders.push(new Holder(new Item(N + i))) }
-List<Item> pool = new List<Item>()
-for i in 0..N { pool.push(new Item(2 * N + i)) }
-Map<int, Item> table = new Map<int, Item>()
-for i in 0..N { table[i] = new Item(3 * N + i) }
-Item hot = new Item(4 * N)
-List<Item> mine = new List<Item>()
-for i in 0..200 { mine.push(new Item(6 * N + i)) }
+Item empty = Item(-1)
+List<Holder> holders = List<Holder>()
+for i in 0..N { holders.push(Holder(Item(N + i))) }
+List<Item> pool = List<Item>()
+for i in 0..N { pool.push(Item(2 * N + i)) }
+Map<int, Item> table = Map<int, Item>()
+for i in 0..N { table[i] = Item(3 * N + i) }
+Item hot = Item(4 * N)
+List<Item> mine = List<Item>()
+for i in 0..200 { mine.push(Item(6 * N + i)) }
 
 gc_set_pause_target_ms(0.01) // 10 µs slices: marking stays active across many stores
 seed(7)
@@ -73,24 +73,24 @@ int work(int k, int rounds) {
             moved += 1
         }
         // garbage, so allocation keeps driving collector slices
-        List<string> junk = new List<string>()
+        List<string> junk = List<string>()
         for g in 0..40 { junk.push("junk {k} {r} {g}") }
         moved += junk.len() - 40
     }
     return moved
 }
 
-List<Thread<int>> ts = new List<Thread<int>>()
+List<Thread<int>> ts = List<Thread<int>>()
 for k in 0..THREADS { ts.push(spawn(() -> work(k, 300))) }
 // main thread: globals and list remove/insert while the workers run
 int main_moves = 0
 for r in 0..3000 {
     Item old = hot
-    hot = new Item(5 * N + r)
+    hot = Item(5 * N + r)
     hot = old
     if r % 3 == 0 {
         Item last = mine.remove(mine.len() - 1)
-        List<string> junk = new List<string>()
+        List<string> junk = List<string>()
         for g in 0..10 { junk.push("m{r}{g}") }
         mine.insert(0, last)
     }

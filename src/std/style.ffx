@@ -97,9 +97,9 @@ class Theme {
         font_size = 15
         font = "DejaVu Sans, Verdana, system-ui, sans-serif"
     }
-    static Theme light() { return new Theme() }
+    static Theme light() { return Theme() }
     static Theme dark_theme() {
-        Theme t = new Theme()
+        Theme t = Theme()
         t.dark = true
         t.bg = hex("#1b1d21")
         t.surface = hex("#24272c")
@@ -131,7 +131,7 @@ class Style {
     Option<Style> focus_s
     Option<Style> disabled_s
     Style() {
-        decls = new List<string>()
+        decls = List<string>()
         hover_s = None
         active_s = None
         focus_s = None
@@ -152,29 +152,29 @@ class Style {
         if let Some(h) = o.disabled_s { disabled_style(h) }
         return this
     }
-    Style copy() { return new Style().merge(this) }
+    Style copy() { return Style().merge(this) }
 
     // -- state variants (`:hover`, `:active`, `:focus-visible`, `:disabled`)
     Style hover(Style s) {
         hover_s = Some(match hover_s { Some(h) => h.merge(s), None => s.copy() })
         return this
     }
-    Style hover(fn(Style) -> Style f) { return hover(f(new Style())) }
+    Style hover(fn(Style) -> Style f) { return hover(f(Style())) }
     Style pressed(Style s) {
         active_s = Some(match active_s { Some(h) => h.merge(s), None => s.copy() })
         return this
     }
-    Style pressed(fn(Style) -> Style f) { return pressed(f(new Style())) }
+    Style pressed(fn(Style) -> Style f) { return pressed(f(Style())) }
     Style focused(Style s) {
         focus_s = Some(match focus_s { Some(h) => h.merge(s), None => s.copy() })
         return this
     }
-    Style focused(fn(Style) -> Style f) { return focused(f(new Style())) }
+    Style focused(fn(Style) -> Style f) { return focused(f(Style())) }
     Style disabled_style(Style s) {
         disabled_s = Some(match disabled_s { Some(h) => h.merge(s), None => s.copy() })
         return this
     }
-    Style disabled_style(fn(Style) -> Style f) { return disabled_style(f(new Style())) }
+    Style disabled_style(fn(Style) -> Style f) { return disabled_style(f(Style())) }
 
     // -- box model
     Style padding(int all) { return css("padding", __px(all)) }

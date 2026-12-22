@@ -4,7 +4,7 @@ class Chat extends WebSocketHandler {
     Atomic opened
     Chat() {
         super()
-        opened = new Atomic(0)
+        opened = Atomic(0)
     }
     override void on_open(WebSocket ws) {
         opened.add(1)
@@ -25,8 +25,8 @@ class Chat extends WebSocketHandler {
     }
 }
 
-Server app = new Server()
-Chat chat = new Chat()
+Server app = Server()
+Chat chat = Chat()
 app.ws("/chat/:room", chat)
 app.ws("/echo", ws -> {
     ws.on_message(m -> ws.send("echo: " + m))
@@ -45,7 +45,7 @@ class Recorder extends WebSocketHandler {
     Recorder(string name) {
         super()
         this.name = name
-        got = new List<string>()
+        got = List<string>()
         close_code = 0
         close_reason = ""
         opened = false
@@ -59,8 +59,8 @@ class Recorder extends WebSocketHandler {
     }
 }
 
-Recorder ra = new Recorder("ada")
-Recorder rb = new Recorder("bob")
+Recorder ra = Recorder("ada")
+Recorder rb = Recorder("bob")
 WebSocket a = ws_connect(base + "/chat/lobby?name=ada", ra)
 WebSocket b = ws_connect(base + "/chat/lobby?name=bob", rb)
 print(ws_run_until(() -> ra.got.len() >= 1 && rb.got.len() >= 1, 5000), ra.opened, rb.opened)
@@ -102,7 +102,7 @@ print(echoes)
 e.close()
 
 // a route that does not exist, and a server that is not there
-Recorder rc = new Recorder("c")
+Recorder rc = Recorder("c")
 ws_connect(base + "/nope", rc)
 ws_run_until(() -> rc.close_code != 0, 5000)
 print("no route:", rc.close_code, rc.close_reason)

@@ -1,0 +1,87 @@
+// ---------------------------------------------------------------- CSV
+// RFC 4180: fields separated by commas (or `sep`), "quoted" fields may contain the separator,
+// newlines and doubled quotes (""), \r\n or \n line ends.
+//   List<List<string>> rows = csv_parse(read_file("scores.csv"))
+//   List<Map<string, string>> people = csv_records("name,age\nAda,36\n")   // people[0]["age"] == "36"
+//   write_file("out.csv", csv_write(rows))
+
+List<List<string>> csv_parse(string text, string sep = ",") {
+    List<List<string>> rows = List<List<string>>()
+    List<string> row = List<string>()
+    string field = ""
+    bool quoted = false
+    bool was_quoted = false
+    int i = 0
+    int n = text.len()
+    while i < n {
+        string c = text.char_at(i)
+        if quoted {
+            if c == "\"" {
+                if i + 1 < n && text.char_at(i + 1) == "\"" {
+                    field = field + "\""
+                    i += 1
+                } else {
+                    quoted = false
+                }
+            } else {
+                field = field + c
+            }
+        } else if c == "\"" && field == "" {
+            quoted = true
+            was_quoted = true
+        } else if c == sep {
+            row.push(field)
+            field = ""
+            was_quoted = false
+        } else if c == "\n" || c == "\r" {
+            if c == "\r" && i + 1 < n && text.char_at(i + 1) == "\n" { i += 1 }
+            row.push(field)
+            rows.push(row)
+            row = List<string>()
+            field = ""
+            was_quoted = false
+        } else {
+            field = field + c
+        }
+        i += 1
+    }
+    if field != "" || was_quoted || row.len() > 0 {
+        row.push(field)
+        rows.push(row)
+    }
+    return rows
+}
+
+/// Rows as maps from the header (first row) names to values.
+List<Map<string, string>> csv_records(string text, string sep = ",") {
+    List<List<string>> rows = csv_parse(text, sep)
+    List<Map<string, string>> out = List<Map<string, string>>()
+    if rows.len() == 0 { return out }
+    List<string> head = rows[0]
+    for r in 1..rows.len() {
+        Map<string, string> m = Map<string, string>()
+        for c in 0..head.len() {
+            m[head[c]] = if c < rows[r].len() { rows[r][c] } else { "" }
+        }
+        out.push(m)
+    }
+    return out
+}
+
+string __csv_field(string f, string sep) {
+    if f.contains(sep) || f.contains("\"") || f.contains("\n") || f.contains("\r") || f.starts_with(" ") || f.ends_with(" ") {
+        return "\"" + f.replace("\"", "\"\"") + "\""
+    }
+    return f
+}
+
+/// Rows to CSV text (quoting only where needed), with \n line ends.
+string csv_write(List<List<string>> rows, string sep = ",") {
+    List<string> lines = List<string>()
+    for row in rows {
+        List<string> cells = List<string>()
+        for f in row { cells.push(__csv_field(f, sep)) }
+        lines.push(cells.join(sep))
+    }
+    return if lines.len() == 0 { "" } else { lines.join("\n") + "\n" }
+}

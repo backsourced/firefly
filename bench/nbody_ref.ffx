@@ -1,11 +1,11 @@
 // n-body with a REFERENCE struct: every vector operation allocates (compare nbody.ffx).
-struct V3 { float x, float y, float z }
-impl V3 {
-    V3 add(self, V3 o) { return V3(self.x + o.x, self.y + o.y, self.z + o.z) }
-    V3 sub(self, V3 o) { return V3(self.x - o.x, self.y - o.y, self.z - o.z) }
-    V3 mul(self, float k) { return V3(self.x * k, self.y * k, self.z * k) }
-    float dot(self, V3 o) { return self.x * o.x + self.y * o.y + self.z * o.z }
-    float length(self) { return sqrt(self.dot(self)) }
+data class V3 {
+    float x, float y, float z
+    V3 add(V3 o) { return V3(self.x + o.x, self.y + o.y, self.z + o.z) }
+    V3 sub(V3 o) { return V3(self.x - o.x, self.y - o.y, self.z - o.z) }
+    V3 mul(float k) { return V3(self.x * k, self.y * k, self.z * k) }
+    float dot(V3 o) { return self.x * o.x + self.y * o.y + self.z * o.z }
+    float length() { return sqrt(self.dot(self)) }
 }
 float SOLAR_MASS = 4.0 * PI * PI
 float DAYS = 365.24

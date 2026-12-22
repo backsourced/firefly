@@ -316,6 +316,52 @@ impl Parser {
                 items.structs.push(st);
                 return Ok(());
             }
+            if matches!(&self.peek().tok, Tok::Ident(w) if w == "data" || w == "value")
+                && matches!(self.peek_at(1), Tok::Ident(c) if c == "class")
+                && matches!(self.peek_at(2), Tok::Ident(_))
+            {
+                // `data class` / `value class`: fields and methods in one body. Lowered to the
+                // struct form: a struct (compared by value; `value`: also stored inline) plus an
+                // impl with the methods (`self` added to each non-static one).
+                let is_value = matches!(&self.next().tok, Tok::Ident(w) if w == "value");
+                let c = self.parse_class()?;
+                let what = if is_value { "value class" } else { "data class" };
+                if c.parent.is_some() || c.is_abstract {
+                    return Err(FireflyError::new(c.line, c.col, format!("a {what} cannot extend another class or be abstract (use a plain `class`)")));
+                }
+                if !c.interfaces.is_empty() {
+                    return Err(FireflyError::new(c.line, c.col, format!("a {what} cannot implement interfaces yet (use a plain `class`)")));
+                }
+                if let Some(k) = c.ctors.first() {
+                    return Err(FireflyError::new(k.line, k.col, format!("a {what} gets its constructor automatically: `{}(field1, field2, ...)` in field order; for other ways to create one, write a static method", c.name)));
+                }
+                let mut fields = Vec::new();
+                for f in &c.fields {
+                    if f.is_static {
+                        return Err(FireflyError::new(f.line, f.col, format!("a {what} cannot have static fields yet")));
+                    }
+                    if f.init.is_some() {
+                        return Err(FireflyError::new(f.line, f.col, format!("fields of a {what} are set by its constructor, in order: remove the `= ...`")));
+                    }
+                    fields.push((f.name.clone(), f.ty.clone()));
+                }
+                let targs: Vec<TypeExpr> = c.generics.iter().map(|g| TypeExpr { kind: TyKind::Named(g.name.clone(), vec![]), line: c.line, col: c.col }).collect();
+                let methods: Vec<FnItem> = c
+                    .methods
+                    .into_iter()
+                    .map(|mut m| {
+                        if !m.mods.is_static && m.params.first().map(|p| p.name.as_str()) != Some("self") {
+                            m.params.insert(0, ParamItem { name: "self".into(), ty: None, default: None, variadic: false, line: m.line, col: m.col });
+                        }
+                        m
+                    })
+                    .collect();
+                if !methods.is_empty() {
+                    items.impls.push(ImplItem { generics: c.generics.clone(), self_ty: TypeExpr { kind: TyKind::Named(c.name.clone(), targs), line: c.line, col: c.col }, trait_name: None, methods, line: c.line, col: c.col });
+                }
+                items.structs.push(StructItem { name: c.name, generics: c.generics, fields, is_value, line: c.line, col: c.col });
+                return Ok(());
+            }
             if matches!(&self.peek().tok, Tok::Ident(w) if w == "value") && matches!(self.peek_at(1), Tok::KwStruct) {
                 // `value struct Name { ... }`: copied on assignment, stored inline (see check/values.rs)
                 self.next();
@@ -554,7 +600,8 @@ impl Parser {
     fn try_fn_header(&mut self) -> Option<()> {
         self.eat_async();
         self.parse_type().ok()?;
-        if !matches!(self.peek().tok, Tok::Ident(_)) {
+        // `static Box new()`: a struct constructor written inside a class body
+        if !matches!(self.peek().tok, Tok::Ident(_) | Tok::KwNew) {
             return None;
         }
         self.next();
@@ -967,11 +1014,17 @@ impl Parser {
                 }
                 methods.push(self.with_self_param(f, mods.is_static));
             } else {
-                let ty = self.parse_type()?;
-                let (fname, fl, fc) = self.expect_ident("field name")?;
-                let init = if self.eat(&Tok::Assign) { Some(self.parse_expr()?) } else { None };
+                // fields: one per line, or comma-separated (`float x, float y`)
+                loop {
+                    let ty = self.parse_type()?;
+                    let (fname, fl, fc) = self.expect_ident("field name")?;
+                    let init = if self.eat(&Tok::Assign) { Some(self.parse_expr()?) } else { None };
+                    fields.push(FieldItem { is_static: mods.is_static, name: fname, ty, vis: mods.vis, init, line: fl, col: fc });
+                    if !self.eat(&Tok::Comma) || self.at(&Tok::RBrace) {
+                        break;
+                    }
+                }
                 self.end_stmt();
-                fields.push(FieldItem { is_static: mods.is_static, name: fname, ty, vis: mods.vis, init, line: fl, col: fc });
             }
         }
         self.expect(Tok::RBrace, "'}'")?;
@@ -1864,12 +1917,17 @@ impl Parser {
                     let lam = mk(ExprKind::Lambda { params: vec![LParam { name, ty: None }], body });
                     return Ok(throwing_lambda(lam));
                 }
-                if matches!(self.peek_at(1), Tok::Lt) && name.starts_with(|c: char| c.is_ascii_uppercase()) {
+                if matches!(self.peek_at(1), Tok::Lt) && name.trim_start_matches('_').starts_with(|c: char| c.is_ascii_uppercase()) {
                     // `Box<int>.field` / `Box<int>.method()`: static members of an instantiation
                     let save = self.pos;
                     if let Ok(te) = self.parse_type() {
                         if self.at(&Tok::Dot) {
                             return Ok(mk(ExprKind::TypeName(te)));
+                        }
+                        // `List<int>()`: a constructor call of a generic type, without `new`
+                        if self.at(&Tok::LParen) && matches!(te.kind, TyKind::Named(_, ref a) if !a.is_empty()) {
+                            let args = self.parse_args()?;
+                            return Ok(mk(ExprKind::NewObj { ty: te, args }));
                         }
                     }
                     self.pos = save;

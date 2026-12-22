@@ -40,13 +40,13 @@ class Request {
         target = "/"
         query_string = ""
         version = "HTTP/1.1"
-        headers = new Map<string, string>()
-        params = new Map<string, string>()
-        query = new Map<string, string>()
+        headers = Map<string, string>()
+        params = Map<string, string>()
+        query = Map<string, string>()
         body = ""
         remote = ""
         secure = false
-        session = new Session()
+        session = Session()
     }
     /// Header value ("" when missing); the name is case-insensitive.
     string header(string name) { return headers.get_or(name.lower(), "") }
@@ -59,7 +59,7 @@ class Request {
     Result<Json, string> json() { return json_parse(body) }
     /// Cookies sent by the client.
     Map<string, string> cookies() {
-        Map<string, string> out = new Map<string, string>()
+        Map<string, string> out = Map<string, string>()
         for part in header("cookie").split(";") {
             int eq = part.find("=")
             if eq > 0 { out[part.substr(0, eq).trim()] = part.substr(eq + 1, part.len()).trim() }
@@ -92,24 +92,24 @@ class Response {
     Response(int status, string body) {
         this.status = status
         this.body = body
-        headers = new Map<string, string>()
-        set_cookies = new List<string>()
+        headers = Map<string, string>()
+        set_cookies = List<string>()
     }
-    static Response text(string s) { return new Response(200, s).with_header("Content-Type", "text/plain; charset=utf-8") }
-    static Response html(string s) { return new Response(200, s).with_header("Content-Type", "text/html; charset=utf-8") }
-    static Response json(Json j) { return new Response(200, j.to_string()).with_header("Content-Type", "application/json") }
+    static Response text(string s) { return Response(200, s).with_header("Content-Type", "text/plain; charset=utf-8") }
+    static Response html(string s) { return Response(200, s).with_header("Content-Type", "text/html; charset=utf-8") }
+    static Response json(Json j) { return Response(200, j.to_string()).with_header("Content-Type", "application/json") }
     /// An empty response with the given status (204, 201, ...).
-    static Response empty(int status) { return new Response(status, "") }
+    static Response empty(int status) { return Response(status, "") }
     /// A plain-text error response.
     static Response error(int status, string message) { return Response.text(message).with_status(status) }
     static Response not_found() { return Response.error(404, "Not Found") }
     static Response bad_request(string message) { return Response.error(400, message) }
     /// 302 redirect (use `.with_status(301)` for a permanent one).
-    static Response redirect(string url) { return new Response(302, "").with_header("Location", url) }
+    static Response redirect(string url) { return Response(302, "").with_header("Location", url) }
     /// The contents of a file, with a content type from its extension (404 if it cannot be read).
     static Response file(string path) {
         return match read_file(path) {
-            Ok(data) => new Response(200, data).with_header("Content-Type", content_type_for(path)),
+            Ok(data) => Response(200, data).with_header("Content-Type", content_type_for(path)),
             Err(_) => Response.not_found()
         }
     }
@@ -150,7 +150,7 @@ class Response {
 
 /// Decodes `a=1&b=x%20y` into a map ("+" is a space).
 Map<string, string> parse_query(string q) {
-    Map<string, string> out = new Map<string, string>()
+    Map<string, string> out = Map<string, string>()
     if q.len() == 0 { return out }
     for part in q.split("&") {
         if part.len() == 0 { continue }
@@ -169,7 +169,7 @@ string url_decode(string s) { return __url_decode(s, true) }
 
 /// Encodes a map as `a=1&b=x%20y`.
 string encode_query(Map<string, string> m) {
-    List<string> parts = new List<string>()
+    List<string> parts = List<string>()
     for k, v in m { parts.push(url_encode(k) + "=" + url_encode(v)) }
     return parts.join("&")
 }
@@ -230,10 +230,10 @@ string http_status_text(int code) {
 
 // ---------------------------------------------------------------- server internals
 
-struct __Route { string method, List<string> segs, fn(Request) -> Response handler }
+data class __Route { string method, List<string> segs, fn(Request) -> Response handler }
 
 List<string> __path_segments(string path) {
-    List<string> out = new List<string>()
+    List<string> out = List<string>()
     for s in path.split("/") { if s.len() > 0 { out.push(s) } }
     return out
 }
@@ -246,7 +246,7 @@ bool __route_match(List<string> pat, List<string> segs, Map<string, string> para
         string p = pat[i]
         if p.starts_with("*") {
             string name = if p.len() > 1 { p.substr(1, p.len()) } else { "*" }
-            List<string> rest = new List<string>()
+            List<string> rest = List<string>()
             for j in i..segs.len() { rest.push(__url_decode(segs[j], false)) }
             params[name] = rest.join("/")
             return true
@@ -267,7 +267,7 @@ Request __http_request(List<string> m, string remote) { return __http_request_at
 /// A request from the runtime's field list starting at `at`: method, target, version,
 /// name, value, ..., body.
 Request __http_request_at(List<string> m, int at, string remote) {
-    Request req = new Request()
+    Request req = Request()
     req.method = m[at].upper()
     req.target = m[at + 1]
     req.version = m[at + 2]
@@ -297,7 +297,7 @@ Request __http_request_at(List<string> m, int at, string remote) {
 }
 
 string __http_serialize(Response r, bool head, bool keep_alive) {
-    List<string> out = new List<string>()
+    List<string> out = List<string>()
     out.push("HTTP/1.1 {r.status} {http_status_text(r.status)}\r\n")
     for k, v in r.headers {
         string low = k.lower()
@@ -323,7 +323,7 @@ string __http_serialize(Response r, bool head, bool keep_alive) {
     return concat_all(out)
 }
 
-struct __WsRoute { List<string> segs, WebSocketHandler handler }
+data class __WsRoute { List<string> segs, WebSocketHandler handler }
 
 class Server {
     List<__Route> routes
@@ -385,12 +385,12 @@ class Server {
     /// Mark cookies `Secure` even without TLS here (e.g. behind an HTTPS proxy).
     bool cookie_secure
     Server() {
-        routes = new List<__Route>()
-        ws_routes = new List<__WsRoute>()
-        static_prefixes = new List<string>()
-        static_dirs = new List<string>()
-        befores = new List<fn(Request) -> Option<Response>>()
-        afters = new List<fn(Request, Response) -> void>()
+        routes = List<__Route>()
+        ws_routes = List<__WsRoute>()
+        static_prefixes = List<string>()
+        static_dirs = List<string>()
+        befores = List<fn(Request) -> Option<Response>>()
+        afters = List<fn(Request, Response) -> void>()
         logging = false
         max_requests = 0
         max_body = 16 * 1024 * 1024
@@ -402,23 +402,23 @@ class Server {
         max_connections = 50000
         workers = max(4, cpu_count() * 2)
         max_workers = 256
-        __nworkers = new Atomic(0)
-        __pool = new List<Thread<bool>>()
-        __pool_lock = new Mutex()
+        __nworkers = Atomic(0)
+        __pool = List<Thread<bool>>()
+        __pool_lock = Mutex()
         queue_size = 1024
         ws_max_message = 16 * 1024 * 1024
         ws_ping_ms = 30000
         shutdown_timeout_ms = 5000
-        served = new Atomic(0)
+        served = Atomic(0)
         stopped = false
-        stopping = new Atomic(0)
+        stopping = Atomic(0)
         listener = -1
         host = "0.0.0.0"
         port = 0
         core = -1
         tls = 0
-        sockets = new Map<int, WebSocket>()
-        ws_lock = new Mutex()
+        sockets = Map<int, WebSocket>()
+        ws_lock = Mutex()
         session_secret = ""
         session_cookie = "ffsession"
         session_max_age = 7 * 24 * 3600
@@ -437,7 +437,7 @@ class Server {
     /// keep per-connection state in `ws.data` or keyed by `ws.id()`).
     void ws(string pattern, WebSocketHandler handler) { ws_routes.push(__WsRoute(__path_segments(pattern), handler)) }
     /// A WebSocket endpoint set up per connection: `app.ws("/chat", ws -> { ws.on_message(m -> ws.send(m)) })`.
-    void ws(string pattern, fn(WebSocket) -> void setup) { this.ws(pattern, new __FnWsHandler(setup)) }
+    void ws(string pattern, fn(WebSocket) -> void setup) { this.ws(pattern, __FnWsHandler(setup)) }
     /// Sends a text message to every WebSocket in `room` (see `WebSocket.join`).
     void broadcast(string room, string message) { if core > 0 { __srv_ws_broadcast(core, room, message, false, 0) } }
     void broadcast_binary(string room, string data) { if core > 0 { __srv_ws_broadcast(core, room, data, true, 0) } }
@@ -491,9 +491,9 @@ class Server {
             None => {}
         }
         List<string> segs = __path_segments(req.path)
-        List<string> allowed = new List<string>()
+        List<string> allowed = List<string>()
         for r in routes {
-            Map<string, string> params = new Map<string, string>()
+            Map<string, string> params = Map<string, string>()
             if __route_match(r.segs, segs, params) {
                 if r.method == req.method || (req.method == "HEAD" && r.method == "GET") {
                     req.params = params
@@ -515,7 +515,7 @@ class Server {
     /// the handler panics. Usable directly in tests, without a network.
     Response handle(Request req) {
         float t0 = clock()
-        List<Response> slot = new List<Response>()
+        List<Response> slot = List<Response>()
         bool failed = __catch(() -> { slot.push(this.__dispatch(req)) })
         Response resp = if failed || slot.len() == 0 {
             eprint("error: handler for {req.method} {req.path} panicked: {__panic_message()}")
@@ -563,7 +563,7 @@ class Server {
         core = h
         if stopped { __srv_stop(h) }
         __nworkers.set(0)
-        __pool = new List<Thread<bool>>()
+        __pool = List<Thread<bool>>()
         for i in 0..max(1, workers) { __add_worker(h) }
         __srv_wait(h)
         __pool_lock.lock()
@@ -602,7 +602,7 @@ class Server {
         if ws_routes.len() > 0 && req.header("upgrade").lower() == "websocket" {
             List<string> segs = __path_segments(req.path)
             for r in ws_routes {
-                Map<string, string> params = new Map<string, string>()
+                Map<string, string> params = Map<string, string>()
                 if __route_match(r.segs, segs, params) {
                     req.params = params
                     __ws_upgrade(h, conn, req, r.handler)
@@ -620,7 +620,7 @@ class Server {
         if max_requests > 0 && n >= max_requests { stop() }
     }
     void __ws_upgrade(int h, int conn, Request req, WebSocketHandler handler) {
-        List<Option<Response>> slot = new List<Option<Response>>()
+        List<Option<Response>> slot = List<Option<Response>>()
         bool failed = __catch(() -> { slot.push(this.__run_befores(req)) })
         Option<Response> early = if failed || slot.len() == 0 {
             eprint("error: middleware for {req.method} {req.path} panicked: {__panic_message()}")
@@ -636,7 +636,7 @@ class Server {
             __srv_respond(h, conn, __http_serialize(r, false, false), false)
             return
         }
-        WebSocket ws = new WebSocket(conn, false, req, handler, (op, a, b, n) -> {
+        WebSocket ws = WebSocket(conn, false, req, handler, (op, a, b, n) -> {
             if op == 0 { __srv_ws_send(h, conn, a, false) }
             else if op == 1 { __srv_ws_send(h, conn, a, true) }
             else if op == 2 { __srv_ws_close(h, conn, n, a) }
@@ -799,14 +799,14 @@ class Server {
 
 /// Sends a request and waits for the whole response (http:// and https://).
 Result<Response, string> http_request(string method, string url, Map<string, string> headers, string body, int timeout_ms = 30000) {
-    List<string> hs = new List<string>()
+    List<string> hs = List<string>()
     for k, v in headers {
         hs.push(k)
         hs.push(v)
     }
     List<string> m = __http_fetch(method, url, hs, body, timeout_ms)
     if m.len() == 0 { return Err(__net_error()) }
-    Response r = new Response(parse_int(m[1]).unwrap_or(0), m[m.len() - 1])
+    Response r = Response(parse_int(m[1]).unwrap_or(0), m[m.len() - 1])
     int i = 3
     while i < m.len() - 1 {
         string k = m[i].lower()
@@ -822,10 +822,10 @@ Result<Response, string> http_request(string method, string url, Map<string, str
     return Ok(r)
 }
 
-Result<Response, string> http_get(string url) { return http_request("GET", url, new Map<string, string>(), "") }
+Result<Response, string> http_get(string url) { return http_request("GET", url, Map<string, string>(), "") }
 
 Result<Response, string> http_post(string url, string body, string content_type) {
-    Map<string, string> h = new Map<string, string>()
+    Map<string, string> h = Map<string, string>()
     h["Content-Type"] = content_type
     return http_request("POST", url, h, body)
 }

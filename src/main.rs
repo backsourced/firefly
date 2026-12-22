@@ -23,6 +23,13 @@ mod repl;
 mod tools;
 mod wasm;
 mod webassets;
+mod upgrade;
+mod gpromote;
+mod explain;
+mod lint;
+mod watch;
+mod package;
+mod site;
 mod cross;
 mod webproj;
 mod vlayout;
@@ -64,6 +71,14 @@ building
 projects
   new <name>                create a project        init            turn this directory into one
   new --web <name>          full-stack web project: shared/, server/ (HTTP API), client/ (browser UI)
+  upgrade [--check] [paths]  rewrite older Firefly code to the current syntax
+  explain [code]            explain an error code (E0004) or list them all
+  lint [--deny] [paths]     warnings about likely bugs and outdated style
+  watch [run|test|build] [file] [-- args]   re-run whenever a source file changes
+  profile [file] [-- args]  run with timing and print the time spent in each function
+  package [file] [--targets host,web,ffb,windows-x64,...] [-o dist]   ready-to-ship files
+  docs-site [-o site]       the documentation as a static website (with search)
+  playground [--port N]     docs + a page that runs Firefly code, on http://127.0.0.1:8090
   new --app <name>          component UI app (desktop window; web page with --target wasm)
   new --game <name>         2D game on the GPU engine
   dev [--port N]            web project: build the client to wasm, run the server, rebuild on changes
@@ -556,6 +571,68 @@ fn main() -> ExitCode {
             println!("cleaned");
             ExitCode::SUCCESS
         }
+        "__cache-build" if rest.len() == 2 => match bundle::cache_build(Path::new(&rest[0]), Path::new(&rest[1])) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => fail(e),
+        },
+        "docs-site" => match site::docs_site(rest) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => fail(e),
+        },
+        "playground" => match site::playground(rest) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => fail(e),
+        },
+        "package" => match package::run(rest) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => fail(e),
+        },
+        "profile" => {
+            // build an instrumented executable, run it, print time per function at the end
+            let (own, prog_args): (Vec<String>, Vec<String>) = match rest.iter().position(|a| a == "--") {
+                Some(i) => (rest[..i].to_vec(), rest[i + 1..].to_vec()),
+                None => (rest.to_vec(), vec![]),
+            };
+            let input = match entry(own.first()) {
+                Ok(p) => p,
+                Err(e) => return fail(e),
+            };
+            debuginfo::PROFILE.store(true, std::sync::atomic::Ordering::Relaxed);
+            let exe = driver::exe_path(std::env::temp_dir().join(format!("firefly-profile-{}", std::process::id())));
+            let r = driver::compile_file(&input).and_then(|p| driver::build_program(&p, &exe, driver::Backend::C, false));
+            if let Err(e) = r {
+                return fail(e);
+            }
+            let st = std::process::Command::new(&exe).args(&prog_args).status();
+            let _ = std::fs::remove_file(&exe);
+            match st {
+                Ok(s) => ExitCode::from(s.code().unwrap_or(1) as u8),
+                Err(e) => fail(format!("cannot run the profiled program: {e}")),
+            }
+        }
+        "watch" => match watch::run(rest) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => fail(e),
+        },
+        "lint" => {
+            if lint::run(rest) {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
+        }
+        "explain" => {
+            if explain::run(rest) {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
+        }
+        "upgrade" => match upgrade::run(rest) {
+            Ok(true) => ExitCode::SUCCESS,
+            Ok(false) => ExitCode::FAILURE,
+            Err(e) => fail(e),
+        },
         "fmt" => {
             let check = rest.iter().any(|a| a == "--check");
             let files: Vec<String> = rest.iter().filter(|a| !a.starts_with("--")).cloned().collect();

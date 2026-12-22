@@ -63,7 +63,7 @@ class ModelData {
 
 class Model {
     ModelData data
-    SceneNode root = new SceneNode()
+    SceneNode root = SceneNode()
     List<SceneNode> nodes = []
     List<int> parents = []
     List<Skin> skins = []                 // per instance (own palettes)
@@ -94,21 +94,21 @@ class Model {
 
     static Model load(string path) {
         string ext = __path_ext(path)
-        if ext == "obj" { return new Model(__obj_load(path)) }
-        if ext == "gltf" || ext == "glb" { return new Model(__gltf_load(path)) }
+        if ext == "obj" { return Model(__obj_load(path)) }
+        if ext == "gltf" || ext == "glb" { return Model(__gltf_load(path)) }
         panic("cannot load model '{path}': unknown format (use .glb, .gltf or .obj)")
-        return new Model(new ModelData())
+        return Model(ModelData())
     }
 
     // Another copy with its own pose and animation state (meshes and materials are shared).
-    Model instance() { return new Model(data) }
+    Model instance() { return Model(data) }
 
     void build() {
         int n = data.node_names.len()
         nodes = []
         parents = []
         for i in 0..n {
-            SceneNode s = new SceneNode()
+            SceneNode s = SceneNode()
             s.name = data.node_names[i]
             s.position = data.rest_t[i]
             s.rotation = data.rest_r[i]
@@ -118,7 +118,7 @@ class Model {
         }
         skins = []
         for sk in data.skins {
-            Skin k = new Skin()
+            Skin k = Skin()
             k.name = sk.name
             k.joints = sk.joints
             k.inverse_bind = sk.inverse_bind
@@ -134,14 +134,14 @@ class Model {
             if m >= 0 {
                 int sk = data.node_skin[i]
                 for p in data.mesh_prims[m] {
-                    SceneNode prim = new SceneNode(data.meshes[p], data.materials[data.prim_material[p]])
+                    SceneNode prim = SceneNode(data.meshes[p], data.materials[data.prim_material[p]])
                     prim.name = "{data.node_names[i]}#{p}"
                     if sk >= 0 && data.prim_skinned[p] { prim.skin = skins[sk] }
                     nodes[i].add(prim)
                 }
             }
         }
-        root = new SceneNode()
+        root = SceneNode()
         root.name = data.path
         for r in data.roots { root.add(nodes[r]) }
         pose_t = new Vec3[n]
@@ -167,7 +167,7 @@ class Model {
     }
     // Play an animation clip (by name, or "" for the first one), cross-fading over `blend_secs`.
     void play(string name, bool loop = true, float blend_secs = 0.0) {
-        AnimationClip? c = if name == "" { data.clips.first().unwrap_or(new AnimationClip("")) } else { clip(name) }
+        AnimationClip? c = if name == "" { data.clips.first().unwrap_or(AnimationClip("")) } else { clip(name) }
         if c == null { panic("model '{data.path}' has no animation '{name}' (it has: {animations().join(", ")})") }
         AnimationClip nc = c!!
         if let cur = current {
@@ -489,7 +489,7 @@ class __Gltf {
             }
             int h = __gfx_texture_bytes(bytes, "{path}#image{si}")
             if h == 0 { panic("cannot decode image {si} of '{path}': {last_error()}") }
-            tex = new Texture(h)
+            tex = Texture(h)
         }
         if tj.has("sampler") {
             if doc["samplers"][tj["sampler"].int_or(0)]["magFilter"].int_or(9729) == 9728 { tex?.smooth(false) }
@@ -547,7 +547,7 @@ float __to_srgb(float c) {
 
 ModelData __gltf_load(string path) {
     string raw = asset_bytes(path)
-    __Gltf g = new __Gltf(path)
+    __Gltf g = __Gltf(path)
     string json_text = raw
     if raw.len() >= 12 && __u32(raw, 0) == 0x46546C67 {
         // GLB: header, JSON chunk, BIN chunk
@@ -566,7 +566,7 @@ ModelData __gltf_load(string path) {
         Err(e) => panic("cannot load model '{path}': {e}")
     }
     Json doc = g.doc
-    ModelData d = new ModelData()
+    ModelData d = ModelData()
     d.path = path
     // materials
     for mj in doc["materials"].items() {
@@ -574,7 +574,7 @@ ModelData __gltf_load(string path) {
         List<Json> f = pbr["baseColorFactor"].items()
         Color col = Color(1.0, 1.0, 1.0, 1.0)
         if f.len() == 4 { col = Color(__to_srgb(f[0].float_or(1.0)), __to_srgb(f[1].float_or(1.0)), __to_srgb(f[2].float_or(1.0)), f[3].float_or(1.0)) }
-        Material m = new Material(col).metallic(pbr["metallicFactor"].float_or(1.0)).roughness(pbr["roughnessFactor"].float_or(1.0))
+        Material m = Material(col).metallic(pbr["metallicFactor"].float_or(1.0)).roughness(pbr["roughnessFactor"].float_or(1.0))
         if pbr.has("baseColorTexture") {
             if let t = g.texture(pbr["baseColorTexture"]["index"].int_or(0)) { m.texture(t) }
         }
@@ -586,7 +586,7 @@ ModelData __gltf_load(string path) {
         d.materials.push(m)
     }
     int default_mat = d.materials.len()
-    d.materials.push(new Material(Color(0.8, 0.8, 0.8, 1.0)).roughness(0.6))
+    d.materials.push(Material(Color(0.8, 0.8, 0.8, 1.0)).roughness(0.6))
     // meshes -> primitives
     bool first_bounds = true
     for mj in doc["meshes"].items() {
@@ -704,7 +704,7 @@ ModelData __gltf_load(string path) {
     }
     // skins
     for sj in doc["skins"].items() {
-        Skin k = new Skin()
+        Skin k = Skin()
         k.name = sj["name"].str_or("")
         List<Json> js = sj["joints"].items()
         k.joints = new int[js.len()]
@@ -726,7 +726,7 @@ ModelData __gltf_load(string path) {
     List<Json> ajs = doc["animations"].items()
     for ai in 0..ajs.len() {
         Json aj = ajs[ai]
-        AnimationClip clip = new AnimationClip(aj["name"].str_or("animation{ai}"))
+        AnimationClip clip = AnimationClip(aj["name"].str_or("animation{ai}"))
         List<Json> samplers = aj["samplers"].items()
         for cj in aj["channels"].items() {
             Json tg = cj["target"]
@@ -739,7 +739,7 @@ ModelData __gltf_load(string path) {
             float[] times = g.floats(sm["input"].int_or(0))
             float[] vals = g.floats(sm["output"].int_or(0))
             if len(times) > 0 { clip.duration = max(clip.duration, times[len(times) - 1]) }
-            clip.channels.push(new AnimChannel(tg["node"].int_or(0), path_k, interp, times, vals))
+            clip.channels.push(AnimChannel(tg["node"].int_or(0), path_k, interp, times, vals))
         }
         d.clips.push(clip)
     }
@@ -770,12 +770,12 @@ Quat __quat_from_axes(Vec3 x, Vec3 y, Vec3 z) {
 ModelData __obj_load(string path) {
     string text = asset_text(path)
     string dir = __path_dir(path)
-    ModelData d = new ModelData()
+    ModelData d = ModelData()
     d.path = path
     List<Vec3> ps = []
     List<Vec2> ts = []
     List<Vec3> ns = []
-    Map<string, int> mat_index = new Map<string, int>()
+    Map<string, int> mat_index = Map<string, int>()
     // groups: one primitive per material
     List<string> group_mat = []
     List<List<float>> gverts = []
@@ -854,7 +854,7 @@ ModelData __obj_load(string path) {
         }
     }
     int default_mat = d.materials.len()
-    d.materials.push(new Material(Color(0.8, 0.8, 0.8, 1.0)).roughness(0.6))
+    d.materials.push(Material(Color(0.8, 0.8, 0.8, 1.0)).roughness(0.6))
     List<int> prims = []
     for gi in 0..group_mat.len() {
         if gidx[gi].len() == 0 { continue }
@@ -883,7 +883,7 @@ int __obj_group(string mat, List<string> group_mat, List<List<float>> gverts, Li
     group_mat.push(mat)
     gverts.push([])
     gidx.push([])
-    gseen.push(new Map<string, int>())
+    gseen.push(Map<string, int>())
     return group_mat.len() - 1
 }
 
@@ -911,7 +911,7 @@ void __obj_mtl(string path, ModelData d, Map<string, int> index) {
         List<string> w = __split_ws(line)
         if w.len() == 0 { continue }
         if w[0] == "newmtl" && w.len() >= 2 {
-            Material m = new Material(Color(0.8, 0.8, 0.8, 1.0)).roughness(0.7)
+            Material m = Material(Color(0.8, 0.8, 0.8, 1.0)).roughness(0.7)
             index[w[1]] = d.materials.len()
             d.materials.push(m)
             cur = m

@@ -1,0 +1,416 @@
+//! `firefly upgrade [files or folders]`: rewrites source written for older Firefly versions into
+//! the current syntax. Works on tokens from the real lexer, so strings and comments are never
+//! touched, and only the exact characters of a rewritten construct change (formatting and
+//! comments are kept). Each rewrite is idempotent, so running it twice is harmless.
+//!
+//! Rewrites (0.6):
+//! * `new Point(1, 2)` -> `Point(1, 2)` (constructor calls need no `new`)
+//! * `struct P { ... }` -> `data class P { ... }`, `value struct` -> `value class`
+//!   (`extern struct`, the C layout, stays)
+//! * `impl P { ... }` blocks for a class defined in the same file move into the class body:
+//!   `T f(self, int a)` -> `T f(int a)`, a method without `self` -> `static T f(...)`
+
+use crate::lexer::{lex, Tok};
+use std::path::{Path, PathBuf};
+
+/// One edit: replace the characters [start, end) of a line (0-based char columns).
+struct Edit {
+    line: usize,
+    start: usize,
+    end: usize,
+    with: String,
+}
+
+/// Upgrades one source text; returns the new text and the number of rewrites.
+pub fn upgrade_source(src: &str) -> Result<(String, usize), String> {
+    let (a, n1) = token_rewrites(src)?;
+    let (b, n2) = merge_impls(&a)?;
+    Ok((b, n1 + n2))
+}
+
+/// Char offset of every line start.
+fn line_starts(chars: &[char]) -> Vec<usize> {
+    let mut v = vec![0];
+    for (i, c) in chars.iter().enumerate() {
+        if *c == '\n' {
+            v.push(i + 1);
+        }
+    }
+    v
+}
+
+/// Moves `impl Name { ... }` (no trait) into the body of `class Name` / `data class Name` /
+/// `value class Name` when both are in this file and the generic parameter names match.
+fn merge_impls(src: &str) -> Result<(String, usize), String> {
+    let toks = lex(src, 0).map_err(|e| format!("line {}: {}", e.line & 0xFFFFF, e.msg))?;
+    let chars: Vec<char> = src.chars().collect();
+    let ls = line_starts(&chars);
+    let off = |t: &crate::lexer::Token| ls[(t.line & 0xFFFFF) as usize - 1] + t.col as usize - 1;
+    // matching close brace index for each `{` token
+    let close_of = |open: usize| -> Option<usize> {
+        let mut d = 0i32;
+        for (k, t) in toks.iter().enumerate().skip(open) {
+            match t.tok {
+                Tok::LBrace => d += 1,
+                Tok::RBrace => {
+                    d -= 1;
+                    if d == 0 {
+                        return Some(k);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    };
+    let generic_names = |mut j: usize| -> (Vec<String>, usize) {
+        let mut names = Vec::new();
+        if matches!(toks.get(j).map(|t| &t.tok), Some(Tok::Lt)) {
+            let mut d = 0;
+            while let Some(t) = toks.get(j) {
+                match &t.tok {
+                    Tok::Lt => d += 1,
+                    Tok::Gt => d -= 1,
+                    Tok::Ident(n) if d == 1 && matches!(toks.get(j - 1).map(|t| &t.tok), Some(Tok::Lt | Tok::Comma)) => names.push(n.clone()),
+                    _ => {}
+                }
+                j += 1;
+                if d == 0 {
+                    break;
+                }
+            }
+        }
+        (names, j)
+    };
+    // classes in this file: name -> (generic names, index of `{`, index of `}`)
+    let mut classes: std::collections::HashMap<String, (Vec<String>, usize, usize)> = Default::default();
+    for (i, t) in toks.iter().enumerate() {
+        if matches!(&t.tok, Tok::Ident(w) if w == "class") && (i == 0 || toks[i - 1].nl_before || true) {
+            if let Some(Tok::Ident(name)) = toks.get(i + 1).map(|t| &t.tok) {
+                let (g, mut j) = generic_names(i + 2);
+                while j < toks.len() && toks[j].tok != Tok::LBrace {
+                    j += 1;
+                }
+                if let Some(c) = close_of(j) {
+                    classes.insert(name.clone(), (g, j, c));
+                }
+            }
+        }
+    }
+    // (impl start char, impl end char, class close-brace token index, moved text)
+    let mut moves: Vec<(usize, usize, usize, String)> = Vec::new();
+    let mut i = 0;
+    while i < toks.len() {
+        if toks[i].tok != Tok::KwImpl {
+            i += 1;
+            continue;
+        }
+        let start_tok = i;
+        let (impl_g, j0) = generic_names(i + 1);
+        let Some(Tok::Ident(name)) = toks.get(j0).map(|t| t.tok.clone()) else { i += 1; continue };
+        let (_, mut j) = generic_names(j0 + 1);
+        if toks.get(j).map(|t| &t.tok) != Some(&Tok::LBrace) {
+            i += 1; // `impl Trait for Type`, or something unexpected: leave it
+            continue;
+        }
+        let Some(close) = close_of(j) else { break };
+        let Some((cls_g, _copen, cclose)) = classes.get(&name).cloned() else { i = close + 1; continue };
+        if cls_g != impl_g {
+            i = close + 1;
+            continue;
+        }
+        // rewrite each method of the impl body
+        let mut edits: Vec<(usize, usize, String)> = Vec::new(); // char ranges inside the source
+        let mut k = j + 1;
+        while k < close {
+            // a method header starts at the first token at depth 1; find its `(` and body `{`
+            let m_start = off(&toks[k]);
+            let mut p = k;
+            while p < close && toks[p].tok != Tok::LParen {
+                p += 1;
+            }
+            if p >= close {
+                break;
+            }
+            // `self` parameter?
+            let has_self = matches!(toks.get(p + 1).map(|t| &t.tok), Some(Tok::Ident(w)) if w == "self");
+            if has_self {
+                let a = off(&toks[p + 1]);
+                let b = if toks.get(p + 2).map(|t| &t.tok) == Some(&Tok::Comma) {
+                    // `self, int a` -> `int a`
+                    toks.get(p + 3).map(|t| off(t)).unwrap_or(a + 4)
+                } else {
+                    a + 4
+                };
+                edits.push((a, b, String::new()));
+            } else {
+                edits.push((m_start, m_start, "static ".into()));
+            }
+            // skip to the method's closing brace
+            while p < close && toks[p].tok != Tok::LBrace {
+                p += 1;
+            }
+            let Some(mc) = close_of(p) else { break };
+            k = mc + 1;
+            while k < close && toks[k].tok == Tok::Semi {
+                k += 1;
+            }
+        }
+        // body text between the impl's braces, with the edits applied
+        let body_a = off(&toks[j]) + 1;
+        let body_b = off(&toks[close]);
+        let mut body: Vec<char> = chars[body_a..body_b].to_vec();
+        edits.sort_by(|x, y| y.0.cmp(&x.0));
+        for (a, b, w) in edits {
+            body.splice(a - body_a..b - body_a, w.chars());
+        }
+        let text: String = body.into_iter().collect();
+        // the impl's full extent, including a doc comment line block right before? (kept simple:
+        // from `impl` to `}` plus one following newline)
+        let a = off(&toks[start_tok]);
+        let mut b = off(&toks[close]) + 1;
+        if chars.get(b) == Some(&'\n') {
+            b += 1;
+        }
+        moves.push((a, b, cclose, text));
+        i = close + 1;
+    }
+    if moves.is_empty() {
+        return Ok((src.to_string(), 0));
+    }
+    let n = moves.len();
+    // build: insertions at class closing braces + deletions of impl blocks
+    let mut ins: std::collections::BTreeMap<usize, String> = Default::default();
+    for (_, _, cclose, text) in &moves {
+        let at = off(&toks[*cclose]);
+        let e = ins.entry(at).or_default();
+        let t = text.trim_matches('\n');
+        e.push_str("\n");
+        e.push_str(t.trim_end());
+        e.push('\n');
+    }
+    let mut out = String::new();
+    let mut pos = 0;
+    let mut cuts: Vec<(usize, usize)> = moves.iter().map(|m| (m.0, m.1)).collect();
+    cuts.sort();
+    let mut events: Vec<(usize, u8)> = Vec::new(); // (char pos, 0 = insert, 1 = cut)
+    for k in ins.keys() {
+        events.push((*k, 0));
+    }
+    for (a, _) in &cuts {
+        events.push((*a, 1));
+    }
+    events.sort();
+    for (at, kind) in events {
+        if at < pos {
+            continue;
+        }
+        out.extend(&chars[pos..at]);
+        pos = at;
+        if kind == 0 {
+            let text = &ins[&at];
+            // a one-line body `{ int x, int y }`: break it open
+            let line_start = out.rfind('\n').map(|x| x + 1).unwrap_or(0);
+            let same_line = !out[line_start..].trim().is_empty() && out[line_start..].contains('{');
+            if same_line {
+                let trimmed = out.trim_end_matches(' ').len();
+                out.truncate(trimmed);
+                // `value class V { float x, float y` -> fields on their own line
+                if let Some(bp) = out[line_start..].find('{') {
+                    let fields = out[line_start + bp + 1..].trim().to_string();
+                    out.truncate(line_start + bp + 1);
+                    if !fields.is_empty() {
+                        out.push_str("\n    ");
+                        out.push_str(&fields);
+                        out.push('\n');
+                    }
+                }
+                out.push_str(text.trim_start_matches('\n'));
+            } else {
+                out.push_str(text.trim_start_matches('\n'));
+            }
+        } else {
+            let (_, b) = cuts.iter().find(|c| c.0 == at).copied().unwrap();
+            pos = b;
+            // drop one blank line left behind
+            if out.ends_with("\n\n") && chars.get(pos) == Some(&'\n') {
+                pos += 1;
+            }
+        }
+    }
+    out.extend(&chars[pos.min(chars.len())..]);
+    Ok((out, n))
+}
+
+fn token_rewrites(src: &str) -> Result<(String, usize), String> {
+    let toks = lex(src, 0).map_err(|e| format!("line {}: {}", e.line & 0xFFFFF, e.msg))?;
+    let lines: Vec<Vec<char>> = src.split('\n').map(|l| l.chars().collect()).collect();
+    let mut edits: Vec<Edit> = Vec::new();
+    let pos = |t: &crate::lexer::Token| ((t.line & 0xFFFFF) as usize - 1, t.col as usize - 1);
+    for (i, t) in toks.iter().enumerate() {
+        // `struct Name` -> `data class Name`; `value struct` -> `value class`
+        if t.tok == Tok::KwStruct && matches!(toks.get(i + 1).map(|t| &t.tok), Some(Tok::Ident(_))) {
+            let prev = if i > 0 { toks.get(i - 1).map(|p| &p.tok) } else { None };
+            let (l, c) = pos(t);
+            match prev {
+                Some(Tok::Ident(w)) if w == "extern" => {}
+                Some(Tok::Ident(w)) if w == "value" => edits.push(Edit { line: l, start: c, end: c + 6, with: "class".into() }),
+                _ => edits.push(Edit { line: l, start: c, end: c + 6, with: "data class".into() }),
+            }
+            continue;
+        }
+        // `new Name` -> `Name` (also `new Name<T>(...)`, `new mod.Name(...)`)
+        if t.tok == Tok::KwNew {
+            let Some(next) = toks.get(i + 1) else { continue };
+            if !matches!(next.tok, Tok::Ident(_)) || next.line != t.line {
+                continue;
+            }
+            // only constructor calls: `Name(`, `a.b.Name(`, `Name<...>(` (not `new Name[n]`)
+            let mut j = i + 2;
+            while matches!(toks.get(j).map(|t| &t.tok), Some(Tok::Dot)) && matches!(toks.get(j + 1).map(|t| &t.tok), Some(Tok::Ident(_))) {
+                j += 2;
+            }
+            if matches!(toks.get(j).map(|t| &t.tok), Some(Tok::Lt)) {
+                let mut depth = 0i32;
+                while let Some(tk) = toks.get(j) {
+                    match tk.tok {
+                        Tok::Lt => depth += 1,
+                        Tok::Gt => depth -= 1,
+                        Tok::LParen | Tok::LBrace | Tok::Semi => break,
+                        _ => {}
+                    }
+                    j += 1;
+                    if depth <= 0 {
+                        break;
+                    }
+                }
+            }
+            if !matches!(toks.get(j).map(|t| &t.tok), Some(Tok::LParen)) {
+                continue;
+            }
+            let (l, c) = ((t.line & 0xFFFFF) as usize - 1, t.col as usize - 1);
+            let n = next.col as usize - 1;
+            if l < lines.len() && n <= lines[l].len() && n > c {
+                edits.push(Edit { line: l, start: c, end: n, with: String::new() });
+            }
+        }
+    }
+    let count = edits.len();
+    let mut out: Vec<Vec<char>> = lines;
+    // apply right-to-left so columns stay valid
+    edits.sort_by(|a, b| (b.line, b.start).cmp(&(a.line, a.start)));
+    for e in edits {
+        let l = &mut out[e.line];
+        l.splice(e.start..e.end, e.with.chars());
+    }
+    let text = out.iter().map(|l| l.iter().collect::<String>()).collect::<Vec<_>>().join("\n");
+    Ok((text, count))
+}
+
+/// Markdown: upgrade the code of every fenced Firefly block (```firefly / ```ffx); a block
+/// that does not lex as Firefly (a fragment, another language) is left as written.
+pub fn upgrade_markdown(src: &str) -> Result<(String, usize), String> {
+    let mut out = String::new();
+    let mut total = 0;
+    let mut lines = src.split_inclusive('\n').peekable();
+    while let Some(l) = lines.next() {
+        out.push_str(l);
+        let t = l.trim();
+        if t == "```firefly" || t == "```ffx" {
+            let mut code = String::new();
+            let mut close = None;
+            for c in lines.by_ref() {
+                if c.trim() == "```" {
+                    close = Some(c);
+                    break;
+                }
+                code.push_str(c);
+            }
+            match upgrade_source(&code) {
+                Ok((u, n)) if n > 0 => {
+                    out.push_str(&u);
+                    total += n;
+                }
+                _ => out.push_str(&code),
+            }
+            if let Some(c) = close {
+                out.push_str(c);
+            }
+        }
+    }
+    Ok((out, total))
+}
+
+fn collect(p: &Path, out: &mut Vec<PathBuf>) {
+    if p.is_dir() {
+        let Ok(rd) = std::fs::read_dir(p) else { return };
+        let mut entries: Vec<PathBuf> = rd.filter_map(|e| e.ok().map(|e| e.path())).collect();
+        entries.sort();
+        for e in entries {
+            let name = e.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            if name.starts_with('.') || name == "target" || name == "build" || name == "node_modules" {
+                continue;
+            }
+            collect(&e, out);
+        }
+    } else if p.extension().is_some_and(|e| e == "ffx" || e == "firefly" || e == "md") {
+        out.push(p.to_path_buf());
+    }
+}
+
+/// `firefly upgrade [--check] [paths...]` (default: the current folder).
+pub fn run(args: &[String]) -> Result<bool, String> {
+    let check = args.iter().any(|a| a == "--check");
+    let mut paths: Vec<PathBuf> = args.iter().filter(|a| !a.starts_with("--")).map(PathBuf::from).collect();
+    if paths.is_empty() {
+        paths.push(PathBuf::from("."));
+    }
+    let mut files = Vec::new();
+    for p in &paths {
+        collect(p, &mut files);
+    }
+    let (mut changed, mut total) = (0, 0);
+    for f in &files {
+        let src = std::fs::read_to_string(f).map_err(|e| format!("{}: {e}", f.display()))?;
+        let is_md = f.extension().is_some_and(|e| e == "md");
+        let (new_src, n) = match if is_md { upgrade_markdown(&src) } else { upgrade_source(&src) } {
+            Ok(x) => x,
+            Err(e) => {
+                eprintln!("skipped {}: {e}", f.display());
+                continue;
+            }
+        };
+        if n > 0 && new_src != src {
+            changed += 1;
+            total += n;
+            if check {
+                println!("{}: {n} change(s) needed", f.display());
+            } else {
+                std::fs::write(f, new_src).map_err(|e| format!("{}: {e}", f.display()))?;
+                println!("upgraded {} ({n} change(s))", f.display());
+            }
+        }
+    }
+    println!("{} file(s) checked, {changed} {} ({total} change(s))", files.len(), if check { "need upgrading" } else { "upgraded" });
+    Ok(!(check && changed > 0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::upgrade_source;
+
+    #[test]
+    fn removes_new_but_not_in_strings_or_comments() {
+        let (o2, n2) = upgrade_source("struct P { int x }\nvalue struct V { float x }\nextern struct C { int x }\n").unwrap();
+        assert_eq!((o2.as_str(), n2), ("data class P { int x }\nvalue class V { float x }\nextern struct C { int x }\n", 2));
+        let (o3, n3) = upgrade_source("value class V { float x, float y }\n\nimpl V {\n    /// length\n    float len(self) { return sqrt(self.x * self.x) }\n    V zero() { return V(0.0, 0.0) }\n    V add(self, V o) { return V(self.x + o.x, self.y + o.y) }\n}\n\nprint(1)\n").unwrap();
+        assert_eq!(n3, 1, "{o3}");
+        assert_eq!(o3, "value class V {\n    float x, float y\n    /// length\n    float len() { return sqrt(self.x * self.x) }\n    static V zero() { return V(0.0, 0.0) }\n    V add(V o) { return V(self.x + o.x, self.y + o.y) }\n}\n\nprint(1)\n");
+        let src = "Point p = new Point(1, 2) // new Point\nstring s = \"new Point\"\nList<int> l = new List<int>()\nP[] ps = new P[3]\n";
+        let (out, n) = upgrade_source(src).unwrap();
+        assert_eq!(n, 2);
+        assert_eq!(out, "Point p = Point(1, 2) // new Point\nstring s = \"new Point\"\nList<int> l = List<int>()\nP[] ps = new P[3]\n");
+        let (again, n2) = upgrade_source(&out).unwrap();
+        assert_eq!((again, n2), (out, 0));
+    }
+}

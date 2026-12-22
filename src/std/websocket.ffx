@@ -59,12 +59,12 @@ class WebSocket {
         this.request = request
         this.handler = handler
         this.__io = io
-        this.data = new Map<string, string>()
+        this.data = Map<string, string>()
         this.url = ""
-        __on_msg = new List<fn(string) -> void>()
-        __on_bin = new List<fn(string) -> void>()
-        __on_close = new List<fn(int, string) -> void>()
-        __on_open = new List<fn() -> void>()
+        __on_msg = List<fn(string) -> void>()
+        __on_bin = List<fn(string) -> void>()
+        __on_close = List<fn(int, string) -> void>()
+        __on_open = List<fn() -> void>()
     }
     /// A number identifying the connection (unique per server / per program).
     int id() { return conn }
@@ -115,7 +115,7 @@ class __FnWsHandler extends WebSocketHandler {
 }
 
 class __WsClients {
-    static Map<int, WebSocket> open = new Map<int, WebSocket>()
+    static Map<int, WebSocket> open = Map<int, WebSocket>()
 }
 
 /// Delivers waiting client events to their handlers; returns how many it delivered.
@@ -154,8 +154,8 @@ WebSocket ws_connect(string url, WebSocketHandler handler) {
         u = __fetch_url(url)
         if u.starts_with("https://") { u = "wss://" + u.substr(8, u.len()) } else if u.starts_with("http://") { u = "ws://" + u.substr(7, u.len()) }
     }
-    int id = __wsc_open(u, () -> { __ws_pump() }, new List<string>())
-    WebSocket ws = new WebSocket(id, true, new Request(), handler, (op, a, b, n) -> {
+    int id = __wsc_open(u, () -> { __ws_pump() }, List<string>())
+    WebSocket ws = WebSocket(id, true, Request(), handler, (op, a, b, n) -> {
         if op == 0 { __wsc_send(id, a, false) }
         else if op == 1 { __wsc_send(id, a, true) }
         else if op == 2 { __wsc_close(id, n, a) }
@@ -167,7 +167,7 @@ WebSocket ws_connect(string url, WebSocketHandler handler) {
 
 /// Closure style: `ws_connect(url, ws -> { ws.on_open(() -> ws.send("hi")); ws.on_message(m -> print(m)) })`.
 WebSocket ws_connect(string url, fn(WebSocket) -> void setup) {
-    __FnWsHandler h = new __FnWsHandler(setup)
+    __FnWsHandler h = __FnWsHandler(setup)
     h.client = true
     WebSocket ws = ws_connect(url, h)
     setup(ws)

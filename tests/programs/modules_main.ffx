@@ -26,7 +26,7 @@ render.Vec2 p = r.Vec2(1, 2)
 print(p.x + p.y)
 print(type_name(a), type_name(p))
 
-Body body = new Body(a, geo.Vec2(0.5, 0.0))
+Body body = Body(a, geo.Vec2(0.5, 0.0))
 step(body, 2.0)
 print(body.pos.x, body.speed())
 print(r.draw(body))
@@ -38,13 +38,13 @@ render.update()
 layout.update()
 
 print(clamp01(1.5), clamp01(0.25), reveal())
-Counter c = new Counter()
+Counter c = Counter()
 c.tick()
 c.tick()
 print(c.n)
 
-Box bx = new Box("hello")
-layout.Body lb = new layout.Body("world")
+Box bx = Box("hello")
+layout.Body lb = layout.Body("world")
 print(bx.text, lb.text)
 
 r.Shape s = r.Shape::Circle(1.0)
@@ -55,7 +55,7 @@ var label = match s {
 }
 print(label)
 
-Server srv = new Server(8080)
+Server srv = Server(8080)
 print(srv.port, type_name(srv))
 
 // a local variable named like a module wins over the module

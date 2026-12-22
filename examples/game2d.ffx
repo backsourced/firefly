@@ -17,14 +17,13 @@ Texture art(List<string> rows, Map<string, Color> palette) {
 }
 
 // An axis-aligned box: position (top-left) and size.
-value struct Box { Vec2 pos, Vec2 size }
-
-impl Box {
-    bool hits(self, Box o) {
+value class Box {
+    Vec2 pos, Vec2 size
+    bool hits(Box o) {
         return self.pos.x < o.pos.x + o.size.x && o.pos.x < self.pos.x + self.size.x &&
                self.pos.y < o.pos.y + o.size.y && o.pos.y < self.pos.y + self.size.y
     }
-    Vec2 center(self) { return self.pos + self.size * 0.5 }
+    Vec2 center() { return self.pos + self.size * 0.5 }
 }
 
 class Slime {
@@ -51,7 +50,7 @@ class CoinGame extends Game {
     int best = 0
     bool dead = false
     float t = 0.0
-    Camera2D cam = new Camera2D(Vec2(160.0, 90.0))
+    Camera2D cam = Camera2D(Vec2(160.0, 90.0))
 
     CoinGame() {
         title = "Coin Chase"
@@ -63,7 +62,7 @@ class CoinGame extends Game {
     }
 
     void start() {
-        Map<string, Color> p = new Map<string, Color>()
+        Map<string, Color> p = Map<string, Color>()
         p["k"] = Color::hex(0x1A1C2C)
         p["s"] = Color::hex(0xF4C29A)
         p["b"] = Color::hex(0x3B5DC9)
@@ -126,7 +125,7 @@ class CoinGame extends Game {
         seed(7)
         hero = Box(Vec2(150.0, 85.0), Vec2(12.0, 14.0))
         for i in 0..len(coins) { coins[i] = Box(random_spot(), Vec2(8.0, 8.0)) }
-        slimes = [new Slime(Vec2(20.0, 20.0), Vec2(40.0, 25.0)), new Slime(Vec2(280.0, 150.0), Vec2(-30.0, -35.0)), new Slime(Vec2(40.0, 150.0), Vec2(50.0, -20.0))]
+        slimes = [Slime(Vec2(20.0, 20.0), Vec2(40.0, 25.0)), Slime(Vec2(280.0, 150.0), Vec2(-30.0, -35.0)), Slime(Vec2(40.0, 150.0), Vec2(50.0, -20.0))]
         score = 0
         dead = false
     }
@@ -179,7 +178,7 @@ class CoinGame extends Game {
             float squish = 1.0 + 0.12 * sin(t * 10.0 + s.box.pos.x)
             r.image(slime_tex!!, s.box.pos + Vec2(0.0, 10.0 - 10.0 * squish), Vec2(14.0, 10.0 * squish))
         }
-        Sprite h = new Sprite(hero_tex!!, hero.center())
+        Sprite h = Sprite(hero_tex!!, hero.center())
         h.flip_x = facing_left
         if dead {
             h.rotation = PI / 2.0
@@ -201,4 +200,4 @@ class CoinGame extends Game {
     }
 }
 
-run_game(new CoinGame())
+run_game(CoinGame())

@@ -428,6 +428,7 @@ pub(crate) fn run_main(entry: extern "C" fn()) {
     let _end = ProgramEnd;
     entry();
     crate::sys::flush();
+    crate::prof::report();
     crate::gc::exit_report();
 }
 

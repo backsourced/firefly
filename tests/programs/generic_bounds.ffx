@@ -17,7 +17,7 @@ T max_of<T extends Comparable<T>>(List<T> xs) {
 }
 string best_name<T extends Comparable<T> & Named>(List<T> xs) { return max_of(xs).name() }
 
-List<Score> scores = [new Score("ann", 7), new Score("bob", 12), new Score("cy", 3)]
+List<Score> scores = [Score("ann", 7), Score("bob", 12), Score("cy", 3)]
 print(max_of(scores).v, best_name(scores))
 
 // built-in bounds for generic maths
@@ -61,21 +61,21 @@ float total_area<S extends Shape>(List<S> xs) {
     for x in xs { t += x.area() }
     return t
 }
-print(total_area([new Sq(2.0), new Sq(3.0)]), total_area([new Circ(1.0)]))
+print(total_area([Sq(2.0), Sq(3.0)]), total_area([Circ(1.0)]))
 class Stats<T extends Number> {
     List<T> xs
     Stats() { xs = [] }
     void add(T x) { xs.push(x) }
     T total() { return sum(xs) }
 }
-Stats<float> st = new Stats<float>()
+Stats<float> st = Stats<float>()
 st.add(1.25)
 st.add(2.0)
 print(st.total())
 
 // the older trait form still works
 trait Speaker { string speak(self) }
-struct Dog { string n }
+data class Dog { string n }
 impl Speaker for Dog { string speak(self) { return self.n + " says woof" } }
 void talk<A: Speaker>(A a) { print(a.speak()) }
 talk(Dog("Rex"))

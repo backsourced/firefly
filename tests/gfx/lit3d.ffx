@@ -6,15 +6,15 @@ class Scene extends Game {
     Mesh sphere = Mesh.sphere(24)
     Mesh plane = Mesh.plane(1)
     Mesh cyl = Mesh.cylinder(20)
-    Material floor = new Material(Color::white()).roughness(0.95)
-    Material red = new Material(Color::hex(0xD03030)).roughness(0.5)
-    Material gold = new Material(Color::hex(0xFFC060)).metallic(1.0).roughness(0.3)
-    Material white = new Material(Color::hex(0xF0F0F0))
-    Material wire = new Material(Color::hex(0x00FF80)).wireframe(true)
-    Material glass = new Material(Color::hex(0x80C0FF)).alpha(0.4)
-    Material stripes = new Material(Color::hex(0x40A0FF))
-    Camera3D cam = new Camera3D(Vec3(6.0, 5.0, 8.0)).look_at(Vec3(0.0, 0.5, 0.0))
-    SceneNode root = new SceneNode()
+    Material floor = Material(Color::white()).roughness(0.95)
+    Material red = Material(Color::hex(0xD03030)).roughness(0.5)
+    Material gold = Material(Color::hex(0xFFC060)).metallic(1.0).roughness(0.3)
+    Material white = Material(Color::hex(0xF0F0F0))
+    Material wire = Material(Color::hex(0x00FF80)).wireframe(true)
+    Material glass = Material(Color::hex(0x80C0FF)).alpha(0.4)
+    Material stripes = Material(Color::hex(0x40A0FF))
+    Camera3D cam = Camera3D(Vec3(6.0, 5.0, 8.0)).look_at(Vec3(0.0, 0.5, 0.0))
+    SceneNode root = SceneNode()
     Scene() { width = 480; height = 320; title = "lit" }
     void start() {
         Color[] px = new Color[64]
@@ -22,11 +22,11 @@ class Scene extends Game {
         Texture t = Texture.from_colors(8, 8, px)
         t.smooth(false)
         floor.texture(t).uv_scale(Vec2(4.0, 4.0))
-        stripes.shader(new Shader("fn shade(s: Surface) -> vec4<f32> \{ let c = lit(s); let k = step(0.5, fract(s.world.y * 4.0)); return vec4<f32>(c.rgb * (0.4 + 0.6 * k), 1.0); \}"))
-        SceneNode base = root.add(new SceneNode(cyl, white))
+        stripes.shader(Shader("fn shade(s: Surface) -> vec4<f32> \{ let c = lit(s); let k = step(0.5, fract(s.world.y * 4.0)); return vec4<f32>(c.rgb * (0.4 + 0.6 * k), 1.0); \}"))
+        SceneNode base = root.add(SceneNode(cyl, white))
         base.position = Vec3(-2.5, 0.25, -1.0)
         base.scale = Vec3(1.0, 0.5, 1.0)
-        SceneNode top = base.add(new SceneNode(sphere, gold))
+        SceneNode top = base.add(SceneNode(sphere, gold))
         top.position = Vec3(0.0, 1.5, 0.0)
         top.scale = Vec3(1.0, 2.0, 1.0)
     }
@@ -53,4 +53,4 @@ class Scene extends Game {
         r.text("lit 3D scene", Vec2(16.0, 12.0), 16.0, Color::white())
     }
 }
-run_game(new Scene())
+run_game(Scene())

@@ -70,6 +70,21 @@ pub const TABLE: &[Entry] = &[
     ("cpu_count", "firefly_cpu_count", "->i", false, false),
     ("now_ms", "firefly_now_ms", "->i", false, false),
     ("unix_time_ms", "firefly_unix_time_ms", "->i", false, false),
+    // == section: stdlib extras (regex, compression, time zone) ==
+    ("__local_offset_min", "firefly_local_offset_min", "i->i", false, false),
+    ("__re_new", "firefly_re_new", "s->i", false, false),
+    ("__re_error", "firefly_re_error", "->s", false, false),
+    ("__re_is_match", "firefly_re_is_match", "i,s->i", false, false),
+    ("__re_find", "firefly_re_find", "i,s,i->L<i>", false, false),
+    ("__re_find_all", "firefly_re_find_all", "i,s->L<s>", false, false),
+    ("__re_captures", "firefly_re_captures", "i,s->L<s>", false, false),
+    ("__re_names", "firefly_re_names", "i->L<s>", false, false),
+    ("__re_replace", "firefly_re_replace", "i,s,s,i->s", false, false),
+    ("__re_split", "firefly_re_split", "i,s->L<s>", false, false),
+    ("__gzip", "firefly_gzip", "s,i->s", false, false),
+    ("__gunzip", "firefly_gunzip", "s->s", false, false),
+    ("__deflate", "firefly_deflate", "s,i->s", false, false),
+    ("__inflate", "firefly_inflate", "s->s", false, false),
     ("env", "firefly_env_var", "s->s", false, false),
     ("arg_count", "firefly_args_count", "->i", false, false),
     ("arg", "firefly_arg", "i->s", false, false),
@@ -339,7 +354,7 @@ pub const TABLE: &[Entry] = &[
     ("__trace_throw", "firefly_trace_throw", "->v", false, false),
 ];
 
-const HAND_CODED: &[&str] = &[
+pub(super) const HAND_CODED: &[&str] = &[
     "print", "write", "len", "str", "repr", "fmt", "int", "float", "sqrt", "floor", "ceil", "abs", "min", "max", "sum",
     "dot", "copy", "panic", "__is_null", "__arr_alloc",
     "alloc", "load_int", "store_int", "load_byte", "store_byte", "load_float", "store_float", "addr_of",
@@ -608,7 +623,12 @@ impl Checker {
                         Ty::Float => mk(TK::Intr(Intr::Rt("firefly_sum_f", false), vec![x]), Ty::Float, line),
                         _ => return err(a, c, "sum() needs an int[] or float[]"),
                     },
-                    _ => return err(a, c, format!("{name}() needs an array, found {}", self.show(&t))),
+                    (_, Ty::List(_)) => {
+                        // lists: the same as calling the list's own method (`xs.sum()`, `xs.copy()`)
+                        let call = Expr { kind: ExprKind::MethodCall { recv: Box::new(args[0].value.clone()), name: name.to_string(), args: vec![] }, line: args[0].value.line, col: args[0].value.col };
+                        return self.check_expr(&call, None).map(Some);
+                    }
+                    _ => return err(a, c, format!("{name}() needs an array or a list, found {}", self.show(&t))),
                 }
             }
             "dot" => {

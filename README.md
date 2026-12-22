@@ -1,4 +1,4 @@
-# Firefly 0.5
+# Firefly 0.6
 
 A statically typed, compiled, object-oriented language written in Rust. It is meant to cover
 every layer of an application in one language, primarily **games, websites and applications**:
@@ -30,6 +30,37 @@ firefly build --target windows-x64 app.ffx          cross-compile (also linux-ar
 firefly lsp                             language server (VS Code extension in editors/vscode)
 ```
 
+## New in 0.6
+
+* **Simpler syntax:**
+  * no `new`;
+  * `data class` (fields and methods in one body, a constructor for free) and `value class`
+    replace `struct` + `impl`;
+  * `[1, 2, 3]` is a `List`;
+  * raw strings `r"..."`;
+  * `firefly upgrade` rewrites older code, including the code blocks in Markdown docs.
+* **Clearer errors:** every common error has a code (`error[E0004]`) with `firefly explain`, and
+  suggestions such as "did you mean `total`?" for names, types, fields and methods.
+* **Tools:**
+  * `firefly lint` warns about likely bugs and old style;
+  * `firefly watch` re-runs on save;
+  * `firefly profile` shows the time per function;
+  * `firefly package` makes installable files for each OS and the web;
+  * `firefly docs-site` and `firefly playground` produce the docs website and a code playground.
+* **Builds:** unchanged programs rebuild about 15× faster thanks to a build cache.
+* **Editor:**
+  * find references, rename across the project;
+  * quick fixes: apply a suggestion, add an import, fix lint warnings, upgrade the file;
+  * parameter hints and lint warnings as you type;
+  * a **debugger** in VS Code (breakpoints, stepping, variables in `.ffx` files).
+* **Portable apps:** a `.ffb` file compiles itself to native code on its first run and starts at
+  full speed afterwards.
+* **Standard library:** `Regex`, gzip/deflate, `DateTime`/`Duration`, CSV, `ArgParser`, and `Log`.
+* **Speed:** global arrays used inside functions are kept in registers and their bounds checks are
+  removed (matmul: 2.4× → 1.2× Rust's time).
+* **Install:** one-line installers (`install.sh`, `install.ps1`), a `.deb`, a Homebrew formula
+  template, and CI that tests on Linux, Windows and macOS and publishes release archives.
+
 ## New in 0.5
 
 * **Games:**
@@ -55,10 +86,21 @@ firefly lsp                             language server (VS Code extension in ed
 
 ## Install
 
+From a release (Linux and macOS; Windows uses the PowerShell installer):
+
+```
+curl -fsSL https://raw.githubusercontent.com/OWNER/firefly/main/packaging/install.sh | sh
+irm https://raw.githubusercontent.com/OWNER/firefly/main/packaging/install.ps1 | iex
+sudo apt install ./firefly_0.6.0_amd64.deb          # the .deb from a release
+```
+
+(Replace OWNER with the GitHub account that hosts the repository; releases are built by the CI
+workflow on `v*` tags.) From source:
+
 ```
 cargo build --release          # needs Rust; `build` also needs a C compiler (gcc or clang), used as linker
 cargo install --path .         # puts `firefly` on your PATH
-./install.sh                   # alternative: builds and copies firefly + the stdlib into ~/.firefly
+sh packaging/install.sh --from-source   # or: build and copy into ~/.firefly/bin
 cargo test --release           # programs, error messages, native executables, GC, runtime
 ```
 
@@ -72,13 +114,18 @@ No class wrapper, no `main`: top-level statements are the program. Semicolons op
 conditions need no parentheses, the type comes before the name.
 
 ```firefly
-var t = 2.5                               // `var` infers the type
-float[] xs = [1.0, 2.0, 3.0]
-float[] ys = xs * 2 + 1                   // element-wise array arithmetic
-print(dot(xs, ys), sum(ys), "t = {t:.2}") // "{expr}" and "{expr:.N}" interpolate
-for i in 0..10 step 2 { print(i) }        // 0..n exclusive, 0..=n inclusive
+var t = 2.5                                   // `var` infers the type
+List<int> xs = [1, 2, 3]                      // `[...]` is a List; `int[]` is a fixed-size array
+print(xs.map(n -> n * n), sum(xs), "t = {t:.2}")   // "{expr}" and "{expr:.N}" interpolate
+for i in 0..10 step 2 { print(i) }            // 0..n exclusive, 0..=n inclusive
 
-struct Point { float x, float y }         // structs (or `value struct`), enums, pattern matching
+data class Point {                            // data: compared by value, constructor for free
+    float x, float y
+    float length() { return sqrt(x * x + y * y) }
+}
+Point p = Point(3.0, 4.0)                     // no `new`
+print(p, p.length(), p == Point(3.0, 4.0))    // Point { x: 3.0, y: 4.0 } 5.0 true
+
 enum Shape { Circle(float), Rect(float, float), Empty }
 float area(Shape s) {
     return match s {
@@ -88,10 +135,17 @@ float area(Shape s) {
     }
 }
 
-List<int> xs = [1, 2, 3]                   // generic collections: List, Map, Set
-Map<string, int> counts = new Map<string, int>()
-for w in words { counts[w] = counts.get(w, 0) + 1 }
+Map<string, int> counts = Map<string, int>()  // generic collections: List, Map, Set
+for w in "a b a".split(" ") { counts[w] = counts.get_or(w, 0) + 1 }
+Regex date = Regex(r"(\d{4})-(\d{2})")        // r"...": raw string (no escapes, no {...})
+print(DateTime.now().format("YYYY-MM-DD HH:mm"), date.matches("2026-12"))
 ```
+
+Kinds of types: `class` (objects with identity, inheritance), `data class` (plain data,
+compared by value), `value class` (small types such as `Vec3`, copied and stored inline for
+speed), `interface`, `enum`. Errors: throw and catch exceptions in your own code; library
+functions that often fail return `Option`/`Result`, and `.unwrap_or_throw()` turns those into
+exceptions when that is more convenient (`try_result(...)` goes the other way).
 
 ### Object-oriented
 
@@ -123,7 +177,7 @@ class Circle extends Shape {
     float area() { return PI * r ** 2 }    // override (virtual)
 }
 
-Shape s = new Circle(2.0)
+Shape s = Circle(2.0)
 print(s.area(), s.describe(), s is Circle, Shape.count)
 Circle c = s as Circle                     // checked downcast
 ```
@@ -165,7 +219,7 @@ var worker = go(() -> { for i in 1..=10 { ch.send(i * i) } ch.close() })
 async int fetch(int id) { sleep_ms(10); return id * 2 }
 print(await fetch(21))
 parallel_for(0, n, i -> { out[i] = heavy(i) })   // also parallel_map(xs, f)
-Mutex m = new Mutex();  Atomic hits = new Atomic(0);  WaitGroup wg = new WaitGroup()
+Mutex m = Mutex();  Atomic hits = Atomic(0);  WaitGroup wg = WaitGroup()
 with_lock(m, () -> { shared.push(1) });  hits.add(1)    // + Condition, RwLock
 
 // C FFI (strings, pointers, C structs, callbacks; see "C FFI" below) and raw memory
@@ -196,10 +250,10 @@ string describe(float x, string unit = "") { return "float {x}{unit}" }
 print(describe(3), describe(2.5, unit: "m"))
 ```
 
-### Value types (`value struct`)
+### Value types (`value class`)
 
 ```firefly
-value struct Vec3 { float x, float y, float z }     // or use Vec3 from the standard library
+value class Vec3 { float x, float y, float z }     // or use Vec3 from the standard library
 var a = Vec3(1.0, 2.0, 3.0)
 var b = a                    // a copy
 b.x = 10.0                   // a is unchanged
@@ -291,7 +345,7 @@ so generic maths also works with units (`sum([1.5 m, 2.5 m])` is `4.0 m`).
 ```firefly
 class BadDigit extends ParseError { BadDigit(string m) { super(m) } }
 int digit(string c) throws {                 // `throws` marks functions, methods, ctors, lambdas
-    if !c.is_int() { throw new BadDigit("bad digit '{c}'") }
+    if !c.is_int() { throw BadDigit("bad digit '{c}'") }
     return parse_int(c).unwrap()
 }
 try {
@@ -303,7 +357,7 @@ try {
     print("always runs")                     // also on return / break / continue / rethrow
 }
 var r = try_result(() -> digit("x"))         // Result<int, Exception>
-fn(int) -> int throws f = x throws -> { if x < 0 { throw new ValueError("neg") } return x }
+fn(int) -> int throws f = x throws -> { if x < 0 { throw ValueError("neg") } return x }
 ```
 
 * std classes: `Exception { string message; int line }` and `ValueError`, `ParseError`
@@ -327,7 +381,7 @@ fn(int) -> int throws f = x throws -> { if x < 0 { throw new ValueError("neg") }
 ### Reflection
 
 ```firefly
-Shape s = new Circle(2.0)
+Shape s = Circle(2.0)
 print(type_name(s), fields(s), field_value(s, "r"), methods(s), is_instance(s, "Circle"))
 print(debug(Point(1.0, 2.0)), s.to_map())    // Point { x: 1.0, y: 2.0 }  {"label": "circle", "r": "2.0"}
 ```
@@ -370,7 +424,7 @@ class Counter extends Component {
         ]).gap(12).padding(24)                      // flexbox + CSS-like styling
     }
 }
-run_app(new Counter(), title: "Counter")            // a window; --target wasm: a web page
+run_app(Counter(), title: "Counter")            // a window; --target wasm: a web page
 ```
 
 This is a retained, reactive component framework:
@@ -426,8 +480,8 @@ headless: `FIREFLY_UI_SNAPSHOT=out.png` renders offscreen to a PNG and `FIREFLY_
 class Dodge extends Game {
     Vec2 ball = Vec2(400.0, 400.0)
     Mesh cube = Mesh.cube()
-    Material red = new Material(Color::hex(0xD03030))
-    Camera3D cam = new Camera3D(Vec3(0.0, 3.0, 6.0)).look_at(Vec3::zero())
+    Material red = Material(Color::hex(0xD03030))
+    Camera3D cam = Camera3D(Vec3(0.0, 3.0, 6.0)).look_at(Vec3::zero())
     Dodge() { title = "Dodge"; width = 800; height = 450 }
     void update(float dt) {                            // fixed timestep (1/60 s)
         ball.x += keys.axis("Left", "Right") * 300.0 * dt   // also mouse, gamepad(0), keys.text()
@@ -442,7 +496,7 @@ class Dodge extends Game {
         r.text("fps {fps():.0}", Vec2(10.0, 10.0), 18.0, Color::white())
     }
 }
-run_game(new Dodge())
+run_game(Dodge())
 ```
 
 On [wgpu](https://wgpu.rs) (Vulkan/Metal/DX12, loaded at run time — no new system libraries),
@@ -480,7 +534,7 @@ game) and `examples/character3d.ffx` (an animated glTF character with physics).
 Db db = Db.open("app.db").unwrap()                      // SQLite (bundled), always parameterized
 db.exec("CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY, text TEXT)").unwrap()
 
-Server app = new Server()                               // HTTP/1.1, event-driven, thousands of connections
+Server app = Server()                               // HTTP/1.1, event-driven, thousands of connections
 app.log_requests(true)
 app.get("/notes/:id", req -> {
     return match db.query_one("SELECT * FROM notes WHERE id = ?", [req.param("id")]).unwrap() {
@@ -521,7 +575,7 @@ class Chat extends WebSocketHandler {                   // WebSockets: server, n
     override void on_open(WebSocket ws) { ws.join("lobby") }
     override void on_message(WebSocket ws, string m) { ws.broadcast("lobby", m) }
 }
-app.ws("/chat", new Chat())
+app.ws("/chat", Chat())
 app.ws("/echo", ws -> { ws.on_message(m -> ws.send(m)) })
 WebSocket c = ws_connect("ws://localhost:8080/echo", ws -> { ws.on_message(m -> print(m)) })
 
@@ -625,7 +679,7 @@ firefly build            # dist/: native server executable + public/ with the cl
 
 ```firefly
 // shared/model.ffx — imported by both sides
-struct Todo { int id, string title, bool done }
+data class Todo { int id, string title, bool done }
 
 // server/main.ffx
 import shared.model.*
@@ -691,7 +745,7 @@ or `registry = "<url>"` in `~/.firefly/config`. There is no central hosted regis
 first —, hover with signatures and `///` docs, completion, go to definition including into the
 standard library, document outline, formatting). `editors/vscode` is a VS Code extension using
 it (syntax highlighting, commands to run/build the current file); install the packaged
-`firefly-lang-0.5.0.vsix` with `code --install-extension`. `firefly fmt` fixes indentation,
+`firefly-lang-0.6.0.vsix` with `code --install-extension`. `firefly fmt` fixes indentation,
 blank lines and spacing inside lines (strings, chars and comments are left as written).
 
 ### Modules
@@ -720,6 +774,32 @@ imports are allowed. Stack traces and `type_name` show qualified names (`game.ph
 
 Imports are searched for in the importing file's directory, the project `src/` and root, each
 dependency and `$FIREFLY_HOME/lib`.
+
+## Tools
+
+| command | what it does |
+|---|---|
+| `firefly new --app / --game / --web name` | start a desktop/web app, a game, or a full-stack site from a template |
+| `firefly run`, `firefly build`, `firefly test` | run (JIT), build a native executable (cached when nothing changed), run `tests/` |
+| `firefly watch [run\|test] [file]` | re-run whenever a source file is saved |
+| `firefly lint [--deny]` | warnings: unused variables and imports, unreachable code, empty `catch`, self-comparison, naming, old syntax (`// lint: allow L002` silences one line) |
+| `firefly explain E0004` | the long explanation of an error code, with a wrong and a right example |
+| `firefly upgrade [--check]` | rewrite code (and Markdown code blocks) written for older Firefly versions |
+| `firefly profile [file]` | run an instrumented build and print self time, total time and call counts per function |
+| `firefly package [--targets host,web,ffb,windows-x64]` | ready-to-ship files: Linux `.tar.gz` + `.deb`, macOS `.app` (zipped), Windows zip, a web zip, the `.ffb` |
+| `firefly bundle app.ffx -o app.ffb` | one portable file; the first run builds a native copy into the cache, later runs start it directly |
+| `firefly docs-site -o site` | this documentation as a static website with search (for GitHub Pages or any host) |
+| `firefly playground` | the docs plus a page that runs Firefly code, on `http://127.0.0.1:8090` (local only) |
+| `firefly fmt`, `firefly doc`, `firefly repl`, `firefly lsp` | formatter, API docs, interactive session, language server |
+| `firefly debug file.ffx` | a debug build in gdb/lldb; in VS Code, press F5 on a `.ffx` file (type "Firefly") |
+
+The VS Code extension (`editors/vscode`, `firefly-lang-0.6.0.vsix`) provides:
+
+* highlighting, completion, hover, go-to-definition, find references, rename;
+* quick fixes, parameter hints, formatting;
+* errors and lint warnings as you type;
+* the debugger;
+* run, test and watch commands.
 
 ## Errors and debugging
 
@@ -822,14 +902,17 @@ treat differences under ~10% as noise. Reproduce with `cd bench && ./run_bench_c
 
 | benchmark | Rust ms | Firefly, C backend (default) | ratio | Firefly, Cranelift | ratio |
 |-----------|--------:|-----------------------------:|------:|-------------------:|------:|
-| fib       | 355     | 209                          | **0.59×** | 636            | 1.79× |
-| sieve     | 750     | 774                          | 1.03× | 782                | 1.04× |
-| mandel    | 362     | 344                          | **0.95×** | 423            | 1.17× |
-| matmul    | 44      | 54                           | 1.22× | 150                | 3.4×  |
-| nbody     | 236     | 343                          | 1.46× | 1439               | 6.1×  |
+| fib       | 434     | 224                          | **0.52×** | 718            | 1.65× |
+| sieve     | 775     | 756                          | **0.98×** | 809            | 1.04× |
+| mandel    | 369     | 367                          | **0.99×** | 439            | 1.19× |
+| matmul    | 46      | 57                           | 1.22× | 133                | 2.9×  |
+| nbody     | 267     | 542                          | 2.03× | 2206               | 8.3×  |
 
-(0.5 measurements, best of 9 at load ~1.2–1.5. This box gives noticeably different absolute
-times from run to run, so compare the ratios. In 0.4, fib was 0.46× and matmul 1.33×.)
+(0.6 measurements, best of 9, on a different and noisier 2-core machine than 0.5; compare the
+ratios. Compared directly on the same machine, 0.6 is as fast as 0.5 on every benchmark, and
+matmul with global arrays went from 2.4× to 1.2×. nbody's remaining gap is the per-loop
+garbage-collector checks around its very short inner loops and the C aliasing rules the runtime
+needs, not the vector maths, which is fully inlined.)
 
 `nbody` (5 bodies, 5 M steps, `Vec3` from `std/math3d.ffx`; best of 3 on the loaded box) uses
 **value types**: no allocation at all in the loop. `bench/nbody_ref.ffx` is the same program
@@ -839,9 +922,9 @@ mostly bounds checks and reloads of the global arrays.
 
 Ratio < 1.0 means **faster than Rust**. With the default build:
 
-* Firefly beats Rust on fib (about 1.7×).
+* Firefly beats Rust on fib (about 1.9×).
 * It ties on sieve and mandel.
-* It is about a fifth slower on matmul. `--native` (`-march=native`)
+* It is about a fifth slower on matmul and about half as fast on nbody. `--native` (`-march=native`)
 made no consistent difference on this machine (Rust with `target-cpu=native`: matmul 30 ms).
 
 How matmul got here: array bounds checks are removed automatically where provable (below), and
@@ -1019,6 +1102,26 @@ Details: [docs/cross.md](docs/cross.md).
 
 ## Not included (honest list)
 
+* **Syntax (0.6)**:
+  * `trait` still exists for generic constraints on data classes; data classes cannot
+    `implement` interfaces yet (plain classes can).
+  * Arrays (`int[]`) and `List` are still two types: arrays are fixed-size and compact, lists
+    grow. An untyped `[...]` is now a `List`.
+  * `new` is still accepted; `firefly lint` flags it and `firefly upgrade` removes it.
+* **Tools (0.6)**:
+  * Rename and find-references in the editor match names, not meanings: two different things
+    with the same name in one project are renamed together.
+  * `firefly profile` instruments every call, so tiny, very frequent functions look slower than
+    they are.
+  * The playground runs code on your own computer, not online.
+  * `firefly package` cross-builds only programs that need no GPU, threads or networking; build
+    those on each OS (the CI workflow does).
+  * The VS Code debugger needs gdb 14+ (Linux/Windows) or lldb-dap (macOS).
+* **Standard library (0.6)**:
+  * Regular expressions and gzip are native only (not in WebAssembly or cross-compiled
+    builds).
+  * `DateTime.now()` knows the local time zone on Linux and macOS; Windows and the browser use
+    UTC.
 * **No borrow checker / compile-time memory safety** — intentional; the GC handles memory.
   `unsafe { }` raw-memory access is genuinely unsafe.
 * **Collections are not thread-safe** (`List`/`Map`/objects need a `Mutex` when shared and
@@ -1042,7 +1145,7 @@ Details: [docs/cross.md](docs/cross.md).
   lambda is a compile error (mark the lambda `x throws -> ...`); runtime faults are not catchable.
 * **Inline assembly** needs the C backend and a GCC-compatible compiler (gcc/clang).
 * **Value types**: `self` is a copy (no mutating methods), at most 31 scalar fields, list/map
-  elements and option/tuple/enum payloads hold boxed copies, and a value struct is not passed
+  elements and option/tuple/enum payloads hold boxed copies, and a value class is not passed
   by value to C (`extern struct` is still the FFI layout). **Null safety** narrows locals and
   parameters, not fields; `string?` and nullable numbers do not exist (use `Option`).
   **Generic bounds** are checked per instantiation (templates), not as separate type-checking

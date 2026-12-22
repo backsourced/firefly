@@ -17,7 +17,7 @@ print(frag.render())
 print(Html.document("Title <1>", Html.el("p").text("body")).render())
 print(html_escape("a < b && c > d \"e\" 'f'"), html_escape("nothing to escape"))
 
-Map<string, string> vars = new Map<string, string>()
+Map<string, string> vars = Map<string, string>()
 vars["user"] = "<b>Ada</b>"
 vars["count"] = "3"
 string tpl = "<p>Hello \{\{user\}\}, raw: \{\{\{user\}\}\}, you have \{\{ count \}\} items\{\{missing\}\}.</p>"

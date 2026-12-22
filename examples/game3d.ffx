@@ -19,18 +19,18 @@ class Garden extends Game {
     Mesh sphere = Mesh.sphere(32)
     Mesh ground = Mesh.plane(1)
     Mesh pillar = Mesh.cylinder(24)
-    Material grass = new Material(Color::hex(0x6DAA45)).roughness(0.9)
-    Material stone = new Material(Color::hex(0xB8B0A0)).roughness(0.7)
-    Material metal = new Material(Color::hex(0xD8DCE6)).metallic(0.8).roughness(0.3)
-    Material paint = new Material(Color::white()).roughness(0.4)
-    Material glow = new Material(Color::hex(0xFFD27A)).emissive(Color::hex(0xFFB040)).unlit(true)
-    Material crystal = new Material(Color::hex(0x7FD8FF)).roughness(0.15).metallic(0.3)
-    Material glass = new Material(Color::hex(0x88CCFF)).alpha(0.45).roughness(0.05)
-    OrbitCamera orbit = new OrbitCamera(14.0)
-    FlyCamera fly = new FlyCamera(Vec3(0.0, 3.0, 12.0))
+    Material grass = Material(Color::hex(0x6DAA45)).roughness(0.9)
+    Material stone = Material(Color::hex(0xB8B0A0)).roughness(0.7)
+    Material metal = Material(Color::hex(0xD8DCE6)).metallic(0.8).roughness(0.3)
+    Material paint = Material(Color::white()).roughness(0.4)
+    Material glow = Material(Color::hex(0xFFD27A)).emissive(Color::hex(0xFFB040)).unlit(true)
+    Material crystal = Material(Color::hex(0x7FD8FF)).roughness(0.15).metallic(0.3)
+    Material glass = Material(Color::hex(0x88CCFF)).alpha(0.45).roughness(0.05)
+    OrbitCamera orbit = OrbitCamera(14.0)
+    FlyCamera fly = FlyCamera(Vec3(0.0, 3.0, 12.0))
     bool flying = false
-    SceneNode windmill = new SceneNode()
-    SceneNode rotor = new SceneNode()
+    SceneNode windmill = SceneNode()
+    SceneNode rotor = SceneNode()
     List<Ball> balls = []
     Mat4[] crystals = new Mat4[400]
     float t = 0.0
@@ -48,22 +48,22 @@ class Garden extends Game {
         orbit.apply()
         // windmill: tower + rotor with four blades (children move with their parent)
         windmill.position = Vec3(-4.0, 0.0, -3.0)
-        SceneNode tower = windmill.add(new SceneNode(pillar, stone))
+        SceneNode tower = windmill.add(SceneNode(pillar, stone))
         tower.position = Vec3(0.0, 2.0, 0.0)
         tower.scale = Vec3(1.0, 4.0, 1.0)
-        rotor = windmill.add(new SceneNode(sphere, metal))
+        rotor = windmill.add(SceneNode(sphere, metal))
         rotor.position = Vec3(0.0, 4.0, 0.6)
         rotor.scale = Vec3::splat(0.5)
         for i in 0..4 {
-            SceneNode arm = rotor.add(new SceneNode())
+            SceneNode arm = rotor.add(SceneNode())
             arm.rotate(Vec3::unit_z(), float(i) * PI / 2.0)
-            SceneNode blade = arm.add(new SceneNode(cube, paint))
+            SceneNode blade = arm.add(SceneNode(cube, paint))
             blade.position = Vec3(0.0, 2.6, 0.0)
             blade.scale = Vec3(0.6, 4.0, 0.1)
             blade.tint = Color::hex(0xFF6040).lerp(Color::white(), float(i) / 4.0)
         }
         seed(3)
-        for i in 0..5 { balls.push(new Ball(Vec3(rand() * 6.0 - 1.0, 3.0 + rand() * 4.0, rand() * 6.0 - 3.0), Color::rgb(int(rand() * 255.0), 120, 200))) }
+        for i in 0..5 { balls.push(Ball(Vec3(rand() * 6.0 - 1.0, 3.0 + rand() * 4.0, rand() * 6.0 - 3.0), Color::rgb(int(rand() * 255.0), 120, 200))) }
         // a ring of crystals drawn as one instanced draw call
         for i in 0..400 {
             float a = float(i) / 400.0 * 2.0 * PI
@@ -83,7 +83,7 @@ class Garden extends Game {
         }
         if keys.pressed("Escape") { quit() }
         if flying { fly.update(keys, mouse, dt) } else { orbit.update(keys, mouse, dt) }
-        if keys.pressed("Space") || mouse.pressed(1) { balls.push(new Ball(Vec3(rand() * 4.0 - 2.0, 8.0, rand() * 4.0 - 2.0), Color::rgb(255, int(rand() * 200.0), 80))) }
+        if keys.pressed("Space") || mouse.pressed(1) { balls.push(Ball(Vec3(rand() * 4.0 - 2.0, 8.0, rand() * 4.0 - 2.0), Color::rgb(255, int(rand() * 200.0), 80))) }
         rotor.rotate(Vec3::unit_z(), dt * 1.2)
         for b in balls {
             b.vel.y -= 9.81 * dt
@@ -134,4 +134,4 @@ class Garden extends Game {
     }
 }
 
-run_game(new Garden())
+run_game(Garden())

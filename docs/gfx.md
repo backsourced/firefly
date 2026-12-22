@@ -16,7 +16,7 @@ class Hello extends Game {
         r.text("Hello, games", Vec2(20.0, 20.0), 24.0, Color::white())
     }
 }
-run_game(new Hello())
+run_game(Hello())
 ```
 
 The API uses the value types of `std/math3d.ffx`: positions/sizes/directions are `Vec2` /
@@ -125,8 +125,8 @@ breaks batches — draw from atlases (`SpriteSheet`, `image_region`) when you ca
 
 ```firefly
 Mesh cube = Mesh.cube()                                      // also sphere(detail), plane(subdiv), cylinder(detail)
-Material red = new Material(Color::hex(0xD03030)).roughness(0.4)   // color, texture, metallic, roughness, emissive, alpha, unlit, double_sided, cast_shadows, wireframe, uv_scale, shader
-Camera3D cam = new Camera3D(Vec3(6.0, 5.0, 8.0)).look_at(Vec3::zero())   // fov (degrees), near, far, ortho_height (> 0: orthographic)
+Material red = Material(Color::hex(0xD03030)).roughness(0.4)   // color, texture, metallic, roughness, emissive, alpha, unlit, double_sided, cast_shadows, wireframe, uv_scale, shader
+Camera3D cam = Camera3D(Vec3(6.0, 5.0, 8.0)).look_at(Vec3::zero())   // fov (degrees), near, far, ortho_height (> 0: orthographic)
 
 void draw(Renderer r) {
     r.begin3d(cam)

@@ -16,7 +16,7 @@ bump()
 bump()
 print(counter[0])
 print([3, 1, 2].map(sq))
-struct Button { string label, fn(string) -> string on_click }
+data class Button { string label, fn(string) -> string on_click }
 Button b = Button("ok", s -> "clicked " + s)
 print(b.on_click("now"))
 Option<fn(int) -> int> maybe = Some(sq)

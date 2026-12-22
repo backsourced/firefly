@@ -54,19 +54,19 @@ class Vec2 {
         x = parse_float(parts[0]).unwrap()
         y = parse_float(parts[1]).unwrap()
     }
-    Vec2 add(Vec2 o) { return new Vec2(x + o.x, y + o.y) }
-    Vec2 add(float k) { return new Vec2(x + k, y + k) }
-    Vec2 scale(float k) { return new Vec2(x * k, y * k) }
-    Vec2 scale(float kx, float ky) { return new Vec2(x * kx, y * ky) }
-    static Vec2 of(float v) { return new Vec2(v) }
-    static Vec2 of(int a, int b) { return new Vec2(float(a), float(b)) }
+    Vec2 add(Vec2 o) { return Vec2(x + o.x, y + o.y) }
+    Vec2 add(float k) { return Vec2(x + k, y + k) }
+    Vec2 scale(float k) { return Vec2(x * k, y * k) }
+    Vec2 scale(float kx, float ky) { return Vec2(x * kx, y * ky) }
+    static Vec2 of(float v) { return Vec2(v) }
+    static Vec2 of(int a, int b) { return Vec2(float(a), float(b)) }
     string to_string() { return "({x}, {y})" }
 }
 
-Vec2 a = new Vec2()
-Vec2 b = new Vec2(2.0)
-Vec2 c = new Vec2(1.0, 3.0)
-Vec2 d = new Vec2("4.5,6")
+Vec2 a = Vec2()
+Vec2 b = Vec2(2.0)
+Vec2 c = Vec2(1.0, 3.0)
+Vec2 d = Vec2("4.5,6")
 print(a, b, c, d)
 print(c.add(b), c.add(1.0), c.scale(2.0), c.scale(2.0, 3.0))
 print(Vec2.of(9.0), Vec2.of(1, 2))
@@ -86,7 +86,7 @@ class Dog extends Animal {
         return s.trim()
     }
 }
-List<Animal> zoo = [new Animal(), new Dog()]
+List<Animal> zoo = [Animal(), Dog()]
 for z in zoo {
     print(z.speak(), "|", z.speak(2), "|", z.speak("hi"))
 }
@@ -101,19 +101,19 @@ class Bracket implements Printer {
     string fmt(int x) { return "[{x}]" }
     string fmt(float x) { return "[{x:.1}]" }
 }
-Printer p = new Bracket()
+Printer p = Bracket()
 print(p.fmt(5), p.fmt(2.25), p.fmt(7, 6))
 
 // struct impl overloads and a subclass argument picking the closest overload
-struct Counter { int n }
-impl Counter {
-    Counter bump(self) { return Counter(self.n + 1) }
-    Counter bump(self, int k) { return Counter(self.n + k) }
+data class Counter {
+    int n
+    Counter bump() { return Counter(self.n + 1) }
+    Counter bump(int k) { return Counter(self.n + k) }
 }
 print(Counter(1).bump().bump(10).n)
 
 string kind(Animal a) { return "animal" }
 string kind(Dog d) { return "dog" }
-print(kind(new Animal()), kind(new Dog()))
-Animal as_animal = new Dog()
+print(kind(Animal()), kind(Dog()))
+Animal as_animal = Dog()
 print(kind(as_animal))

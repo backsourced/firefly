@@ -1,5 +1,5 @@
 // Allocates tens of millions of short-lived objects while a live structure must survive.
-struct Node { int value, Option<Node> next }
+data class Node { int value, Option<Node> next }
 
 Node build(int n) {
     Node head = Node(0, None)
@@ -22,9 +22,9 @@ int total(Node n) {
 Node live = build(1000)
 int checksum = 0
 for round in 0..300 {
-    List<string> junk = new List<string>()
+    List<string> junk = List<string>()
     for i in 0..2000 { junk.push("item " + str(i)) }
-    Map<int, float[]> m = new Map<int, float[]>()
+    Map<int, float[]> m = Map<int, float[]>()
     for i in 0..200 { m[i] = new float[100] }
     checksum += junk.len() + m.len()
 }

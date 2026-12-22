@@ -6,154 +6,148 @@
 // are columns), angles in radians, `perspective` maps depth to [-1, 1].
 // A program that defines its own type with one of these names replaces the library's.
 
-value struct Vec2 { float x, float y }
-value struct Vec3 { float x, float y, float z }
-value struct Vec4 { float x, float y, float z, float w }
-value struct Quat { float x, float y, float z, float w }
-value struct Mat4 { Vec4 c0, Vec4 c1, Vec4 c2, Vec4 c3 }
-value struct Color { float r, float g, float b, float a }
-
-impl Vec2 {
-    Vec2 zero() { return Vec2(0.0, 0.0) }
-    Vec2 one() { return Vec2(1.0, 1.0) }
-    Vec2 splat(float v) { return Vec2(v, v) }
+value class Vec2 {
+    float x, float y
+    static Vec2 zero() { return Vec2(0.0, 0.0) }
+    static Vec2 one() { return Vec2(1.0, 1.0) }
+    static Vec2 splat(float v) { return Vec2(v, v) }
     /// unit vector at `angle` radians from the x axis
-    Vec2 from_angle(float angle) { return Vec2(cos(angle), sin(angle)) }
-    Vec2 add(self, Vec2 o) { return Vec2(self.x + o.x, self.y + o.y) }
-    Vec2 sub(self, Vec2 o) { return Vec2(self.x - o.x, self.y - o.y) }
-    Vec2 mul(self, float k) { return Vec2(self.x * k, self.y * k) }
-    Vec2 div(self, float k) { return Vec2(self.x / k, self.y / k) }
-    Vec2 neg(self) { return Vec2(-self.x, -self.y) }
+    static Vec2 from_angle(float angle) { return Vec2(cos(angle), sin(angle)) }
+    Vec2 add(Vec2 o) { return Vec2(self.x + o.x, self.y + o.y) }
+    Vec2 sub(Vec2 o) { return Vec2(self.x - o.x, self.y - o.y) }
+    Vec2 mul(float k) { return Vec2(self.x * k, self.y * k) }
+    Vec2 div(float k) { return Vec2(self.x / k, self.y / k) }
+    Vec2 neg() { return Vec2(-self.x, -self.y) }
     /// component-wise product
-    Vec2 scale(self, Vec2 o) { return Vec2(self.x * o.x, self.y * o.y) }
-    float dot(self, Vec2 o) { return self.x * o.x + self.y * o.y }
+    Vec2 scale(Vec2 o) { return Vec2(self.x * o.x, self.y * o.y) }
+    float dot(Vec2 o) { return self.x * o.x + self.y * o.y }
     /// z component of the 3D cross product (signed parallelogram area)
-    float cross(self, Vec2 o) { return self.x * o.y - self.y * o.x }
-    float length(self) { return sqrt(self.x * self.x + self.y * self.y) }
-    float length_sq(self) { return self.x * self.x + self.y * self.y }
-    float distance(self, Vec2 o) { return (self - o).length() }
-    Vec2 normalize(self) {
+    float cross(Vec2 o) { return self.x * o.y - self.y * o.x }
+    float length() { return sqrt(self.x * self.x + self.y * self.y) }
+    float length_sq() { return self.x * self.x + self.y * self.y }
+    float distance(Vec2 o) { return (self - o).length() }
+    Vec2 normalize() {
         float l = self.length()
         if l == 0.0 { return self }
         return Vec2(self.x / l, self.y / l)
     }
-    Vec2 lerp(self, Vec2 o, float t) { return Vec2(self.x + (o.x - self.x) * t, self.y + (o.y - self.y) * t) }
+    Vec2 lerp(Vec2 o, float t) { return Vec2(self.x + (o.x - self.x) * t, self.y + (o.y - self.y) * t) }
     /// perpendicular (rotated 90° counter-clockwise)
-    Vec2 perp(self) { return Vec2(-self.y, self.x) }
-    Vec2 rotate(self, float angle) {
+    Vec2 perp() { return Vec2(-self.y, self.x) }
+    Vec2 rotate(float angle) {
         float c = cos(angle)
         float s = sin(angle)
         return Vec2(self.x * c - self.y * s, self.x * s + self.y * c)
     }
-    float angle(self) { return atan2(self.y, self.x) }
-    Vec2 min(self, Vec2 o) { return Vec2(min(self.x, o.x), min(self.y, o.y)) }
-    Vec2 max(self, Vec2 o) { return Vec2(max(self.x, o.x), max(self.y, o.y)) }
-    Vec2 abs(self) { return Vec2(abs(self.x), abs(self.y)) }
-    Vec3 extend(self, float z) { return Vec3(self.x, self.y, z) }
-    string to_string(self) { return "Vec2({self.x}, {self.y})" }
+    float angle() { return atan2(self.y, self.x) }
+    Vec2 min(Vec2 o) { return Vec2(min(self.x, o.x), min(self.y, o.y)) }
+    Vec2 max(Vec2 o) { return Vec2(max(self.x, o.x), max(self.y, o.y)) }
+    Vec2 abs() { return Vec2(abs(self.x), abs(self.y)) }
+    Vec3 extend(float z) { return Vec3(self.x, self.y, z) }
+    string to_string() { return "Vec2({self.x}, {self.y})" }
 }
-
-impl Vec3 {
-    Vec3 zero() { return Vec3(0.0, 0.0, 0.0) }
-    Vec3 one() { return Vec3(1.0, 1.0, 1.0) }
-    Vec3 splat(float v) { return Vec3(v, v, v) }
-    Vec3 unit_x() { return Vec3(1.0, 0.0, 0.0) }
-    Vec3 unit_y() { return Vec3(0.0, 1.0, 0.0) }
-    Vec3 unit_z() { return Vec3(0.0, 0.0, 1.0) }
-    Vec3 add(self, Vec3 o) { return Vec3(self.x + o.x, self.y + o.y, self.z + o.z) }
-    Vec3 sub(self, Vec3 o) { return Vec3(self.x - o.x, self.y - o.y, self.z - o.z) }
-    Vec3 mul(self, float k) { return Vec3(self.x * k, self.y * k, self.z * k) }
-    Vec3 div(self, float k) { return Vec3(self.x / k, self.y / k, self.z / k) }
-    Vec3 neg(self) { return Vec3(-self.x, -self.y, -self.z) }
-    Vec3 scale(self, Vec3 o) { return Vec3(self.x * o.x, self.y * o.y, self.z * o.z) }
-    float dot(self, Vec3 o) { return self.x * o.x + self.y * o.y + self.z * o.z }
-    Vec3 cross(self, Vec3 o) {
+value class Vec3 {
+    float x, float y, float z
+    static Vec3 zero() { return Vec3(0.0, 0.0, 0.0) }
+    static Vec3 one() { return Vec3(1.0, 1.0, 1.0) }
+    static Vec3 splat(float v) { return Vec3(v, v, v) }
+    static Vec3 unit_x() { return Vec3(1.0, 0.0, 0.0) }
+    static Vec3 unit_y() { return Vec3(0.0, 1.0, 0.0) }
+    static Vec3 unit_z() { return Vec3(0.0, 0.0, 1.0) }
+    Vec3 add(Vec3 o) { return Vec3(self.x + o.x, self.y + o.y, self.z + o.z) }
+    Vec3 sub(Vec3 o) { return Vec3(self.x - o.x, self.y - o.y, self.z - o.z) }
+    Vec3 mul(float k) { return Vec3(self.x * k, self.y * k, self.z * k) }
+    Vec3 div(float k) { return Vec3(self.x / k, self.y / k, self.z / k) }
+    Vec3 neg() { return Vec3(-self.x, -self.y, -self.z) }
+    Vec3 scale(Vec3 o) { return Vec3(self.x * o.x, self.y * o.y, self.z * o.z) }
+    float dot(Vec3 o) { return self.x * o.x + self.y * o.y + self.z * o.z }
+    Vec3 cross(Vec3 o) {
         return Vec3(self.y * o.z - self.z * o.y, self.z * o.x - self.x * o.z, self.x * o.y - self.y * o.x)
     }
-    float length(self) { return sqrt(self.x * self.x + self.y * self.y + self.z * self.z) }
-    float length_sq(self) { return self.x * self.x + self.y * self.y + self.z * self.z }
-    float distance(self, Vec3 o) { return (self - o).length() }
-    Vec3 normalize(self) {
+    float length() { return sqrt(self.x * self.x + self.y * self.y + self.z * self.z) }
+    float length_sq() { return self.x * self.x + self.y * self.y + self.z * self.z }
+    float distance(Vec3 o) { return (self - o).length() }
+    Vec3 normalize() {
         float l = self.length()
         if l == 0.0 { return self }
         return Vec3(self.x / l, self.y / l, self.z / l)
     }
-    Vec3 lerp(self, Vec3 o, float t) {
+    Vec3 lerp(Vec3 o, float t) {
         return Vec3(self.x + (o.x - self.x) * t, self.y + (o.y - self.y) * t, self.z + (o.z - self.z) * t)
     }
     /// reflect off a surface with unit normal `n`
-    Vec3 reflect(self, Vec3 n) { return self - n * (2.0 * self.dot(n)) }
-    Vec3 min(self, Vec3 o) { return Vec3(min(self.x, o.x), min(self.y, o.y), min(self.z, o.z)) }
-    Vec3 max(self, Vec3 o) { return Vec3(max(self.x, o.x), max(self.y, o.y), max(self.z, o.z)) }
-    Vec3 abs(self) { return Vec3(abs(self.x), abs(self.y), abs(self.z)) }
-    Vec2 xy(self) { return Vec2(self.x, self.y) }
-    Vec4 extend(self, float w) { return Vec4(self.x, self.y, self.z, w) }
-    string to_string(self) { return "Vec3({self.x}, {self.y}, {self.z})" }
+    Vec3 reflect(Vec3 n) { return self - n * (2.0 * self.dot(n)) }
+    Vec3 min(Vec3 o) { return Vec3(min(self.x, o.x), min(self.y, o.y), min(self.z, o.z)) }
+    Vec3 max(Vec3 o) { return Vec3(max(self.x, o.x), max(self.y, o.y), max(self.z, o.z)) }
+    Vec3 abs() { return Vec3(abs(self.x), abs(self.y), abs(self.z)) }
+    Vec2 xy() { return Vec2(self.x, self.y) }
+    Vec4 extend(float w) { return Vec4(self.x, self.y, self.z, w) }
+    string to_string() { return "Vec3({self.x}, {self.y}, {self.z})" }
 }
-
-impl Vec4 {
-    Vec4 zero() { return Vec4(0.0, 0.0, 0.0, 0.0) }
-    Vec4 add(self, Vec4 o) { return Vec4(self.x + o.x, self.y + o.y, self.z + o.z, self.w + o.w) }
-    Vec4 sub(self, Vec4 o) { return Vec4(self.x - o.x, self.y - o.y, self.z - o.z, self.w - o.w) }
-    Vec4 mul(self, float k) { return Vec4(self.x * k, self.y * k, self.z * k, self.w * k) }
-    Vec4 div(self, float k) { return Vec4(self.x / k, self.y / k, self.z / k, self.w / k) }
-    Vec4 neg(self) { return Vec4(-self.x, -self.y, -self.z, -self.w) }
-    Vec4 scale(self, Vec4 o) { return Vec4(self.x * o.x, self.y * o.y, self.z * o.z, self.w * o.w) }
-    float dot(self, Vec4 o) { return self.x * o.x + self.y * o.y + self.z * o.z + self.w * o.w }
-    float length(self) { return sqrt(self.dot(self)) }
-    Vec4 normalize(self) {
+value class Vec4 {
+    float x, float y, float z, float w
+    static Vec4 zero() { return Vec4(0.0, 0.0, 0.0, 0.0) }
+    Vec4 add(Vec4 o) { return Vec4(self.x + o.x, self.y + o.y, self.z + o.z, self.w + o.w) }
+    Vec4 sub(Vec4 o) { return Vec4(self.x - o.x, self.y - o.y, self.z - o.z, self.w - o.w) }
+    Vec4 mul(float k) { return Vec4(self.x * k, self.y * k, self.z * k, self.w * k) }
+    Vec4 div(float k) { return Vec4(self.x / k, self.y / k, self.z / k, self.w / k) }
+    Vec4 neg() { return Vec4(-self.x, -self.y, -self.z, -self.w) }
+    Vec4 scale(Vec4 o) { return Vec4(self.x * o.x, self.y * o.y, self.z * o.z, self.w * o.w) }
+    float dot(Vec4 o) { return self.x * o.x + self.y * o.y + self.z * o.z + self.w * o.w }
+    float length() { return sqrt(self.dot(self)) }
+    Vec4 normalize() {
         float l = self.length()
         if l == 0.0 { return self }
         return self / l
     }
-    Vec4 lerp(self, Vec4 o, float t) { return self + (o - self) * t }
-    Vec3 xyz(self) { return Vec3(self.x, self.y, self.z) }
-    string to_string(self) { return "Vec4({self.x}, {self.y}, {self.z}, {self.w})" }
+    Vec4 lerp(Vec4 o, float t) { return self + (o - self) * t }
+    Vec3 xyz() { return Vec3(self.x, self.y, self.z) }
+    string to_string() { return "Vec4({self.x}, {self.y}, {self.z}, {self.w})" }
 }
-
-impl Quat {
-    Quat identity() { return Quat(0.0, 0.0, 0.0, 1.0) }
+value class Quat {
+    float x, float y, float z, float w
+    static Quat identity() { return Quat(0.0, 0.0, 0.0, 1.0) }
     /// rotation of `angle` radians about `axis` (normalized here)
-    Quat from_axis_angle(Vec3 axis, float angle) {
+    static Quat from_axis_angle(Vec3 axis, float angle) {
         Vec3 a = axis.normalize()
         float s = sin(angle * 0.5)
         return Quat(a.x * s, a.y * s, a.z * s, cos(angle * 0.5))
     }
     /// yaw (about y), then pitch (about x), then roll (about z)... applied as roll, pitch, yaw
-    Quat from_euler(float yaw, float pitch, float roll) {
+    static Quat from_euler(float yaw, float pitch, float roll) {
         Quat qy = Quat::from_axis_angle(Vec3(0.0, 1.0, 0.0), yaw)
         Quat qx = Quat::from_axis_angle(Vec3(1.0, 0.0, 0.0), pitch)
         Quat qz = Quat::from_axis_angle(Vec3(0.0, 0.0, 1.0), roll)
         return qy * qx * qz
     }
     /// Hamilton product: `a * b` applies `b` first, then `a`
-    Quat mul(self, Quat o) {
+    Quat mul(Quat o) {
         return Quat(
             self.w * o.x + self.x * o.w + self.y * o.z - self.z * o.y,
             self.w * o.y - self.x * o.z + self.y * o.w + self.z * o.x,
             self.w * o.z + self.x * o.y - self.y * o.x + self.z * o.w,
             self.w * o.w - self.x * o.x - self.y * o.y - self.z * o.z)
     }
-    float dot(self, Quat o) { return self.x * o.x + self.y * o.y + self.z * o.z + self.w * o.w }
-    float length(self) { return sqrt(self.dot(self)) }
-    Quat normalize(self) {
+    float dot(Quat o) { return self.x * o.x + self.y * o.y + self.z * o.z + self.w * o.w }
+    float length() { return sqrt(self.dot(self)) }
+    Quat normalize() {
         float l = self.length()
         if l == 0.0 { return Quat::identity() }
         return Quat(self.x / l, self.y / l, self.z / l, self.w / l)
     }
-    Quat conjugate(self) { return Quat(-self.x, -self.y, -self.z, self.w) }
-    Quat inverse(self) {
+    Quat conjugate() { return Quat(-self.x, -self.y, -self.z, self.w) }
+    Quat inverse() {
         float n = self.dot(self)
         return Quat(-self.x / n, -self.y / n, -self.z / n, self.w / n)
     }
     /// rotate a vector
-    Vec3 rotate(self, Vec3 v) {
+    Vec3 rotate(Vec3 v) {
         Vec3 u = Vec3(self.x, self.y, self.z)
         Vec3 t = u.cross(v) * 2.0
         return v + t * self.w + u.cross(t)
     }
     /// spherical linear interpolation (shortest path)
-    Quat slerp(self, Quat o, float t) {
+    Quat slerp(Quat o, float t) {
         float d = self.dot(o)
         Quat b = o
         if d < 0.0 {
@@ -169,7 +163,7 @@ impl Quat {
         float wb = sin(t * th) / s
         return Quat(self.x * wa + b.x * wb, self.y * wa + b.y * wb, self.z * wa + b.z * wb, self.w * wa + b.w * wb)
     }
-    Mat4 to_mat4(self) {
+    Mat4 to_mat4() {
         float x = self.x
         float y = self.y
         float z = self.z
@@ -180,30 +174,30 @@ impl Quat {
             Vec4(2.0 * (x * z + y * w), 2.0 * (y * z - x * w), 1.0 - 2.0 * (x * x + y * y), 0.0),
             Vec4(0.0, 0.0, 0.0, 1.0))
     }
-    string to_string(self) { return "Quat({self.x}, {self.y}, {self.z}, {self.w})" }
+    string to_string() { return "Quat({self.x}, {self.y}, {self.z}, {self.w})" }
 }
-
-impl Mat4 {
-    Mat4 identity() {
+value class Mat4 {
+    Vec4 c0, Vec4 c1, Vec4 c2, Vec4 c3
+    static Mat4 identity() {
         return Mat4(Vec4(1.0, 0.0, 0.0, 0.0), Vec4(0.0, 1.0, 0.0, 0.0), Vec4(0.0, 0.0, 1.0, 0.0), Vec4(0.0, 0.0, 0.0, 1.0))
     }
-    Mat4 from_rows(Vec4 r0, Vec4 r1, Vec4 r2, Vec4 r3) {
+    static Mat4 from_rows(Vec4 r0, Vec4 r1, Vec4 r2, Vec4 r3) {
         return Mat4(r0, r1, r2, r3).transpose()
     }
-    Mat4 translation(Vec3 t) {
+    static Mat4 translation(Vec3 t) {
         Mat4 m = Mat4::identity()
         m.c3 = Vec4(t.x, t.y, t.z, 1.0)
         return m
     }
-    Mat4 scaling(Vec3 s) {
+    static Mat4 scaling(Vec3 s) {
         return Mat4(Vec4(s.x, 0.0, 0.0, 0.0), Vec4(0.0, s.y, 0.0, 0.0), Vec4(0.0, 0.0, s.z, 0.0), Vec4(0.0, 0.0, 0.0, 1.0))
     }
-    Mat4 rotation(Vec3 axis, float angle) { return Quat::from_axis_angle(axis, angle).to_mat4() }
-    Mat4 rotation_x(float a) { return Mat4::rotation(Vec3(1.0, 0.0, 0.0), a) }
-    Mat4 rotation_y(float a) { return Mat4::rotation(Vec3(0.0, 1.0, 0.0), a) }
-    Mat4 rotation_z(float a) { return Mat4::rotation(Vec3(0.0, 0.0, 1.0), a) }
+    static Mat4 rotation(Vec3 axis, float angle) { return Quat::from_axis_angle(axis, angle).to_mat4() }
+    static Mat4 rotation_x(float a) { return Mat4::rotation(Vec3(1.0, 0.0, 0.0), a) }
+    static Mat4 rotation_y(float a) { return Mat4::rotation(Vec3(0.0, 1.0, 0.0), a) }
+    static Mat4 rotation_z(float a) { return Mat4::rotation(Vec3(0.0, 0.0, 1.0), a) }
     /// right-handed perspective projection, depth to [-1, 1] (like gluPerspective)
-    Mat4 perspective(float fovy, float aspect, float near, float far) {
+    static Mat4 perspective(float fovy, float aspect, float near, float far) {
         float f = 1.0 / tan(fovy * 0.5)
         return Mat4(
             Vec4(f / aspect, 0.0, 0.0, 0.0),
@@ -212,7 +206,7 @@ impl Mat4 {
             Vec4(0.0, 0.0, 2.0 * far * near / (near - far), 0.0))
     }
     /// orthographic projection (like glOrtho)
-    Mat4 orthographic(float left, float right, float bottom, float top, float near, float far) {
+    static Mat4 orthographic(float left, float right, float bottom, float top, float near, float far) {
         return Mat4(
             Vec4(2.0 / (right - left), 0.0, 0.0, 0.0),
             Vec4(0.0, 2.0 / (top - bottom), 0.0, 0.0),
@@ -220,7 +214,7 @@ impl Mat4 {
             Vec4(-(right + left) / (right - left), -(top + bottom) / (top - bottom), -(far + near) / (far - near), 1.0))
     }
     /// view matrix of a camera at `eye` looking at `target`
-    Mat4 look_at(Vec3 eye, Vec3 target, Vec3 up) {
+    static Mat4 look_at(Vec3 eye, Vec3 target, Vec3 up) {
         Vec3 f = (target - eye).normalize()
         Vec3 s = f.cross(up).normalize()
         Vec3 u = s.cross(f)
@@ -231,7 +225,7 @@ impl Mat4 {
             Vec4(-s.dot(eye), -u.dot(eye), f.dot(eye), 1.0))
     }
     /// row `r` of the matrix
-    Vec4 row(self, int r) {
+    Vec4 row(int r) {
         return match r {
             0 => Vec4(self.c0.x, self.c1.x, self.c2.x, self.c3.x),
             1 => Vec4(self.c0.y, self.c1.y, self.c2.y, self.c3.y),
@@ -239,7 +233,7 @@ impl Mat4 {
             _ => Vec4(self.c0.w, self.c1.w, self.c2.w, self.c3.w)
         }
     }
-    Vec4 col(self, int c) {
+    Vec4 col(int c) {
         return match c {
             0 => self.c0,
             1 => self.c1,
@@ -248,7 +242,7 @@ impl Mat4 {
         }
     }
     /// element at row `r`, column `c`
-    float at(self, int r, int c) {
+    float at(int r, int c) {
         Vec4 v = self.col(c)
         return match r {
             0 => v.x,
@@ -258,19 +252,19 @@ impl Mat4 {
         }
     }
     /// matrix * column vector
-    Vec4 transform(self, Vec4 v) { return self.c0 * v.x + self.c1 * v.y + self.c2 * v.z + self.c3 * v.w }
+    Vec4 transform(Vec4 v) { return self.c0 * v.x + self.c1 * v.y + self.c2 * v.z + self.c3 * v.w }
     /// a point (w = 1), with the perspective divide
-    Vec3 transform_point(self, Vec3 p) {
+    Vec3 transform_point(Vec3 p) {
         Vec4 r = self.transform(Vec4(p.x, p.y, p.z, 1.0))
         if r.w == 0.0 || r.w == 1.0 { return Vec3(r.x, r.y, r.z) }
         return Vec3(r.x / r.w, r.y / r.w, r.z / r.w)
     }
     /// a direction (w = 0): not translated
-    Vec3 transform_dir(self, Vec3 d) { return self.transform(Vec4(d.x, d.y, d.z, 0.0)).xyz() }
+    Vec3 transform_dir(Vec3 d) { return self.transform(Vec4(d.x, d.y, d.z, 0.0)).xyz() }
     /// `a * b` applies `b` first, then `a`
-    Mat4 mul(self, Mat4 o) { return Mat4(self.transform(o.c0), self.transform(o.c1), self.transform(o.c2), self.transform(o.c3)) }
-    Mat4 transpose(self) { return Mat4(self.row(0), self.row(1), self.row(2), self.row(3)) }
-    float determinant(self) {
+    Mat4 mul(Mat4 o) { return Mat4(self.transform(o.c0), self.transform(o.c1), self.transform(o.c2), self.transform(o.c3)) }
+    Mat4 transpose() { return Mat4(self.row(0), self.row(1), self.row(2), self.row(3)) }
+    float determinant() {
         Vec4 a = self.c0
         Vec4 b = self.c1
         Vec4 c = self.c2
@@ -290,7 +284,7 @@ impl Mat4 {
         return s0 * c5 - s1 * c4 + s2 * c3 + s3 * c2 - s4 * c1 + s5 * c0
     }
     /// inverse (a singular matrix gives non-finite values)
-    Mat4 inverse(self) {
+    Mat4 inverse() {
         // columns as rows of the classic formula: m[i][j] = column i, component j
         Vec4 a = self.c0
         Vec4 b = self.c1
@@ -320,24 +314,24 @@ impl Mat4 {
                  (-d.x * s3 + d.y * s1 - d.z * s0) * inv, (c.x * s3 - c.y * s1 + c.z * s0) * inv))
     }
     /// the 16 elements in column-major order (what OpenGL/WebGL/WGPU uniforms expect)
-    float[] to_array(self) {
+    float[] to_array() {
         return [self.c0.x, self.c0.y, self.c0.z, self.c0.w, self.c1.x, self.c1.y, self.c1.z, self.c1.w,
                 self.c2.x, self.c2.y, self.c2.z, self.c2.w, self.c3.x, self.c3.y, self.c3.z, self.c3.w]
     }
-    string to_string(self) {
+    string to_string() {
         return "Mat4[{self.row(0).to_string()}, {self.row(1).to_string()}, {self.row(2).to_string()}, {self.row(3).to_string()}]"
     }
 }
-
-impl Color {
+value class Color {
+    float r, float g, float b, float a
     /// 0..255 components
-    Color rgb(int r, int g, int b) { return Color(float(r) / 255.0, float(g) / 255.0, float(b) / 255.0, 1.0) }
-    Color rgba(int r, int g, int b, int a) { return Color(float(r) / 255.0, float(g) / 255.0, float(b) / 255.0, float(a) / 255.0) }
+    static Color rgb(int r, int g, int b) { return Color(float(r) / 255.0, float(g) / 255.0, float(b) / 255.0, 1.0) }
+    static Color rgba(int r, int g, int b, int a) { return Color(float(r) / 255.0, float(g) / 255.0, float(b) / 255.0, float(a) / 255.0) }
     /// `Color::hex(0xFF8800)` (or 0xRRGGBBAA when `with_alpha`)
-    Color hex(int v) { return Color::rgb((v >> 16) & 255, (v >> 8) & 255, v & 255) }
-    Color hex_alpha(int v) { return Color::rgba((v >> 24) & 255, (v >> 16) & 255, (v >> 8) & 255, v & 255) }
+    static Color hex(int v) { return Color::rgb((v >> 16) & 255, (v >> 8) & 255, v & 255) }
+    static Color hex_alpha(int v) { return Color::rgba((v >> 24) & 255, (v >> 16) & 255, (v >> 8) & 255, v & 255) }
     /// "#rgb", "#rrggbb" or "#rrggbbaa" (leading '#' optional); invalid text gives None
-    Option<Color> parse(string s) {
+    static Option<Color> parse(string s) {
         string t = if s.starts_with("#") { s.substr(1, s.len()) } else { s }
         if t.len() == 3 {
             t = t.substr(0, 1) + t.substr(0, 1) + t.substr(1, 2) + t.substr(1, 2) + t.substr(2, 3) + t.substr(2, 3)
@@ -353,29 +347,29 @@ impl Color {
         if t.len() == 6 { return Some(Color::hex(v)) }
         return Some(Color::hex_alpha(v))
     }
-    Color white() { return Color(1.0, 1.0, 1.0, 1.0) }
-    Color black() { return Color(0.0, 0.0, 0.0, 1.0) }
-    Color transparent() { return Color(0.0, 0.0, 0.0, 0.0) }
-    Color red() { return Color(1.0, 0.0, 0.0, 1.0) }
-    Color green() { return Color(0.0, 1.0, 0.0, 1.0) }
-    Color blue() { return Color(0.0, 0.0, 1.0, 1.0) }
-    Color with_alpha(self, float a) { return Color(self.r, self.g, self.b, a) }
-    Color add(self, Color o) { return Color(self.r + o.r, self.g + o.g, self.b + o.b, self.a + o.a) }
-    Color mul(self, float k) { return Color(self.r * k, self.g * k, self.b * k, self.a) }
+    static Color white() { return Color(1.0, 1.0, 1.0, 1.0) }
+    static Color black() { return Color(0.0, 0.0, 0.0, 1.0) }
+    static Color transparent() { return Color(0.0, 0.0, 0.0, 0.0) }
+    static Color red() { return Color(1.0, 0.0, 0.0, 1.0) }
+    static Color green() { return Color(0.0, 1.0, 0.0, 1.0) }
+    static Color blue() { return Color(0.0, 0.0, 1.0, 1.0) }
+    Color with_alpha(float a) { return Color(self.r, self.g, self.b, a) }
+    Color add(Color o) { return Color(self.r + o.r, self.g + o.g, self.b + o.b, self.a + o.a) }
+    Color mul(float k) { return Color(self.r * k, self.g * k, self.b * k, self.a) }
     /// component-wise product (tinting)
-    Color modulate(self, Color o) { return Color(self.r * o.r, self.g * o.g, self.b * o.b, self.a * o.a) }
-    Color lerp(self, Color o, float t) {
+    Color modulate(Color o) { return Color(self.r * o.r, self.g * o.g, self.b * o.b, self.a * o.a) }
+    Color lerp(Color o, float t) {
         return Color(self.r + (o.r - self.r) * t, self.g + (o.g - self.g) * t, self.b + (o.b - self.b) * t, self.a + (o.a - self.a) * t)
     }
     /// 0xRRGGBB (what the GUI canvas's colour arguments take)
-    int to_rgb_int(self) {
+    int to_rgb_int() {
         int r = int(round(clamp(self.r, 0.0, 1.0) * 255.0))
         int g = int(round(clamp(self.g, 0.0, 1.0) * 255.0))
         int b = int(round(clamp(self.b, 0.0, 1.0) * 255.0))
         return (r << 16) | (g << 8) | b
     }
     /// "#rrggbb" (alpha dropped)
-    string to_hex(self) {
+    string to_hex() {
         int v = self.to_rgb_int()
         string digits = "0123456789abcdef"
         string out = "#"
@@ -385,6 +379,7 @@ impl Color {
         }
         return out
     }
-    Vec4 to_vec4(self) { return Vec4(self.r, self.g, self.b, self.a) }
-    string to_string(self) { return "Color({self.r:.3}, {self.g:.3}, {self.b:.3}, {self.a:.3})" }
+    Vec4 to_vec4() { return Vec4(self.r, self.g, self.b, self.a) }
+    string to_string() { return "Color({self.r:.3}, {self.g:.3}, {self.b:.3}, {self.a:.3})" }
 }
+

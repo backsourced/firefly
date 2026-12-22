@@ -384,3 +384,5 @@ EXPORT("ff_call_closure0") void ff_call_closure0(int32_t c) {
     ((void (*)(i64))(uintptr_t)(*(i64 *)P(clo)))(clo);
 }
 #endif
+/* local time zone offset in minutes (std/time.ffx); browsers and cross targets: UTC */
+i64 firefly_local_offset_min(i64 secs) { (void)secs; return 0; }

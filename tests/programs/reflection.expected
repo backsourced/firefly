@@ -1,4 +1,4 @@
-Point int string int[] Color
+Point int string List<int> Color
 Circle true true false true
 ["x", "y"] ["label", "r"]
 2.0 2.0 circle

@@ -17,10 +17,10 @@ physics simulation gives the same numbers everywhere.
 
 ```firefly
 class Play extends Scene {
-    World2D world = new World2D()
+    World2D world = World2D()
     Body2D ball = world.add_circle(Vec2(400.0, 100.0), 16.0, Body2D.DYNAMIC)
     Sound bounce = assets.sound("bounce.wav")
-    ParticleEmitter sparks = new ParticleEmitter(200)
+    ParticleEmitter sparks = ParticleEmitter(200)
 
     void enter() {
         world.add_box(Vec2(400.0, 580.0), Vec2(800.0, 40.0), Body2D.STATIC)
@@ -38,7 +38,7 @@ class Play extends Scene {
     }
 }
 
-run_game(new SceneGame("Ball", new Play()))         // a Game that runs a SceneManager
+run_game(SceneGame("Ball", Play()))         // a Game that runs a SceneManager
 ```
 
 To get it to players:

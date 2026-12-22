@@ -165,6 +165,7 @@ crate::rt_functions! { table_sys;
     }
     fn firefly_exit(code: i64) {
         flush();
+        crate::prof::report();
         std::process::exit(code as i32);
     }
     fn firefly_ipow(base: i64, exp: i64, line: i64) -> i64 {

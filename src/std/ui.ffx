@@ -112,7 +112,7 @@ class Ui {
     void spacer(int px) { __ui_spacer(px) }
     // A progress bar; `fraction` in [0, 1].
     void progress(float fraction) { __ui_progress(fraction) }
-    Canvas canvas(int width, int height) { return new Canvas(__ui_canvas(width, height), width, height) }
+    Canvas canvas(int width, int height) { return Canvas(__ui_canvas(width, height), width, height) }
     // Run the view again soon (about 60 times a second) even without input: for animation.
     void request_redraw() { __ui_request_redraw() }
     // Close the window after this frame; ui_app() then returns.
@@ -128,7 +128,7 @@ class Ui {
 // Open a window and run `view` every frame until the window is closed.
 // Set FIREFLY_UI_SNAPSHOT=out.png to render offscreen instead (no window) and save a PNG.
 void ui_app(string title, int width, int height, fn(Ui) -> void view) {
-    Ui ui = new Ui()
+    Ui ui = Ui()
     // responses of `fetch` (std/web.ffx) are delivered at the start of a frame; while
     // requests are running natively the view keeps polling (about 60 times a second)
     __Fetch.ui_depth += 1

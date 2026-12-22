@@ -1,6 +1,6 @@
 //! 2D vectors (module `mods.geometry`)
 
-struct Vec2 { float x, float y }
+data class Vec2 { float x, float y }
 
 const float UNIT = 1.0
 

@@ -388,9 +388,15 @@ impl Server {
                 Some((k, _)) if k != "<prelude>" && fid != 1 => (if fid == 0 { uri.to_string() } else { path_to_uri(k) }, line_of(e.line), e.col),
                 _ => (uri.to_string(), 1, 1),
             };
-            let d = obj(vec![("range", range(line, col, 1)), ("severity", n(1)), ("source", s("firefly")), ("message", s(e.msg.clone()))]);
+            let mut fields = vec![("range", range(line, col, 1)), ("severity", n(1)), ("source", s("firefly")), ("message", s(e.msg.clone()))];
+            if let Some(code) = crate::explain::code_for(&e.msg) {
+                fields.push(("code", s(code)));
+            }
+            let d = obj(fields);
             by_uri.entry(target).or_default().push(d);
         }
+        let lint = self.lint_diagnostics(uri);
+        by_uri.entry(uri.to_string()).or_default().extend(lint);
         by_uri.into_iter().map(|(u, ds)| (u, J::Arr(ds))).collect()
     }
 
@@ -659,6 +665,10 @@ pub fn run() {
                     ("documentSymbolProvider", J::Bool(true)),
                     ("documentFormattingProvider", J::Bool(true)),
                     ("completionProvider", obj(vec![("triggerCharacters", J::Arr(vec![s(".")]))])),
+                    ("referencesProvider", J::Bool(true)),
+                    ("renameProvider", J::Bool(true)),
+                    ("codeActionProvider", J::Bool(true)),
+                    ("signatureHelpProvider", obj(vec![("triggerCharacters", J::Arr(vec![s("("), s(",")]))])),
                 ]);
                 respond(
                     &mut out,
@@ -708,6 +718,25 @@ pub fn run() {
                 let r = sv.format(&uri);
                 respond(&mut out, &id, r)
             }
+            "textDocument/references" => {
+                let r = sv.references(&uri, line, ch);
+                respond(&mut out, &id, r)
+            }
+            "textDocument/rename" => {
+                let new_name = params.get("newName").str().unwrap_or("").to_string();
+                match sv.rename(&uri, line, ch, &new_name) {
+                    Ok(r) => respond(&mut out, &id, r),
+                    Err(e) => send(&mut out, &obj(vec![("jsonrpc", s("2.0")), ("id", id.clone()), ("error", obj(vec![("code", n(-32803)), ("message", s(e))]))])),
+                }
+            }
+            "textDocument/codeAction" => {
+                let r = sv.code_actions(&uri, &params.get("context").get("diagnostics").clone());
+                respond(&mut out, &id, r)
+            }
+            "textDocument/signatureHelp" => {
+                let r = sv.signature_help(&uri, line, ch);
+                respond(&mut out, &id, r)
+            }
             _ => {
                 if !id.is_null() {
                     send(
@@ -727,3 +756,322 @@ pub fn run() {
 
 #[allow(dead_code)]
 fn _unused(_: &Path) {}
+
+// ---------------------------------------------------------------- references, rename, quick fixes, signature help
+
+/// `.ffx` files of the project that contains `path` (the folder with `firefly.toml`, else the
+/// file's own folder), skipping build output.
+fn project_files(path: &Path) -> (PathBuf, Vec<PathBuf>) {
+    let mut root = path.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+    let mut d = root.clone();
+    loop {
+        if d.join("firefly.toml").is_file() {
+            root = d.clone();
+            break;
+        }
+        if !d.pop() {
+            break;
+        }
+    }
+    fn walk(p: &Path, out: &mut Vec<PathBuf>, depth: u32) {
+        if depth > 8 {
+            return;
+        }
+        let Ok(rd) = std::fs::read_dir(p) else { return };
+        for e in rd.flatten() {
+            let q = e.path();
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') || matches!(name.as_str(), "target" | "build" | "dist" | "node_modules") {
+                continue;
+            }
+            if q.is_dir() {
+                walk(&q, out, depth + 1);
+            } else if q.extension().is_some_and(|x| x == "ffx") {
+                out.push(q);
+            }
+        }
+    }
+    let mut files = Vec::new();
+    walk(&root, &mut files, 0);
+    files.sort();
+    (root, files)
+}
+
+/// Dotted module name of `file` in a project rooted at `root` (relative to `src/` if present).
+fn module_of(root: &Path, file: &Path) -> String {
+    let base = if root.join("src").is_dir() && file.starts_with(root.join("src")) { root.join("src") } else { root.to_path_buf() };
+    let rel = file.strip_prefix(&base).unwrap_or(file).with_extension("");
+    rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join(".")
+}
+
+/// (0-based line, 0-based char column) of every identifier token equal to `name`.
+fn ident_positions(text: &str, name: &str) -> Vec<(u32, u32)> {
+    let Ok(toks) = lexer::lex(text, 0) else { return vec![] };
+    toks.iter()
+        .filter(|t| matches!(&t.tok, lexer::Tok::Ident(x) if x == name))
+        .map(|t| ((t.line & 0xF_FFFF).saturating_sub(1), t.col.saturating_sub(1)))
+        .collect()
+}
+
+fn lsp_range(l: u32, c: u32, len: usize) -> J {
+    range(l + 1, c + 1, len)
+}
+
+fn text_edit(l: u32, c: u32, len: usize, new_text: &str) -> J {
+    obj(vec![("range", lsp_range(l, c, len)), ("newText", s(new_text.to_string()))])
+}
+
+impl Server {
+    /// Text of every project file (open editor buffers win over the disk).
+    fn project_texts(&self, uri: &str) -> Vec<(String, String)> {
+        let (_, files) = project_files(&uri_to_path(uri));
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        for f in files {
+            let u = path_to_uri(&driver::display_path(&f));
+            let t = self.docs.get(&u).cloned().or_else(|| std::fs::read_to_string(&f).ok());
+            if let Some(t) = t {
+                seen.insert(u.clone());
+                out.push((u, t));
+            }
+        }
+        for (u, t) in &self.docs {
+            if !seen.contains(u) {
+                out.push((u.clone(), t.clone()));
+            }
+        }
+        out
+    }
+
+    fn references(&self, uri: &str, line: usize, ch: usize) -> J {
+        let Some(text) = self.docs.get(uri) else { return J::Arr(vec![]) };
+        let (word, _, _) = word_at(text, line, ch);
+        if word.is_empty() {
+            return J::Arr(vec![]);
+        }
+        let mut locs = Vec::new();
+        for (u, t) in self.project_texts(uri) {
+            for (l, c) in ident_positions(&t, &word) {
+                locs.push(obj(vec![("uri", s(u.clone())), ("range", lsp_range(l, c, word.chars().count()))]));
+            }
+        }
+        J::Arr(locs)
+    }
+
+    /// Rename every occurrence of the identifier in the project (token-based: strings and
+    /// comments are untouched). Names defined by the standard library are refused.
+    fn rename(&self, uri: &str, line: usize, ch: usize, new_name: &str) -> Result<J, String> {
+        let text = self.docs.get(uri).ok_or("document not open")?;
+        let (word, _, _) = word_at(text, line, ch);
+        if word.is_empty() {
+            return Err("no name here".into());
+        }
+        let ok_name = new_name.chars().next().is_some_and(|c| c.is_alphabetic() || c == '_') && new_name.chars().all(|c| c.is_alphanumeric() || c == '_');
+        if !ok_name || KEYWORDS.contains(&new_name) {
+            return Err(format!("'{new_name}' is not a valid name"));
+        }
+        let texts = self.project_texts(uri);
+        let in_project = texts.iter().any(|(u, t)| index_text(u, t, &self.prelude_units).iter().any(|sy| sy.name == word))
+            || crate::lsp::locals(text).iter().any(|(n, _, _)| n == &word);
+        if !in_project {
+            return Err(format!("'{word}' is not defined in this project (built-in or standard library names cannot be renamed)"));
+        }
+        let mut changes: Vec<(&str, J)> = Vec::new();
+        for (u, t) in &texts {
+            let edits: Vec<J> = ident_positions(t, &word).into_iter().map(|(l, c)| text_edit(l, c, word.chars().count(), new_name)).collect();
+            if !edits.is_empty() {
+                changes.push((u.as_str(), J::Arr(edits)));
+            }
+        }
+        Ok(obj(vec![("changes", obj(changes))]))
+    }
+
+    /// Lint warnings for an open document, as LSP diagnostics (severity 2).
+    fn lint_diagnostics(&self, uri: &str) -> Vec<J> {
+        let Some(text) = self.docs.get(uri) else { return vec![] };
+        let Ok(ws) = crate::lint::lint_source(text) else { return vec![] };
+        ws.into_iter()
+            .map(|w| {
+                obj(vec![
+                    ("range", range(w.line, w.col, 1)),
+                    ("severity", n(2)),
+                    ("code", s(w.code)),
+                    ("source", s("firefly lint")),
+                    ("message", s(w.msg)),
+                ])
+            })
+            .collect()
+    }
+
+    /// Quick fixes for the diagnostics at a position.
+    fn code_actions(&self, uri: &str, diags: &J) -> J {
+        let Some(text) = self.docs.get(uri) else { return J::Arr(vec![]) };
+        let mut actions: Vec<J> = Vec::new();
+        let action = |title: String, edits: Vec<J>, d: &J| {
+            obj(vec![
+                ("title", s(title)),
+                ("kind", s("quickfix")),
+                ("diagnostics", J::Arr(vec![d.clone()])),
+                ("edit", obj(vec![("changes", obj(vec![(uri, J::Arr(edits))]))])),
+            ])
+        };
+        let lines: Vec<&str> = text.lines().collect();
+        let mut i = 0;
+        while !diags.at(i).is_null() {
+            let d = diags.at(i).clone();
+            i += 1;
+            let msg = d.get("message").str().unwrap_or("").to_string();
+            let start = d.get("range").get("start");
+            let (l, c) = (start.get("line").num().unwrap_or(0.0) as usize, start.get("character").num().unwrap_or(0.0) as usize);
+            let (word, _, _) = word_at(text, l, c + 1);
+            // "(did you mean `x`?)"
+            if let Some(p) = msg.find("(did you mean `") {
+                let rest = &msg[p + 15..];
+                if let Some(e) = rest.find('`') {
+                    let sug = &rest[..e];
+                    let lt = lines.get(l).copied().unwrap_or("");
+                    let cs: Vec<char> = lt.chars().collect();
+                    let mut a = c.min(cs.len());
+                    while a > 0 && (cs[a - 1].is_alphanumeric() || cs[a - 1] == '_') {
+                        a -= 1;
+                    }
+                    actions.push(action(format!("Change to `{sug}`"), vec![text_edit(l as u32, a as u32, word.chars().count(), sug)], &d));
+                }
+            }
+            // unknown name defined in another module of the project: add an import
+            let undefined = ["undefined variable '", "undefined function '", "unknown type '"].iter().find_map(|k| msg.find(k).map(|p| p + k.len()));
+            if let Some(p) = undefined {
+                let name: String = msg[p..].chars().take_while(|ch| *ch != '\'').collect();
+                let here = uri_to_path(uri);
+                let (root, files) = project_files(&here);
+                for f in files {
+                    if f == here {
+                        continue;
+                    }
+                    let Ok(t) = std::fs::read_to_string(&f) else { continue };
+                    let defines = index_text("", &t, &self.prelude_units).iter().any(|sy| sy.name == name && sy.container.is_none());
+                    if defines {
+                        let m = module_of(&root, &f);
+                        // after the last import line, else at the top
+                        let at = lines.iter().rposition(|x| x.trim_start().starts_with("import ")).map(|k| k + 1).unwrap_or(0);
+                        actions.push(action(format!("Import `{name}` from {m}"), vec![text_edit(at as u32, 0, 0, &format!("import {m}.{{{name}}}\n"))], &d));
+                    }
+                }
+            }
+            // linter fixes
+            match d.get("code").str() {
+                Some("L001") => {
+                    let lt = lines.get(l).copied().unwrap_or("");
+                    let cs: Vec<char> = lt.chars().collect();
+                    let mut e = c + 3;
+                    while e < cs.len() && cs[e] == ' ' {
+                        e += 1;
+                    }
+                    actions.push(action("Remove `new`".into(), vec![text_edit(l as u32, c as u32, e - c, "")], &d));
+                }
+                Some("L002") => {
+                    // "variable `x` is never used": rename the declaration to `_x`
+                    let var: String = msg.split('`').nth(1).unwrap_or("").to_string();
+                    if let Some(lt) = lines.get(l) {
+                        let cs: Vec<char> = lt.chars().collect();
+                        let vc: Vec<char> = var.chars().collect();
+                        let at = (c..cs.len()).find(|&k| {
+                            cs[k..].starts_with(&vc) && (k == 0 || !(cs[k - 1].is_alphanumeric() || cs[k - 1] == '_')) && cs.get(k + vc.len()).map_or(true, |x| !(x.is_alphanumeric() || *x == '_'))
+                        });
+                        if let (Some(at), false) = (at, var.is_empty()) {
+                            actions.push(action(format!("Rename to `_{var}` (mark as intentionally unused)"), vec![text_edit(l as u32, at as u32, 0, "_")], &d));
+                        }
+                    }
+                }
+                Some("L007") => {
+                    if let Ok((new_text, k)) = crate::upgrade::upgrade_source(text) {
+                        if k > 0 {
+                            let whole = obj(vec![("range", obj(vec![("start", obj(vec![("line", n(0)), ("character", n(0))])), ("end", obj(vec![("line", n(lines.len() as f64 + 1.0)), ("character", n(0))]))])), ("newText", s(new_text))]);
+                            actions.push(action("Upgrade this file to the current syntax".into(), vec![whole], &d));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        J::Arr(actions)
+    }
+
+    /// Parameter hints inside a call: `name(` ... cursor.
+    fn signature_help(&self, uri: &str, line: usize, ch: usize) -> J {
+        let Some(text) = self.docs.get(uri) else { return J::Null };
+        let Some(lt) = text.lines().nth(line) else { return J::Null };
+        let cs: Vec<char> = lt.chars().collect();
+        let mut k = ch.min(cs.len());
+        let (mut depth, mut commas) = (0i32, 0);
+        while k > 0 {
+            k -= 1;
+            match cs[k] {
+                ')' | ']' => depth += 1,
+                '(' | '[' if depth > 0 => depth -= 1,
+                '(' => break,
+                ',' if depth == 0 => commas += 1,
+                _ => {}
+            }
+            if k == 0 {
+                return J::Null;
+            }
+        }
+        if cs.get(k) != Some(&'(') {
+            return J::Null;
+        }
+        let mut b = k;
+        while b > 0 && cs[b - 1] == ' ' {
+            b -= 1;
+        }
+        let mut a = b;
+        while a > 0 && (cs[a - 1].is_alphanumeric() || cs[a - 1] == '_') {
+            a -= 1;
+        }
+        let name: String = cs[a..b].iter().collect();
+        if name.is_empty() {
+            return J::Null;
+        }
+        let mut all = self.all_syms(uri);
+        // also the project's files directly (this one may not parse while a call is being typed)
+        for (u, t) in self.project_texts(uri) {
+            if u != uri {
+                all.extend(index_text(&u, &t, &self.prelude_units));
+            }
+        }
+        let mut cands: Vec<Sym> = all.into_iter().filter(|sy| sy.name == name && matches!(sy.kind, 6 | 9 | 12) && sy.sig.contains('(')).collect();
+        cands.dedup_by(|a, b| a.sig == b.sig);
+        // the project's own definitions first, then the standard library's
+        cands.sort_by_key(|sy| (sy.uri == self.std_uri) as u8);
+        let sigs: Vec<J> = cands
+            .into_iter()
+            .take(6)
+            .map(|sy| {
+                // the signature up to the `)` closing the parameter list (no body)
+                let mut depth = 0;
+                let mut end = sy.sig.len();
+                for (k, ch) in sy.sig.char_indices() {
+                    match ch {
+                        '(' => depth += 1,
+                        ')' => {
+                            depth -= 1;
+                            if depth == 0 {
+                                end = k + 1;
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                let label = sy.sig[..end].trim().to_string();
+                let inside = label.split_once('(').map(|x| x.1).unwrap_or("").rsplit_once(')').map(|x| x.0).unwrap_or("");
+                let params: Vec<J> = if inside.trim().is_empty() { vec![] } else { inside.split(',').map(|p| obj(vec![("label", s(p.trim().to_string()))])).collect() };
+                obj(vec![("label", s(label.clone())), ("documentation", s(sy.doc.clone())), ("parameters", J::Arr(params))])
+            })
+            .collect();
+        if sigs.is_empty() {
+            return J::Null;
+        }
+        obj(vec![("signatures", J::Arr(sigs)), ("activeSignature", n(0)), ("activeParameter", n(commas as f64))])
+    }
+}

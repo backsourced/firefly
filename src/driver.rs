@@ -30,6 +30,8 @@ pub const PRELUDE: &str = concat!(
     include_str!("std/game.ffx"), "\n", include_str!("std/assets.ffx"), "\n", include_str!("std/audio.ffx"), "\n",
     include_str!("std/physics2d.ffx"), "\n", include_str!("std/physics3d.ffx"), "\n", include_str!("std/model.ffx"), "\n",
     include_str!("std/gc.ffx"), "\n",
+    include_str!("std/regex.ffx"), "\n", include_str!("std/compress.ffx"), "\n", include_str!("std/time.ffx"), "\n",
+    include_str!("std/csv.ffx"), "\n", include_str!("std/cli.ffx"), "\n",
     include_str!("std/style.ffx"), "\n", include_str!("std/app.ffx"), "\n", include_str!("std/components.ffx"), "\n",
 );
 pub const RT_LIB: &[u8] = include_bytes!(env!("FIREFLY_RT_LIB"));
@@ -158,7 +160,7 @@ pub struct Loaded {
     pub sources: Vec<(String, String)>,
 }
 
-fn parse_file(src: &str, file: u32, units: &mut HashSet<String>) -> Result<ast::Program, Vec<error::FireflyError>> {
+pub(crate) fn parse_file(src: &str, file: u32, units: &mut HashSet<String>) -> Result<ast::Program, Vec<error::FireflyError>> {
     let toks = macros::expand(lexer::lex(src, file).map_err(|e| vec![e])?).map_err(|e| vec![e])?;
     let mut p = parser::Parser::with_units(toks, units.clone());
     let prog = p.parse_program().map_err(|e| if p.errors.is_empty() { vec![e] } else { std::mem::take(&mut p.errors) })?;

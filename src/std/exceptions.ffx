@@ -47,41 +47,41 @@ impl<T> Option<T> {
     T unwrap_or_throw(self, string msg) throws {
         return match self {
             Some(x) => x,
-            None => { throw new ValueError(msg) }
+            None => { throw ValueError(msg) }
         }
     }
 }
 
 int parse_int_or_throw(string s) throws {
     if s.is_int() { return s.__to_int() }
-    throw new ParseError("invalid integer: " + repr(s))
+    throw ParseError("invalid integer: " + repr(s))
 }
 
 float parse_float_or_throw(string s) throws {
     if s.is_float() { return s.__to_float() }
-    throw new ParseError("invalid float: " + repr(s))
+    throw ParseError("invalid float: " + repr(s))
 }
 
 string read_file_or_throw(string path) throws {
     string s = __read_file(path)
-    if __is_null(s) { throw new IOError(path + ": " + last_error()) }
+    if __is_null(s) { throw IOError(path + ": " + last_error()) }
     return s
 }
 
 void write_file_or_throw(string path, string content) throws {
-    if !__write_file(path, content, false) { throw new IOError(path + ": " + last_error()) }
+    if !__write_file(path, content, false) { throw IOError(path + ": " + last_error()) }
 }
 
 impl<T> List<T> {
     T at(self, int i) throws {
-        if i < 0 || i >= self.len() { throw new IndexError("index {i} is out of bounds for length {self.len()}") }
+        if i < 0 || i >= self.len() { throw IndexError("index {i} is out of bounds for length {self.len()}") }
         return self[i]
     }
 }
 
 impl<K, V> Map<K, V> {
     V get_or_throw(self, K key) throws {
-        if !self.has(key) { throw new KeyError("key not found: " + repr(key)) }
+        if !self.has(key) { throw KeyError("key not found: " + repr(key)) }
         return self[key]
     }
 }

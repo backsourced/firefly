@@ -3,7 +3,7 @@
 // controls. Runs as a desktop app (`firefly run`) or in the browser (--target wasm).
 
 class Metrics extends Store {
-    State<List<float>> series = state(new List<float>())
+    State<List<float>> series = state(List<float>())
     State<float> speed = state(1.0)
     State<bool> live = state(true)
     State<int> tab = state(0)
@@ -19,7 +19,7 @@ class Metrics extends Store {
     }
 }
 
-var m = new Metrics()
+var m = Metrics()
 
 View kpi(string label, string value, string delta, Color c) {
     return card([caption(label), text(value).font_size(26).bold(), badge(delta, c)]).gap(4).grow()
@@ -38,8 +38,8 @@ void draw_chart(Painter p) {
         p.text(2.0, y - 7.0, "{100 - i * 25}", 11.0, t.muted)
     }
     if s.len() < 2 { return }
-    List<float> xs = new List<float>()
-    List<float> ys = new List<float>()
+    List<float> xs = List<float>()
+    List<float> ys = List<float>()
     for i, v in s {
         xs.push(pad + w * float(i) / 119.0)
         ys.push(14.0 + h * (1.0 - v / 100.0))
@@ -109,4 +109,4 @@ class Dashboard extends Component {
     }
 }
 
-run_app(new Dashboard(), title: "Dashboard", width: 1000, height: 760)
+run_app(Dashboard(), title: "Dashboard", width: 1000, height: 760)

@@ -12,11 +12,11 @@ class Counter {
 class Sub extends Counter {
     int extra() { return created * 10 }
 }
-Counter a = new Counter()
-Counter b = new Counter()
-Sub c = new Sub()
+Counter a = Counter()
+Counter b = Counter()
+Sub c = Sub()
 print(a.label(), b.label(), c.label())
 print(Counter.created, Counter.total(), c.extra())
 Counter.created = 100
 Counter.prefix = "x"
-print(new Counter().label(), Counter.created)
+print(Counter().label(), Counter.created)

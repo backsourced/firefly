@@ -7,7 +7,7 @@ class Player {
     string greet() { return "hi " + name }
 }
 
-Player ann = new Player("ann", 10)
+Player ann = Player("ann", 10)
 Player? nobody = null
 Player? maybe = ann
 print(nobody == null, maybe != null, nobody)
@@ -16,7 +16,7 @@ print(nobody == null, maybe != null, nobody)
 print(maybe?.name ?? "-", nobody?.name ?? "-", nobody?.score ?? -1, maybe?.score ?? -1)
 print(maybe?.greet() ?? "", nobody?.greet() ?? "no greeting")
 print(ann.rival?.name ?? "no rival")
-ann.rival = new Player("bob", 7)
+ann.rival = Player("bob", 7)
 print(ann.rival?.name ?? "no rival", ann.rival?.rival?.name ?? "none")
 nobody?.greet()
 

@@ -7,15 +7,15 @@
 //   firefly build --target wasm examples/character3d.ffx -o web/char   (then serve web/)
 
 class Viewer extends Game {
-    Model robot = new Model(new ModelData())
+    Model robot = Model(ModelData())
     List<Model> crowd = []
-    Model crate = new Model(new ModelData())
-    OrbitCamera orbit = new OrbitCamera(7.0)
+    Model crate = Model(ModelData())
+    OrbitCamera orbit = OrbitCamera(7.0)
     Mesh ground = Mesh.plane(1)
-    Material floor = new Material(Color::hex(0x55606E)).roughness(0.85)
-    World3D world = new World3D()
+    Material floor = Material(Color::hex(0x55606E)).roughness(0.85)
+    World3D world = World3D()
     List<Body3D> crates = []
-    ParticleEmitter sparks = new ParticleEmitter(200)
+    ParticleEmitter sparks = ParticleEmitter(200)
     int clip = 0
     float t = 0.0
 
@@ -112,4 +112,4 @@ class Viewer extends Game {
     }
 }
 
-run_game(new Viewer())
+run_game(Viewer())

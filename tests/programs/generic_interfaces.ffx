@@ -5,13 +5,13 @@ interface Container<T> {
     bool empty() { return size() == 0 }
 }
 class Stack<T> implements Container<T> {
-    List<T> items = new List<T>()
+    List<T> items = List<T>()
     void put(T item) { items.push(item) }
     T take() { return items.pop() }
     int size() { return items.len() }
 }
 class Queue<T> implements Container<T> {
-    List<T> items = new List<T>()
+    List<T> items = List<T>()
     void put(T item) { items.push(item) }
     T take() { return items.remove(0) }
     int size() { return items.len() }
@@ -24,8 +24,8 @@ int drain(Container<int> c) {
     while !c.empty() { total = total * 10 + c.take() }
     return total
 }
-Container<int> s = new Stack<int>()
-Container<int> q = new Queue<int>()
+Container<int> s = Stack<int>()
+Container<int> q = Queue<int>()
 fill(s, 3)
 fill(q, 3)
 print(drain(s), drain(q), s.empty())
@@ -40,9 +40,9 @@ T max_of<T>(List<T> xs, fn(T, T) -> int cmp) {
     for x in xs { if cmp(x, best) > 0 { best = x } }
     return best
 }
-List<Money> ms = [new Money(5), new Money(42), new Money(7)]
+List<Money> ms = [Money(5), Money(42), Money(7)]
 print(max_of(ms, (a, b) -> a.compare_to(b)).cents)
-Container<string> words = new Stack<string>()
+Container<string> words = Stack<string>()
 words.put("a")
 words.put("b")
 print(words.take(), words.size())

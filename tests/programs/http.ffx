@@ -1,5 +1,5 @@
 // HTTP round trip: a server on a free port in a background thread, requests from the client.
-Server app = new Server()
+Server app = Server()
 app.max_body = 1000
 List<string> seen = []
 app.before(req -> {
@@ -27,7 +27,7 @@ app.get("/old", req -> Response.redirect("/"))
 app.get("/files/*path", req -> Response.text("file " + req.param("path")))
 app.put("/thing", req -> Response.empty(204))
 app.get("/crash", req -> {
-    Map<string, int> m = new Map<string, int>()
+    Map<string, int> m = Map<string, int>()
     return Response.text("value {m.get("missing")}")
 })
 app.static_dir("/static", "tests/programs/www")      // relative to the repository root
@@ -46,20 +46,20 @@ show(http_post(base + "/echo", "\{\"items\": [1, 2, 3], \"ok\": true\}", "applic
 show(http_post(base + "/echo", "not json", "application/json"))
 show(http_post_json(base + "/echo", Json.array().push("x")))
 show(http_post(base + "/form", "name=Ada+Lovelace&x=1", "application/x-www-form-urlencoded"))
-Map<string, string> h = new Map<string, string>()
+Map<string, string> h = Map<string, string>()
 h["Cookie"] = "theme=dark; lang=en"
 Response c = http_request("GET", base + "/cookies", h, "").unwrap()
 print(c.status, c.body, c.set_cookies, c.header("x-powered-by"))
 show(http_get(base + "/private"))
-h = new Map<string, string>()
+h = Map<string, string>()
 h["Authorization"] = "Bearer s3cret"
 show(http_request("GET", base + "/private", h, ""))
 Response red = http_get(base + "/old").unwrap()
 print(red.status, red.header("location"))
 show(http_get(base + "/files/a/b/c.txt"))
-show(http_request("PUT", base + "/thing", new Map<string, string>(), "x"))
-show(http_request("DELETE", base + "/thing", new Map<string, string>(), ""))
-Response allow = http_request("POST", base + "/", new Map<string, string>(), "").unwrap()
+show(http_request("PUT", base + "/thing", Map<string, string>(), "x"))
+show(http_request("DELETE", base + "/thing", Map<string, string>(), ""))
+Response allow = http_request("POST", base + "/", Map<string, string>(), "").unwrap()
 print(allow.status, allow.header("allow"))
 show(http_get(base + "/nothing/here"))
 show(http_get(base + "/crash"))
@@ -68,7 +68,7 @@ show(http_get(base + "/static/index.html"))
 show(http_get(base + "/static/"))
 show(http_get(base + "/static/missing.css"))
 show(http_get(base + "/static/../etc/passwd"))
-Response head = http_request("HEAD", base + "/", new Map<string, string>(), "").unwrap()
+Response head = http_request("HEAD", base + "/", Map<string, string>(), "").unwrap()
 print(head.status, head.header("content-length"), head.body.len())
 show(http_post(base + "/echo", "x".repeat(5000), "text/plain"))
 show(http_get("http://127.0.0.1:1/"))

@@ -1,0 +1,190 @@
+// ---------------------------------------------------------------- command-line programs
+// Argument parsing with generated help, and logging with levels.
+//   ArgParser p = ArgParser("resize", "Resize images")
+//   p.flag("verbose", "v", "print every file")
+//   p.option("width", "w", "800", "target width in pixels")
+//   p.positional("files", "images to resize", true)
+//   Args a = p.parse(args())             // --help prints usage; bad input prints an error
+//   int w = a.get_int("width")
+//   for f in a.list("files") { ... }
+//
+//   Log.info("started")                  // 2026-12-22T15:04:05.123Z INFO  started
+//   Log.set_level("debug")               // or FIREFLY_LOG=debug in the environment
+
+data class __ArgSpec {
+    string name, string short, string help, bool is_flag, string fallback, bool required, bool many
+}
+
+/// The parsed command line.
+class Args {
+    Map<string, string> values
+    Map<string, List<string>> lists
+    Args() {
+        values = Map<string, string>()
+        lists = Map<string, List<string>>()
+    }
+    /// Was a flag given?
+    bool flag(string name) { return values.get_or(name, "") == "true" }
+    /// An option's or positional's value (its default when not given).
+    string get(string name) { return values.get_or(name, "") }
+    int get_int(string name) { return parse_int(get(name)).unwrap_or(0) }
+    float get_float(string name) { return parse_float(get(name)).unwrap_or(0.0) }
+    bool has(string name) { return values.has(name) && values.get(name) != "" }
+    /// All values of a repeating positional (the last positional collects the rest).
+    List<string> list(string name) { return lists.get_or(name, List<string>()) }
+}
+
+class ArgParser {
+    string program
+    string about
+    List<__ArgSpec> opts
+    List<__ArgSpec> pos
+    ArgParser(string program, string about = "") {
+        this.program = program
+        this.about = about
+        opts = List<__ArgSpec>()
+        pos = List<__ArgSpec>()
+    }
+    /// `--name` / `-s`: true when present.
+    ArgParser flag(string name, string short = "", string help = "") {
+        opts.push(__ArgSpec(name, short, help, true, "false", false, false))
+        return this
+    }
+    /// `--name value`, `--name=value` or `-s value`.
+    ArgParser option(string name, string short = "", string fallback = "", string help = "") {
+        opts.push(__ArgSpec(name, short, help, false, fallback, false, false))
+        return this
+    }
+    /// A plain argument, in order. The last one may take `many` values.
+    ArgParser positional(string name, string help = "", bool required = true, bool many = false) {
+        pos.push(__ArgSpec(name, "", help, false, "", required, many))
+        return this
+    }
+
+    string usage() {
+        string u = "usage: {program}"
+        if opts.len() > 0 { u = u + " [options]" }
+        for p in pos {
+            string n = if p.many { p.name + "..." } else { p.name }
+            u = u + (if p.required { " <{n}>" } else { " [{n}]" })
+        }
+        List<string> lines = [u]
+        if about != "" { lines.push("\n" + about) }
+        if pos.len() > 0 {
+            lines.push("\narguments:")
+            for p in pos { lines.push("  " + p.name.pad_right(22, " ") + p.help) }
+        }
+        lines.push("\noptions:")
+        for o in opts {
+            string left = if o.short != "" { "-{o.short}, --{o.name}" } else { "    --{o.name}" }
+            if !o.is_flag { left = left + " <value>" }
+            string extra = if !o.is_flag && o.fallback != "" { " (default: {o.fallback})" } else { "" }
+            lines.push("  " + left.pad_right(22, " ") + o.help + extra)
+        }
+        lines.push("  -h, --help              show this help")
+        return lines.join("\n")
+    }
+
+    void fail(string msg) {
+        eprint("{program}: {msg}\n{usage()}")
+        exit(2)
+    }
+
+    __ArgSpec? find(string key, bool short) {
+        for o in opts {
+            if (short && o.short == key) || (!short && o.name == key) { return o }
+        }
+        return null
+    }
+
+    /// Parse `argv` (usually `args()`). Prints help and exits for -h/--help; prints the error
+    /// and usage and exits with status 2 for bad input.
+    Args parse(List<string> argv) {
+        Args a = Args()
+        for o in opts { a.values[o.name] = o.fallback }
+        List<string> plain = List<string>()
+        int i = 0
+        bool only_plain = false
+        while i < argv.len() {
+            string x = argv[i]
+            if only_plain || !x.starts_with("-") || x == "-" {
+                plain.push(x)
+            } else if x == "--" {
+                only_plain = true
+            } else if x == "-h" || x == "--help" {
+                print(usage())
+                exit(0)
+            } else {
+                bool long = x.starts_with("--")
+                string key = if long { x.slice_from(2) } else { x.slice_from(1) }
+                string inline = ""
+                bool has_inline = false
+                int eq = key.find("=")
+                if eq >= 0 {
+                    inline = key.slice_from(eq + 1)
+                    key = key.slice_to(eq)
+                    has_inline = true
+                }
+                __ArgSpec? spec = find(key, !long)
+                if spec == null { fail("unknown option '{x}'") }
+                __ArgSpec o = spec!!
+                if o.is_flag {
+                    a.values[o.name] = "true"
+                } else if has_inline {
+                    a.values[o.name] = inline
+                } else {
+                    if i + 1 >= argv.len() { fail("option '{x}' needs a value") }
+                    i += 1
+                    a.values[o.name] = argv[i]
+                }
+            }
+            i += 1
+        }
+        int k = 0
+        for pi in 0..pos.len() {
+            __ArgSpec p = pos[pi]
+            List<string> got = List<string>()
+            if p.many && pi == pos.len() - 1 {
+                while k < plain.len() { got.push(plain[k]); k += 1 }
+            } else if k < plain.len() {
+                got.push(plain[k])
+                k += 1
+            }
+            if got.len() == 0 && p.required { fail("missing <{p.name}>") }
+            a.lists[p.name] = got
+            a.values[p.name] = if got.len() > 0 { got[0] } else { "" }
+        }
+        if k < plain.len() { fail("unexpected argument '{plain[k]}'") }
+        return a
+    }
+}
+
+/// Logging: messages at or above the level go to stderr (or a file), with a UTC timestamp.
+class Log {
+    static int level = __log_level_from(env("FIREFLY_LOG"))
+    static string file = ""
+    /// "debug", "info" (default), "warn", "error" or "off"
+    static void set_level(string name) { level = __log_level_from(name) }
+    /// Also append every message to this file ("" to stop).
+    static void to_file(string path) { file = path }
+    static void debug(string msg) { __log(0, "DEBUG", msg) }
+    static void info(string msg) { __log(1, "INFO ", msg) }
+    static void warn(string msg) { __log(2, "WARN ", msg) }
+    static void error(string msg) { __log(3, "ERROR", msg) }
+}
+
+int __log_level_from(string name) {
+    string n = name.lower()
+    if n == "debug" { return 0 }
+    if n == "warn" || n == "warning" { return 2 }
+    if n == "error" { return 3 }
+    if n == "off" || n == "none" { return 4 }
+    return 1
+}
+
+void __log(int lvl, string tag, string msg) {
+    if lvl < Log.level { return }
+    string line = DateTime.utc_now().to_string() + " " + tag + " " + msg
+    eprint(line)
+    if Log.file != "" { append_file(Log.file, line + "\n") }
+}

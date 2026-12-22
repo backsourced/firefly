@@ -12,12 +12,12 @@ float work(int lo, int hi) {
 int N = 40000000
 int W = 2
 
-var sw = new Stopwatch()
+var sw = Stopwatch()
 float seq = work(0, N)
 int t_seq = sw.elapsed_ms()
 
 float[] part = new float[W]
-sw = new Stopwatch()
+sw = Stopwatch()
 parallel_for(0, W, c -> { part[c] = work(N * c / W, N * (c + 1) / W) })
 float par = part[0] + part[1]
 int t_par = sw.elapsed_ms()

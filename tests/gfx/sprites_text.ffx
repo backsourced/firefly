@@ -3,7 +3,7 @@
 class Scene extends Game {
     Texture? checker = null
     Texture? arrow = null
-    RenderTarget rt = new RenderTarget(64, 64)
+    RenderTarget rt = RenderTarget(64, 64)
     Scene() { width = 480; height = 320; title = "sprites" }
     void start() {
         int[] px = new int[64]
@@ -27,7 +27,7 @@ class Scene extends Game {
         r.image(checker!!, Vec2(10.0, 10.0), Vec2(64.0, 64.0))
         r.image_region(checker!!, Vec2(0.0, 0.0), Vec2(4.0, 4.0), Vec2(84.0, 10.0), Vec2(64.0, 64.0), Color::hex(0xFF8080))
         for i in 0..8 {
-            Sprite s = new Sprite(arrow!!, Vec2(180.0 + float(i % 4) * 40.0, 30.0 + float(i / 4) * 40.0))
+            Sprite s = Sprite(arrow!!, Vec2(180.0 + float(i % 4) * 40.0, 30.0 + float(i / 4) * 40.0))
             s.rotation = float(i) * PI / 4.0
             s.scale = Vec2(1.5, 1.5)
             s.tint = Color::hex(0x40FF40).lerp(Color::hex(0x4080FF), float(i) / 7.0)
@@ -52,7 +52,7 @@ class Scene extends Game {
         r.rect(Vec2(360.0, 120.0), Vec2(60.0, 40.0), Color::rgba(255, 255, 255, 128))
         r.layer(0)
         // camera: zoomed and rotated world
-        Camera2D cam = new Camera2D(Vec2(0.0, 0.0))
+        Camera2D cam = Camera2D(Vec2(0.0, 0.0))
         cam.zoom = 2.0
         cam.rotation = 0.3
         r.camera(cam)
@@ -64,4 +64,4 @@ class Scene extends Game {
         r.text("small 11px text", Vec2(10.0, 265.0), 11.0, Color::hex(0xA0A0A0))
     }
 }
-run_game(new Scene())
+run_game(Scene())

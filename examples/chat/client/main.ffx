@@ -26,7 +26,7 @@ class ChatClient extends WebSocketHandler {
 }
 
 if env("CHAT_SERVER") != "" { fetch_base(env("CHAT_SERVER")) }
-WebSocket conn = ws_connect(chat_path(), new ChatClient())
+WebSocket conn = ws_connect(chat_path(), ChatClient())
 
 ui_app("Firefly chat", 620, 520, ui -> {
     ui.heading("Chat")

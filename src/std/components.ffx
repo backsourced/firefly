@@ -5,12 +5,12 @@
 
 // ---------------------------------------------------------------- shared styles
 
-Style __focus_ring() { return new Style().css("box-shadow", "0 0 0 2px " + css_color(theme().accent.with_alpha(0.55))) }
+Style __focus_ring() { return Style().css("box-shadow", "0 0 0 2px " + css_color(theme().accent.with_alpha(0.55))) }
 
 /// The default look of `button`.
 Style button_style() {
     Theme t = theme()
-    return new Style().horizontal().center().padding(7, 14).radius(t.radius).background(t.surface).border(1, t.border).color(t.text)
+    return Style().horizontal().center().padding(7, 14).radius(t.radius).background(t.surface).border(1, t.border).color(t.text)
         .css("min-height", "34px").nowrap().no_shrink().pointer()
         .hover(s -> s.background(t.hover))
         .pressed(s -> s.background(t.pressed))
@@ -27,7 +27,7 @@ Style primary_style() {
 
 Style __field_style() {
     Theme t = theme()
-    return new Style().padding(7, 10).radius(t.radius).background(t.surface).border(1, t.border).color(t.text)
+    return Style().padding(7, 10).radius(t.radius).background(t.surface).border(1, t.border).color(t.text)
         .css("min-height", "34px").focused(s -> s.border_color(t.accent).css("box-shadow", "0 0 0 2px " + css_color(t.accent.with_alpha(0.25))))
 }
 
@@ -35,7 +35,7 @@ Style __field_style() {
 
 /// A push button; `on_click` runs when it is clicked (or Enter/Space while focused).
 View button(string label, fn() -> void on_click) {
-    View v = new View("button", "button")
+    View v = View("button", "button")
     v.props["text"] = label
     v.props["type"] = "button"
     v.st.merge(button_style())
@@ -44,7 +44,7 @@ View button(string label, fn() -> void on_click) {
 
 /// A button with any content (icon + text, ...).
 View button(List<View> content, fn() -> void on_click) {
-    View v = new View("button", "button").children(content)
+    View v = View("button", "button").children(content)
     v.props["type"] = "button"
     v.st.merge(button_style()).gap(6)
     return v.on_click(on_click)
@@ -69,7 +69,7 @@ View icon_button(string icon_name, fn() -> void on_click) {
 
 /// A one-line text field bound to `value`.
 View text_input(State<string> value) {
-    View v = new View("input", "input")
+    View v = View("input", "input")
     v.props["value"] = value.get()
     v.props["type"] = "text"
     v.st.merge(__field_style())
@@ -81,7 +81,7 @@ View password_input(State<string> value) { return text_input(value).attr("type",
 
 /// A multi-line text field bound to `value` (wraps; Enter inserts a line break).
 View text_area(State<string> value) {
-    View v = new View("textarea", "textarea")
+    View v = View("textarea", "textarea")
     v.props["value"] = value.get()
     v.st.merge(__field_style()).css("min-height", "80px").line_height(1.4)
     return v.on("input", e -> value.set(e.value))
@@ -139,7 +139,7 @@ View toggle(State<bool> value, string label) {
 /// Radio buttons, one per option; `value` is the selected index.
 View radio_group(State<int> value, List<string> options) {
     Theme t = theme()
-    List<View> items = new List<View>()
+    List<View> items = List<View>()
     int sel = value.get()
     for i, o in options {
         bool on = i == sel
@@ -204,7 +204,7 @@ class Slider extends Component {
     }
 }
 
-View slider(State<float> value, float lo, float hi, float step = 0.0) { return new Slider(value, lo, hi, step) }
+View slider(State<float> value, float lo, float hi, float step = 0.0) { return Slider(value, lo, hi, step) }
 
 /// A progress bar; `fraction` in [0, 1].
 View progress(float fraction) {
@@ -262,7 +262,7 @@ class Select extends Component {
         })
         List<View> kids = [head]
         if open.get() {
-            List<View> items = new List<View>()
+            List<View> items = List<View>()
             for i, o in options {
                 int idx = i
                 View it = text(o).padding(6, 10).radius(4).pointer().hover(s -> s.background(t.hover)).attr("role", "option")
@@ -282,7 +282,7 @@ class Select extends Component {
     }
 }
 
-View select(State<int> value, List<string> options, string placeholder = "Choose…") { return new Select(value, options, placeholder) }
+View select(State<int> value, List<string> options, string placeholder = "Choose…") { return Select(value, options, placeholder) }
 
 // ---------------------------------------------------------------- tabs
 
@@ -290,7 +290,7 @@ View select(State<int> value, List<string> options, string placeholder = "Choose
 View tabs(State<int> value, List<string> titles, fn(int) -> View content) {
     Theme t = theme()
     int sel = value.get()
-    List<View> heads = new List<View>()
+    List<View> heads = List<View>()
     for i, title in titles {
         int idx = i
         View h = text(title).padding(8, 14).pointer().attr("role", "tab").attr("tabindex", "0")
@@ -336,9 +336,9 @@ class __Toast {
 }
 
 class __Overlay {
-    static State<List<__Toast>> toasts = new State<List<__Toast>>(new List<__Toast>())
+    static State<List<__Toast>> toasts = State<List<__Toast>>(List<__Toast>())
     static int next = 1
-    static State<List<MenuItem>> menu = new State<List<MenuItem>>(new List<MenuItem>())
+    static State<List<MenuItem>> menu = State<List<MenuItem>>(List<MenuItem>())
     static float mx = 0.0
     static float my = 0.0
 }
@@ -349,7 +349,7 @@ void toast(string message, string kind = "info", int ms = 3000) {
     int id = __Overlay.next
     __Overlay.next += 1
     List<__Toast> l = __Overlay.toasts.peek().copy()
-    l.push(new __Toast(id, message, kind))
+    l.push(__Toast(id, message, kind))
     __Overlay.toasts.set(l)
     after(ms, () -> {
         __Overlay.toasts.set(__Overlay.toasts.peek().filter(x -> x.id != id))
@@ -373,9 +373,9 @@ class MenuItem {
 
 MenuItem menu_item(string label, fn() -> void action, string shortcut_keys = "") {
     if shortcut_keys != "" { shortcut(shortcut_keys, action) }
-    return new MenuItem(label, shortcut_keys, action)
+    return MenuItem(label, shortcut_keys, action)
 }
-MenuItem menu_separator() { return new MenuItem("", "", () -> {}) }
+MenuItem menu_separator() { return MenuItem("", "", () -> {}) }
 
 /// A titled menu of a menu bar.
 class Menu {
@@ -387,11 +387,11 @@ class Menu {
     }
 }
 
-Menu menu(string title, List<MenuItem> items) { return new Menu(title, items) }
+Menu menu(string title, List<MenuItem> items) { return Menu(title, items) }
 
 View __menu_list(List<MenuItem> items, fn() -> void close) {
     Theme t = theme()
-    List<View> rows = new List<View>()
+    List<View> rows = List<View>()
     for i, it in items {
         if it.is_separator() {
             rows.push(block().height(1).background(t.border).margin(4, 0).key("sep{i}"))
@@ -420,10 +420,10 @@ void show_context_menu(float x, float y, List<MenuItem> items) {
 class __OverlayLayer extends Component {
     View render() {
         Theme t = theme()
-        List<View> kids = new List<View>()
+        List<View> kids = List<View>()
         List<__Toast> ts = __Overlay.toasts.get()
         if ts.len() > 0 {
-            List<View> items = new List<View>()
+            List<View> items = List<View>()
             for x in ts {
                 Color c = match x.kind { "success" => t.success, "error" => t.danger, _ => t.text }
                 View tv = text(x.text).padding(10, 14).radius(8).background(t.surface).color(t.text).border_left(4, c).shadow(3).max_width(360)
@@ -434,8 +434,8 @@ class __OverlayLayer extends Component {
         List<MenuItem> m = __Overlay.menu.get()
         if m.len() > 0 {
             View back = block().fixed().inset(0).z(950)
-            back.on("down", e -> __Overlay.menu.set(new List<MenuItem>()))
-            View list = __menu_list(m, () -> __Overlay.menu.set(new List<MenuItem>())).fixed().z(960)
+            back.on("down", e -> __Overlay.menu.set(List<MenuItem>()))
+            View list = __menu_list(m, () -> __Overlay.menu.set(List<MenuItem>())).fixed().z(960)
             list.st.left(int(__Overlay.mx)).top(int(__Overlay.my))
             kids.push(back.key("ctxback"))
             kids.push(list.key("ctxmenu"))
@@ -455,7 +455,7 @@ class MenuBar extends Component {
     View render() {
         Theme t = theme()
         int o = open.get()
-        List<View> heads = new List<View>()
+        List<View> heads = List<View>()
         for i, m in menus {
             int idx = i
             View h = text(m.title).padding(5, 10).radius(4).pointer().hover(s -> s.background(t.hover))
@@ -480,7 +480,7 @@ class MenuBar extends Component {
     }
 }
 
-View menu_bar(List<Menu> menus) { return new MenuBar(menus) }
+View menu_bar(List<Menu> menus) { return MenuBar(menus) }
 
 /// Shows `tip` near `child` while the pointer is over it.
 class Tooltip extends Component {
@@ -508,7 +508,7 @@ class Tooltip extends Component {
     }
 }
 
-View tooltip(View child, string tip) { return new Tooltip(child, tip) }
+View tooltip(View child, string tip) { return Tooltip(child, tip) }
 
 // ---------------------------------------------------------------- split pane
 
@@ -549,7 +549,7 @@ class SplitPane extends Component {
     }
 }
 
-View split_pane(View first, View second, int size = 240, int min_size = 80) { return new SplitPane(first, second, size, min_size) }
+View split_pane(View first, View second, int size = 240, int min_size = 80) { return SplitPane(first, second, size, min_size) }
 
 // ---------------------------------------------------------------- virtual list & table
 
@@ -571,7 +571,7 @@ class VirtualList extends Component {
         int rh = max(1, row_height)
         int first = max(0, int(top.get()) / rh - 4)
         int last = min(count, (int(top.get()) + int(viewport.get())) / rh + 5)
-        List<View> rows = new List<View>()
+        List<View> rows = List<View>()
         for i in first..last {
             View r = make(i).height(rh).no_shrink()
             rows.push(r.key(i))
@@ -588,12 +588,12 @@ class VirtualList extends Component {
     }
 }
 
-View virtual_list(int count, int row_height, fn(int) -> View make) { return new VirtualList(count, row_height, make) }
+View virtual_list(int count, int row_height, fn(int) -> View make) { return VirtualList(count, row_height, make) }
 
 /// A table with a header and virtual scrolling: `cell(row, col)` gives each cell's text.
 View table(List<string> headers, List<int> widths, int rows, fn(int, int) -> string cell, fn(int) -> void on_row_click = r -> {}) {
     Theme t = theme()
-    List<View> hs = new List<View>()
+    List<View> hs = List<View>()
     for i, h in headers {
         View c = text(h).bold().padding(6, 10).ellipsis().no_shrink()
         if i < widths.len() && widths[i] > 0 { c.width(widths[i]) } else { c.grow() }
@@ -601,7 +601,7 @@ View table(List<string> headers, List<int> widths, int rows, fn(int, int) -> str
     }
     View head = row(hs).background(t.surface2).border_bottom(1, t.border).no_shrink()
     View body = virtual_list(rows, 30, r -> {
-        List<View> cs = new List<View>()
+        List<View> cs = List<View>()
         for i in 0..headers.len() {
             View c = text(cell(r, i)).padding(0, 10).ellipsis().no_shrink()
             if i < widths.len() && widths[i] > 0 { c.width(widths[i]) } else { c.grow() }
@@ -627,7 +627,7 @@ class Painter {
     Painter(float w, float h) {
         width = w
         height = h
-        cmds = new List<string>()
+        cmds = List<string>()
     }
     string __n(float v) { return __css_num(round(v * 100.0) / 100.0) }
     void __cmd(List<string> parts) { cmds.push(parts.join(chr(28))) }
@@ -641,7 +641,7 @@ class Painter {
     /// Text with its top-left corner at (x, y).
     void text(float x, float y, string s, float size, Color c) { __cmd(["T", __n(x), __n(y), __n(size), css_color(c), s]) }
     void polyline(List<float> xs, List<float> ys, float lw, Color c) {
-        List<string> pts = new List<string>()
+        List<string> pts = List<string>()
         for i in 0..min(xs.len(), ys.len()) {
             pts.push(__n(xs[i]))
             pts.push(__n(ys[i]))
@@ -649,7 +649,7 @@ class Painter {
         __cmd(["P", __n(lw), css_color(c), pts.join(",")])
     }
     void polygon(List<float> xs, List<float> ys, Color c) {
-        List<string> pts = new List<string>()
+        List<string> pts = List<string>()
         for i in 0..min(xs.len(), ys.len()) {
             pts.push(__n(xs[i]))
             pts.push(__n(ys[i]))
@@ -670,9 +670,9 @@ class CanvasView extends Component {
         this.draw = draw
     }
     View render() {
-        Painter p = new Painter(w.get(), h.get())
+        Painter p = Painter(w.get(), h.get())
         if p.width > 0.0 && p.height > 0.0 { draw(p) }
-        View v = new View("canvas", "canvas")
+        View v = View("canvas", "canvas")
         v.props["draw"] = p.__encode()
         v.props["cw"] = __css_num(p.width)
         v.props["ch"] = __css_num(p.height)
@@ -684,7 +684,7 @@ class CanvasView extends Component {
     }
 }
 
-View canvas(fn(Painter) -> void draw) { return new CanvasView(draw) }
+View canvas(fn(Painter) -> void draw) { return CanvasView(draw) }
 
 // ---------------------------------------------------------------- small helpers
 
@@ -704,7 +704,7 @@ View badge(string s, Color c) {
 
 /// A list built from items: `for_each(todos, t -> "{t.id}", t -> new TodoRow(t))`.
 List<View> for_each<T>(List<T> items, fn(T) -> string key, fn(T) -> View make) {
-    List<View> out = new List<View>()
+    List<View> out = List<View>()
     for x in items { out.push(make(x).key(key(x))) }
     return out
 }

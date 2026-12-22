@@ -9,17 +9,17 @@
 // bool keys become strings).
 
 Json __tj_list<E>(List<E> xs, fn(E) -> Json f) {
-    List<Json> out = new List<Json>()
+    List<Json> out = List<Json>()
     for x in xs { out.push(f(x)) }
     return JArr(out)
 }
 Json __tj_arr<E>(E[] xs, fn(E) -> Json f) {
-    List<Json> out = new List<Json>()
+    List<Json> out = List<Json>()
     for x in xs { out.push(f(x)) }
     return JArr(out)
 }
 Json __tj_map<K, V>(Map<K, V> m, fn(V) -> Json f) {
-    Map<string, Json> out = new Map<string, Json>()
+    Map<string, Json> out = Map<string, Json>()
     for k, v in m { out[str(k)] = f(v) }
     return JObj(out)
 }
@@ -29,7 +29,7 @@ Json __tj_opt<T>(Option<T> o, fn(T) -> Json f) {
         None => JNull
     }
 }
-Json __tj_obj() { return JObj(new Map<string, Json>()) }
+Json __tj_obj() { return JObj(Map<string, Json>()) }
 void __tj_put(Json o, string key, Json v) {
     match o {
         JObj(m) => { m[key] = v },
@@ -37,7 +37,7 @@ void __tj_put(Json o, string key, Json v) {
     }
 }
 Json __tj_variant(string tag, List<Json> values) {
-    Map<string, Json> m = new Map<string, Json>()
+    Map<string, Json> m = Map<string, Json>()
     m["tag"] = JStr(tag)
     m["values"] = JArr(values)
     return JObj(m)
@@ -49,7 +49,7 @@ class __JsonDec {
     string err
     __JsonDec() { err = "" }
 }
-__JsonDec __jd_new() { return new __JsonDec() }
+__JsonDec __jd_new() { return __JsonDec() }
 void __jd_fail(__JsonDec d, string path, string want, Json j) {
     if d.err == "" { d.err = "{path}: expected {want}, found {j.kind()}" }
 }
@@ -115,7 +115,7 @@ Json __jd_elem(__JsonDec d, Json j, int i, string path) {
     }
 }
 List<E> __jd_list<E>(__JsonDec d, Json j, string path, fn(__JsonDec, Json, string) -> E f) {
-    List<E> out = new List<E>()
+    List<E> out = List<E>()
     match j {
         JArr(xs) => {
             for i, x in xs { out.push(f(d, x, "{path}[{i}]")) }
@@ -128,7 +128,7 @@ E[] __jd_arr<E>(__JsonDec d, Json j, string path, fn(__JsonDec, Json, string) ->
     return __jd_list(d, j, path, f).to_array()
 }
 Map<string, V> __jd_map<V>(__JsonDec d, Json j, string path, fn(__JsonDec, Json, string) -> V f) {
-    Map<string, V> out = new Map<string, V>()
+    Map<string, V> out = Map<string, V>()
     match j {
         JObj(m) => {
             for k, v in m { out[k] = f(d, v, "{path}.{k}") }
@@ -138,7 +138,7 @@ Map<string, V> __jd_map<V>(__JsonDec d, Json j, string path, fn(__JsonDec, Json,
     return out
 }
 Map<int, V> __jd_map_int<V>(__JsonDec d, Json j, string path, fn(__JsonDec, Json, string) -> V f) {
-    Map<int, V> out = new Map<int, V>()
+    Map<int, V> out = Map<int, V>()
     match j {
         JObj(m) => {
             for k, v in m {

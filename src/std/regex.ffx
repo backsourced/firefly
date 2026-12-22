@@ -1,0 +1,67 @@
+// ---------------------------------------------------------------- regular expressions
+// RE2-style syntax (like Go and Rust): \d \w \s, [a-z], (group), (?P<name>...), x|y, * + ? {n,m},
+// ^ $, (?i) for case-insensitive. Matching takes linear time: no catastrophic backtracking.
+//   Regex date = Regex(r"(\d{4})-(\d{2})-(\d{2})")     // r"...": no escapes, no {interpolation}
+//   if let Some(g) = date.captures("due 2026-12-22") { print(g[1]) }   // 2026
+//   print(Regex(r"\s+").replace_all("a   b  c", " "))                  // a b c
+// An invalid pattern written in the program stops it with an error; for patterns typed by a
+// user, use Regex.parse(p), which returns an Err with the reason instead.
+
+/// One match: its text and its byte range in the searched string.
+data class Match {
+    string text, int start, int end
+}
+
+class Regex {
+    int id
+    string pattern
+    Regex(string pattern) {
+        this.pattern = pattern
+        id = __re_new(pattern)
+        if id < 0 { panic("invalid regular expression '{pattern}': {__re_error()}") }
+    }
+    /// A pattern from user input: Err with the reason when it is invalid.
+    static Result<Regex, string> parse(string pattern) {
+        if __re_new(pattern) < 0 { return Err(__re_error()) }
+        return Ok(Regex(pattern))
+    }
+    /// Is there a match anywhere in `s`?
+    bool matches(string s) { return __re_is_match(id, s) != 0 }
+    /// Does the whole of `s` match?
+    bool matches_all(string s) {
+        return match find(s) { Some(m) => m.start == 0 && m.end == s.len(), None => false }
+    }
+    /// The first match, if any (searching from byte `from`).
+    Option<Match> find(string s, int from = 0) {
+        List<int> r = __re_find(id, s, from)
+        if r.len() == 0 { return None }
+        return Some(Match(s.substr(r[0], r[1]), r[0], r[1]))
+    }
+    /// The text of every non-overlapping match.
+    List<string> find_all(string s) { return __re_find_all(id, s) }
+    /// The groups of the first match: [whole match, group 1, group 2, ...] ("" for a group
+    /// that took no part), or None.
+    Option<List<string>> captures(string s) {
+        List<string> g = __re_captures(id, s)
+        if g.len() == 0 { return None }
+        return Some(g)
+    }
+    /// The named groups `(?P<name>...)` of the first match.
+    Option<Map<string, string>> named(string s) {
+        List<string> g = __re_captures(id, s)
+        if g.len() == 0 { return None }
+        List<string> names = __re_names(id)
+        Map<string, string> m = Map<string, string>()
+        for i in 0..names.len() {
+            if names[i] != "" { m[names[i]] = g[i] }
+        }
+        return Some(m)
+    }
+    /// Replace the first match; `$1` or `${name}` in `with` insert a group.
+    string replace(string s, string with) { return __re_replace(id, s, with, 0) }
+    /// Replace every match.
+    string replace_all(string s, string with) { return __re_replace(id, s, with, 1) }
+    /// The pieces between matches.
+    List<string> split(string s) { return __re_split(id, s) }
+    string to_string() { return "Regex({pattern})" }
+}

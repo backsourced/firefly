@@ -2,7 +2,7 @@
 // browser build (public/app.js + app.wasm) that hydrates the pages.
 import shared.site.*
 
-Server app = new Server()
+Server app = Server()
 app.log_requests(env("FIREFLY_DEV") != "")
 
 // server-side rendered pages for every route of the shared router

@@ -476,7 +476,7 @@ impl Checker {
         if let Some(c) = self.unit_const(name, line) {
             return Ok(c);
         }
-        err(e.line, e.col, format!("undefined variable '{name}'"))
+        err(e.line, e.col, format!("undefined variable '{name}'{}", self.hint_name(name)))
     }
 
     fn resolve_head(&mut self, name: &str, line: u32, col: u32) -> Result<Ty> {
@@ -500,7 +500,7 @@ impl Checker {
         if self.adts.contains_key(name) {
             return Ok(self.fresh_adt(name));
         }
-        err(line, col, format!("unknown type '{name}'"))
+        err(line, col, format!("unknown type '{name}'{}", self.hint_type(name)))
     }
 
     fn check_path(&mut self, p: &[String], e: &Expr, hint: Option<&Ty>) -> Result<TExpr> {
@@ -697,7 +697,23 @@ impl Checker {
                 }
                 if let Some(d) = self.adts.get(name).cloned() {
                     return match d.kind {
-                        AdtKind::Struct(_) => self.make_struct(name, args, hint, e.line, e.col),
+                        AdtKind::Struct(_) => {
+                            // `Mutex()` with no `new`: a struct with a constructor (`static new`)
+                            // is built through it, except inside the struct's own impl, where
+                            // `Name(fields...)` is the raw field literal the constructor uses
+                            let own = matches!(self.st.env.get("Self"), Some(Ty::Adt(sn, _)) if sn == name);
+                            if !own {
+                                let te = TypeExpr { kind: TyKind::Named(name.clone(), vec![]), line: callee.line, col: callee.col };
+                                if let Ok(t) = self.resolve_ty(&te) {
+                                    if let Some((decl, _)) = self.find_method(&t, "new") {
+                                        if self.fns[decl].item.params.first().map(|p| p.name.as_str()) != Some("self") {
+                                            return self.check_new_obj(&te, args, e, hint);
+                                        }
+                                    }
+                                }
+                            }
+                            self.make_struct(name, args, hint, e.line, e.col)
+                        }
                         AdtKind::Class(_) => self.make_class(name, args, hint, e.line, e.col),
                         AdtKind::Interface(_) => err(callee.line, callee.col, format!("'{name}' is an interface and cannot be instantiated")),
                         AdtKind::Enum(_) => err(callee.line, callee.col, format!("'{name}' is an enum; construct it with {name}::Variant(...)")),
@@ -718,7 +734,7 @@ impl Checker {
                 if let Some(r) = self.check_builtin_call(name, args, e.line, e.col, hint)? {
                     return Ok(r);
                 }
-                err(callee.line, callee.col, format!("undefined function '{name}'"))
+                err(callee.line, callee.col, format!("undefined function '{name}'{}", self.hint_name(name)))
             }
             ExprKind::Super => self.call_super(None, args, e),
             ExprKind::Path(p) if p.len() == 2 => {
@@ -842,24 +858,46 @@ impl Checker {
 
     /// Inside a class method, a bare field name means `self.name`.
     pub fn implicit_field(&mut self, name: &str, at: &Expr) -> Option<Expr> {
-        let cls = self.current_class()?;
-        self.field_owner(&cls, name)?;
+        match self.current_class() {
+            Some(cls) => {
+                self.field_owner(&cls, name)?;
+            }
+            // methods of a struct / data class / value class: bare field names too
+            None => {
+                let sn = self.struct_self()?;
+                let d = self.adts.get(&sn)?.clone();
+                let AdtKind::Struct(fields) = &d.kind else { return None };
+                if !fields.iter().any(|(f, _)| f == name) {
+                    return None;
+                }
+            }
+        }
         self.lookup_var("self")?;
         let selfe = Expr { kind: ExprKind::Ident("self".into()), line: at.line, col: at.col };
         Some(Expr { kind: ExprKind::Field(Box::new(selfe), name.to_string()), line: at.line, col: at.col })
     }
 
     /// Inside a class method, a bare `name(...)` may be a call of one of the class's own methods.
+    /// The struct (data class / value class) whose impl is being checked, if any.
+    fn struct_self(&self) -> Option<String> {
+        match self.st.env.get("Self").map(|t| self.shallow(t)) {
+            Some(Ty::Adt(n, _)) if self.is_struct_like(&n) => Some(n),
+            _ => None,
+        }
+    }
+
     fn implicit_method(&mut self, name: &str, callee: &Expr, args: &[Arg], e: &Expr) -> Option<Result<TExpr>> {
         let cur = self.st.env.get("Self").cloned()?;
-        self.current_class()?;
+        if self.current_class().is_none() && self.struct_self().is_none() {
+            return None;
+        }
         let (decl, _) = self.find_method(&cur, name)?;
         if self.fns[decl].item.params.first().map(|p| p.name.as_str()) != Some("self") {
             return None;
         }
         // a method that cannot take these arguments does not hide a free function of the
         // same name (`wrap(v)` inside a class that inherits a `wrap()` method)
-        let free = self.fn_overloads.contains_key(name) || self.free_fns.contains_key(name);
+        let free = self.fn_overloads.contains_key(name) || self.free_fns.contains_key(name) || self.is_builtin_name(name);
         if free {
             let n = args.len() + 1;
             let mut decls: Vec<usize> = if self.method_variants.contains_key(name) {
@@ -1050,7 +1088,10 @@ impl Checker {
         if name == "to_json" && args.is_empty() {
             return self.serde_to_json(r, e.line, e.col);
         }
-        err(e.line, e.col, format!("type '{}' has no method '{name}'", self.show(&rt)))
+        {
+            let h = self.hint_method(&rt, name);
+            err(e.line, e.col, format!("type '{}' has no method '{name}'{h}", self.show(&rt)))
+        }
     }
 
     // ------------------------------------------------------ fields, index
@@ -1088,14 +1129,14 @@ impl Checker {
             Ty::Adt(n, _) if self.is_struct_like(n) => {
                 let AdtInfo::Struct { fields, .. } = self.adt_info(&t)? else { unreachable!() };
                 if name == "__vt" {
-                    return err(e.line, e.col, format!("type '{n}' has no field '{name}'"));
+                    return err(e.line, e.col, format!("type '{n}' has no field '{name}'{}", self.hint_field(&t, name)));
                 }
                 if let Some((vis, owner)) = self.field_owner(n, name) {
                     self.check_access(vis, &owner, &format!("field '{name}'"), e.line, e.col)?;
                 }
                 match fields.iter().position(|f| f.0 == name) {
                     Some(i) => Ok(mk(TK::Field(bx(o), i), fields[i].1.clone(), e.line)),
-                    None => err(e.line, e.col, format!("type '{n}' has no field '{name}'")),
+                    None => err(e.line, e.col, format!("type '{n}' has no field '{name}'{}", self.hint_field(&t, name))),
                 }
             }
             Ty::Tuple(ts) => match name.parse::<usize>() {
@@ -1176,9 +1217,12 @@ impl Checker {
     fn check_array_lit(&mut self, xs: &[Expr], e: &Expr, hint: Option<&Ty>) -> Result<TExpr> {
         let line = e.line;
         let hs = hint.map(|h| self.shallow(h));
+        // `[1, 2, 3]` with no expected type is a List (the one everyday sequence type); an
+        // array (`int[]`, fixed size, compact) is made when the context asks for one
         let (is_list, elem_hint) = match hs {
             Some(Ty::List(t)) => (true, Some(*t)),
             Some(Ty::Array(t)) => (false, Some(*t)),
+            None => (true, None),
             _ => (false, None),
         };
         let mut items = Vec::new();

@@ -1,5 +1,5 @@
 // Sessions (signed cookies), CSRF protection, rate limiting and CORS through real HTTP.
-Server app = new Server()
+Server app = Server()
 app.use_sessions("a-long-random-test-secret-0123456789")
 app.use_csrf()
 app.get("/form", req -> Response.html("<form method=post>" + csrf_field(req) + "</form>"))
@@ -24,7 +24,7 @@ void remember(Response r) {
     }
 }
 Response req(string method, string path, string body, string token) {
-    Map<string, string> h = new Map<string, string>()
+    Map<string, string> h = Map<string, string>()
     if jar != "" { h["Cookie"] = jar }
     if body != "" { h["Content-Type"] = "application/x-www-form-urlencoded" }
     if token != "" { h["X-CSRF-Token"] = token }
@@ -55,7 +55,7 @@ print(req("GET", "/me", "", "").body)
 app.stop()
 
 // rate limiting and CORS
-Server api = new Server()
+Server api = Server()
 api.use_rate_limit(3, 60000)
 api.use_cors(["https://app.example"])
 api.get("/data", req -> Response.json(Json.object().set("ok", true)))
@@ -67,17 +67,17 @@ Response limited = http_get("http://127.0.0.1:{p2}/data").unwrap()
 print(limited.status, limited.header("retry-after") != "")
 api.stop()
 
-Server api2 = new Server()
+Server api2 = Server()
 api2.use_cors(["https://app.example"])
 api2.get("/data", req -> Response.json(Json.object().set("ok", true)))
 int p3 = api2.start(0)
-Map<string, string> pre = new Map<string, string>()
+Map<string, string> pre = Map<string, string>()
 pre["Origin"] = "https://app.example"
 pre["Access-Control-Request-Method"] = "POST"
 pre["Access-Control-Request-Headers"] = "content-type"
 Response pf = http_request("OPTIONS", "http://127.0.0.1:{p3}/data", pre, "").unwrap()
 print(pf.status, pf.header("access-control-allow-origin"), pf.header("access-control-allow-headers"), pf.header("access-control-allow-credentials"))
-Map<string, string> o = new Map<string, string>()
+Map<string, string> o = Map<string, string>()
 o["Origin"] = "https://evil.example"
 Response bad = http_request("GET", "http://127.0.0.1:{p3}/data", o, "").unwrap()
 print(bad.status, bad.header("access-control-allow-origin") == "")

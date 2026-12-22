@@ -14,7 +14,7 @@ var a = slow_square(6)
 var b = slow_square(7)
 await log_it("started")
 print(await a + await b)
-Worker w = new Worker(100)
+Worker w = Worker(100)
 var c = w.compute(5)
 print(await c)
 List<Thread<int>> all = [slow_square(1), slow_square(2), slow_square(3)]

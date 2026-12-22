@@ -253,6 +253,40 @@ pub fn lex_at(src: &str, file: u32, line0: u32, col0: u32) -> Result<Vec<Token>>
             continue;
         }
 
+        // raw strings: r"C:\path\{x}" (no escapes, no interpolation); r#"may contain "quotes"
+        // and newlines"#
+        if c == 'r' && i + 1 < chars.len() && (chars[i + 1] == '"' || (chars[i + 1] == '#' && i + 2 < chars.len() && chars[i + 2] == '"')) {
+            let hashed = chars[i + 1] == '#';
+            adv!();
+            if hashed {
+                adv!();
+            }
+            adv!(); // the opening quote
+            let mut cur = String::new();
+            let mut closed = false;
+            while i < chars.len() {
+                let ch = chars[i];
+                if ch == '"' && (!hashed || (i + 1 < chars.len() && chars[i + 1] == '#')) {
+                    adv!();
+                    if hashed {
+                        adv!();
+                    }
+                    closed = true;
+                    break;
+                }
+                if ch == '\n' && !hashed {
+                    break;
+                }
+                cur.push(ch);
+                adv!();
+            }
+            if !closed {
+                return Err(FireflyError::new(tline, tc, if hashed { "unterminated raw string: it ends with \"#" } else { "unterminated raw string (use r#\"...\"# for one spanning lines)" }));
+            }
+            push(&mut out, Tok::Str(cur), &mut nl);
+            continue;
+        }
+
         // identifiers / keywords (`$line`, `$file`: macro built-ins, see macros.rs)
         if c.is_alphabetic() || c == '_' || (c == '$' && i + 1 < chars.len() && chars[i + 1].is_alphabetic()) {
             let mut s = String::new();

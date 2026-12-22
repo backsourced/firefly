@@ -1,5 +1,5 @@
 // Target of tests/server.sh: short timeouts and limits, a slow route and a stop route.
-Server app = new Server()
+Server app = Server()
 app.header_timeout_ms = 1000
 app.keep_alive_ms = 60000
 app.max_body = 1000

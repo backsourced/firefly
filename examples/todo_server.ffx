@@ -50,7 +50,7 @@ Response json_error(int status, string message) {
 
 // ------------------------------------------------------------------ JSON API
 
-Server app = new Server()
+Server app = Server()
 app.log_requests(true)
 
 app.get("/api/todos", req -> {

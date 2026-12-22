@@ -42,7 +42,7 @@ class __Slot {
 /// Something views can depend on: reading it during a render subscribes the component.
 class __Signal {
     List<__Slot> subs
-    __Signal() { subs = new List<__Slot>() }
+    __Signal() { subs = List<__Slot>() }
     void track() {
         if let Some(s) = __App.current {
             for x in subs { if x == s { return } }
@@ -50,7 +50,7 @@ class __Signal {
         }
     }
     void notify() {
-        List<__Slot> keep = new List<__Slot>()
+        List<__Slot> keep = List<__Slot>()
         for s in subs {
             if s.alive {
                 keep.push(s)
@@ -78,7 +78,7 @@ abstract class StateBase {
 /// Create it in a component with `state(initial)`, in a Store, or anywhere with `new State<T>(v)`.
 class State<T> extends StateBase {
     __Cell<T> cell
-    State(T v) { cell = new __Cell<T>(v) }
+    State(T v) { cell = __Cell<T>(v) }
     /// The value; subscribes the component being rendered.
     T get() {
         cell.track()
@@ -104,7 +104,7 @@ class State<T> extends StateBase {
 /// A value kept across re-renders that does not trigger them (timer ids, caches).
 class Ref<T> extends StateBase {
     __Cell<T> cell
-    Ref(T v) { cell = new __Cell<T>(v) }
+    Ref(T v) { cell = __Cell<T>(v) }
     T get() { return cell.value }
     void set(T v) { cell.value = v }
     void __adopt(StateBase old) {
@@ -116,7 +116,7 @@ class Ref<T> extends StateBase {
 /// Shared application state: subclass it and declare `State` fields; any component that reads
 /// them re-renders when they change. Share one instance (a global or a constructor argument).
 abstract class Store {
-    State<T> state<T>(T v) { return new State<T>(v) }
+    State<T> state<T>(T v) { return State<T>(v) }
 }
 
 /// The result of loading something asynchronously (`load_json`).
@@ -125,9 +125,9 @@ class Async<T> {
     State<string> err
     Ref<Option<T>> data
     Async() {
-        status = new State<int>(0)
-        err = new State<string>("")
-        data = new Ref<Option<T>>(None)
+        status = State<int>(0)
+        err = State<string>("")
+        data = Ref<Option<T>>(None)
     }
     bool loading() { return status.get() == 0 }
     bool failed() { return status.get() == 2 }
@@ -149,7 +149,7 @@ class Async<T> {
 
 /// GETs `url` and decodes the body with `parse`; the returned Async re-renders readers when done.
 Async<T> load_json<T>(string url, fn(string) -> Result<T, string> parse) {
-    Async<T> a = new Async<T>()
+    Async<T> a = Async<T>()
     fetch_json(url, resp -> {
         if !resp.ok() {
             a.fail(if resp.error != "" { resp.error } else { "HTTP {resp.status}" })
@@ -233,7 +233,7 @@ float __pf(string s) { return parse_float(s).unwrap_or(0.0) }
 
 Event __parse_event(string s) {
     List<string> f = s.split(__US())
-    Event e = new Event(f[0])
+    Event e = Event(f[0])
     if f.len() > 1 { e.target = parse_int(f[1]).unwrap_or(0) }
     string t = f[0]
     if t == "click" || t == "dblclick" || t == "down" || t == "move" || t == "up" || t == "ctx" {
@@ -297,10 +297,10 @@ class View {
         this.kind = kind
         this.tag = tag
         __key = ""
-        props = new Map<string, string>()
-        kids = new List<View>()
-        st = new Style()
-        handlers = new Map<string, fn(Event) -> void>()
+        props = Map<string, string>()
+        kids = List<View>()
+        st = Style()
+        handlers = Map<string, fn(Event) -> void>()
         __hid = 0
         __cls = ""
         __on = ""
@@ -490,7 +490,7 @@ abstract class Component extends View {
     int __window
     Component() {
         super("component", "")
-        __states = new List<StateBase>()
+        __states = List<StateBase>()
         __slot = None
         __rendered = None
         __host_parent = None
@@ -499,13 +499,13 @@ abstract class Component extends View {
     bool is_component() { return true }
     /// Component state: re-renders this component when changed.
     State<T> state<T>(T v) {
-        State<T> s = new State<T>(v)
+        State<T> s = State<T>(v)
         __states.push(s)
         return s
     }
     /// A value kept across re-renders that does not cause one.
     Ref<T> ref<T>(T v) {
-        Ref<T> r = new Ref<T>(v)
+        Ref<T> r = Ref<T>(v)
         __states.push(r)
         return r
     }
@@ -536,30 +536,30 @@ class FnComponent extends Component {
     View render() { return body() }
 }
 
-View component(fn() -> View body) { return new FnComponent(body) }
+View component(fn() -> View body) { return FnComponent(body) }
 
 // ---------------------------------------------------------------- element constructors
 
-View el(string kind, string tag) { return new View(kind, tag) }
+View el(string kind, string tag) { return View(kind, tag) }
 
 /// A flex container laying out `children` top to bottom.
-View column(List<View> children) { return new View("box", "div").children(children) }
+View column(List<View> children) { return View("box", "div").children(children) }
 /// A flex container laying out `children` left to right (vertically centred).
 View row(List<View> children) {
-    View v = new View("box", "div").children(children)
+    View v = View("box", "div").children(children)
     v.st.css("flex-direction", "row").css("align-items", "center")
     return v
 }
 /// A container whose children can be positioned with `.absolute()` and `top/left/...`.
-View stack(List<View> children) { return new View("box", "div").children(children) }
-View box(View child) { return new View("box", "div").add(child) }
+View stack(List<View> children) { return View("box", "div").children(children) }
+View box(View child) { return View("box", "div").add(child) }
 View div(List<View> children) { return column(children) }
 /// An empty box (size and colour it with modifiers).
-View block() { return new View("box", "div") }
+View block() { return View("box", "div") }
 /// A box that grows to fill the free space of its row/column.
-View spacer() { return new View("box", "div").grow() }
+View spacer() { return View("box", "div").grow() }
 /// Nothing (for conditional rendering): `if_(cond, () -> ...)`.
-View nothing() { return new View("box", "div").hidden() }
+View nothing() { return View("box", "div").hidden() }
 View if_(bool cond, fn() -> View make) {
     if cond { return make() }
     return nothing()
@@ -569,13 +569,13 @@ View scroll_view(List<View> children) { return column(children).scroll_y().grow(
 
 /// Text; wraps at spaces, `\n` breaks lines. Selectable in the browser.
 View text(string s) {
-    View v = new View("text", "span")
+    View v = View("text", "span")
     v.props["text"] = s
     return v
 }
 View heading(string s, int level) {
     int l = max(1, min(4, level))
-    View v = new View("text", "h{l}")
+    View v = View("text", "h{l}")
     v.props["text"] = s
     int size = match l { 1 => 28, 2 => 22, 3 => 18, _ => 16 }
     v.st.font_size(size).bold()
@@ -591,14 +591,14 @@ View caption(string s) {
 }
 /// Children in one line of text (`p` on the web).
 View rich(List<View> parts) {
-    View v = new View("box", "p").children(parts)
+    View v = View("box", "p").children(parts)
     v.st.horizontal().wrap().css("align-items", "baseline")
     return v
 }
 
 /// A link: in-app paths ("/about") navigate with the Router, other URLs open normally.
 View link(string label, string href) {
-    View v = new View("link", "a")
+    View v = View("link", "a")
     v.props["href"] = href
     v.props["text"] = label
     v.st.color(theme().accent).pointer().hover(s -> s.underline())
@@ -614,7 +614,7 @@ View link(string label, string href) {
 
 /// An image file (desktop: a path relative to the working directory; web: a URL).
 View image(string src) {
-    View v = new View("img", "img")
+    View v = View("img", "img")
     v.props["src"] = src
     v.props["alt"] = ""
     return v
@@ -622,7 +622,7 @@ View image(string src) {
 
 /// An HTML form: Enter in a field or a submit button calls `on_submit`.
 View form(List<View> children, fn() -> void on_submit) {
-    View v = new View("box", "form").children(children)
+    View v = View("box", "form").children(children)
     v.on("submit", e -> {
         e.prevent_default()
         on_submit()
@@ -657,26 +657,26 @@ class __WinRec {
 }
 
 class __App {
-    static Map<int, View> nodes = new Map<int, View>()
+    static Map<int, View> nodes = Map<int, View>()
     static int next_id = 1
     static int next_win = 1
-    static List<string> ops = new List<string>()
+    static List<string> ops = List<string>()
     static Option<__Slot> current = None
-    static List<__Slot> dirty = new List<__Slot>()
-    static Map<string, string> classes = new Map<string, string>()
-    static Map<string, bool> sent = new Map<string, bool>()
-    static List<string> ssr_rules = new List<string>()
+    static List<__Slot> dirty = List<__Slot>()
+    static Map<string, string> classes = Map<string, string>()
+    static Map<string, bool> sent = Map<string, bool>()
+    static List<string> ssr_rules = List<string>()
     static bool ssr = false
     static bool running = false
     static bool prevent = false
-    static List<Component> mounted_q = new List<Component>()
-    static List<Component> updated_q = new List<Component>()
-    static Map<int, fn() -> void> timers = new Map<int, fn() -> void>()
-    static Map<int, int> intervals = new Map<int, int>()
+    static List<Component> mounted_q = List<Component>()
+    static List<Component> updated_q = List<Component>()
+    static Map<int, fn() -> void> timers = Map<int, fn() -> void>()
+    static Map<int, int> intervals = Map<int, int>()
     static int next_timer = 1
-    static Map<int, __WinRec> windows = new Map<int, __WinRec>()
-    static Map<string, fn() -> void> shortcuts = new Map<string, fn() -> void>()
-    static Map<int, fn(string, string) -> void> file_cbs = new Map<int, fn(string, string) -> void>()
+    static Map<int, __WinRec> windows = Map<int, __WinRec>()
+    static Map<string, fn() -> void> shortcuts = Map<string, fn() -> void>()
+    static Map<int, fn(string, string) -> void> file_cbs = Map<int, fn(string, string) -> void>()
     static int next_file = 1
     static bool host = false
     static bool page_mode = false
@@ -787,7 +787,7 @@ View __patch(Option<View> old, View nu, Option<View> parent, int depth, int win)
             }
             __unmount(o, true)
         }
-        c.__slot = Some(new __Slot(c, depth))
+        c.__slot = Some(__Slot(c, depth))
         c.__rendered = None
         __render_component(c, depth)
         __App.mounted_q.push(c)
@@ -827,7 +827,7 @@ View __patch(Option<View> old, View nu, Option<View> parent, int depth, int win)
     if nu.__on != "" { __App.op4("p", sid, "on", nu.__on) }
     __App.nodes[id] = nu
     if nu.kids.len() > 0 {
-        List<string> ids = new List<string>()
+        List<string> ids = List<string>()
         for i in 0..nu.kids.len() {
             View k = __patch(None, nu.kids[i], Some(nu), depth + 1, win)
             nu.kids[i] = k
@@ -857,13 +857,13 @@ void __render_component(Component c, int depth) {
 }
 
 void __patch_children(View o, View nu, int depth, int win) {
-    Map<string, View> keyed = new Map<string, View>()
-    List<View> unkeyed = new List<View>()
+    Map<string, View> keyed = Map<string, View>()
+    List<View> unkeyed = List<View>()
     for c in o.kids {
         if c.__key != "" && !keyed.has(c.__key) { keyed[c.__key] = c } else { unkeyed.push(c) }
     }
     int ui = 0
-    List<string> ids = new List<string>()
+    List<string> ids = List<string>()
     for i in 0..nu.kids.len() {
         View k = nu.kids[i]
         Option<View> match_ = None
@@ -883,7 +883,7 @@ void __patch_children(View o, View nu, int depth, int win) {
         __unmount(unkeyed[ui], true)
         ui += 1
     }
-    List<string> old_ids = new List<string>()
+    List<string> old_ids = List<string>()
     for c in o.kids { old_ids.push("{c.__host()}") }
     string a = ids.join(",")
     if a != old_ids.join(",") { __App.op3("k", "{nu.__hid}", a) }
@@ -912,7 +912,7 @@ void __rerender(Component c) {
     int after = c.__host()
     if before != after {
         if let Some(p) = c.__host_parent {
-            List<string> ids = new List<string>()
+            List<string> ids = List<string>()
             for k in p.kids { ids.push("{k.__host()}") }
             __App.op3("k", "{p.__hid}", ids.join(","))
         } else {
@@ -929,7 +929,7 @@ void __flush() {
         rounds += 1
         while __App.dirty.len() > 0 {
             List<__Slot> d = __App.dirty
-            __App.dirty = new List<__Slot>()
+            __App.dirty = List<__Slot>()
             d.sort_by((a, b) -> a.depth - b.depth)
             for s in d {
                 if s.alive && s.dirty { __rerender(s.comp) }
@@ -939,8 +939,8 @@ void __flush() {
         if __App.mounted_q.len() == 0 && __App.updated_q.len() == 0 { break }
         List<Component> m = __App.mounted_q
         List<Component> u = __App.updated_q
-        __App.mounted_q = new List<Component>()
-        __App.updated_q = new List<Component>()
+        __App.mounted_q = List<Component>()
+        __App.updated_q = List<Component>()
         for c in m { c.mounted() }
         for c in u { c.updated() }
         if __App.dirty.len() == 0 && __App.ops.len() == 0 { break }
@@ -951,7 +951,7 @@ void __commit() {
     if __App.ops.len() == 0 { return }
     __App.ops_sent += __App.ops.len()
     string s = __App.ops.join(__RS())
-    __App.ops = new List<string>()
+    __App.ops = List<string>()
     if __App.host { __app_commit(s) }
 }
 
@@ -1090,7 +1090,7 @@ class __Root extends Component {
         View body = user
         View main = column([body]).grow(1.0)
         if !page { main.st.css("min-height", "0") }
-        View root = column([main, new __OverlayLayer()])
+        View root = column([main, __OverlayLayer()])
         root.st.background(t.bg).color(t.text).css("font-family", t.font).font_size(t.font_size).css("line-height", "1.35")
         if page { root.st.css("min-height", "100vh") } else { root.st.css("height", "100vh").clip() }
         root.on("key", e -> __shortcut(e))
@@ -1106,13 +1106,13 @@ void run_app(Component root, string title = "Firefly", int width = 900, int heig
     __App.host = true
     __App.running = true
     __Fetch.ui_depth += 1
-    __App.ops = new List<string>()
+    __App.ops = List<string>()
     __AppRoute.path.set(__app_call("location", ""))
     // the first window is opened by __app_run itself
     int w = __App.next_win
     __App.next_win += 1
-    Component r = new __Root(root, page)
-    __App.windows[w] = new __WinRec(w, r)
+    Component r = __Root(root, page)
+    __App.windows[w] = __WinRec(w, r)
     __mount_window(w, r, title)
     __app_run(title, width, height, () -> __app_deliver())
     __Fetch.ui_depth -= 1
@@ -1130,8 +1130,8 @@ void __mount_window(int w, Component r, string title) {
 void open_window(Window win) {
     int w = __App.next_win
     __App.next_win += 1
-    Component r = new __Root(win, false)
-    __App.windows[w] = new __WinRec(w, r)
+    Component r = __Root(win, false)
+    __App.windows[w] = __WinRec(w, r)
     __App.ops.push("W" + __US() + "{w}" + __US() + __clean(win.title) + __US() + "{win.win_width}" + __US() + "{win.win_height}")
     __mount_window(w, r, win.title)
     if !__App.running { __commit() }
@@ -1166,7 +1166,7 @@ void focus(string dom_id) { __App.op2("F", __clean(dom_id)) }
 // ---------------------------------------------------------------- theme
 
 class __ThemeState {
-    static State<Theme> current = new State<Theme>(new Theme())
+    static State<Theme> current = State<Theme>(Theme())
 }
 
 /// The current theme (re-renders the reader when it changes).
@@ -1208,7 +1208,7 @@ void storage_set(string key, string value) { __app_call("store_set", key + __US(
 // ---------------------------------------------------------------- routing
 
 class __AppRoute {
-    static State<string> path = new State<string>("/")
+    static State<string> path = State<string>("/")
 }
 
 /// Path parameters (`/post/:id`) and the query string of the current route.
@@ -1218,8 +1218,8 @@ class Params {
     Map<string, string> query
     Params(string path) {
         this.path = path
-        values = new Map<string, string>()
-        query = new Map<string, string>()
+        values = Map<string, string>()
+        query = Map<string, string>()
     }
     string get(string name) { return values.get_or(name, query.get_or(name, "")) }
 }
@@ -1228,7 +1228,7 @@ class __RouteDef {
     List<string> segs
     fn(Params) -> View make
     __RouteDef(string pattern, fn(Params) -> View make) {
-        segs = new List<string>()
+        segs = List<string>()
         for s in pattern.split("/") { if s != "" { segs.push(s) } }
         this.make = make
     }
@@ -1240,14 +1240,14 @@ class __RouteDef {
             q = p.substr(qi + 1, p.len())
             p = p.substr(0, qi)
         }
-        List<string> parts = new List<string>()
+        List<string> parts = List<string>()
         for s in p.split("/") { if s != "" { parts.push(s) } }
-        Params ps = new Params(p)
+        Params ps = Params(p)
         int i = 0
         while i < segs.len() {
             string s = segs[i]
             if s == "*" {
-                List<string> rest = new List<string>()
+                List<string> rest = List<string>()
                 for j in i..parts.len() { rest.push(parts[j]) }
                 ps.values["*"] = rest.join("/")
                 i = segs.len()
@@ -1282,11 +1282,11 @@ class Router extends Component {
     fn(Params) -> View fallback
     Router() {
         super()
-        routes = new List<__RouteDef>()
+        routes = List<__RouteDef>()
         fallback = p -> column([heading("Not found"), text("No page at {p.path}")]).padding(24)
     }
     Router route(string pattern, fn(Params) -> View make) {
-        routes.push(new __RouteDef(pattern, make))
+        routes.push(__RouteDef(pattern, make))
         return this
     }
     Router not_found(fn(Params) -> View make) {
@@ -1301,7 +1301,7 @@ class Router extends Component {
                 return v.key(path)
             }
         }
-        return this.fallback(new Params(path))
+        return this.fallback(Params(path))
     }
     View render() { return view_for(current_path()) }
 }
@@ -1324,7 +1324,7 @@ class __SsrLock {
     static Mutex? m = null
     static Mutex get() {
         if let r = m { return r }
-        Mutex made = new Mutex()
+        Mutex made = Mutex()
         m = made
         return made
     }
@@ -1333,23 +1333,23 @@ class __SsrLock {
 /// Renders a component tree to HTML (no host needed): element ids match what the browser
 /// build creates, so `run_app` in the browser adopts (hydrates) these elements.
 string render_to_html(Component root, string path = "/") {
-    List<string> out = new List<string>()
+    List<string> out = List<string>()
     __SsrLock.get().lock()
     __App.ssr = true
     __App.host = false
-    __App.ops = new List<string>()
-    __App.ssr_rules = new List<string>()
-    __App.classes = new Map<string, string>()
-    __App.nodes = new Map<int, View>()
+    __App.ops = List<string>()
+    __App.ssr_rules = List<string>()
+    __App.classes = Map<string, string>()
+    __App.nodes = Map<int, View>()
     __App.next_id = 1
-    __App.mounted_q = new List<Component>()
-    __App.updated_q = new List<Component>()
+    __App.mounted_q = List<Component>()
+    __App.updated_q = List<Component>()
     __AppRoute.path.set(path)
     View tree = __patch(None, root, None, 0, 1)
-    __App.ops = new List<string>()
-    __App.mounted_q = new List<Component>()
-    __App.updated_q = new List<Component>()
-    List<string> body = new List<string>()
+    __App.ops = List<string>()
+    __App.mounted_q = List<Component>()
+    __App.updated_q = List<Component>()
+    List<string> body = List<string>()
     __html(tree, body)
     out.push("<style id=\"ff-styles\">")
     out.push(__base_css())
@@ -1357,9 +1357,9 @@ string render_to_html(Component root, string path = "/") {
     out.push("</style>")
     for b in body { out.push(b) }
     __App.ssr = false
-    __App.nodes = new Map<int, View>()
+    __App.nodes = Map<int, View>()
     __App.next_id = 1
-    __App.classes = new Map<string, string>()
+    __App.classes = Map<string, string>()
     __SsrLock.get().unlock()
     return concat_all(out)
 }
@@ -1398,8 +1398,8 @@ void __html(View v, List<string> out) {
 /// A whole HTML page with the server-rendered app inside `<div id="app">` and the client
 /// script (the wasm build's JS, default "/app.js") that hydrates it.
 string render_page(Component root, string path = "/", string title = "Firefly", string script = "/app.js", string head = "") {
-    string inner = render_to_html(new __Root(root, true), path)
-    List<string> out = new List<string>()
+    string inner = render_to_html(__Root(root, true), path)
+    List<string> out = List<string>()
     out.push("<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">")
     out.push("<title>" + html_escape(title) + "</title>" + head + "</head><body style=\"margin:0\">")
     out.push("<div id=\"app\" data-ff-ssr=\"1\">")
@@ -1447,19 +1447,19 @@ class TestApp {
         this.root = root
         __App.host = false
         __App.ssr = false
-        __App.ops = new List<string>()
-        __App.nodes = new Map<int, View>()
+        __App.ops = List<string>()
+        __App.nodes = Map<int, View>()
         __App.next_id = 1
-        __App.classes = new Map<string, string>()
-        log = new List<string>()
-        Component r = new __Root(root, true)
+        __App.classes = Map<string, string>()
+        log = List<string>()
+        Component r = __Root(root, true)
         tree = __patch(None, r, None, 0, 1)
         __flush_test(this)
     }
     /// Ops of the last update in readable form ("c 3 text span", "p 3 text Hi", ...).
     List<string> ops() {
         List<string> out = log
-        log = new List<string>()
+        log = List<string>()
         return out
     }
     /// Re-render what changed (after state changes made outside handlers).
@@ -1476,7 +1476,7 @@ class TestApp {
     }
     /// Sends an event to an element (bubbling like the hosts do), then updates.
     void send(int id, string type, string value) {
-        Event e = new Event(type)
+        Event e = Event(type)
         e.target = id
         e.value = value
         __dispatch(e)
@@ -1485,7 +1485,7 @@ class TestApp {
     void click(string text) { send(find(text), "click", "") }
     void type_into(string field, string value) { send(find(field), "input", value) }
     void key(string field, string key) {
-        Event e = new Event("key")
+        Event e = Event("key")
         e.target = find(field)
         e.key = key
         __dispatch(e)
@@ -1495,7 +1495,7 @@ class TestApp {
     void run_timers() {
         List<int> ids = __App.timers.keys()
         for id in ids {
-            Event e = new Event("timer")
+            Event e = Event("timer")
             e.value = "{id}"
             __dispatch(e)
         }
@@ -1503,13 +1503,13 @@ class TestApp {
     }
     /// The current tree as HTML (the same serialisation as server-side rendering).
     string html() {
-        List<string> out = new List<string>()
+        List<string> out = List<string>()
         __html(tree, out)
         return concat_all(out)
     }
     /// Text content of the whole tree (texts joined by spaces).
     string text() {
-        List<string> out = new List<string>()
+        List<string> out = List<string>()
         __texts(tree, out)
         return out.join(" ")
     }
@@ -1537,7 +1537,7 @@ void __flush_ops(List<string> log) {
         rounds += 1
         while __App.dirty.len() > 0 {
             List<__Slot> d = __App.dirty
-            __App.dirty = new List<__Slot>()
+            __App.dirty = List<__Slot>()
             d.sort_by((a, b) -> a.depth - b.depth)
             for s in d {
                 if s.alive && s.dirty { __rerender(s.comp) }
@@ -1546,12 +1546,12 @@ void __flush_ops(List<string> log) {
         for o in __App.ops {
             if !o.starts_with("s" + __US()) && !o.starts_with("B" + __US()) { log.push(o.replace(__US(), " ")) }
         }
-        __App.ops = new List<string>()
+        __App.ops = List<string>()
         if __App.mounted_q.len() == 0 && __App.updated_q.len() == 0 { break }
         List<Component> m = __App.mounted_q
         List<Component> u = __App.updated_q
-        __App.mounted_q = new List<Component>()
-        __App.updated_q = new List<Component>()
+        __App.mounted_q = List<Component>()
+        __App.updated_q = List<Component>()
         for c in m { c.mounted() }
         for c in u { c.updated() }
         if __App.dirty.len() == 0 { break }
@@ -1559,4 +1559,4 @@ void __flush_ops(List<string> log) {
 }
 
 /// Mounts `root` without a host (see TestApp).
-TestApp test_mount(Component root) { return new TestApp(root) }
+TestApp test_mount(Component root) { return TestApp(root) }

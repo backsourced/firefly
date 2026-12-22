@@ -61,7 +61,7 @@ class GcStats {
 
 GcStats gc_stats() {
     int[] a = __gc_stats()
-    return new GcStats(a, if a[15] == 1 { "incremental" } else { "stw" })
+    return GcStats(a, if a[15] == 1 { "incremental" } else { "stw" })
 }
 
 /// Full collection now (finishes an incremental cycle in progress, then collects everything).

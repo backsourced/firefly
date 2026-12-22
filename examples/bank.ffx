@@ -39,9 +39,9 @@ class Savings extends BaseAccount {
     void add_interest(self) { deposit(bal * rate) }
 }
 
-List<Account> accounts = new List<Account>()
-accounts.push(new Checking("Ada"))
-accounts.push(new Savings("Grace", 0.05))
+List<Account> accounts = List<Account>()
+accounts.push(Checking("Ada"))
+accounts.push(Savings("Grace", 0.05))
 
 for a in accounts { a.deposit(1000.0) }
 accounts[0].withdraw(250.0)

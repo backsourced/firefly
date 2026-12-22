@@ -4,10 +4,10 @@
 // Sidebar with search, editor, menu bar with shortcuts, file open/save, dark mode; notes are
 // kept between runs (a settings file on the desktop, localStorage in the browser).
 
-struct Note { int id, string title, string body, int updated }
+data class Note { int id, string title, string body, int updated }
 
 class NotesStore extends Store {
-    State<List<Note>> notes = state(new List<Note>())
+    State<List<Note>> notes = state(List<Note>())
     State<int> selected = state(0)
     State<string> query = state("")
     int next_id = 1
@@ -15,7 +15,7 @@ class NotesStore extends Store {
     void load() {
         string saved = storage_get("notes")
         Result<List<Note>, string> r = from_json(saved)
-        List<Note> l = match r { Ok(v) => v, Err(_) => new List<Note>() }
+        List<Note> l = match r { Ok(v) => v, Err(_) => List<Note>() }
         if l.len() == 0 {
             l.push(Note(1, "Welcome to Notes", "Notes is written in Firefly.\n\nThe same code runs as a desktop app and in the browser. Try the search box, the File menu (Ctrl+N, Ctrl+S, Ctrl+O) and View > Dark mode.", 3))
             l.push(Note(2, "Shopping", "milk\neggs\nbread\ncoffee", 2))
@@ -32,7 +32,7 @@ class NotesStore extends Store {
         return None
     }
     void update(int id, string title, string body) {
-        List<Note> l = new List<Note>()
+        List<Note> l = List<Note>()
         int stamp = 0
         for n in notes.peek() { stamp = max(stamp, n.updated) }
         for n in notes.peek() {
@@ -62,12 +62,12 @@ class NotesStore extends Store {
     }
 }
 
-var store = new NotesStore()
+var store = NotesStore()
 
 class Sidebar extends Component {
     View render() {
         Theme t = theme()
-        List<View> items = new List<View>()
+        List<View> items = List<View>()
         for n in store.visible() {
             bool sel = n.id == store.selected.get()
             string first = n.body.split("\n")[0]
@@ -172,10 +172,10 @@ class NotesApp extends Component {
                 menu_item("Find", () -> focus("search"), "Ctrl+F")
             ])
         ])
-        return column([menus, split_pane(new Sidebar(), new Editor(), 260, 180)]).grow()
+        return column([menus, split_pane(Sidebar(), Editor(), 260, 180)]).grow()
     }
     void mounted() { store.load() }
 }
 
 if env("NOTES_DARK") == "1" { set_dark(true) }
-run_app(new NotesApp(), title: "Notes", width: 900, height: 600)
+run_app(NotesApp(), title: "Notes", width: 900, height: 600)

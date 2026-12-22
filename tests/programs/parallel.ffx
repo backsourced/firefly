@@ -1,9 +1,9 @@
 // Threads running in parallel: every result below must be deterministic.
 
 // contended atomic counters
-Atomic hits = new Atomic(0)
-Atomic cas_hits = new Atomic(0)
-List<Thread<bool>> ts = new List<Thread<bool>>()
+Atomic hits = Atomic(0)
+Atomic cas_hits = Atomic(0)
+List<Thread<bool>> ts = List<Thread<bool>>()
 for k in 0..4 {
     ts.push(go(() -> {
         for j in 0..20000 {
@@ -21,10 +21,10 @@ print("atomic", hits.get(), cas_hits.get())
 print("swap", hits.swap(7), hits.get())
 
 // a mutex-protected list shared by several threads (allocates while others run)
-Mutex m = new Mutex()
-List<int> shared = new List<int>()
-List<string> words = new List<string>()
-List<Thread<bool>> ws = new List<Thread<bool>>()
+Mutex m = Mutex()
+List<int> shared = List<int>()
+List<string> words = List<string>()
+List<Thread<bool>> ws = List<Thread<bool>>()
 for k in 0..4 {
     ws.push(go(() -> {
         for j in 0..2000 {
@@ -47,15 +47,15 @@ m.unlock()
 
 // bounded channel, 3 producers and 3 consumers
 Channel<int> ch = Channel::bounded(4)
-Atomic received = new Atomic(0)
-Atomic rsum = new Atomic(0)
-List<Thread<bool>> producers = new List<Thread<bool>>()
+Atomic received = Atomic(0)
+Atomic rsum = Atomic(0)
+List<Thread<bool>> producers = List<Thread<bool>>()
 for p in 0..3 {
     producers.push(go(() -> {
         for i in 1..=1000 { ch.send(p * 1000 + i) }
     }))
 }
-List<Thread<int>> consumers = new List<Thread<int>>()
+List<Thread<int>> consumers = List<Thread<int>>()
 for c in 0..3 {
     consumers.push(spawn(() -> {
         int mine = 0
@@ -79,7 +79,7 @@ for t in consumers { per_consumer += t.join() }
 print("channel", received.get(), rsum.get(), per_consumer, ch.len())
 
 // unbounded channel of strings, many messages (exercises queue compaction)
-Channel<string> q = new Channel<string>()
+Channel<string> q = Channel<string>()
 var feeder = go(() -> {
     for i in 0..5000 { q.send("m{i}") }
     q.close()
@@ -99,7 +99,7 @@ feeder.join()
 print("unbounded", got, last)
 
 // wait group
-WaitGroup wg = new WaitGroup()
+WaitGroup wg = WaitGroup()
 int[] slots = new int[8]
 wg.add(8)
 for k in 0..8 {
@@ -122,16 +122,16 @@ for v in sq { s2 += v }
 print("parallel_for", s2)
 
 // parallel_map keeps the order
-List<int> xs = new List<int>()
+List<int> xs = List<int>()
 for i in 0..20 { xs.push(i) }
 List<string> ys = parallel_map(xs, x -> "<{x * 3}>")
 print("parallel_map", ys.len(), ys[0], ys[19])
 
 // rwlock
-RwLock rw = new RwLock()
-Atomic readers_seen = new Atomic(0)
+RwLock rw = RwLock()
+Atomic readers_seen = Atomic(0)
 int guarded = 0
-List<Thread<bool>> rws = new List<Thread<bool>>()
+List<Thread<bool>> rws = List<Thread<bool>>()
 for k in 0..4 {
     rws.push(go(() -> {
         for j in 0..500 {
@@ -151,8 +151,8 @@ join_all(rws)
 print("rwlock", guarded, readers_seen.get())
 
 // condition variable with a mutex
-Mutex cm = new Mutex()
-Condition cv = new Condition()
+Mutex cm = Mutex()
+Condition cv = Condition()
 int[] stage = new int[1]   // closures copy captured locals they do not assign: share via an array
 var waiter = spawn(() -> {
     cm.lock()

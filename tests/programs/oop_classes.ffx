@@ -40,7 +40,7 @@ class Bird extends Animal {
 }
 
 class Counter<T> {
-    List<T> items = new List<T>()
+    List<T> items = List<T>()
     void add(T x) { items.push(x) }
     int size() { return items.len() }
 }
@@ -58,7 +58,7 @@ if first is Dog {
 print(zoo[1] is Dog, zoo[1] is Bird, zoo[1] is Named)
 Named n = zoo[1]
 print(n.label(), zoo[1].leg_count())
-var c = new Counter<string>()
+var c = Counter<string>()
 c.add("a")
 c.add("b")
 print(c.size())

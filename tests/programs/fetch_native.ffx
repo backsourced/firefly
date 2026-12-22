@@ -1,8 +1,8 @@
 // The non-blocking HTTP client natively: outside a ui_app the callback runs before fetch
 // returns; inside one the request runs on a background thread and the callback runs at the
 // start of a later frame.
-struct Todo { int id, string title, bool done }
-Server app = new Server()
+data class Todo { int id, string title, bool done }
+Server app = Server()
 app.get("/api/todos", req -> Response.json(to_json([Todo(1, "a", false), Todo(2, "b", true)])))
 app.post("/api/echo", req -> Response.json(Json.object().set("got", req.json().unwrap()).set("ct", req.header("content-type"))).with_status(201))
 app.delete("/api/todos/:id", req -> Response.empty(204))

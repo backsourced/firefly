@@ -7,13 +7,13 @@ class Box {
 }
 int twice = 99
 int v = 7
-Box b = new Box()
+Box b = Box()
 print(b.four())
 b.bump()
 print(b.four())
 print(twice + v)
 int ws = 5
-Server app = new Server()
+Server app = Server()
 print(ws)
 // a field holding a function can be called by its bare name inside the class
 class Btn {
@@ -21,4 +21,4 @@ class Btn {
     Btn(fn(int) -> int f) { on_click = f }
     int press(int x) { return on_click(x) + 1 }
 }
-print(new Btn(x -> x * 10).press(4))
+print(Btn(x -> x * 10).press(4))

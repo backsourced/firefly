@@ -26,19 +26,19 @@ class Html {
     Html(string tag, string content) {
         this.tag = tag
         this.content = content
-        attr_names = new List<string>()
-        attr_values = new List<string>()
-        attr_bare = new List<bool>()
-        kids = new List<Html>()
+        attr_names = List<string>()
+        attr_values = List<string>()
+        attr_bare = List<bool>()
+        kids = List<Html>()
     }
     /// An element such as `Html.el("div")`.
-    static Html el(string tag) { return new Html(tag, "") }
+    static Html el(string tag) { return Html(tag, "") }
     /// A text node (escaped when rendered).
-    static Html text_node(string s) { return new Html("", s) }
+    static Html text_node(string s) { return Html("", s) }
     /// Trusted HTML inserted as-is.
-    static Html raw(string s) { return new Html("!", s) }
+    static Html raw(string s) { return Html("!", s) }
     /// A group of nodes without a wrapping element.
-    static Html fragment() { return new Html("#", "") }
+    static Html fragment() { return Html("#", "") }
     /// A whole document: doctype, head with title and charset, and the body.
     static Html document(string title, Html body) {
         Html head = Html.el("head")
@@ -106,7 +106,7 @@ class Html {
         if tag != "#" { out.push("</" + tag + ">") }
     }
     string render() {
-        List<string> out = new List<string>()
+        List<string> out = List<string>()
         __render(out)
         return concat_all(out)
     }
@@ -115,7 +115,7 @@ class Html {
 
 /// Fills `{{name}}` (escaped) and `{{{name}}}` (raw) placeholders; unknown names become "".
 string render_template(string template, Map<string, string> vars) {
-    List<string> out = new List<string>()
+    List<string> out = List<string>()
     int i = 0
     int n = template.len()
     while i < n {
