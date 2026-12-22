@@ -1,0 +1,3 @@
+// expect: `hidden` is private to module mods.a
+import mods.a
+print(a.hidden())

@@ -1,0 +1,195 @@
+// ---------------------------------------------------------------- WebSockets
+// Server side (std/http.ffx `app.ws`), native client and browser client share one API:
+//
+//   class Chat extends WebSocketHandler {
+//       override void on_open(WebSocket ws) { ws.join("lobby") }
+//       override void on_message(WebSocket ws, string msg) { ws.broadcast("lobby", msg) }
+//       override void on_close(WebSocket ws, int code, string reason) { print("bye", code) }
+//   }
+//   app.ws("/chat", new Chat())
+//   app.ws("/echo", ws -> { ws.on_message(m -> ws.send(m)) })     // closure style
+//
+//   WebSocket c = ws_connect("ws://localhost:8080/chat", new MyClient())   // client
+//   c.send("hello")
+//
+// Handlers of one connection never run at the same time (messages arrive in order), but
+// different connections are handled in parallel by the server's workers. Client callbacks run
+// on the program's thread: in the browser from the event loop (redrawing a mounted `ui_app`),
+// natively in each `ui_app` frame, or while the program calls `ws_pump` / `ws_run_until`.
+
+/// Receives the events of WebSocket connections. Override what you need.
+class WebSocketHandler {
+    WebSocketHandler() {}
+    /// The connection is open (server: after the handshake; client: connected).
+    void on_open(WebSocket ws) {}
+    /// A text message.
+    void on_message(WebSocket ws, string message) {}
+    /// A binary message (the bytes in a string).
+    void on_binary(WebSocket ws, string data) {}
+    /// The connection closed: the peer's close code (1000 normal, 1001 going away, 1006 lost
+    /// without a close frame, ...) and reason. For a client that could not connect: 1006 and
+    /// the error.
+    void on_close(WebSocket ws, int code, string reason) {}
+}
+
+/// One WebSocket connection (server or client side).
+class WebSocket {
+    int conn
+    bool client
+    /// Open until the close handshake finished or the connection was lost.
+    bool open
+    /// Server side: the upgrade request (path params, headers, cookies, session).
+    Request request
+    /// Per-connection state for handlers.
+    Map<string, string> data
+    WebSocketHandler handler
+    string url
+    // the transport: (op, a, b, n) — 0 text a, 1 binary a, 2 close (n, a), 3 ping, 4 join a,
+    // 5 leave a, 6 broadcast a (room) b (message). A closure, so a browser client does not
+    // pull in the server's runtime functions.
+    fn(int, string, string, int) -> void __io
+    List<fn(string) -> void> __on_msg
+    List<fn(string) -> void> __on_bin
+    List<fn(int, string) -> void> __on_close
+    List<fn() -> void> __on_open
+    WebSocket(int conn, bool client, Request request, WebSocketHandler handler, fn(int, string, string, int) -> void io) {
+        this.conn = conn
+        this.client = client
+        this.open = !client
+        this.request = request
+        this.handler = handler
+        this.__io = io
+        this.data = new Map<string, string>()
+        this.url = ""
+        __on_msg = new List<fn(string) -> void>()
+        __on_bin = new List<fn(string) -> void>()
+        __on_close = new List<fn(int, string) -> void>()
+        __on_open = new List<fn() -> void>()
+    }
+    /// A number identifying the connection (unique per server / per program).
+    int id() { return conn }
+    bool is_open() { return open }
+    /// Sends a text message (ignored once closed).
+    void send(string message) { this.__io(0, message, "", 0) }
+    /// Sends a binary message.
+    void send_binary(string data) { this.__io(1, data, "", 0) }
+    /// Sends a JSON document as a text message.
+    void send_json(Json j) { send(j.to_string()) }
+    /// Starts the close handshake (code 1000 = normal; 4000-4999 are free for applications).
+    void close(int code = 1000, string reason = "") { this.__io(2, reason, "", code) }
+    /// Server side: pings now (idle connections are pinged automatically).
+    void ping() { this.__io(3, "", "", 0) }
+    /// Server side: adds the connection to a room (for `broadcast`); left automatically on close.
+    void join(string room) { this.__io(4, room, "", 0) }
+    void leave(string room) { this.__io(5, room, "", 0) }
+    /// Server side: sends to every connection in `room` except this one.
+    void broadcast(string room, string message) { this.__io(6, room, message, 0) }
+    /// Closure style (for handlers made with `app.ws(path, ws -> ...)` / `ws_connect(url, ws -> ...)`).
+    void on_message(fn(string) -> void f) { __on_msg.push(f) }
+    void on_binary(fn(string) -> void f) { __on_bin.push(f) }
+    void on_close(fn(int, string) -> void f) { __on_close.push(f) }
+    /// Client side: runs when the connection is established.
+    void on_open(fn() -> void f) { __on_open.push(f) }
+    string to_string() {
+        string state = if open { "open" } else { "closed" }
+        return "WebSocket(#{conn}, {state})"
+    }
+}
+
+/// Adapts the closure style to a handler.
+class __FnWsHandler extends WebSocketHandler {
+    fn(WebSocket) -> void setup
+    bool client
+    __FnWsHandler(fn(WebSocket) -> void setup) {
+        super()
+        this.setup = setup
+        this.client = false
+    }
+    override void on_open(WebSocket ws) {
+        if !client { this.setup(ws) }
+        for f in ws.__on_open { f() }
+    }
+    override void on_message(WebSocket ws, string m) { for f in ws.__on_msg { f(m) } }
+    override void on_binary(WebSocket ws, string d) { for f in ws.__on_bin { f(d) } }
+    override void on_close(WebSocket ws, int code, string reason) { for f in ws.__on_close { f(code, reason) } }
+}
+
+class __WsClients {
+    static Map<int, WebSocket> open = new Map<int, WebSocket>()
+}
+
+/// Delivers waiting client events to their handlers; returns how many it delivered.
+int __ws_pump() {
+    int n = 0
+    while true {
+        List<string> e = __wsc_next()
+        if e.len() == 0 { break }
+        int id = parse_int(e[0]).unwrap_or(0)
+        if !__WsClients.open.has(id) { continue }
+        WebSocket ws = __WsClients.open.get(id)
+        string k = e[1]
+        n += 1
+        if k == "O" {
+            ws.open = true
+            ws.handler.on_open(ws)
+        } else if k == "T" {
+            ws.handler.on_message(ws, e[2])
+        } else if k == "B" {
+            ws.handler.on_binary(ws, e[2])
+        } else if k == "C" {
+            ws.open = false
+            __WsClients.open.remove(id)
+            ws.handler.on_close(ws, parse_int(e[2]).unwrap_or(1006), e[3])
+        }
+    }
+    return n
+}
+
+/// Connects to a WebSocket server (ws:// or wss://; in the browser also a path relative to the
+/// page, e.g. "/chat"). Returns at once; `handler.on_open` runs once connected.
+WebSocket ws_connect(string url, WebSocketHandler handler) {
+    string u = url
+    if !u.starts_with("ws://") && !u.starts_with("wss://") && __Fetch.base != "" {
+        // natively, relative URLs are resolved against fetch_base (http -> ws)
+        u = __fetch_url(url)
+        if u.starts_with("https://") { u = "wss://" + u.substr(8, u.len()) } else if u.starts_with("http://") { u = "ws://" + u.substr(7, u.len()) }
+    }
+    int id = __wsc_open(u, () -> { __ws_pump() }, new List<string>())
+    WebSocket ws = new WebSocket(id, true, new Request(), handler, (op, a, b, n) -> {
+        if op == 0 { __wsc_send(id, a, false) }
+        else if op == 1 { __wsc_send(id, a, true) }
+        else if op == 2 { __wsc_close(id, n, a) }
+    })
+    ws.url = u
+    __WsClients.open[id] = ws
+    return ws
+}
+
+/// Closure style: `ws_connect(url, ws -> { ws.on_open(() -> ws.send("hi")); ws.on_message(m -> print(m)) })`.
+WebSocket ws_connect(string url, fn(WebSocket) -> void setup) {
+    __FnWsHandler h = new __FnWsHandler(setup)
+    h.client = true
+    WebSocket ws = ws_connect(url, h)
+    setup(ws)
+    return ws
+}
+
+/// Native programs without a `ui_app`: waits up to `timeout_ms` for client events and delivers
+/// them; returns how many were delivered.
+int ws_pump(int timeout_ms) {
+    int n = __ws_pump()
+    if n > 0 { return n }
+    if __wsc_wait(timeout_ms) { return __ws_pump() }
+    return 0
+}
+
+/// Delivers client events until `done()` is true or `timeout_ms` passed; returns `done()`.
+bool ws_run_until(fn() -> bool done, int timeout_ms) {
+    int deadline = now_ms() + timeout_ms
+    while !done() {
+        int left = deadline - now_ms()
+        if left <= 0 { return false }
+        ws_pump(min(left, 100))
+    }
+    return true
+}

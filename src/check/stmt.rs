@@ -26,6 +26,7 @@ impl Checker {
                 // report it and go on with the next statement (see diag.rs)
                 self.recover_stmt(m, s, e);
             }
+            self.narrow_after_if(s);
         }
         Ok(out)
     }
@@ -102,11 +103,14 @@ impl Checker {
                 out.push(TStmt::Expr(te));
             }
             StmtKind::While { cond, body } => {
+                self.unnarrow_assigned(body);
                 let c = self.check_to(cond, &Ty::Bool)?;
-                let b = self.in_loop(|s| s.check_stmts(body))?;
+                let (yes, _) = self.null_facts(cond);
+                let b = self.with_narrowed(&yes, |s| s.in_loop(|s| s.check_stmts(body)))?;
                 out.push(TStmt::While(c, b));
             }
             StmtKind::For { var, start, end, inclusive, step, body } => {
+                self.unnarrow_assigned(body);
                 let a = self.check_to(start, &Ty::Int)?;
                 let b = self.check_to(end, &Ty::Int)?;
                 self.push_scope();
@@ -118,7 +122,10 @@ impl Checker {
                 self.pop_scope();
                 out.push(r?);
             }
-            StmtKind::ForEach { vars, iter, body } => self.check_foreach(vars, iter, body, s, out)?,
+            StmtKind::ForEach { vars, iter, body } => {
+                self.unnarrow_assigned(body);
+                self.check_foreach(vars, iter, body, s, out)?
+            }
             StmtKind::Break | StmtKind::Continue => {
                 if self.ctx().loop_depth == 0 {
                     let w = if matches!(s.kind, StmtKind::Break) { "break" } else { "continue" };
@@ -288,6 +295,9 @@ impl Checker {
                         format!("cannot assign to '{name}' inside a lambda: closures capture variables by value unless the variable is declared as a plain `Type name = ...` statement; this one is a parameter, loop variable or pattern binding (copy it into a local variable first)"),
                     );
                 }
+                // a narrowed `T?` local takes nullable values again (and loses its narrowing)
+                let declared = self.ctx().var_tys.get(id).cloned().unwrap_or(ty.clone());
+                let ty = if self.ctx().narrowed.contains(&id) && op.is_none() { declared } else { ty };
                 let v = match op {
                     None => self.check_to(value, &ty)?,
                     Some(op) => {
@@ -297,6 +307,9 @@ impl Checker {
                         self.coerce(r, &ty, value.line, value.col)?
                     }
                 };
+                if op.is_none() {
+                    self.ctx().narrowed.remove(&id);
+                }
                 out.push(TStmt::Set(id, v));
             }
             ExprKind::Index(base, idx) => {
@@ -383,9 +396,24 @@ impl Checker {
                     }
                 }
                 let fty = fields[i].1.clone();
+                let o_value = self.is_value_ty(&ot);
+                if o_value {
+                    self.check_value_place(&o, target.line, target.col)?;
+                }
                 match op {
                     None => {
                         let val = self.check_to(value, &fty)?;
+                        out.push(TStmt::SetField { obj: o, idx: i, val });
+                    }
+                    Some(op) if o_value => {
+                        // a value place is updated in place: evaluate it twice (it must be pure)
+                        if !super::values::is_pure_place(&o) {
+                            return err(target.line, target.col, "compound assignment to a field of this value needs a simple place; use a temporary index variable");
+                        }
+                        let cur = mk(TK::Field(bx(o.clone()), i), fty.clone(), line);
+                        let rhs = self.check_expr(value, Some(&fty))?;
+                        let r = self.bin_typed(op, cur, rhs, value.line, value.col)?;
+                        let val = self.coerce(r, &fty, value.line, value.col)?;
                         out.push(TStmt::SetField { obj: o, idx: i, val });
                     }
                     Some(op) => {
@@ -612,17 +640,18 @@ impl Checker {
     pub fn check_if(&mut self, cond: &Expr, then_b: &[Stmt], else_b: Option<&[Stmt]>, want: &Want, e: &Expr) -> Result<TExpr> {
         let line = e.line;
         let c = self.check_to(cond, &Ty::Bool)?;
+        let (yes, no) = self.null_facts(cond);
         match (else_b, want) {
             (Some(eb), Want::Value(h)) => {
-                let mut a = self.check_block_value(then_b, want, line)?;
-                let mut b = self.check_block_value(eb, want, line)?;
+                let mut a = self.with_narrowed(&yes, |s| s.check_block_value(then_b, want, line))?;
+                let mut b = self.with_narrowed(&no, |s| s.check_block_value(eb, want, line))?;
                 let ty = self.join(&mut [&mut a, &mut b], h.as_ref(), e.line, e.col)?;
                 Ok(mk(TK::If(bx(c), bx(a), bx(b)), ty, line))
             }
             _ => {
-                let a = self.check_block_value(then_b, &Want::Discard, line)?;
+                let a = self.with_narrowed(&yes, |s| s.check_block_value(then_b, &Want::Discard, line))?;
                 let b = match else_b {
-                    Some(eb) => self.check_block_value(eb, &Want::Discard, line)?,
+                    Some(eb) => self.with_narrowed(&no, |s| s.check_block_value(eb, &Want::Discard, line))?,
                     None => mk(TK::Unit, Ty::Void, line),
                 };
                 Ok(mk(TK::If(bx(c), bx(a), bx(b)), Ty::Void, line))
@@ -665,9 +694,22 @@ impl Checker {
 
     fn check_arm(&mut self, arm: &Arm, sty: &Ty, want: &Want, line: u32) -> Result<TArm> {
         let pat = self.check_pattern(&arm.pat, sty)?;
+        // a binding of a `T?` value (`if let p = maybe { }`) matches only non-null values
+        let mut nn_guard = None;
+        if let (TPat::Bind(id), Some(inner)) = (&pat.pat, self.nullable_inner(sty)) {
+            let id = *id;
+            self.ctx().var_tys[id] = inner.clone();
+            let isnull = mk(TK::Intr(Intr::IsNull, vec![mk(TK::Var(id), inner, line)]), Ty::Bool, line);
+            nn_guard = Some(mk(TK::Not(bx(isnull)), Ty::Bool, line));
+        }
         let guard = match &arm.guard {
             Some(g) => Some(self.check_to(g, &Ty::Bool)?),
             None => None,
+        };
+        let guard = match (nn_guard, guard) {
+            (Some(n), Some(g)) => Some(mk(TK::And(bx(n), bx(g)), Ty::Bool, line)),
+            (Some(n), None) => Some(n),
+            (None, g) => g,
         };
         let body = self.check_block_value(&arm.body, want, line)?;
         Ok(TArm { pat, guard, body })

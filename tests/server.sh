@@ -1,0 +1,90 @@
+#!/bin/bash
+# The event-driven HTTP server end to end (after `cargo build --release`):
+#   1. many idle keep-alive connections without a thread each (tests/server/many_conns.py)
+#   2. limits and timeouts: oversized body (413), slow headers (408), malformed request (400)
+#   3. graceful shutdown: a request in progress finishes, then serve() returns
+#   4. HTTPS + wss:// with a self-signed certificate (needs openssl)
+#   5. PostgreSQL (tests/server/postgres.ffx) when FIREFLY_PG_URL is set, e.g.
+#      FIREFLY_PG_URL=postgres://ff:ffpass@127.0.0.1:5432/fftest bash tests/server.sh
+cd "$(dirname "$0")/.." || exit 1
+ROOT=$(pwd)
+FIREFLY=$ROOT/target/release/firefly
+OUT=$(mktemp -d)
+PIDS=()
+cleanup() { for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null; done; rm -rf "$OUT"; }
+trap cleanup EXIT
+fail=0
+ok() { echo "ok   $1"; }
+bad() { echo "FAIL $1"; fail=1; }
+free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])'; }
+wait_http() { for _ in $(seq 1 150); do curl -s "$1" >/dev/null 2>&1 && return 0; sleep 0.2; done; return 1; }
+N=${CONNS:-2000}
+
+$FIREFLY build tests/server/smoke_server.ffx -o $OUT/smoke >/dev/null || { bad "build smoke server"; exit 1; }
+PORT=$(free_port)
+(PORT=$PORT exec $OUT/smoke >$OUT/smoke.log 2>&1) & SPID=$!; PIDS+=($SPID)
+wait_http "http://127.0.0.1:$PORT/" || { bad "smoke server did not start"; cat $OUT/smoke.log; exit 1; }
+
+# ---- 1. many connections
+if r=$(python3 tests/server/many_conns.py $PORT $N $SPID); then ok "many connections: $r"; else bad "many connections: $r"; fi
+
+# ---- 2. limits and timeouts
+c=$(curl -s -o /dev/null -w '%{http_code}' -XPOST --data-binary "$(head -c 5000 /dev/zero | tr '\0' x)" http://127.0.0.1:$PORT/)
+[ "$c" = 413 ] && ok "body over max_body -> 413" || bad "body limit: $c"
+r=$(python3 - $PORT <<'EOF'
+import socket, sys, time
+s = socket.create_connection(("127.0.0.1", int(sys.argv[1])))
+s.sendall(b"GET / HTTP/1.1\r\nHost: x\r\n")      # never finishes the header
+t = time.time(); s.settimeout(5); d = b""
+try:
+    while True:
+        c = s.recv(4096)
+        if not c: break
+        d += c
+except Exception: pass
+print(d.split(b"\r\n")[0].decode(), round(time.time() - t, 1))
+EOF
+)
+case "$r" in "HTTP/1.1 408 Request Timeout"*) ok "slow headers -> 408 after header_timeout_ms ($r s)";; *) bad "header timeout: $r";; esac
+r=$(printf 'NONSENSE\r\n\r\n' | timeout 5 python3 -c 'import socket,sys; s=socket.create_connection(("127.0.0.1",'$PORT')); s.sendall(sys.stdin.buffer.read()); print(s.recv(4096).split(b"\r\n")[0].decode())')
+[ "$r" = "HTTP/1.1 400 Bad Request" ] && ok "malformed request -> 400" || bad "malformed: $r"
+
+# ---- 3. graceful shutdown
+curl -s http://127.0.0.1:$PORT/slow >$OUT/slow.txt & CP=$!
+sleep 0.3
+curl -s -XPOST http://127.0.0.1:$PORT/stop >/dev/null
+wait $CP
+for _ in $(seq 1 50); do kill -0 $SPID 2>/dev/null || break; sleep 0.2; done
+if [ "$(cat $OUT/slow.txt)" = "slow done" ] && ! kill -0 $SPID 2>/dev/null && grep -q "server stopped cleanly" $OUT/smoke.log; then
+  ok "graceful shutdown: request in progress finished, serve() returned"
+else
+  bad "graceful shutdown: slow='$(cat $OUT/slow.txt)'"; cat $OUT/smoke.log
+fi
+
+# ---- 4. TLS
+if command -v openssl >/dev/null; then
+  openssl req -x509 -newkey rsa:2048 -nodes -keyout $OUT/key.pem -out $OUT/cert.pem -days 2 -subj "/CN=localhost" \
+    -addext "subjectAltName=DNS:localhost" -addext "basicConstraints=critical,CA:FALSE" 2>/dev/null
+  if r=$(CERT=$OUT/cert.pem KEY=$OUT/key.pem FIREFLY_CA_FILE=$OUT/cert.pem timeout 60 $FIREFLY run tests/server/tls.ffx 2>&1) &&
+     [ "$r" = "$(printf '200 secure=true\ntrue ["tls echo: hi"]\ntrue\nsecure=true')" ]; then
+    ok "HTTPS and wss:// (rustls)"
+  else
+    bad "TLS: $r"
+  fi
+else
+  echo "skip TLS: no openssl"
+fi
+
+# ---- 5. PostgreSQL
+if [ -n "$FIREFLY_PG_URL" ]; then
+  if r=$(timeout 120 $FIREFLY run tests/server/postgres.ffx 2>/dev/null) && [ "$r" = "$(cat tests/server/postgres.expected)" ]; then
+    ok "PostgreSQL: queries, types, transactions, pool from 16 threads, SCRAM auth"
+  else
+    bad "PostgreSQL"; diff <(echo "$r") tests/server/postgres.expected
+  fi
+else
+  echo "skip PostgreSQL: set FIREFLY_PG_URL=postgres://user:password@host/db"
+fi
+
+if [ $fail = 0 ]; then echo "server: all passed"; else echo "server: FAILED"; fi
+exit $fail

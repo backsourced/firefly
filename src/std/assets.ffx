@@ -1,0 +1,164 @@
+// ---------------------------------------------------------------- games: assets
+// One loader for game files with caching:  assets.texture("hero.png"), assets.sound("jump.wav"),
+// assets.music("theme.ogg"), assets.font("ui.ttf"), assets.model("knight.glb"),
+// assets.text("level.txt"), assets.json("cfg.json").
+// Paths are looked up relative to the working directory, then the program's directory, then
+// files embedded in the executable/bundle (`firefly build --exe` packs an `assets/` folder next
+// to the program). In the browser every asset is preloaded before the program starts.
+// assets.watch(true) (dev mode) reloads changed textures in the running game.
+
+class assets {
+    static Map<string, Texture> textures = new Map<string, Texture>()
+    static Map<string, int> stamps = new Map<string, int>()
+    static Map<string, Sound> sounds = new Map<string, Sound>()
+    static Map<string, Music> musics = new Map<string, Music>()
+    static Map<string, Font> fonts = new Map<string, Font>()
+    static Map<string, Model> models = new Map<string, Model>()
+    static bool hot = false
+    static float since = 0.0
+
+    static Texture texture(string path) {
+        if textures.has(path) { return textures.get(path) }
+        Texture t = Texture.load(path)
+        textures[path] = t
+        if hot { stamps[path] = __asset_mtime(path) }
+        return t
+    }
+    static Sound sound(string path) {
+        if sounds.has(path) { return sounds.get(path) }
+        Sound s = Sound.load(path)
+        sounds[path] = s
+        return s
+    }
+    static Music music(string path) {
+        if musics.has(path) { return musics.get(path) }
+        Music m = Music.load(path)
+        musics[path] = m
+        return m
+    }
+    static Font font(string path) {
+        if fonts.has(path) { return fonts.get(path) }
+        Font f = Font.load(path)
+        fonts[path] = f
+        return f
+    }
+    static Model model(string path) {
+        if models.has(path) { return models.get(path) }
+        Model m = Model.load(path)
+        models[path] = m
+        return m
+    }
+    static string text(string path) { return asset_text(path) }
+    static Json json(string path) {
+        return match json_parse(asset_text(path)) {
+            Ok(v) => v,
+            Err(e) => panic("cannot parse '{path}': {e}")
+        }
+    }
+    static bool exists(string path) { return __asset_resolve(path) != "" }
+    // Where a path was found ("" if nowhere; "embedded:<path>" for embedded files).
+    static string resolve(string path) { return __asset_resolve(path) }
+    // Dev mode: reload textures whose files changed (checked twice a second inside run_game).
+    static void watch(bool on) {
+        hot = on
+        if on {
+            for k in textures.keys() { stamps[k] = __asset_mtime(k) }
+        }
+    }
+    // Reload changed textures now; returns how many were reloaded.
+    static int reload_changed() {
+        int n = 0
+        for k in textures.keys() {
+            int m = __asset_mtime(k)
+            if m != 0 && m != stamps.get_or(k, 0) {
+                stamps[k] = m
+                if __gfx_texture_reload(textures.get(k).handle, k) { n += 1 }
+            }
+        }
+        return n
+    }
+    static void __tick(float dt) {
+        if !hot { return }
+        since += dt
+        if since >= 0.5 {
+            since = 0.0
+            assets.reload_changed()
+        }
+    }
+    static void clear() {
+        textures.clear()
+        sounds.clear()
+        musics.clear()
+        fonts.clear()
+        models.clear()
+    }
+}
+
+// The bytes of an asset file (panics with the path if it cannot be found).
+string asset_bytes(string path) {
+    string b = __asset_read(path)
+    if __is_null(b) { panic("cannot load asset '{path}': not found (looked in the working directory, the program's directory and embedded assets)") }
+    return b
+}
+string asset_text(string path) { return asset_bytes(path) }
+
+// ---- paths
+string __path_dir(string p) {
+    int i = p.len() - 1
+    while i >= 0 {
+        string c = p.char_at(i)
+        if c == "/" || c == "\\" { return p.substr(0, i + 1) }
+        i -= 1
+    }
+    return ""
+}
+string __path_join(string dir, string rel) {
+    if rel.starts_with("/") || dir == "" { return __path_norm(rel) }
+    return __path_norm(dir + rel)
+}
+// "a/b/../c/./d" -> "a/c/d"
+string __path_norm(string p) {
+    List<string> out = []
+    List<string> parts = p.replace("\\", "/").split("/")
+    for i in 0..parts.len() {
+        string s = parts[i]
+        if s == "." || (s == "" && i > 0) { continue }
+        if s == ".." && out.len() > 0 && out[out.len() - 1] != ".." && out[out.len() - 1] != "" {
+            out.pop()
+            continue
+        }
+        out.push(s)
+    }
+    return out.join("/")
+}
+string __path_ext(string p) {
+    int i = p.len() - 1
+    while i >= 0 {
+        string c = p.char_at(i)
+        if c == "." { return p.substr(i + 1, p.len()).lower() }
+        if c == "/" { return "" }
+        i -= 1
+    }
+    return ""
+}
+
+// ---- binary data (little endian) in byte strings
+int __u8(string b, int o) { return b.code(o) }
+int __u16(string b, int o) { return b.code(o) | (b.code(o + 1) << 8) }
+int __u32(string b, int o) { return b.code(o) | (b.code(o + 1) << 8) | (b.code(o + 2) << 16) | (b.code(o + 3) << 24) }
+float __f32(string b, int o) { return __f32_from_bits(__u32(b, o)) }
+float __f32_from_bits(int bits) {
+    int sign = (bits >> 31) & 1
+    int e = (bits >> 23) & 255
+    int m = bits & 0x7FFFFF
+    if e == 0 {
+        if m == 0 { return if sign == 1 { -0.0 } else { 0.0 } }
+        float v = float(m) * pow(2.0, -149.0)
+        return if sign == 1 { -v } else { v }
+    }
+    if e == 255 { e = 2047 - 1023 + 127 }
+    return __f64_from_bits((sign << 63) | ((e - 127 + 1023) << 52) | (m << 29))
+}
+
+// Standard or URL-safe base64 (padding optional) -> bytes. Invalid characters are skipped.
+string __asset_b64(string s) { return __bytes_b64(s) }

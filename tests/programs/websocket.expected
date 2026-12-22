@@ -1,0 +1,13 @@
+true true true
+welcome ada | welcome bob
+room size 2 websockets 2
+sent | ada: hello everyone
+binary 4 bytes: xyxy
+server says hi | server says hi
+200005
+a closed: 4001 see you false
+b closed: 1000 false
+["echo: one", "echo: two"]
+no route: 1006 server refused the WebSocket upgrade: HTTP/1.1 404 Not Found
+plain http still works
+opened on server: 2 open now: 0

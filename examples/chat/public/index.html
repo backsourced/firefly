@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Firefly chat</title>
+<style>
+  body { margin: 0; font: 15px/1.45 ui-sans-serif, system-ui, sans-serif; background: #eef1f5; }
+  header { padding: 14px 24px; background: #1f2937; color: #f9fafb; font-weight: 600; }
+  header small { font-weight: 400; opacity: .7; margin-left: 8px; }
+  #ui-root { display: flex; justify-content: center; padding: 28px 16px; }
+  #log { white-space: pre-wrap; color: #b42318; font: 13px ui-monospace, monospace; padding: 0 24px; }
+</style>
+</head>
+<body>
+<header>Firefly chat <small>WebSockets, one language on both ends</small></header>
+<div id="ui-root"></div>
+<pre id="log"></pre>
+<script type="module">
+  import { load } from "./app.js";
+  const log = document.getElementById("log");
+  const app = await load({ stdout: (t) => console.log(t), stderr: (t) => (log.textContent += t) });
+  window.fireflyApp = app;
+  app.main();
+  document.body.dataset.ready = "1";
+</script>
+</body>
+</html>

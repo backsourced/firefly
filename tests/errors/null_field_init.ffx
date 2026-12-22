@@ -1,0 +1,6 @@
+// expect: does not initialize field
+class Item { string name; Item() { name = "x" } }
+class Inventory {
+    Item first
+    Inventory() { }
+}

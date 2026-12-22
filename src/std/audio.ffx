@@ -1,0 +1,188 @@
+// ---------------------------------------------------------------- games: audio
+// Sounds (decoded into memory: WAV, OGG Vorbis, MP3), streamed music, a mixer with buses,
+// volume / pitch / pan per voice, and simple 2D/3D positional audio.
+//   Sound jump = Sound.load("jump.wav");  jump.play();  jump.play(0.5, 1.2, -0.3)
+//   Music theme = Music.load("theme.ogg"); theme.play()       (loops, streamed from the file)
+//   Audio.volume(Bus.MUSIC, 0.6)
+//   Audio.listener2d(player_pos);  boom.play_at(Vec2(300.0, 40.0))
+// Without an audio device everything still runs (silently). FIREFLY_AUDIO_OUT=mix.wav records
+// the mix to a WAV file instead, advanced by game time (1/60 s per frame in headless runs).
+
+class Bus {
+    static int MASTER = 0
+    static int MUSIC = 1
+    static int SFX = 2
+    static int UI = 3
+    static int VOICE = 4
+    static int AMBIENT = 5
+}
+
+class Audio {
+    static float[] volumes = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+    // listener for positional audio
+    static Vec3 listener = Vec3(0.0, 0.0, 0.0)
+    static Vec3 right = Vec3(1.0, 0.0, 0.0)
+    // 3D: full volume within min_distance, silent beyond max_distance (world units)
+    static float min_distance = 1.0
+    static float max_distance = 50.0
+    static float rolloff = 1.0
+    // 2D: the same in pixels; pan reaches +-1 at pan_width pixels to the side
+    static float min_distance2d = 64.0
+    static float max_distance2d = 900.0
+    static float pan_width = 600.0
+
+    // Volume of a bus (Bus.MASTER scales everything).
+    static void volume(int bus, float v) {
+        if bus >= 0 && bus < len(volumes) { volumes[bus] = max(v, 0.0) }
+        __audio_bus(bus, max(v, 0.0))
+    }
+    static float get_volume(int bus) {
+        if bus >= 0 && bus < len(volumes) { return volumes[bus] }
+        return 1.0
+    }
+    static void mute(bool on) { __audio_bus(0, if on { 0.0 } else { volumes[0] }) }
+    // 3D listener: position and the direction it faces (up is +Y).
+    static void set_listener(Vec3 pos, Vec3 forward) {
+        listener = pos
+        Vec3 r = forward.cross(Vec3(0.0, 1.0, 0.0))
+        if r.length() < 0.0001 { r = Vec3(1.0, 0.0, 0.0) }
+        right = r.normalize()
+    }
+    // 2D listener (screen/world pixels, y down).
+    static void listener2d(Vec2 pos) {
+        listener = Vec3(pos.x, pos.y, 0.0)
+        right = Vec3(1.0, 0.0, 0.0)
+    }
+    // Gain and pan for a source at `p` (3D).
+    static Vec2 spatial3d(Vec3 p) {
+        Vec3 d = p - listener
+        float dist = d.length()
+        float g = __audio_atten(dist, min_distance, max_distance, rolloff)
+        float pan = 0.0
+        if dist > 0.0001 { pan = clamp(d.dot(right) / dist, -1.0, 1.0) * 0.85 }
+        return Vec2(g, pan)
+    }
+    static Vec2 spatial2d(Vec2 p) {
+        Vec2 d = p - Vec2(listener.x, listener.y)
+        float g = __audio_atten(d.length(), min_distance2d, max_distance2d, rolloff)
+        return Vec2(g, clamp(d.x / pan_width, -1.0, 1.0))
+    }
+    // Seconds of audio mixed so far by the recorder (FIREFLY_AUDIO_OUT), else 0.
+    static float recorded() { return __audio_info(0, 9) }
+    // Advance the recorder by `secs` (run_game does this every frame).
+    static void advance(float secs) { __audio_advance(secs) }
+}
+
+// Inverse-distance attenuation between min and max distance, reaching 0 at max.
+float __audio_atten(float dist, float mn, float mx, float rolloff) {
+    if dist <= mn { return 1.0 }
+    if dist >= mx { return 0.0 }
+    float g = mn / (mn + rolloff * (dist - mn))
+    float edge = 1.0 - (dist - mn) / (mx - mn)
+    return g * clamp(edge * 4.0, 0.0, 1.0)
+}
+
+// One playing instance of a sound.
+class Voice {
+    int id
+    float base_volume = 1.0
+    Voice(int id) { this.id = id }
+    void stop() { __audio_voice(id, 4, 0.0) }
+    void pause() { __audio_voice(id, 3, 1.0) }
+    void resume() { __audio_voice(id, 3, 0.0) }
+    void set_volume(float v) {
+        base_volume = v
+        __audio_voice(id, 0, v)
+    }
+    void set_pitch(float p) { __audio_voice(id, 1, p) }
+    void set_pan(float p) { __audio_voice(id, 2, clamp(p, -1.0, 1.0)) }
+    void set_looping(bool on) { __audio_voice(id, 5, if on { 1.0 } else { 0.0 }) }
+    bool playing() { return __audio_voice_state(id) == 1 }
+    bool paused() { return __audio_voice_state(id) == 2 }
+    // Move a positional voice.
+    void set_position(Vec3 p) {
+        Vec2 gp = Audio.spatial3d(p)
+        __audio_voice(id, 0, base_volume * gp.x)
+        __audio_voice(id, 2, gp.y)
+    }
+    void set_position2d(Vec2 p) {
+        Vec2 gp = Audio.spatial2d(p)
+        __audio_voice(id, 0, base_volume * gp.x)
+        __audio_voice(id, 2, gp.y)
+    }
+}
+
+// A sound decoded into memory (WAV, OGG Vorbis or MP3). Play it as often as you like.
+class Sound {
+    int handle
+    float volume = 1.0
+    float pitch = 1.0
+    int bus = 2                     // Bus.SFX
+    Sound(int handle) { this.handle = handle }
+    static Sound load(string path) {
+        int h = __audio_load(path, false)
+        if h == 0 { panic("cannot load sound '{path}': {last_error()}") }
+        return new Sound(h)
+    }
+    // From samples in -1..1 (interleaved when channels = 2) at `rate` Hz: procedural sound effects.
+    static Sound from_samples(float[] samples, int channels, int rate) {
+        return new Sound(__audio_samples(samples, max(1, min(2, channels)), max(1, rate)))
+    }
+    Voice play() { return start(volume, pitch, 0.0, false) }
+    Voice play(float vol, float pitch_ = 1.0, float pan = 0.0) { return start(volume * vol, pitch * pitch_, pan, false) }
+    Voice loop(float vol = 1.0) { return start(volume * vol, pitch, 0.0, true) }
+    // Positional: attenuated and panned relative to Audio's listener.
+    Voice play_at(Vec2 pos, float vol = 1.0) {
+        Vec2 gp = Audio.spatial2d(pos)
+        Voice v = start(volume * vol * gp.x, pitch, gp.y, false)
+        v.base_volume = volume * vol
+        return v
+    }
+    Voice play_at3d(Vec3 pos, float vol = 1.0) {
+        Vec2 gp = Audio.spatial3d(pos)
+        Voice v = start(volume * vol * gp.x, pitch, gp.y, false)
+        v.base_volume = volume * vol
+        return v
+    }
+    Voice start(float vol, float p, float pan, bool looping) {
+        Voice v = new Voice(__audio_play(handle, bus, vol, p, clamp(pan, -1.0, 1.0), looping))
+        v.base_volume = vol
+        return v
+    }
+    // Length in seconds, channels, sample rate.
+    float duration() { return __audio_info(handle, 0) }
+    int channels() { return int(__audio_info(handle, 1)) }
+    int rate() { return int(__audio_info(handle, 2)) }
+}
+
+// Background music: decoded while it plays (streamed), loops by default, on Bus.MUSIC.
+class Music {
+    int handle
+    Voice? voice = null
+    float volume = 1.0
+    Music(int handle) { this.handle = handle }
+    static Music load(string path) {
+        int h = __audio_load(path, true)
+        if h == 0 { panic("cannot load music '{path}': {last_error()}") }
+        return new Music(h)
+    }
+    void play(bool looping = true) {
+        stop()
+        voice = new Voice(__audio_play(handle, 1, volume, 1.0, 0.0, looping))
+    }
+    void stop() {
+        if let v = voice { v.stop() }
+        voice = null
+    }
+    void pause() { voice?.pause() }
+    void resume() { voice?.resume() }
+    void set_volume(float v) {
+        volume = v
+        voice?.set_volume(v)
+    }
+    bool playing() {
+        if let v = voice { return v.playing() }
+        return false
+    }
+    float duration() { return __audio_info(handle, 0) }
+}

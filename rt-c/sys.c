@@ -362,6 +362,7 @@ EXPORT("firefly_main") int32_t firefly_main(void) {
     if (start_ns < 0) start_ns = mono_ns();
     firefly_user_main();
     ff_flush();
+    ff_gc_report();
     return 0;
 }
 /* a new string of `len` bytes; JS writes the bytes at ptr + 8. Never collects. */

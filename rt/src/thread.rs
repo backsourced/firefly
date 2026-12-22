@@ -130,6 +130,8 @@ thread_local! {
 }
 
 type Guard = MutexGuard<'static, Sched>;
+/// The stopped world (scheduler lock held), from `stop_world`.
+pub(crate) type World = Guard;
 
 fn lock() -> Guard {
     SCHED.lock().unwrap_or_else(|e| e.into_inner())
@@ -426,6 +428,7 @@ pub(crate) fn run_main(entry: extern "C" fn()) {
     let _end = ProgramEnd;
     entry();
     crate::sys::flush();
+    crate::gc::exit_report();
 }
 
 // ---------------------------------------------------------------- spawned threads
@@ -693,3 +696,9 @@ crate::rt_functions! { table_thread;
 
 #[cfg(test)]
 mod tests;
+
+/// Firefly threads currently running Firefly code (not blocked, sleeping or stopped); the HTTP
+/// server grows its worker pool only while this is below the number of CPUs.
+pub fn running_count() -> usize {
+    lock().threads.iter().filter(|t| t.state == State::Running).count()
+}

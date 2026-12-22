@@ -1,0 +1,79 @@
+// ------------------------------------------------------------ garbage collector
+// Control and statistics for games and other latency-sensitive programs:
+//     gc_step(2000)          // at the end of a frame: up to 2 ms of collector work now
+//     gc_collect()           // full collection (e.g. on a loading screen)
+//     gc_set_mode("stw")     // "incremental" (default) or "stw" (stop-the-world)
+//     gc_set_pause_target_ms(0.5)
+//     GcStats s = gc_stats() // pauses, percentiles, heap size, cycles
+
+/// Collector statistics since the start of the program (or `gc_reset_stats()`).
+/// A "pause" is any slice of collector work that delays the program: a stop-the-world
+/// pause, an incremental marking or sweeping slice, or a `gc_step` call.
+class GcStats {
+    string mode
+    /// completed collection cycles (and how many of them were full stop-the-world collections)
+    int collections
+    int full_collections
+    int pauses
+    int total_ns
+    int max_ns
+    int p50_ns
+    int p99_ns
+    int p999_ns
+    /// pauses that stopped every thread
+    int stw_pauses
+    int stw_max_ns
+    int heap_bytes
+    /// bytes found live by the last completed cycle
+    int live_bytes
+    /// time spent in gc_step (idle-time work the program asked for; not counted as pauses)
+    int step_ns
+    /// pauses measured in thread CPU time (wall-clock pauses also include preemption)
+    int cpu_max_ns
+    int cpu_p99_ns
+    GcStats(int[] a, string mode) {
+        this.mode = mode
+        this.collections = a[0]
+        this.pauses = a[1]
+        this.total_ns = a[2]
+        this.max_ns = a[3]
+        this.p50_ns = a[4]
+        this.p99_ns = a[5]
+        this.p999_ns = a[6]
+        this.stw_pauses = a[7]
+        this.stw_max_ns = a[8]
+        this.full_collections = a[9]
+        this.step_ns = a[10]
+        this.cpu_max_ns = a[11]
+        this.cpu_p99_ns = a[12]
+        this.heap_bytes = a[13]
+        this.live_bytes = a[14]
+    }
+    float max_ms() { return float(max_ns) / 1000000.0 }
+    float p50_ms() { return float(p50_ns) / 1000000.0 }
+    float p99_ms() { return float(p99_ns) / 1000000.0 }
+    float total_ms() { return float(total_ns) / 1000000.0 }
+    float step_ms() { return float(step_ns) / 1000000.0 }
+    string to_string() {
+        return "GcStats(mode {mode}, {collections} cycles, {pauses} pauses, p50 {p50_ms():.3} ms, p99 {p99_ms():.3} ms, max {max_ms():.3} ms, heap {heap_bytes / 1048576} MB)"
+    }
+}
+
+GcStats gc_stats() {
+    int[] a = __gc_stats()
+    return new GcStats(a, if a[15] == 1 { "incremental" } else { "stw" })
+}
+
+/// Full collection now (finishes an incremental cycle in progress, then collects everything).
+void gc_collect() { gc() }
+
+/// "incremental" (default: short pauses, marking interleaved with the program) or "stw"
+/// (each collection stops the program until it is complete; slightly higher throughput).
+void gc_set_mode(string mode) {
+    if mode == "stw" { __gc_set_mode(0) }
+    else if mode == "incremental" { __gc_set_mode(1) }
+    else { panic("gc_set_mode: unknown mode '{mode}' (use \"incremental\" or \"stw\")") }
+}
+
+/// Longest slice of collector work the incremental collector aims for, in milliseconds.
+void gc_set_pause_target_ms(float ms) { __gc_set_pause_target_us(int(ms * 1000.0)) }

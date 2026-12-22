@@ -1,0 +1,12 @@
+// HTTP server benchmark target (bench/load): plain text, JSON and a slightly slower route.
+//   firefly build bench/hello_server.ffx -o hello_server && PORT=8090 ./hello_server
+Server app = new Server()
+app.keep_alive_ms = 600000
+app.get("/", req -> Response.text("Hello, World!"))
+app.get("/json", req -> Response.json(Json.object().set("message", "Hello, World!").set("n", 42)))
+app.get("/sleep", req -> {
+    sleep_ms(20)
+    return Response.text("slept")
+})
+int port = parse_int(env("PORT")).unwrap_or(8090)
+app.listen(port)

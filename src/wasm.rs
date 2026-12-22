@@ -36,10 +36,14 @@ pub const RT_FILES: &[(&str, &str)] = &[
     ("json.c", include_str!("../rt-c/json.c")),
     ("ui.c", include_str!("../rt-c/ui.c")),
     ("net.c", include_str!("../rt-c/net.c")),
+    ("gfx.c", include_str!("../rt-c/gfx.c")),
+    ("app.c", include_str!("../rt-c/app.c")),
 ];
 const GLUE: &str = include_str!("../web/glue.js");
 const PAGE: &str = include_str!("../web/page.html");
 const UI_JS: &str = include_str!("../web/ui.js");
+const GFX_JS: &str = include_str!("../web/gfx.js");
+const APP_JS: &str = include_str!("../web/app.js");
 
 // ------------------------------------------------------------------ toolchain
 
@@ -113,6 +117,10 @@ fn unsupported_reason(name: &str) -> String {
         "this UI builtin is not available on the wasm target".into()
     } else if f.starts_with("http") || f.starts_with("net_") {
         "networking (sockets, the HTTP server and client) is not available on the wasm target".into()
+    } else if f.starts_with("db_pg_") {
+        "PostgreSQL is not available on the wasm target (talk to a server that uses it)".into()
+    } else if f.starts_with("crypto_") {
+        "the crypto/auth helpers (hashing, passwords, random tokens) are not available on the wasm target".into()
     } else if f.starts_with("db_") {
         "SQLite databases are not available on the wasm target".into()
     } else if f == "catch" || f == "panic_message" {
@@ -258,7 +266,7 @@ impl FnState<'_> {
 const NO_GC: &[&str] = &[
     "LDI", "LDF", "LDB", "STI", "STF", "ff_chk", "ff_r32", "ff_f_of_bits", "ff_bits_of_f", "ff_div", "ff_rem", "ff_udiv",
     "ff_urem", "ff_f2i", "ff_f2u", "ff_smin", "ff_smax", "ff_umin", "ff_umax", "ff_clamp", "ff_iabs", "ff_fmin", "ff_fmax",
-    "INT64_C", "UNLIKELY", "FF_POLL", "fmod", "pow", "sqrt", "floor", "ceil", "firefly_str_len", "firefly_str_eq", "firefly_str_cmp",
+    "INT64_C", "UNLIKELY", "FF_POLL", "FF_WB", "fmod", "pow", "sqrt", "floor", "ceil", "firefly_str_len", "firefly_str_eq", "firefly_str_cmp",
     "firefly_str_find", "firefly_str_code", "firefly_str_is_int", "firefly_str_to_int", "firefly_str_is_float",
     "firefly_str_to_float", "firefly_map_len", "firefly_map_has", "firefly_map_get", "firefly_map_remove",
     "firefly_list_pop", "firefly_list_remove", "firefly_list_clear", "firefly_is_instance", "firefly_class_cast",
@@ -306,6 +314,12 @@ fn root_function(header: &str, body: &[&str], idx: usize, prog: &Program, out: &
     let mut st = FnState { prog, var_ptr: HashMap::new(), ints: HashSet::new(), ptrish: HashSet::new(), slots: HashMap::new(), raw: false };
     for (id, t) in f.var_tys.iter().enumerate() {
         st.var_ptr.insert(format!("v{id}"), is_ptr(t));
+        if prog.vl.is_value(t) {
+            // value types: one C local per leaf (see cgen_values.rs)
+            for (j, l) in prog.vl.flat(t).iter().enumerate() {
+                st.var_ptr.insert(format!("v{id}_{j}"), crate::vlayout::is_ptr_leaf(l));
+            }
+        }
     }
     st.raw = body.iter().any(|l| RT_RAW.iter().any(|r| l.contains(r)));
 
@@ -370,6 +384,16 @@ fn root_function(header: &str, body: &[&str], idx: usize, prog: &Program, out: &
     // pointer parameters are rooted on entry (callers from JavaScript have no frame)
     let mut entry = String::new();
     for &p in &f.params {
+        if prog.vl.is_value(&f.var_tys[p]) {
+            for (j, l) in prog.vl.flat(&f.var_tys[p]).iter().enumerate() {
+                if (crate::vlayout::is_ptr_leaf(l) || st.raw) && !l.is_floatlike() {
+                    let k = st.slot(&format!("v{p}_{j}"));
+                    let _ = write!(entry, "ffr[{k}] = v{p}_{j}; ");
+                    st.ptrish.insert(format!("v{p}_{j}"));
+                }
+            }
+            continue;
+        }
         if (is_ptr(&f.var_tys[p]) || st.raw) && !f.var_tys[p].is_floatlike() {
             let k = st.slot(&format!("v{p}"));
             let _ = write!(entry, "ffr[{k}] = v{p}; ");
@@ -792,7 +816,9 @@ pub fn build(prog: &Program, entry_src: &str, out: &Path, opts: &WasmOpts) -> Re
         return Err(format!("wasm compilation failed:\n{}", String::from_utf8_lossy(&output.stderr)));
     }
     let wasm_name = wasm_path.file_name().unwrap().to_string_lossy().into_owned();
-    let meta = format!("{{\"wasm\":\"{}\",\"imports\":{},\"exports\":{}}}", js_str(&wasm_name), rw.meta_imports, rw.meta_exports);
+    let assets = crate::webassets::collect_and_copy(entry_src, base.parent().unwrap_or(Path::new(".")))?;
+    let assets_json: Vec<String> = assets.iter().map(|a| format!("\"{}\"", js_str(a))).collect();
+    let meta = format!("{{\"wasm\":\"{}\",\"imports\":{},\"exports\":{},\"assets\":[{}]}}", js_str(&wasm_name), rw.meta_imports, rw.meta_exports, assets_json.join(","));
     let mut glue = GLUE.replace("/*@@META@@*/null", &meta);
     let ui = if rw.c.lines().any(|l| !l.starts_with("extern ") && l.contains("firefly_ui_run(")) {
         UI_JS.replace("export function fireflyUi", "function fireflyUi")
@@ -800,6 +826,20 @@ pub fn build(prog: &Program, entry_src: &str, out: &Path, opts: &WasmOpts) -> Re
         "const fireflyUi = null; // the program does not use the UI library\n".to_string()
     };
     glue = glue.replace("/*@@UI@@*/", &ui);
+    let uses_gfx = rw.c.lines().any(|l| !l.starts_with("extern ") && (l.contains("firefly_gfx_") || l.contains("firefly_audio_")));
+    let gfx = if uses_gfx {
+        GFX_JS.replace("export function fireflyGfx", "function fireflyGfx")
+    } else {
+        "const fireflyGfx = null; // the program does not use the game engine\n".to_string()
+    };
+    glue = glue.replace("/*@@GFX@@*/", &gfx);
+    // the component UI host (std/app.ffx) when the program calls run_app
+    let app = if rw.c.lines().any(|l| !l.starts_with("extern ") && l.contains("firefly_app_run(")) {
+        APP_JS.replace("export function fireflyApp", "function fireflyApp")
+    } else {
+        "const fireflyApp = null; // the program does not use the component UI\n".to_string()
+    };
+    glue = glue.replace("/*@@APP@@*/", &app);
     std::fs::write(&js_path, glue).map_err(|e| e.to_string())?;
     let js_name = js_path.file_name().unwrap().to_string_lossy().into_owned();
     let page = PAGE.replace("@@TITLE@@", &html_escape(&stem)).replace("@@SCRIPT@@", &js_str(&js_name));

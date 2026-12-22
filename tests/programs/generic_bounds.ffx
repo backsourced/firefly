@@ -1,0 +1,81 @@
+// generic constraints: T extends A & B (or T: A + B), checked at each instantiation
+interface Comparable<T> { int compare_to(T other) }
+interface Named { string name() }
+
+class Score implements Comparable<Score>, Named {
+    int v
+    string who
+    Score(string w, int v) { who = w; this.v = v }
+    int compare_to(Score o) { return v - o.v }
+    string name() { return who }
+}
+
+T max_of<T extends Comparable<T>>(List<T> xs) {
+    T best = xs[0]
+    for x in xs { if x.compare_to(best) > 0 { best = x } }   // the bound's method
+    return best
+}
+string best_name<T extends Comparable<T> & Named>(List<T> xs) { return max_of(xs).name() }
+
+List<Score> scores = [new Score("ann", 7), new Score("bob", 12), new Score("cy", 3)]
+print(max_of(scores).v, best_name(scores))
+
+// built-in bounds for generic maths
+T sum<T extends Number>(List<T> xs) {
+    T acc = 0
+    for x in xs { acc = acc + x }
+    return acc
+}
+T square<T extends Number>(T x) { return x * x }
+print(sum([1, 2, 3]), sum([1.5, 2.5]), square(7), square(1.5))
+i32 small = square(12 as i32)
+f32 single = sum([0.25 as f32, 0.5 as f32])
+print(small, single)
+print(diff(x -> square(x) + x, 3.0))                // Dual is a Number too
+List<float<m>> legs = [1.5 m, 2.5 m]
+print(sum(legs))
+T gcd_of<T extends Integer>(T a, T b) {
+    T x = a
+    T y = b
+    while y != 0 {
+        T t = x % y
+        x = y
+        y = t
+    }
+    return x
+}
+print(gcd_of(84, 36), gcd_of(84 as u16, 36 as u16))
+T clamp_to<T extends Ordered>(T x, T lo, T hi) {
+    if x < lo { return lo }
+    if hi < x { return hi }
+    return x
+}
+print(clamp_to(15, 0, 10), clamp_to("m", "a", "k"), clamp_to('z', 'a', 'f'))
+
+// class bounds and bounded generic classes
+abstract class Shape { abstract float area() }
+class Sq extends Shape { float s; Sq(float s) { this.s = s } float area() { return s * s } }
+class Circ extends Shape { float r; Circ(float r) { this.r = r } float area() { return 3.0 * r * r } }
+float total_area<S extends Shape>(List<S> xs) {
+    float t = 0.0
+    for x in xs { t += x.area() }
+    return t
+}
+print(total_area([new Sq(2.0), new Sq(3.0)]), total_area([new Circ(1.0)]))
+class Stats<T extends Number> {
+    List<T> xs
+    Stats() { xs = [] }
+    void add(T x) { xs.push(x) }
+    T total() { return sum(xs) }
+}
+Stats<float> st = new Stats<float>()
+st.add(1.25)
+st.add(2.0)
+print(st.total())
+
+// the older trait form still works
+trait Speaker { string speak(self) }
+struct Dog { string n }
+impl Speaker for Dog { string speak(self) { return self.n + " says woof" } }
+void talk<A: Speaker>(A a) { print(a.speak()) }
+talk(Dog("Rex"))

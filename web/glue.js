@@ -17,6 +17,9 @@
 const META = /*@@META@@*/null;
 
 /*@@UI@@*/
+/*@@APP@@*/
+
+/*@@GFX@@*/
 
 const isNode = typeof process !== "undefined" && !!(process.versions && process.versions.node);
 
@@ -240,7 +243,7 @@ export async function load(options = {}) {
     },
   };
 
-  const net = { queue: [], staged: null };
+  const net = { queue: [], staged: null, ws: new Map(), wsQueue: [], wsStaged: null };
   const readList = (p) => {
     p = Number(p) >>> 0;
     if (!p) return [];
@@ -263,7 +266,7 @@ export async function load(options = {}) {
     file_read(p, n) {
       const path = str(p, n);
       try {
-        if (useFs) staged = fs.readFileSync(path);
+        if (useFs && !(path in files && !fs.existsSync(path))) staged = fs.readFileSync(path);
         else if (path in files) staged = typeof files[path] === "string" ? enc.encode(files[path]) : files[path];
         else throw Object.assign(new Error("not found"), { code: "ENOENT" });
         return staged.length;
@@ -296,7 +299,8 @@ export async function load(options = {}) {
     },
     file_exists(p, n) {
       const path = str(p, n);
-      return useFs ? (fs.existsSync(path) ? 1 : 0) : path in files ? 1 : 0;
+      // under Node real files, plus assets preloaded next to the module (web/gfx.js)
+      return (useFs && fs.existsSync(path)) || path in files ? 1 : 0;
     },
     // non-blocking HTTP (rt-c/net.c): requests run on the event loop; results are queued and
     // the program's deliver closure is called, which takes them with fetch_next_len/fetch_take
@@ -348,6 +352,80 @@ export async function load(options = {}) {
       u8().set(net.staged, dst);
       net.staged = null;
     },
+    // WebSocket client (rt-c/net.c): browser WebSockets; each event is queued and the
+    // program's deliver closure is called, which takes events with ws_next_len/ws_take
+    ws_open(id, deliver, url) {
+      let target = readString(url);
+      if (typeof location !== "undefined" && location.href && !/^wss?:/.test(target)) {
+        const u = new URL(target, location.href);
+        u.protocol = u.protocol === "https:" ? "wss:" : "ws:";
+        target = u.href;
+      }
+      const emit = (kind, data, reason) => {
+        net.wsQueue.push([id, kind, data, reason || ""]);
+        try {
+          x.ff_call_closure0(deliver);
+        } catch (e) {
+          uiHost.report(e);
+        } finally {
+          flushStreams();
+        }
+        if (kind === "C") x.ff_unpin(deliver);
+        if (uiHost.redraw) uiHost.redraw();
+      };
+      let sock;
+      try {
+        sock = new WebSocket(target);
+      } catch (e) {
+        setTimeout(() => emit("C", new Uint8Array(0), String((e && e.message) || e)), 0);
+        return;
+      }
+      sock.binaryType = "arraybuffer";
+      net.ws.set(id, sock);
+      let failed = false;
+      sock.onopen = () => emit("O", new Uint8Array(0));
+      sock.onerror = () => { failed = true; };
+      sock.onmessage = (ev) => {
+        if (typeof ev.data === "string") emit("T", enc.encode(ev.data));
+        else emit("B", new Uint8Array(ev.data));
+      };
+      sock.onclose = (ev) => {
+        net.ws.delete(id);
+        emit("C", enc.encode(String(ev.code || 1006)), ev.reason || (failed ? `cannot connect to ${target}` : ""));
+      };
+    },
+    ws_send(id, data, binary) {
+      const sock = net.ws.get(Number(id));
+      if (!sock || sock.readyState !== 1) return 0;
+      const p = Number(data);
+      const n = p ? Number(dv().getBigInt64(p, true)) : 0;
+      const bytes = p ? u8().slice(p + 8, p + 8 + n) : new Uint8Array(0);
+      sock.send(binary ? bytes : new TextDecoder().decode(bytes));
+      return 1;
+    },
+    ws_close(id, code, reason) {
+      const sock = net.ws.get(Number(id));
+      if (sock && sock.readyState <= 1) sock.close(Number(code), readString(reason));
+    },
+    ws_pending() {
+      return net.wsQueue.length;
+    },
+    ws_next_len() {
+      if (!net.wsQueue.length) return -1;
+      const [id, kind, data, reason] = net.wsQueue.shift();
+      // a close event carries its code as the data
+      const head = enc.encode(`${id}\0${kind}\0${data.length}\0`);
+      const tail = enc.encode(reason);
+      net.wsStaged = new Uint8Array(head.length + data.length + tail.length);
+      net.wsStaged.set(head);
+      net.wsStaged.set(data, head.length);
+      net.wsStaged.set(tail, head.length + data.length);
+      return net.wsStaged.length;
+    },
+    ws_take(dst) {
+      u8().set(net.wsStaged, dst);
+      net.wsStaged = null;
+    },
     last_error(dst, cap) {
       const b = enc.encode(lastError).subarray(0, cap);
       u8().set(b, dst);
@@ -391,6 +469,14 @@ export async function load(options = {}) {
 
   const importObject = { wasi_snapshot_preview1: {}, firefly: firefly, env: env_ };
   if (typeof fireflyUi === "function") importObject.firefly_ui = fireflyUi(uiHost, opt.ui || {});
+  // games (web/gfx.js, embedded when the program uses the engine): assets are fetched and
+  // decoded before main() so loading stays synchronous for the program
+  if (typeof fireflyGfx === "function") {
+    const gfx = fireflyGfx(uiHost, opt.gfx || {});
+    importObject.firefly_gfx = gfx.imports;
+    await gfx.preload(files, META.assets || [], new URL(".", import.meta.url));
+  }
+  if (typeof fireflyApp === "function") importObject.firefly_app = fireflyApp(uiHost, opt.app || {});
   for (const imp of WebAssembly.Module.imports(mod)) {
     const table = importObject[imp.module] || (importObject[imp.module] = {});
     if (imp.module === "wasi_snapshot_preview1") table[imp.name] = wasi[imp.name] || (() => ENOSYS);

@@ -1,0 +1,15 @@
+user=(none)
+true 1 true true
+no token: 403
+wrong token: 403
+form token: 200 logged in
+user=ada
+user=(none)
+user=ada
+header token: 200 true
+user=(none)
+[200, 200, 200, 429, 429]
+429 true
+204 https://app.example content-type true
+200 true
+https://app.example

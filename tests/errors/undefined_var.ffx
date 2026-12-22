@@ -1,2 +1,2 @@
 // expect: undefined variable
-print(nothing)
+print(nothing_defined_here)

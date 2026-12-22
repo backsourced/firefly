@@ -1,7 +1,7 @@
 //! Front-end driver: finds, reads and parses source files (from disk or from a bundle),
 //! type-checks them, and runs the back ends.
 
-use crate::{ast, check, codegen, error, hir, lexer, macros, parser};
+use crate::{ast, check, codegen, error, hir, lexer, macros, modules, parser};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -23,6 +23,14 @@ pub const PRELUDE: &str = concat!(
     include_str!("std/html.ffx"), "\n",
     include_str!("std/serde.ffx"), "\n",
     include_str!("std/web.ffx"), "\n",
+    include_str!("std/math3d.ffx"), "\n",
+    include_str!("std/websocket.ffx"), "\n",
+    include_str!("std/auth.ffx"), "\n",
+    include_str!("std/gfx.ffx"), "\n",
+    include_str!("std/game.ffx"), "\n", include_str!("std/assets.ffx"), "\n", include_str!("std/audio.ffx"), "\n",
+    include_str!("std/physics2d.ffx"), "\n", include_str!("std/physics3d.ffx"), "\n", include_str!("std/model.ffx"), "\n",
+    include_str!("std/gc.ffx"), "\n",
+    include_str!("std/style.ffx"), "\n", include_str!("std/app.ffx"), "\n", include_str!("std/components.ffx"), "\n",
 );
 pub const RT_LIB: &[u8] = include_bytes!(env!("FIREFLY_RT_LIB"));
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -33,6 +41,15 @@ pub trait Source {
     /// Returns the file's unique key (also its display name) and its text.
     fn resolve(&self, dir: &str, imp: &str) -> Option<(String, String)>;
     fn parent(&self, key: &str) -> String;
+    /// Source roots (keys of directories) a module's dotted name is taken relative to, after
+    /// the entry file's directory: the project's `src/` and root, dependency directories.
+    fn search_roots(&self) -> Vec<String> {
+        Vec::new()
+    }
+    /// Packages (dependencies) importable by name: (name, directory key).
+    fn packages(&self) -> Vec<(String, String)> {
+        Vec::new()
+    }
 }
 
 /// Files on disk, with extra search directories (project `src/`, dependencies, `$FIREFLY_HOME/lib`).
@@ -62,10 +79,25 @@ impl Source for DiskSource {
                 }
             }
         }
+        // the source directories of the importing file's own project (a test runner or a
+        // dependency may be loaded from outside it)
+        for s in crate::project::search_dirs(Path::new(dir)) {
+            if let Ok(canon) = s.join(&rel).canonicalize() {
+                if let Ok(src) = std::fs::read_to_string(&canon) {
+                    return Some((display_path(&canon), src));
+                }
+            }
+        }
         None
     }
     fn parent(&self, key: &str) -> String {
         Path::new(key).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()
+    }
+    fn search_roots(&self) -> Vec<String> {
+        self.search.iter().filter_map(|p| p.canonicalize().ok()).map(|p| display_path(&p)).collect()
+    }
+    fn packages(&self) -> Vec<(String, String)> {
+        crate::project::packages_in(&self.search)
     }
 }
 
@@ -82,7 +114,7 @@ pub struct MemSource {
 }
 
 pub fn lexical_join(dir: &str, rel: &str) -> String {
-    let mut parts: Vec<&str> = if rel.starts_with('/') { Vec::new() } else { dir.split('/').collect() };
+    let mut parts: Vec<&str> = if rel.starts_with('/') { vec![""] } else { dir.split('/').collect() };
     for seg in rel.split('/') {
         match seg {
             "" | "." => {}
@@ -101,7 +133,7 @@ impl Source for MemSource {
     fn resolve(&self, dir: &str, imp: &str) -> Option<(String, String)> {
         let rel = with_ext(imp).to_string_lossy().replace('\\', "/");
         let mut cands = vec![lexical_join(dir, &rel)];
-        for s in &self.search {
+        for s in self.search.iter().filter(|s| !s.contains('=')) {
             cands.push(lexical_join(s, &rel));
         }
         cands.into_iter().find_map(|c| self.files.get(&c).map(|s| (c.clone(), s.clone())))
@@ -111,6 +143,13 @@ impl Source for MemSource {
             Some(i) => key[..i].to_string(),
             None => String::new(),
         }
+    }
+    // a bundle stores packages among its search entries as `name=dir`
+    fn search_roots(&self) -> Vec<String> {
+        self.search.iter().filter(|s| !s.contains('=')).cloned().collect()
+    }
+    fn packages(&self) -> Vec<(String, String)> {
+        self.search.iter().filter_map(|s| s.split_once('=')).map(|(a, b)| (a.to_string(), b.to_string())).collect()
     }
 }
 
@@ -133,55 +172,203 @@ pub fn load(entry_key: &str, entry_src: String, fs: &dyn Source) -> Result<Loade
 }
 
 /// Like `load`, but returns the structured error together with the source table (for tools).
+///
+/// Every file is a module (see modules.rs): the entry file and, transitively, the files it
+/// imports are parsed separately and then linked, which resolves names across modules.
+/// The standard library source. `FIREFLY_DEV_STD=<repo>/src/std` reads the files listed in
+/// PRELUDE from disk instead (for working on the standard library without rebuilding).
+fn prelude_text() -> std::borrow::Cow<'static, str> {
+    // FIREFLY_DEV_PRELUDE=file: that whole text is the standard library
+    if let Some(t) = std::env::var("FIREFLY_DEV_PRELUDE").ok().and_then(|p| std::fs::read_to_string(p).ok()) {
+        return std::borrow::Cow::Owned(t);
+    }
+    if let Ok(dir) = std::env::var("FIREFLY_DEV_STD") {
+        let me = include_str!("driver.rs");
+        let start = me.find("pub const PRELUDE").unwrap_or(0);
+        let end = start + me[start..].find(");").unwrap_or(0);
+        let mut out = String::new();
+        for part in me[start..end].split("include_str!(\"std/").skip(1) {
+            let name = &part[..part.find('"').unwrap_or(0)];
+            if let Ok(t) = std::fs::read_to_string(std::path::Path::new(&dir).join(name)) {
+                out.push_str(&t);
+                out.push('\n');
+            }
+        }
+        if !out.is_empty() {
+            return std::borrow::Cow::Owned(out);
+        }
+    }
+    std::borrow::Cow::Borrowed(PRELUDE)
+}
+
 pub fn load_raw(
     entry_key: &str,
     entry_src: String,
     fs: &dyn Source,
 ) -> Result<Loaded, (Vec<error::FireflyError>, Vec<(String, String)>)> {
     // file ids: 0 = entry, 1 = prelude, 2.. = imports
-    let mut sources: Vec<(String, String)> = vec![(entry_key.to_string(), entry_src.clone()), ("<prelude>".into(), PRELUDE.to_string())];
+    let prelude_src = prelude_text();
+    let mut sources: Vec<(String, String)> = vec![(entry_key.to_string(), entry_src.clone()), ("<prelude>".into(), prelude_src.to_string())];
     let fail = |sources: &Vec<(String, String)>, e: Vec<error::FireflyError>| (e, sources.clone());
 
     let mut units: HashSet<String> = HashSet::new();
-    let prelude = parse_file(PRELUDE, 1, &mut units).map_err(|e| fail(&sources, e))?;
+    let prelude = parse_file(&prelude_src, 1, &mut units).map_err(|e| fail(&sources, e))?;
     crate::macros::set_file_name(entry_key);
     let mut program = parse_file(&entry_src, 0, &mut units).map_err(|e| fail(&sources, e))?;
-    let mut items = prelude.items;
-    let mut seen: HashSet<String> = HashSet::new();
-    seen.insert(entry_key.to_string());
-    let mut pending: Vec<(String, ast::ImportItem)> = Vec::new();
     let base = fs.parent(entry_key);
-    for imp in program.items.imports.drain(..) {
-        pending.push((base.clone(), imp));
-    }
+    let packages = fs.packages();
+    let roots = module_roots(&base, fs, &packages);
+    let mut taken: HashSet<String> = HashSet::new();
+    let entry_name = unique_name(module_name(entry_key, &roots, true), &mut taken);
     resolve_links(&mut program.items, &base, fs);
-    let main_items = std::mem::take(&mut program.items);
-    items.merge(main_items);
-    while let Some((dir, imp)) = pending.pop() {
-        let Some((key, src)) = fs.resolve(&dir, &imp.path) else {
-            let e = error::FireflyError::new(imp.line, imp.col, format!("cannot find imported file '{}'", imp.path));
-            return Err((vec![e], sources.clone()));
+    let mut pending: Vec<(usize, ast::ImportItem)> = program.items.imports.drain(..).map(|i| (0, i)).collect();
+    let mut mods = vec![modules::ModFile { key: entry_key.to_string(), name: entry_name, entry: true, items: std::mem::take(&mut program.items), imports: Vec::new() }];
+    let mut by_key: HashMap<String, usize> = HashMap::new();
+    by_key.insert(entry_key.to_string(), 0);
+    let mut next = 0;
+    while next < pending.len() {
+        let (from, imp) = pending[next].clone();
+        next += 1;
+        let dir = fs.parent(&mods[from].key);
+        let Some((key, src, member)) = find_import(fs, &dir, &base, &imp, &packages) else {
+            let what = if imp.form == ast::ImportForm::File {
+                format!("cannot find imported file '{}'", imp.path)
+            } else {
+                format!(
+                    "cannot find module '{}' (looked for {}.ffx next to this file, in the project's source directories and among its dependencies)",
+                    imp.path,
+                    imp.path.replace('.', "/")
+                )
+            };
+            return Err((vec![error::FireflyError::new(imp.line, imp.col, what)], sources.clone()));
         };
-        if !seen.insert(key.clone()) {
-            continue;
-        }
-        let id = sources.len() as u32;
-        sources.push((key.clone(), src.clone()));
-        crate::macros::set_file_name(&key);
-        let mut sub = parse_file(&src, id, &mut units).map_err(|e| fail(&sources, e))?;
-        if let Some(s) = sub.main.first() {
-            let e = error::FireflyError::new(s.line, s.col, "imported files may only contain definitions, not top-level statements");
-            return Err((vec![e], sources.clone()));
-        }
-        let subdir = fs.parent(&key);
-        resolve_links(&mut sub.items, &subdir, fs);
-        for i in sub.items.imports.drain(..) {
-            pending.push((subdir.clone(), i));
-        }
-        items.merge(sub.items);
+        let idx = match by_key.get(&key) {
+            Some(&i) => i,
+            None => {
+                let id = sources.len() as u32;
+                sources.push((key.clone(), src.clone()));
+                crate::macros::set_file_name(&key);
+                let mut sub = parse_file(&src, id, &mut units).map_err(|e| fail(&sources, e))?;
+                if let Some(s) = sub.main.first() {
+                    let e = error::FireflyError::new(s.line, s.col, "imported files may only contain definitions, not top-level statements");
+                    return Err((vec![e], sources.clone()));
+                }
+                let subdir = fs.parent(&key);
+                resolve_links(&mut sub.items, &subdir, fs);
+                let i = mods.len();
+                for x in sub.items.imports.drain(..) {
+                    pending.push((i, x));
+                }
+                let name = unique_name(module_name(&key, &roots, false), &mut taken);
+                mods.push(modules::ModFile { key: key.clone(), name, entry: false, items: sub.items, imports: Vec::new() });
+                by_key.insert(key, i);
+                i
+            }
+        };
+        mods[from].imports.push((imp, idx, member));
     }
+    let items = modules::link(prelude.items, mods, &mut program.main).map_err(|e| fail(&sources, e))?;
     program.items = items;
     Ok(Loaded { program, sources })
+}
+
+/// Find the file an import names: (key, source, member) where `member` is set when
+/// `import a.b.C` names the item `C` of module `a.b` rather than a module.
+fn find_import(fs: &dyn Source, dir: &str, entry_dir: &str, imp: &ast::ImportItem, packages: &[(String, String)]) -> Option<(String, String, Option<String>)> {
+    if imp.form == ast::ImportForm::File {
+        return fs.resolve(dir, &imp.path).map(|(k, s)| (k, s, None));
+    }
+    let segs: Vec<&str> = imp.path.split('.').collect();
+    let module = |segs: &[&str]| -> Option<(String, String)> {
+        // a dependency: `import mathx` is its src/lib.ffx, `import mathx.vectors` its src/vectors.ffx
+        if let Some((_, pdir)) = packages.iter().find(|(n, _)| n == segs[0]) {
+            let rest = segs[1..].join("/");
+            let cands: Vec<String> = if rest.is_empty() {
+                vec!["src/lib".into(), format!("src/{}", segs[0]), "lib".into(), segs[0].to_string()]
+            } else {
+                vec![format!("src/{rest}"), rest.clone()]
+            };
+            for c in cands {
+                if let Some(r) = fs.resolve(pdir, &format!("{}/{c}", pdir.trim_end_matches('/'))) {
+                    return Some(r);
+                }
+            }
+        }
+        let rel = segs.join("/");
+        fs.resolve(dir, &rel).or_else(|| fs.resolve(entry_dir, &rel))
+    };
+    if let Some((k, s)) = module(&segs) {
+        return Some((k, s, None));
+    }
+    if segs.len() >= 2 && matches!(imp.form, ast::ImportForm::Module(_)) {
+        if let Some((k, s)) = module(&segs[..segs.len() - 1]) {
+            return Some((k, s, Some(segs[segs.len() - 1].to_string())));
+        }
+    }
+    None
+}
+
+/// (package prefix, directory) pairs a module's name is taken relative to.
+fn module_roots(entry_dir: &str, fs: &dyn Source, packages: &[(String, String)]) -> Vec<(String, String)> {
+    let mut v: Vec<(String, String)> = Vec::new();
+    for (n, d) in packages {
+        v.push((n.clone(), format!("{}/src", d.trim_end_matches('/'))));
+        v.push((n.clone(), d.clone()));
+    }
+    v.push((String::new(), entry_dir.to_string()));
+    for r in fs.search_roots() {
+        v.push((String::new(), r));
+    }
+    v
+}
+
+/// Dotted module name of a file: its path relative to the closest source root, `/` -> `.`.
+pub fn module_name(key: &str, roots: &[(String, String)], entry: bool) -> String {
+    let clean = |s: &str| -> String {
+        let t: String = s.chars().map(|c| if c.is_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect();
+        let t = t.trim_matches('_').to_string();
+        if t.is_empty() {
+            "main".into()
+        } else {
+            t
+        }
+    };
+    let stem = |k: &str| k.strip_suffix(".ffx").unwrap_or(k).to_string();
+    if entry {
+        let k = stem(key);
+        return clean(k.rsplit(['/', '\\']).next().unwrap_or(&k));
+    }
+    let mut best: Option<(&str, &str)> = None;
+    for (p, d) in roots {
+        let d = d.trim_end_matches('/');
+        if !d.is_empty() && key.len() > d.len() + 1 && key.starts_with(d) && key.as_bytes()[d.len()] == b'/' {
+            if best.map(|b| d.len() > b.1.len()).unwrap_or(true) {
+                best = Some((p, d));
+            }
+        }
+    }
+    let (prefix, rel) = match best {
+        Some((p, d)) => (p.to_string(), stem(&key[d.len() + 1..])),
+        None => (String::new(), stem(key.rsplit(['/', '\\']).next().unwrap_or(key))),
+    };
+    let mut segs: Vec<String> = rel.split('/').filter(|s| !s.is_empty()).map(clean).collect();
+    if !prefix.is_empty() {
+        if segs.len() == 1 && (segs[0] == "lib" || segs[0] == prefix) {
+            segs.clear();
+        }
+        segs.insert(0, prefix);
+    }
+    segs.join(".")
+}
+
+fn unique_name(n: String, taken: &mut HashSet<String>) -> String {
+    let mut k = 1;
+    let mut cand = n.clone();
+    while !taken.insert(cand.clone()) {
+        k += 1;
+        cand = format!("{n}_{k}");
+    }
+    cand
 }
 
 /// `link "lib/libfoo.a"`: a relative library path is relative to the file that names it.

@@ -34,6 +34,17 @@ extern int ff_gc_inhibit;
 void ff_root_add(i64 p);
 void ff_root_remove(i64 p);
 void firefly_gc_collect(void);
+void ff_gc_report(void); /* FIREFLY_GC_STATS=1 summary on stderr */
+/* write barrier (incremental marking): call before overwriting a pointer slot of a heap object */
+extern volatile i64 firefly_gc_marking;
+void ff_gc_shade(i64 w);
+static inline void ff_wb(const void *slot) {
+    if (firefly_gc_marking) {
+        i64 old;
+        memcpy(&old, slot, 8);
+        ff_gc_shade(old);
+    }
+}
 
 /* text.c */
 i64 ff_mk_str(const void *b, size_t n);

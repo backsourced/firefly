@@ -1,0 +1,3 @@
+// expect: is never initialized
+class Item { string name; Item() { name = "x" } }
+class Bag { Item first }

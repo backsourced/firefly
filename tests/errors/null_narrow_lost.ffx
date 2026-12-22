@@ -1,0 +1,7 @@
+// expect: may be null
+class N { int v; N? next; N() { v = 1 } }
+N? p = new N()
+if p != null {
+    p = p.next
+    print(p.v)
+}

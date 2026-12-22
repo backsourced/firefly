@@ -17,6 +17,23 @@ softbuffer = { version = "0.4", default-features = false, features = ["x11", "x1
 rusqlite = { version = "0.32", features = ["bundled"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 webpki-roots = "0.26"
+# == backend: event-driven server core, password hashing (ring comes with rustls) ==
+mio = { version = "1", features = ["net", "os-poll"] }
+argon2 = { version = "0.5", default-features = false, features = ["alloc", "password-hash"] }
+ring = "0.17"
+# == gfx: GPU engine for games (wgpu loads Vulkan/Metal/DX12 at run time; image decodes PNG/JPEG) ==
+wgpu = { version = "25", default-features = false, features = ["wgsl", "vulkan", "metal", "dx12"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+bytemuck = { version = "1", features = ["derive"] }
+# == ui2: component UI (flexbox layout; clipboard over X11/Wayland protocols in pure Rust) ==
+taffy = { version = "0.9", default-features = false, features = ["std", "flexbox", "content_size", "taffy_tree"] }
+arboard = { version = "3", default-features = false }
+# == audio: decoders (pure Rust); Linux output via dlopen'ed PulseAudio/ALSA (libloading) ==
+symphonia = { version = "0.5", default-features = false, features = ["ogg", "vorbis", "mp3"] }
+libloading = "0.8"
+
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+cpal = "0.15"
 
 [features]
 # Build the `main` entry point (used for the staticlib that executables link against).

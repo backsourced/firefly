@@ -282,9 +282,24 @@ fn is_decl(l: &str) -> bool {
     l.contains('(') && l.ends_with('{') || l.contains('(') && l.ends_with(')')
 }
 
+/// The module name of a file for `firefly doc`: its path under the project's `src/` (or the
+/// project root), dots for slashes; else the file name.
+fn doc_module_name(f: &str) -> String {
+    let p = std::path::Path::new(f);
+    let abs = p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    let mut roots: Vec<(String, String)> = Vec::new();
+    if let Some((root, _)) = crate::project::find_project(&abs) {
+        roots.push((String::new(), crate::driver::display_path(&root.join("src"))));
+        roots.push((String::new(), crate::driver::display_path(&root)));
+    }
+    crate::driver::module_name(&crate::driver::display_path(&abs), &roots, roots.is_empty())
+}
+
 pub fn generate_docs(files: &[String]) -> String {
     let mut md = String::from("# API reference\n\n");
-    for f in files {
+    let mut files: Vec<String> = files.to_vec();
+    files.sort_by_key(|f| doc_module_name(f));
+    for f in &files {
         let Ok(src) = std::fs::read_to_string(f) else { continue };
         let mut module_doc = Vec::new();
         let mut items: Vec<(String, Vec<String>)> = Vec::new();
@@ -308,7 +323,7 @@ pub fn generate_docs(files: &[String]) -> String {
         if items.is_empty() && module_doc.is_empty() {
             continue;
         }
-        md.push_str(&format!("## `{f}`\n\n"));
+        md.push_str(&format!("## module `{}`\n\n_{f}_\n\n", doc_module_name(f)));
         if !module_doc.is_empty() {
             md.push_str(&module_doc.join("\n"));
             md.push_str("\n\n");

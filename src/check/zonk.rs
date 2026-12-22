@@ -7,7 +7,7 @@ use super::*;
 pub fn has_var(t: &Ty) -> bool {
     match t {
         Ty::Var(_) => true,
-        Ty::Array(x) | Ty::List(x) => has_var(x),
+        Ty::Array(x) | Ty::List(x) | Ty::Nullable(x) => has_var(x),
         Ty::Map(k, v) => has_var(k) || has_var(v),
         Ty::Tuple(ts) => ts.iter().any(has_var),
         Ty::Fn(ps, r) => ps.iter().any(has_var) || has_var(r),
@@ -40,10 +40,14 @@ impl Checker {
 
     fn validate(&mut self, t: &Ty) -> Result<()> {
         match t {
+            Ty::Nullable(x) => {
+                self.check_nullable_inner(x)?;
+                self.validate(x)
+            }
             Ty::Array(x) | Ty::List(x) => self.validate(x),
             Ty::Map(k, v) => {
-                if !matches!(**k, Ty::Int | Ty::Bool | Ty::Str) {
-                    return err(self.st.zline, 1, format!("map keys must be int, bool or string, not {}", k.display()));
+                if !matches!(**k, Ty::Int | Ty::Bool | Ty::Str) && !self.value_key_ok(k)? {
+                    return err(self.st.zline, 1, format!("map keys must be int, bool, string or a value struct, not {}", k.display()));
                 }
                 self.validate(v)
             }
@@ -65,6 +69,8 @@ impl Checker {
                 }
                 let info = self.adt_info(t)?;
                 self.adt_cache.insert(t.clone(), info.clone());
+                self.check_value_type(t)?;
+                self.check_adt_bounds(t)?;
                 match info {
                     AdtInfo::Struct { fields, .. } => {
                         for (_, ft) in fields {
@@ -173,6 +179,7 @@ impl Checker {
                 if let FnRef::Pending(d, targs) = r {
                     let name = self.fns[*d].item.name.clone();
                     let targs = self.concrete_targs(targs, line, &name)?;
+                    self.check_decl_bounds(*d, &targs, line)?;
                     *r = FnRef::Done(self.instance(*d, targs));
                 }
             }
@@ -237,6 +244,7 @@ impl Checker {
             TK::FuncValue(FnRef::Pending(d, targs)) => {
                 let name = self.fns[d].item.name.clone();
                 let targs = self.concrete_targs(&targs, line, &name)?;
+                self.check_decl_bounds(d, &targs, line)?;
                 let idx = self.instance(d, targs);
                 let w = self.fn_wrapper(idx, &e.ty, line);
                 e.kind = TK::MakeClosure { func: w, captures: vec![] };
@@ -279,7 +287,10 @@ impl Checker {
             TK::Intr(Intr::Rt("firefly_arr_copy", q), mut args) if args.len() == 1 => {
                 // the runtime needs the element size (compact arrays) and whether to scan
                 let flags = match &args[0].ty {
-                    Ty::Array(el) => crate::hir::arr_flags(el),
+                    Ty::Array(el) => match self.value_arr_flags(el)? {
+                        Some(f) => f,
+                        None => crate::hir::arr_flags(el),
+                    },
                     _ => 8 << 8,
                 };
                 args.push(mk(TK::Int(flags), Ty::Int, line));
@@ -332,6 +343,14 @@ impl Checker {
     }
 
     pub fn lower_to_str(&mut self, x: TExpr, quote: bool, line: u32) -> Result<TExpr> {
+        if self.ref_like(&x.ty) == Some(true) && !matches!(x.ty, Ty::Fn(..)) {
+            // a reference may be null (see nulls.rs): printed as `null`
+            return self.null_safe_str(x, quote, line);
+        }
+        self.lower_to_str_raw(x, quote, line)
+    }
+
+    pub fn lower_to_str_raw(&mut self, x: TExpr, quote: bool, line: u32) -> Result<TExpr> {
         let t = x.ty.clone();
         let rt = |n: &'static str, x: TExpr| mk(TK::Intr(Intr::Rt(n, false), vec![x]), Ty::Str, line);
         Ok(match &t {

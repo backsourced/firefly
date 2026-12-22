@@ -1,0 +1,10 @@
+float clamp01(float x) { return if x < 0.0 { 0.0 } else if x > 1.0 { 1.0 } else { x } }
+
+private string secret() { return "hidden" }
+
+string reveal() { return "revealed {secret()}" }
+
+class Counter {
+    int n = 0
+    void tick() { n += 1 }
+}

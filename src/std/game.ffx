@@ -1,0 +1,1141 @@
+// ---------------------------------------------------------------- games: 2D game kit
+// Tweens and easing, timers, sprite animation, particles, scenes, tilemaps (Tiled .tmj) and a
+// kinematic tile-collision body for platformers. Pure Firefly: runs natively and in the browser.
+// docs/games.md has the guide.
+
+// ---------------------------------------------------------------- easing
+
+class Ease {
+    static int LINEAR = 0
+    static int IN_QUAD = 1
+    static int OUT_QUAD = 2
+    static int IN_OUT_QUAD = 3
+    static int IN_CUBIC = 4
+    static int OUT_CUBIC = 5
+    static int IN_OUT_CUBIC = 6
+    static int IN_SINE = 7
+    static int OUT_SINE = 8
+    static int IN_OUT_SINE = 9
+    static int IN_EXPO = 10
+    static int OUT_EXPO = 11
+    static int IN_BACK = 12
+    static int OUT_BACK = 13
+    static int OUT_ELASTIC = 14
+    static int OUT_BOUNCE = 15
+    static int STEP = 16
+
+    // Eased value of t in [0, 1].
+    static float apply(int kind, float t0) {
+        float t = clamp(t0, 0.0, 1.0)
+        if kind == 1 { return t * t }
+        if kind == 2 { return t * (2.0 - t) }
+        if kind == 3 {
+            if t < 0.5 { return 2.0 * t * t }
+            return -1.0 + (4.0 - 2.0 * t) * t
+        }
+        if kind == 4 { return t * t * t }
+        if kind == 5 {
+            float u = t - 1.0
+            return u * u * u + 1.0
+        }
+        if kind == 6 {
+            if t < 0.5 { return 4.0 * t * t * t }
+            float u = 2.0 * t - 2.0
+            return 0.5 * u * u * u + 1.0
+        }
+        if kind == 7 { return 1.0 - cos(t * PI / 2.0) }
+        if kind == 8 { return sin(t * PI / 2.0) }
+        if kind == 9 { return 0.5 - 0.5 * cos(PI * t) }
+        if kind == 10 {
+            if t <= 0.0 { return 0.0 }
+            return pow(2.0, 10.0 * t - 10.0)
+        }
+        if kind == 11 {
+            if t >= 1.0 { return 1.0 }
+            return 1.0 - pow(2.0, -10.0 * t)
+        }
+        if kind == 12 { return 2.70158 * t * t * t - 1.70158 * t * t }
+        if kind == 13 {
+            float u = t - 1.0
+            return 1.0 + 2.70158 * u * u * u + 1.70158 * u * u
+        }
+        if kind == 14 {
+            if t <= 0.0 || t >= 1.0 { return t }
+            return pow(2.0, -10.0 * t) * sin((t * 10.0 - 0.75) * (2.0 * PI / 3.0)) + 1.0
+        }
+        if kind == 15 { return __ease_bounce(t) }
+        if kind == 16 {
+            if t >= 1.0 { return 1.0 }
+            return 0.0
+        }
+        return t
+    }
+}
+
+float __ease_bounce(float t) {
+    float n = 7.5625
+    float d = 2.75
+    if t < 1.0 / d { return n * t * t }
+    if t < 2.0 / d {
+        float u = t - 1.5 / d
+        return n * u * u + 0.75
+    }
+    if t < 2.5 / d {
+        float u = t - 2.25 / d
+        return n * u * u + 0.9375
+    }
+    float u = t - 2.625 / d
+    return n * u * u + 0.984375
+}
+
+// ---------------------------------------------------------------- tweens
+
+// Animates a float from `from` to `to` over `duration` seconds, calling `set` with each value.
+// Type-safe: the setter is a closure, e.g.  tween(0.0, 1.0, 0.5, Ease.OUT_QUAD, v -> { alpha = v }).
+// Tweens made by tween()/tween_vec2()/tween_color() run automatically inside run_game (before
+// every update); others run when you call update(dt) on their Tweens group.
+class Tween {
+    float from
+    float to
+    float duration
+    int ease
+    fn(float) -> void set
+    float time = 0.0
+    float wait = 0.0
+    int repeats = 0          // extra plays; -1 forever
+    bool yoyo_on = false
+    bool forward = true
+    bool done = false
+    bool paused = false
+    fn() -> void finished = () -> {}
+    Tween? next = null
+    Tweens? group = null
+
+    Tween(float from, float to, float duration, int ease, fn(float) -> void set) {
+        this.from = from
+        this.to = to
+        this.duration = max(duration, 0.000001)
+        this.ease = ease
+        this.set = set
+    }
+    // Wait before starting.
+    Tween delay(float secs) { wait = secs; return this }
+    // Play `n` more times (-1: forever).
+    Tween repeat(int n) { repeats = n; return this }
+    Tween forever() { repeats = -1; return this }
+    // Go back and forth (each direction counts as one play).
+    Tween yoyo() { yoyo_on = true; return this }
+    Tween on_done(fn() -> void f) { finished = f; return this }
+    // Start `t` when this one ends (sequence). Returns `t`.
+    Tween then(Tween t) {
+        next = t
+        t.paused = true
+        if let g = group { g.remove(t) }
+        return t
+    }
+    void stop() { done = true }
+    float progress() { return clamp(time / duration, 0.0, 1.0) }
+    float value() {
+        float k = Ease.apply(ease, progress())
+        if !forward { k = 1.0 - k }
+        return from + (to - from) * k
+    }
+    // Advance; returns false when finished.
+    bool step(float dt) {
+        if done { return false }
+        if paused { return true }
+        float d = dt
+        if wait > 0.0 {
+            wait -= d
+            if wait > 0.0 { return true }
+            d = -wait
+            wait = 0.0
+        }
+        time += d
+        if time >= duration {
+            fn(float) -> void f0 = set
+            f0(value())
+            if repeats != 0 {
+                if repeats > 0 { repeats -= 1 }
+                float over = time - duration
+                time = 0.0
+                if yoyo_on { forward = !forward }
+                if over > 0.0 { return step(over) }
+                return true
+            }
+            done = true
+            fn() -> void fd = finished
+            fd()
+            if let n = next {
+                n.paused = false
+                if let g = group { g.add(n) }
+            }
+            return false
+        }
+        fn(float) -> void f1 = set
+        f1(value())
+        return true
+    }
+}
+
+// A set of running tweens. Tweens.main runs automatically inside run_game.
+class Tweens {
+    static Tweens main = new Tweens()
+    List<Tween> items = []
+    Tween add(Tween t) {
+        t.group = this
+        if !items.contains(t) { items.push(t) }
+        return t
+    }
+    void remove(Tween t) {
+        int i = items.index_of(t)
+        if i >= 0 { items.remove(i) }
+    }
+    void update(float dt) {
+        if items.len() == 0 { return }
+        List<Tween> keep = []
+        List<Tween> now = items.copy()
+        items = keep
+        for t in now {
+            if t.step(dt) && !t.done { keep.push(t) }
+        }
+    }
+    void clear() { items.clear() }
+    int count() { return items.len() }
+}
+
+Tween tween(float from, float to, float secs, int ease, fn(float) -> void set) {
+    return Tweens.main.add(new Tween(from, to, secs, ease, set))
+}
+Tween tween_vec2(Vec2 from, Vec2 to, float secs, int ease, fn(Vec2) -> void set) {
+    return Tweens.main.add(new Tween(0.0, 1.0, secs, ease, k -> { set(from.lerp(to, k)) }))
+}
+Tween tween_vec3(Vec3 from, Vec3 to, float secs, int ease, fn(Vec3) -> void set) {
+    return Tweens.main.add(new Tween(0.0, 1.0, secs, ease, k -> { set(from.lerp(to, k)) }))
+}
+Tween tween_color(Color from, Color to, float secs, int ease, fn(Color) -> void set) {
+    return Tweens.main.add(new Tween(0.0, 1.0, secs, ease, k -> { set(from.lerp(to, k)) }))
+}
+
+// ---------------------------------------------------------------- timers
+
+class Timer {
+    float interval
+    float left
+    int times                // remaining calls; -1 forever
+    fn() -> void action
+    bool cancelled = false
+    Timer(float interval, int times, fn() -> void action) {
+        this.interval = max(interval, 0.0)
+        this.left = this.interval
+        this.times = times
+        this.action = action
+    }
+    void cancel() { cancelled = true }
+    bool active() { return !cancelled && times != 0 }
+}
+
+// Timers in game time. Timers.main runs automatically inside run_game (before every update).
+class Timers {
+    static Timers main = new Timers()
+    List<Timer> items = []
+    Timer after(float secs, fn() -> void f) {
+        Timer t = new Timer(secs, 1, f)
+        items.push(t)
+        return t
+    }
+    Timer every(float secs, fn() -> void f) {
+        Timer t = new Timer(secs, -1, f)
+        items.push(t)
+        return t
+    }
+    void update(float dt) {
+        if items.len() == 0 { return }
+        List<Timer> now = items.copy()
+        for t in now {
+            if !t.active() { continue }
+            t.left -= dt
+            int guard = 0
+            while t.left <= 0.0000001 && t.active() && guard < 1000 {
+                fn() -> void act = t.action
+                act()
+                if t.times > 0 { t.times -= 1 }
+                t.left += max(t.interval, 0.000001)
+                guard += 1
+            }
+        }
+        List<Timer> keep = []
+        for t in items {
+            if t.active() { keep.push(t) }
+        }
+        items = keep
+    }
+    void clear() { items.clear() }
+}
+
+// Call `f` once after `secs` seconds of game time.
+Timer after(float secs, fn() -> void f) { return Timers.main.after(secs, f) }
+// Call `f` every `secs` seconds of game time (until cancel()).
+Timer every(float secs, fn() -> void f) { return Timers.main.every(secs, f) }
+
+// Run the automatic tweens and timers (run_game calls this before each update).
+void __game_tick(float dt) {
+    Timers.main.update(dt)
+    Tweens.main.update(dt)
+}
+
+// ---------------------------------------------------------------- sprite animation
+
+// A named sequence of frames (cell indices of a SpriteSheet).
+class Animation {
+    string name
+    int[] frames
+    float fps
+    bool loop
+    Animation(string name, int[] frames, float fps, bool loop) {
+        this.name = name
+        this.frames = frames
+        this.fps = fps
+        this.loop = loop
+    }
+}
+
+// A sprite that plays animations from a sprite sheet:
+//   AnimatedSprite hero = new AnimatedSprite(new SpriteSheet(tex, 16, 16))
+//   hero.add("run", [4, 5, 6, 7], 12.0, true)
+//   hero.on_frame("run", 1, () -> { step_sound.play() })
+//   hero.play("run");  hero.update(dt);  hero.draw(r)
+class AnimatedSprite {
+    SpriteSheet sheet
+    Sprite sprite
+    Map<string, Animation> anims = new Map<string, Animation>()
+    Animation? current = null
+    float time = 0.0
+    int index = 0                 // position in the current animation's frame list
+    bool finished = false
+    float speed = 1.0
+    Map<string, fn() -> void> frame_events = new Map<string, fn() -> void>()
+    fn(string) -> void ended = s -> {}
+
+    AnimatedSprite(SpriteSheet sheet) {
+        this.sheet = sheet
+        this.sprite = sheet.sprite(0)
+    }
+    Animation add(string name, int[] frames, float fps, bool loop) {
+        Animation a = new Animation(name, frames, fps, loop)
+        anims[name] = a
+        return a
+    }
+    // Frames first..last (inclusive) of the sheet.
+    Animation add_range(string name, int first, int last, float fps, bool loop) {
+        int n = last - first + 1
+        int[] fs = new int[n]
+        for i in 0..n { fs[i] = first + i }
+        return add(name, fs, fps, loop)
+    }
+    // Call `f` whenever animation `name` reaches frame number `frame` (0-based position).
+    void on_frame(string name, int frame, fn() -> void f) { frame_events["{name}#{frame}"] = f }
+    // Called with the animation's name when a non-looping animation ends.
+    void on_end(fn(string) -> void f) { ended = f }
+    // Switch animation (does nothing if it is already playing, unless restart).
+    void play(string name, bool restart = false) {
+        if !anims.has(name) { panic("unknown animation '{name}'") }
+        Animation a = anims.get(name)
+        if !restart {
+            if let c = current {
+                if c.name == name { return }
+            }
+        }
+        current = a
+        time = 0.0
+        index = 0
+        finished = false
+        sheet.set_frame(sprite, a.frames[0])
+        fire(a, 0)
+    }
+    string playing() {
+        if let c = current { return c.name }
+        return ""
+    }
+    int frame() {
+        if let c = current { return c.frames[index] }
+        return 0
+    }
+    void fire(Animation a, int i) {
+        string k = "{a.name}#{i}"
+        if frame_events.has(k) {
+            fn() -> void f = frame_events.get(k)
+            f()
+        }
+    }
+    void update(float dt) {
+        if current == null || finished { return }
+        Animation a = current!!
+        if a.fps <= 0.0 || len(a.frames) == 0 { return }
+        time += dt * speed
+        float step = 1.0 / a.fps
+        int guard = 0
+        while time >= step && guard < 1000 {
+            time -= step
+            guard += 1
+            if index + 1 >= len(a.frames) {
+                if a.loop {
+                    index = 0
+                } else {
+                    finished = true
+                    fn(string) -> void fe = ended
+                    fe(a.name)
+                    return
+                }
+            } else {
+                index += 1
+            }
+            sheet.set_frame(sprite, a.frames[index])
+            fire(a, index)
+        }
+    }
+    void draw(Renderer r) { r.draw(sprite) }
+}
+
+// ---------------------------------------------------------------- particles
+
+// A particle emitter (2D). Particles live in flat arrays and are drawn as one batch:
+//   ParticleEmitter sparks = new ParticleEmitter(200)
+//   sparks.rate = 0.0; sparks.speed = 120.0; sparks.spread = PI * 2.0
+//   sparks.start_color = Color::hex(0xFFE080); sparks.end_color = Color::hex(0xFF4000).with_alpha(0.0)
+//   sparks.burst(40, pos)  ...  sparks.update(dt); sparks.draw(r)
+class ParticleEmitter {
+    Vec2 position = Vec2(0.0, 0.0)
+    float rate = 30.0                 // particles per second while active
+    bool active = true
+    float lifetime = 1.0
+    float lifetime_var = 0.2          // +- fraction... in seconds
+    float speed = 80.0
+    float speed_var = 30.0
+    float direction = -PI / 2.0       // radians (screen: -PI/2 is up)
+    float spread = PI / 4.0           // total cone angle
+    Vec2 gravity = Vec2(0.0, 0.0)
+    float drag = 0.0                  // velocity damping per second
+    Vec2 area = Vec2(0.0, 0.0)        // spawn rectangle size around position
+    float spin = 0.0                  // radians per second (+- random)
+    Color start_color = Color(1.0, 1.0, 1.0, 1.0)
+    Color end_color = Color(1.0, 1.0, 1.0, 0.0)
+    float start_size = 6.0
+    float end_size = 1.0
+    Texture? texture = null           // null: soft round dots
+    int blend = 1                     // Blend.ADD
+    int layer = 0
+    // particle data (structure of arrays)
+    int capacity
+    int count = 0
+    float[] px
+    float[] py
+    float[] vx
+    float[] vy
+    float[] age
+    float[] life
+    float[] rot
+    float[] vrot
+    float acc = 0.0
+
+    ParticleEmitter(int capacity) {
+        this.capacity = max(capacity, 1)
+        px = new float[this.capacity]
+        py = new float[this.capacity]
+        vx = new float[this.capacity]
+        vy = new float[this.capacity]
+        age = new float[this.capacity]
+        life = new float[this.capacity]
+        rot = new float[this.capacity]
+        vrot = new float[this.capacity]
+    }
+
+    void spawn(Vec2 at) {
+        if count >= capacity { return }
+        int i = count
+        count += 1
+        px[i] = at.x + (rand() - 0.5) * area.x
+        py[i] = at.y + (rand() - 0.5) * area.y
+        float a = direction + (rand() - 0.5) * spread
+        float s = speed + (rand() * 2.0 - 1.0) * speed_var
+        vx[i] = cos(a) * s
+        vy[i] = sin(a) * s
+        age[i] = 0.0
+        life[i] = max(0.01, lifetime + (rand() * 2.0 - 1.0) * lifetime_var)
+        rot[i] = rand() * 2.0 * PI
+        vrot[i] = (rand() * 2.0 - 1.0) * spin
+    }
+    // Emit `n` particles at once at `at`.
+    void burst(int n, Vec2 at) {
+        for k in 0..n { spawn(at) }
+    }
+    void emit(int n) { burst(n, position) }
+    int alive() { return count }
+    void clear() { count = 0 }
+
+    void update(float dt) {
+        if active && rate > 0.0 {
+            acc += rate * dt
+            while acc >= 1.0 {
+                spawn(position)
+                acc -= 1.0
+            }
+        }
+        float damp = max(0.0, 1.0 - drag * dt)
+        int i = 0
+        while i < count {
+            age[i] += dt
+            if age[i] >= life[i] {
+                // remove: move the last particle here
+                int l = count - 1
+                px[i] = px[l]
+                py[i] = py[l]
+                vx[i] = vx[l]
+                vy[i] = vy[l]
+                age[i] = age[l]
+                life[i] = life[l]
+                rot[i] = rot[l]
+                vrot[i] = vrot[l]
+                count -= 1
+                continue
+            }
+            vx[i] = (vx[i] + gravity.x * dt) * damp
+            vy[i] = (vy[i] + gravity.y * dt) * damp
+            px[i] += vx[i] * dt
+            py[i] += vy[i] * dt
+            rot[i] += vrot[i] * dt
+            i += 1
+        }
+    }
+
+    void draw(Renderer r) {
+        r.layer(layer)
+        r.blend(blend)
+        int th = 0
+        float tw = 1.0
+        float tht = 1.0
+        if let t = texture {
+            th = t.handle
+            tw = float(t.width())
+            tht = float(t.height())
+        }
+        for i in 0..count {
+            float k = age[i] / life[i]
+            Color c = start_color.lerp(end_color, k)
+            float s = start_size + (end_size - start_size) * k
+            if th == 0 {
+                __gfx_circle(px[i], py[i], s * 0.5, __gfx_c(c), 0.0)
+            } else {
+                __gfx_sprite(th, 0.0, 0.0, 0.0, 0.0, px[i], py[i], s, s * tht / tw, rot[i], 0.5, 0.5, __gfx_c(c), 0)
+            }
+        }
+        r.blend(0)
+    }
+
+    // 3D use: particle positions are (x, y) in the plane through `origin` spanned by `right` and
+    // `up` (y down = against `up`), sizes in world units times `world_size`; drawn as
+    // camera-facing dots over the 3D scene (no depth test). Call after r.begin3d(...).
+    void draw_billboards(Renderer r, Vec3 origin, Vec3 right, Vec3 up, float world_size) {
+        r.layer(layer)
+        r.blend(blend)
+        for i in 0..count {
+            Vec3 w = origin + right * px[i] - up * py[i]
+            if r.project_depth(w) <= 0.05 { continue }
+            Vec2 p = r.project(w)
+            float k = age[i] / life[i]
+            Color c = start_color.lerp(end_color, k)
+            float s = (start_size + (end_size - start_size) * k) * world_size
+            float pxs = (r.project(w + up * s) - p).length()
+            __gfx_circle(p.x, p.y, max(pxs * 0.5, 0.5), __gfx_c(c), 0.0)
+        }
+        r.blend(0)
+    }
+}
+
+// ---------------------------------------------------------------- scenes
+
+// A game state (title screen, level, pause menu...). Override what you need.
+abstract class Scene {
+    SceneManager? manager = null
+    Keyboard keys = new Keyboard()
+    Mouse mouse = new Mouse()
+    // Draw the scene below this one too (overlays such as a pause menu).
+    bool overlay = false
+    void enter() {}           // pushed or switched to
+    void exit() {}            // popped or replaced
+    void pause() {}           // another scene was pushed on top
+    void resume() {}          // the scene on top was popped
+    void update(float dt) {}
+    void draw(Renderer r) {}
+    SceneManager scenes() { return manager!! }
+}
+
+// A stack of scenes; the top one updates; visible ones draw bottom to top.
+// switch_to(scene, fade) fades to `fade_color` and back.
+class SceneManager {
+    List<Scene> stack = []
+    Scene? pending = null
+    int pending_op = 0           // 1 replace, 2 push, 3 pop
+    float fade_time = 0.0
+    float fade_len = 0.0
+    bool fading_out = false
+    Color fade_color = Color(0.0, 0.0, 0.0, 1.0)
+
+    Scene? top() {
+        if stack.len() == 0 { return null }
+        return stack[stack.len() - 1]
+    }
+    int depth() { return stack.len() }
+    void push(Scene s) {
+        if let t = top() { t.pause() }
+        s.manager = this
+        stack.push(s)
+        s.enter()
+    }
+    void pop() {
+        if stack.len() == 0 { return }
+        Scene s = stack.pop()
+        s.exit()
+        s.manager = null
+        if let t = top() { t.resume() }
+    }
+    // Replace the top scene (or push if empty).
+    void replace(Scene s) {
+        if stack.len() > 0 {
+            Scene old = stack.pop()
+            old.exit()
+            old.manager = null
+        }
+        s.manager = this
+        stack.push(s)
+        s.enter()
+    }
+    // Replace the top scene with a fade (seconds for fade out + fade in).
+    void switch_to(Scene s, float fade = 0.4) { transition(s, 1, fade) }
+    void push_fade(Scene s, float fade = 0.4) { transition(s, 2, fade) }
+    void transition(Scene? s, int op, float fade) {
+        if fade <= 0.0 {
+            run_op(s, op)
+            return
+        }
+        pending = s
+        pending_op = op
+        fade_len = fade / 2.0
+        fade_time = 0.0
+        fading_out = true
+    }
+    void run_op(Scene? s, int op) {
+        if op == 3 { pop(); return }
+        if let sc = s {
+            if op == 2 { push(sc) } else { replace(sc) }
+        }
+    }
+    bool transitioning() { return fade_len > 0.0 }
+    void update(float dt) {
+        if fade_len > 0.0 {
+            fade_time += dt
+            if fading_out && fade_time >= fade_len {
+                run_op(pending, pending_op)
+                pending = null
+                fading_out = false
+                fade_time = 0.0
+            } else if !fading_out && fade_time >= fade_len {
+                fade_len = 0.0
+            }
+            if fading_out { return }
+        }
+        if let t = top() { t.update(dt) }
+    }
+    void draw(Renderer r) {
+        // first visible scene: walk down while scenes are overlays
+        int first = stack.len() - 1
+        while first > 0 && stack[first].overlay { first -= 1 }
+        if first < 0 { first = 0 }
+        for i in first..stack.len() {
+            r.layer(i * 100)
+            stack[i].draw(r)
+        }
+        if fade_len > 0.0 {
+            float k = clamp(fade_time / fade_len, 0.0, 1.0)
+            if !fading_out { k = 1.0 - k }
+            r.screen()
+            r.layer(1000000)
+            r.blend(0)
+            Vec2 sz = r.size()
+            r.rect(Vec2(0.0, 0.0), sz, fade_color.with_alpha(k))
+        }
+    }
+}
+
+// A Game that runs a SceneManager: pass the first scene.
+//   run_game(new SceneGame("My game", new TitleScene()))
+class SceneGame extends Game {
+    SceneManager scenes = new SceneManager()
+    Scene first
+    SceneGame(string title, Scene first) {
+        this.title = title
+        this.first = first
+    }
+    void start() { scenes.push(first) }
+    void update(float dt) {
+        scenes.update(dt)
+        if scenes.depth() == 0 { quit() }
+    }
+    void draw(Renderer r) { scenes.draw(r) }
+}
+
+// ---------------------------------------------------------------- tilemaps
+
+class Tile {
+    static int SOLID = 1
+    static int ONE_WAY = 2        // solid from above only (platforms)
+    static int HAZARD = 4
+    static int LADDER = 8
+}
+
+// Tiles of a texture atlas: gids first_gid .. first_gid + count - 1.
+class Tileset {
+    string name = ""
+    Texture texture
+    int tile_w
+    int tile_h
+    int columns
+    int count
+    int first_gid = 1
+    int margin = 0
+    int spacing = 0
+    Map<int, int> flags = new Map<int, int>()            // local tile id -> Tile.* flags
+    Map<int, Map<string, string>> props = new Map<int, Map<string, string>>()
+    Tileset(Texture texture, int tile_w, int tile_h) {
+        this.texture = texture
+        this.tile_w = tile_w
+        this.tile_h = tile_h
+        this.columns = max(1, texture.width() / tile_w)
+        this.count = this.columns * max(1, texture.height() / tile_h)
+    }
+    // Mark local tile ids with Tile.* flags.
+    void set_flags(int[] ids, int f) {
+        for id in ids { flags[id] = f }
+    }
+    Vec2 source(int local) {
+        int c = local % columns
+        int rr = local / columns
+        return Vec2(float(margin + c * (tile_w + spacing)), float(margin + rr * (tile_h + spacing)))
+    }
+}
+
+class TileLayer {
+    string name
+    int width
+    int height
+    int[] tiles                    // gids, row by row; 0 = empty
+    bool visible = true
+    float opacity = 1.0
+    Vec2 offset = Vec2(0.0, 0.0)
+    Vec2 parallax = Vec2(1.0, 1.0)
+    bool collides = true           // used by solid checks (tile flags still decide)
+    TileLayer(string name, int width, int height) {
+        this.name = name
+        this.width = width
+        this.height = height
+        this.tiles = new int[width * height]
+    }
+    int get(int x, int y) {
+        if x < 0 || y < 0 || x >= width || y >= height { return 0 }
+        int v = tiles[y * width + x]
+        if v < 0 { return v }            // collision layers store -flags
+        return v & 0x1FFFFFFF
+    }
+    void set(int x, int y, int gid) {
+        if x < 0 || y < 0 || x >= width || y >= height { return }
+        tiles[y * width + x] = gid
+    }
+}
+
+// An object from a Tiled object layer (spawn points, triggers, ...).
+class MapObject {
+    int id = 0
+    string name = ""
+    string type = ""
+    string layer = ""
+    float x = 0.0
+    float y = 0.0
+    float width = 0.0
+    float height = 0.0
+    Map<string, string> props = new Map<string, string>()
+    Vec2 position() { return Vec2(x, y) }
+    Vec2 center() { return Vec2(x + width / 2.0, y + height / 2.0) }
+    string prop(string k, string fallback) { return props.get_or(k, fallback) }
+}
+
+// A grid map of tile layers drawn from tilesets.
+//   Tilemap map = Tilemap.load("assets/level1.tmj")     (Tiled JSON, embedded or .tsj tilesets)
+//   map.draw(r)   map.solid_at_px(x, y)   map.objects
+class Tilemap {
+    int width
+    int height
+    int tile_w
+    int tile_h
+    List<TileLayer> layers = []
+    List<Tileset> tilesets = []
+    List<MapObject> objects = []
+    Map<string, string> props = new Map<string, string>()
+    Color background = Color(0.0, 0.0, 0.0, 0.0)
+
+    Tilemap(int width, int height, int tile_w, int tile_h) {
+        this.width = width
+        this.height = height
+        this.tile_w = tile_w
+        this.tile_h = tile_h
+    }
+    TileLayer add_layer(string name) {
+        TileLayer l = new TileLayer(name, width, height)
+        layers.push(l)
+        return l
+    }
+    Tileset add_tileset(Tileset t) {
+        int next = 1
+        for ts in tilesets { next = max(next, ts.first_gid + ts.count) }
+        if tilesets.len() > 0 || t.first_gid < 1 { t.first_gid = next }
+        tilesets.push(t)
+        return t
+    }
+    TileLayer? layer(string name) {
+        for l in layers {
+            if l.name == name { return l }
+        }
+        return null
+    }
+    MapObject? object(string name) {
+        for o in objects {
+            if o.name == name { return o }
+        }
+        return null
+    }
+    List<MapObject> objects_of(string type) {
+        List<MapObject> out = []
+        for o in objects {
+            if o.type == type { out.push(o) }
+        }
+        return out
+    }
+    Vec2 pixel_size() { return Vec2(float(width * tile_w), float(height * tile_h)) }
+    Tileset? tileset_of(int gid) {
+        Tileset? best = null
+        for t in tilesets {
+            if gid >= t.first_gid && gid < t.first_gid + t.count { best = t }
+        }
+        return best
+    }
+    // Tile.* flags of a gid.
+    int flags_of(int gid0) {
+        if gid0 < 0 { return -gid0 }
+        int gid = gid0 & 0x1FFFFFFF
+        if gid == 0 { return 0 }
+        if let t = tileset_of(gid) { return t.flags.get_or(gid - t.first_gid, 0) }
+        return 0
+    }
+    // Union of the flags of every collidable layer at tile (tx, ty). Outside the map: 0.
+    int flags_at(int tx, int ty) {
+        int f = 0
+        for l in layers {
+            if l.collides { f = f | flags_of(l.get(tx, ty)) }
+        }
+        return f
+    }
+    bool solid(int tx, int ty) { return (flags_at(tx, ty) & Tile.SOLID) != 0 }
+    bool solid_at_px(float x, float y) { return solid(int(floor(x / float(tile_w))), int(floor(y / float(tile_h)))) }
+    int tile_x(float x) { return int(floor(x / float(tile_w))) }
+    int tile_y(float y) { return int(floor(y / float(tile_h))) }
+
+    // Draw every visible layer (only the tiles inside the view of `cam`, if given).
+    void draw(Renderer r) {
+        for l in layers { draw_layer(r, l, null) }
+    }
+    void draw_with(Renderer r, Camera2D cam) {
+        for l in layers { draw_layer(r, l, cam) }
+    }
+    void draw_layer(Renderer r, TileLayer l, Camera2D? cam) {
+        if !l.visible { return }
+        int x0 = 0
+        int y0 = 0
+        int x1 = l.width
+        int y1 = l.height
+        if let c = cam {
+            Vec2 sz = r.size() / max(c.zoom, 0.0001)
+            float diag = sqrt(sz.x * sz.x + sz.y * sz.y)
+            x0 = max(0, int(floor((c.position.x - diag / 2.0 - l.offset.x) / float(tile_w))) - 1)
+            y0 = max(0, int(floor((c.position.y - diag / 2.0 - l.offset.y) / float(tile_h))) - 1)
+            x1 = min(l.width, int(floor((c.position.x + diag / 2.0 - l.offset.x) / float(tile_w))) + 2)
+            y1 = min(l.height, int(floor((c.position.y + diag / 2.0 - l.offset.y) / float(tile_h))) + 2)
+        }
+        int tint = __gfx_c(Color(1.0, 1.0, 1.0, l.opacity))
+        Tileset? cur = null
+        for ty in y0..y1 {
+            for tx in x0..x1 {
+                int raw = l.tiles[ty * l.width + tx]
+                int gid = raw & 0x1FFFFFFF
+                if gid == 0 || raw < 0 { continue }
+                Tileset? ts = cur
+                bool ok = false
+                if let c = ts { ok = gid >= c.first_gid && gid < c.first_gid + c.count }
+                if !ok {
+                    ts = tileset_of(gid)
+                    cur = ts
+                }
+                if let t = ts {
+                    Vec2 s = t.source(gid - t.first_gid)
+                    int fl = 0
+                    if (raw & 0x80000000) != 0 { fl = fl | 1 }
+                    if (raw & 0x40000000) != 0 { fl = fl | 2 }
+                    __gfx_sprite(t.texture.handle, s.x, s.y, float(t.tile_w), float(t.tile_h), l.offset.x + float(tx * tile_w), l.offset.y + float(ty * tile_h + tile_h - t.tile_h), float(t.tile_w), float(t.tile_h), 0.0, 0.0, 0.0, tint, fl)
+                }
+            }
+        }
+    }
+
+    // ---- Tiled JSON (.tmj / .json): orthogonal maps, CSV/array layer data, object layers,
+    // embedded or external (.tsj) tilesets. Tile properties "solid", "one_way", "hazard",
+    // "ladder" (bool) become Tile.* flags; a tile layer named "collision" (or with a bool
+    // property collision=true) makes every non-empty tile solid and is hidden.
+    static Tilemap load(string path) {
+        string text = asset_text(path)
+        Json j = match json_parse(text) {
+            Ok(v) => v,
+            Err(e) => panic("cannot load map '{path}': {e}")
+        }
+        string dir = __path_dir(path)
+        Tilemap m = new Tilemap(j["width"].int_or(0), j["height"].int_or(0), j["tilewidth"].int_or(16), j["tileheight"].int_or(16))
+        m.props = __tiled_props(j["properties"])
+        string bg = j["backgroundcolor"].str_or("")
+        if bg.len() == 9 { bg = "#" + bg.substr(3, 9) + bg.substr(1, 3) }      // Tiled writes #AARRGGBB
+        if bg != "" { m.background = Color::parse(bg).unwrap_or(Color(0.0, 0.0, 0.0, 0.0)) }
+        for ts in j["tilesets"].items() {
+            int first = ts["firstgid"].int_or(1)
+            Json tj = ts
+            string tdir = dir
+            string src = ts["source"].str_or("")
+            if src != "" {
+                string tpath = __path_join(dir, src)
+                tdir = __path_dir(tpath)
+                tj = match json_parse(asset_text(tpath)) {
+                    Ok(v) => v,
+                    Err(e) => panic("cannot load tileset '{tpath}': {e}")
+                }
+            }
+            string img = tj["image"].str_or("")
+            if img == "" { panic("tileset '{tj["name"].str_or("?")}' in '{path}' has no single image (image collections are not supported)") }
+            Tileset t = new Tileset(assets.texture(__path_join(tdir, img)), tj["tilewidth"].int_or(m.tile_w), tj["tileheight"].int_or(m.tile_h))
+            t.name = tj["name"].str_or("")
+            t.first_gid = first
+            t.margin = tj["margin"].int_or(0)
+            t.spacing = tj["spacing"].int_or(0)
+            int cols = tj["columns"].int_or(0)
+            if cols > 0 { t.columns = cols }
+            int cnt = tj["tilecount"].int_or(0)
+            if cnt > 0 { t.count = cnt }
+            for tile in tj["tiles"].items() {
+                int id = tile["id"].int_or(0)
+                Map<string, string> p = __tiled_props(tile["properties"])
+                if p.len() > 0 { t.props[id] = p }
+                int f = 0
+                if p.get_or("solid", "") == "true" { f = f | Tile.SOLID }
+                if p.get_or("one_way", "") == "true" { f = f | Tile.ONE_WAY }
+                if p.get_or("hazard", "") == "true" { f = f | Tile.HAZARD }
+                if p.get_or("ladder", "") == "true" { f = f | Tile.LADDER }
+                if f != 0 { t.flags[id] = f }
+            }
+            m.tilesets.push(t)
+        }
+        __tiled_layers(m, j["layers"], Vec2(0.0, 0.0))
+        return m
+    }
+}
+
+void __tiled_layers(Tilemap m, Json layers, Vec2 base) {
+    for lj in layers.items() {
+        string kind = lj["type"].str_or("")
+        Vec2 off = base + Vec2(lj["offsetx"].float_or(0.0), lj["offsety"].float_or(0.0))
+        if kind == "group" {
+            __tiled_layers(m, lj["layers"], off)
+        } else if kind == "tilelayer" {
+            TileLayer l = new TileLayer(lj["name"].str_or(""), lj["width"].int_or(m.width), lj["height"].int_or(m.height))
+            l.visible = lj["visible"].bool_or(true)
+            l.opacity = lj["opacity"].float_or(1.0)
+            l.offset = off
+            Json data = lj["data"]
+            if data.is_str() {
+                if lj["compression"].str_or("") != "" { panic("compressed Tiled layers are not supported: save the map with CSV or uncompressed Base64 layer data") }
+                string raw = __asset_b64(data.as_str())
+                for i in 0..min(len(l.tiles), raw.len() / 4) {
+                    l.tiles[i] = raw.code(i * 4) | (raw.code(i * 4 + 1) << 8) | (raw.code(i * 4 + 2) << 16) | (raw.code(i * 4 + 3) << 24)
+                }
+            } else {
+                List<Json> xs = data.items()
+                for i in 0..min(len(l.tiles), xs.len()) { l.tiles[i] = xs[i].int_or(0) }
+            }
+            Map<string, string> p = __tiled_props(lj["properties"])
+            if l.name.lower() == "collision" || p.get_or("collision", "") == "true" {
+                // every tile of this layer is solid; it is not drawn
+                l.visible = false
+                int f = Tile.SOLID
+                if p.get_or("one_way", "") == "true" { f = Tile.ONE_WAY }
+                for i in 0..len(l.tiles) {
+                    if l.tiles[i] != 0 { l.tiles[i] = -f }
+                }
+            }
+            m.layers.push(l)
+        } else if kind == "objectgroup" {
+            for oj in lj["objects"].items() {
+                MapObject o = new MapObject()
+                o.id = oj["id"].int_or(0)
+                o.name = oj["name"].str_or("")
+                o.type = oj["type"].str_or(oj["class"].str_or(""))
+                o.layer = lj["name"].str_or("")
+                o.x = oj["x"].float_or(0.0) + off.x
+                o.y = oj["y"].float_or(0.0) + off.y
+                o.width = oj["width"].float_or(0.0)
+                o.height = oj["height"].float_or(0.0)
+                if oj["gid"].int_or(0) != 0 { o.y -= o.height }      // tile objects are bottom-left anchored
+                o.props = __tiled_props(oj["properties"])
+                m.objects.push(o)
+            }
+        }
+    }
+}
+
+Map<string, string> __tiled_props(Json ps) {
+    Map<string, string> out = new Map<string, string>()
+    for p in ps.items() {
+        Json v = p["value"]
+        string s = match v {
+            JStr(x) => x,
+            JBool(b) => if b { "true" } else { "false" },
+            JInt(i) => "{i}",
+            JFloat(f) => "{f}",
+            _ => ""
+        }
+        out[p["name"].str_or("")] = s
+    }
+    return out
+}
+
+// ---------------------------------------------------------------- kinematic tile collision
+
+// An axis-aligned box that moves through a Tilemap and stops at solid tiles: the usual
+// platformer character controller. pos is the top-left corner.
+//   body.vel.y += 900.0 * dt;  body.move(map, dt);  if body.on_ground && jump { body.vel.y = -320.0 }
+class TileBody {
+    Vec2 pos
+    Vec2 size
+    Vec2 vel = Vec2(0.0, 0.0)
+    bool on_ground = false
+    bool hit_ceiling = false
+    bool hit_wall = false
+    bool drop_through = false      // fall through one-way platforms this step
+    int touched = 0                // Tile.* flags of every tile touched this step
+    TileBody(Vec2 pos, Vec2 size) {
+        this.pos = pos
+        this.size = size
+    }
+    Vec2 center() { return pos + size * 0.5 }
+    // Move by vel * dt, resolving x then y against solid tiles (and one-way platforms when falling).
+    void move(Tilemap map, float dt) {
+        on_ground = false
+        hit_ceiling = false
+        hit_wall = false
+        touched = 0
+        float tw = float(map.tile_w)
+        float th = float(map.tile_h)
+        float eps = 0.001
+        // split big moves so we never skip a tile
+        float dx = vel.x * dt
+        float dy = vel.y * dt
+        int steps = max(1, int(ceil(max(abs(dx) / (tw * 0.5), abs(dy) / (th * 0.5)))))
+        float sx = dx / float(steps)
+        float sy = dy / float(steps)
+        for k in 0..steps {
+            // ---- x
+            if sx != 0.0 {
+                pos.x += sx
+                int ty0 = int(floor((pos.y + eps) / th))
+                int ty1 = int(floor((pos.y + size.y - eps) / th))
+                if sx > 0.0 {
+                    int tx = int(floor((pos.x + size.x - eps) / tw))
+                    for ty in ty0..=ty1 {
+                        int f = map.flags_at(tx, ty)
+                        touched = touched | f
+                        if (f & Tile.SOLID) != 0 {
+                            pos.x = float(tx) * tw - size.x
+                            vel.x = 0.0
+                            hit_wall = true
+                            sx = 0.0
+                            break
+                        }
+                    }
+                } else {
+                    int tx = int(floor((pos.x + eps) / tw))
+                    for ty in ty0..=ty1 {
+                        int f = map.flags_at(tx, ty)
+                        touched = touched | f
+                        if (f & Tile.SOLID) != 0 {
+                            pos.x = float(tx + 1) * tw
+                            vel.x = 0.0
+                            hit_wall = true
+                            sx = 0.0
+                            break
+                        }
+                    }
+                }
+            }
+            // ---- y
+            if sy != 0.0 {
+                float old_bottom = pos.y + size.y
+                pos.y += sy
+                int tx0 = int(floor((pos.x + eps) / tw))
+                int tx1 = int(floor((pos.x + size.x - eps) / tw))
+                if sy > 0.0 {
+                    int ty = int(floor((pos.y + size.y - eps) / th))
+                    for tx in tx0..=tx1 {
+                        int f = map.flags_at(tx, ty)
+                        touched = touched | f
+                        bool block = (f & Tile.SOLID) != 0
+                        if !block && (f & Tile.ONE_WAY) != 0 && !drop_through && old_bottom <= float(ty) * th + eps { block = true }
+                        if block {
+                            pos.y = float(ty) * th - size.y
+                            vel.y = 0.0
+                            on_ground = true
+                            sy = 0.0
+                            break
+                        }
+                    }
+                } else {
+                    int ty = int(floor((pos.y + eps) / th))
+                    for tx in tx0..=tx1 {
+                        int f = map.flags_at(tx, ty)
+                        touched = touched | f
+                        if (f & Tile.SOLID) != 0 {
+                            pos.y = float(ty + 1) * th
+                            vel.y = 0.0
+                            hit_ceiling = true
+                            sy = 0.0
+                            break
+                        }
+                    }
+                }
+            }
+        }
+        // standing exactly on a floor (no downward motion this step)
+        if !on_ground && vel.y >= 0.0 {
+            int ty = int(floor((pos.y + size.y + 0.5) / th))
+            int tx0 = int(floor((pos.x + eps) / tw))
+            int tx1 = int(floor((pos.x + size.x - eps) / tw))
+            if abs(pos.y + size.y - float(ty) * th) < 0.01 {
+                for tx in tx0..=tx1 {
+                    int f = map.flags_at(tx, ty)
+                    if (f & Tile.SOLID) != 0 || ((f & Tile.ONE_WAY) != 0 && !drop_through) { on_ground = true }
+                }
+            }
+        }
+    }
+}

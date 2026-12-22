@@ -1,0 +1,934 @@
+// ---------------------------------------------------------------- games: 3D models
+// glTF 2.0 (.gltf with external or embedded buffers, .glb) and Wavefront OBJ (+ .mtl):
+// meshes, PBR materials (base colour, metallic/roughness, base colour texture, emissive,
+// alpha, double sided), the node hierarchy as SceneNodes, skins (GPU skinning) and
+// animation clips (translation/rotation/scale; linear, step and cubic-spline keys) with
+// play / loop / cross-fade blending.
+//   Model knight = Model.load("knight.glb")      (or assets.model(...): cached)
+//   knight.play("Walk")                           knight.play("Run", true, 0.3)   (0.3 s blend)
+//   knight.update(dt)                             r.model(knight, Transform::at(pos))
+//   Model second = knight.instance()              (shares meshes/materials, own pose)
+// Parsing is Firefly code (no runtime parser), so it runs identically in the browser.
+
+class Skin {
+    string name = ""
+    int[] joints = new int[0]             // node indices
+    Mat4[] inverse_bind = new Mat4[0]
+    float[] palette = new float[0]        // 16 floats per joint: model-space joint matrices
+}
+
+class AnimChannel {
+    int node
+    int path            // 0 translation, 1 rotation, 2 scale
+    int interp          // 0 linear, 1 step, 2 cubic spline
+    float[] times
+    float[] values
+    AnimChannel(int node, int path, int interp, float[] times, float[] values) {
+        this.node = node
+        this.path = path
+        this.interp = interp
+        this.times = times
+        this.values = values
+    }
+}
+
+class AnimationClip {
+    string name
+    float duration = 0.0
+    List<AnimChannel> channels = []
+    AnimationClip(string name) { this.name = name }
+}
+
+// Shared, immutable data of a loaded model (instances point at the same one).
+class ModelData {
+    string path = ""
+    List<Mesh> meshes = []                // flattened primitives
+    List<Material> materials = []
+    List<List<int>> mesh_prims = []       // glTF mesh -> primitive indices into meshes
+    List<int> prim_material = []
+    List<bool> prim_skinned = []
+    List<string> node_names = []
+    List<int> node_mesh = []
+    List<int> node_skin = []
+    List<List<int>> node_children = []
+    List<Vec3> rest_t = []
+    List<Quat> rest_r = []
+    List<Vec3> rest_s = []
+    List<int> roots = []
+    List<Skin> skins = []
+    List<AnimationClip> clips = []
+    Vec3 lo = Vec3(0.0, 0.0, 0.0)
+    Vec3 hi = Vec3(0.0, 0.0, 0.0)
+}
+
+class Model {
+    ModelData data
+    SceneNode root = new SceneNode()
+    List<SceneNode> nodes = []
+    List<int> parents = []
+    List<Skin> skins = []                 // per instance (own palettes)
+    // animation state
+    AnimationClip? current = null
+    AnimationClip? previous = null
+    float time = 0.0
+    float prev_time = 0.0
+    float blend = 1.0                     // 0..1 weight of current over previous
+    float blend_len = 0.0
+    bool looping = true
+    bool prev_loop = true
+    float speed = 1.0
+    bool finished = false
+    fn(string) -> void ended = s -> {}
+    Vec3[] pose_t = new Vec3[0]
+    Quat[] pose_r = new Quat[0]
+    Vec3[] pose_s = new Vec3[0]
+    Vec3[] pose_t2 = new Vec3[0]
+    Quat[] pose_r2 = new Quat[0]
+    Vec3[] pose_s2 = new Vec3[0]
+    Mat4[] world = new Mat4[0]
+
+    Model(ModelData data) {
+        this.data = data
+        build()
+    }
+
+    static Model load(string path) {
+        string ext = __path_ext(path)
+        if ext == "obj" { return new Model(__obj_load(path)) }
+        if ext == "gltf" || ext == "glb" { return new Model(__gltf_load(path)) }
+        panic("cannot load model '{path}': unknown format (use .glb, .gltf or .obj)")
+        return new Model(new ModelData())
+    }
+
+    // Another copy with its own pose and animation state (meshes and materials are shared).
+    Model instance() { return new Model(data) }
+
+    void build() {
+        int n = data.node_names.len()
+        nodes = []
+        parents = []
+        for i in 0..n {
+            SceneNode s = new SceneNode()
+            s.name = data.node_names[i]
+            s.position = data.rest_t[i]
+            s.rotation = data.rest_r[i]
+            s.scale = data.rest_s[i]
+            nodes.push(s)
+            parents.push(-1)
+        }
+        skins = []
+        for sk in data.skins {
+            Skin k = new Skin()
+            k.name = sk.name
+            k.joints = sk.joints
+            k.inverse_bind = sk.inverse_bind
+            k.palette = new float[len(sk.joints) * 16]
+            skins.push(k)
+        }
+        for i in 0..n {
+            for c in data.node_children[i] {
+                nodes[i].add(nodes[c])
+                parents[c] = i
+            }
+            int m = data.node_mesh[i]
+            if m >= 0 {
+                int sk = data.node_skin[i]
+                for p in data.mesh_prims[m] {
+                    SceneNode prim = new SceneNode(data.meshes[p], data.materials[data.prim_material[p]])
+                    prim.name = "{data.node_names[i]}#{p}"
+                    if sk >= 0 && data.prim_skinned[p] { prim.skin = skins[sk] }
+                    nodes[i].add(prim)
+                }
+            }
+        }
+        root = new SceneNode()
+        root.name = data.path
+        for r in data.roots { root.add(nodes[r]) }
+        pose_t = new Vec3[n]
+        pose_r = new Quat[n]
+        pose_s = new Vec3[n]
+        pose_t2 = new Vec3[n]
+        pose_r2 = new Quat[n]
+        pose_s2 = new Vec3[n]
+        world = new Mat4[n]
+        update_skins()
+    }
+
+    List<string> animations() {
+        List<string> out = []
+        for c in data.clips { out.push(c.name) }
+        return out
+    }
+    AnimationClip? clip(string name) {
+        for c in data.clips {
+            if c.name == name { return c }
+        }
+        return null
+    }
+    // Play an animation clip (by name, or "" for the first one), cross-fading over `blend_secs`.
+    void play(string name, bool loop = true, float blend_secs = 0.0) {
+        AnimationClip? c = if name == "" { data.clips.first().unwrap_or(new AnimationClip("")) } else { clip(name) }
+        if c == null { panic("model '{data.path}' has no animation '{name}' (it has: {animations().join(", ")})") }
+        AnimationClip nc = c!!
+        if let cur = current {
+            if cur.name == nc.name && !finished {
+                looping = loop
+                return
+            }
+            if blend_secs > 0.0 {
+                previous = cur
+                prev_time = time
+                prev_loop = looping
+                blend = 0.0
+                blend_len = blend_secs
+            } else {
+                previous = null
+                blend = 1.0
+            }
+        }
+        current = nc
+        time = 0.0
+        looping = loop
+        finished = false
+    }
+    void stop() {
+        current = null
+        previous = null
+        reset_pose()
+    }
+    bool playing() { return current != null && !finished }
+    string playing_name() {
+        if let c = current { return c.name }
+        return ""
+    }
+    void on_end(fn(string) -> void f) { ended = f }
+    void reset_pose() {
+        for i in 0..nodes.len() {
+            nodes[i].position = data.rest_t[i]
+            nodes[i].rotation = data.rest_r[i]
+            nodes[i].scale = data.rest_s[i]
+        }
+        update_skins()
+    }
+
+    void update(float dt) {
+        if current == null { return }
+        AnimationClip c = current!!
+        if !finished {
+            time += dt * speed
+            if time >= c.duration {
+                if looping && c.duration > 0.0 {
+                    time = time - floor(time / c.duration) * c.duration
+                } else {
+                    time = c.duration
+                    finished = true
+                    fn(string) -> void fe = ended
+                    fe(c.name)
+                }
+            }
+        }
+        int n = nodes.len()
+        for i in 0..n {
+            pose_t[i] = data.rest_t[i]
+            pose_r[i] = data.rest_r[i]
+            pose_s[i] = data.rest_s[i]
+        }
+        sample(c, time, pose_t, pose_r, pose_s)
+        if let p = previous {
+            blend = if blend_len > 0.0 { blend + dt / blend_len } else { 1.0 }
+            if blend >= 1.0 {
+                previous = null
+                blend = 1.0
+            } else {
+                prev_time += dt * speed
+                if p.duration > 0.0 {
+                    if prev_loop { prev_time = prev_time - floor(prev_time / p.duration) * p.duration } else { prev_time = min(prev_time, p.duration) }
+                }
+                for i in 0..n {
+                    pose_t2[i] = data.rest_t[i]
+                    pose_r2[i] = data.rest_r[i]
+                    pose_s2[i] = data.rest_s[i]
+                }
+                sample(p, prev_time, pose_t2, pose_r2, pose_s2)
+                float w = blend
+                for i in 0..n {
+                    pose_t[i] = pose_t2[i].lerp(pose_t[i], w)
+                    pose_r[i] = pose_r2[i].slerp(pose_r[i], w)
+                    pose_s[i] = pose_s2[i].lerp(pose_s[i], w)
+                }
+            }
+        }
+        for i in 0..n {
+            nodes[i].position = pose_t[i]
+            nodes[i].rotation = pose_r[i]
+            nodes[i].scale = pose_s[i]
+        }
+        update_skins()
+    }
+
+    void sample(AnimationClip c, float t, Vec3[] ts, Quat[] rs, Vec3[] ss) {
+        for ch in c.channels {
+            int k = len(ch.times)
+            if k == 0 { continue }
+            // find the key interval
+            int i = 0
+            float u = 0.0
+            if t <= ch.times[0] {
+                i = 0
+            } else if t >= ch.times[k - 1] {
+                i = k - 1
+            } else {
+                int lo = 0
+                int hi = k - 1
+                while hi - lo > 1 {
+                    int mid = (lo + hi) / 2
+                    if ch.times[mid] <= t { lo = mid } else { hi = mid }
+                }
+                i = lo
+                float span = ch.times[lo + 1] - ch.times[lo]
+                u = if span > 0.0 { (t - ch.times[lo]) / span } else { 0.0 }
+                if ch.interp == 1 { u = 0.0 }
+            }
+            int j = min(i + 1, k - 1)
+            int comps = if ch.path == 1 { 4 } else { 3 }
+            int stride = if ch.interp == 2 { comps * 3 } else { comps }
+            int off = if ch.interp == 2 { comps } else { 0 }
+            int a = i * stride + off
+            int b = j * stride + off
+            float[] v = ch.values
+            if ch.path == 1 {
+                Quat qa = Quat(v[a], v[a + 1], v[a + 2], v[a + 3])
+                Quat qb = Quat(v[b], v[b + 1], v[b + 2], v[b + 3])
+                rs[ch.node] = qa.slerp(qb, u).normalize()
+            } else {
+                Vec3 va = Vec3(v[a], v[a + 1], v[a + 2])
+                Vec3 vb = Vec3(v[b], v[b + 1], v[b + 2])
+                if ch.path == 0 { ts[ch.node] = va.lerp(vb, u) } else { ss[ch.node] = va.lerp(vb, u) }
+            }
+        }
+    }
+
+    // Model-space matrices of every node, then each skin's joint palette.
+    void update_skins() {
+        if skins.len() == 0 { return }
+        int n = nodes.len()
+        bool[] done = new bool[n]
+        for r in data.roots { world_of(r, Mat4::identity(), done) }
+        for sk in skins {
+            for j in 0..len(sk.joints) {
+                Mat4 m = world[sk.joints[j]] * sk.inverse_bind[j]
+                int o = j * 16
+                sk.palette[o] = m.c0.x
+                sk.palette[o + 1] = m.c0.y
+                sk.palette[o + 2] = m.c0.z
+                sk.palette[o + 3] = m.c0.w
+                sk.palette[o + 4] = m.c1.x
+                sk.palette[o + 5] = m.c1.y
+                sk.palette[o + 6] = m.c1.z
+                sk.palette[o + 7] = m.c1.w
+                sk.palette[o + 8] = m.c2.x
+                sk.palette[o + 9] = m.c2.y
+                sk.palette[o + 10] = m.c2.z
+                sk.palette[o + 11] = m.c2.w
+                sk.palette[o + 12] = m.c3.x
+                sk.palette[o + 13] = m.c3.y
+                sk.palette[o + 14] = m.c3.z
+                sk.palette[o + 15] = m.c3.w
+            }
+        }
+    }
+    void world_of(int i, Mat4 parent, bool[] done) {
+        Mat4 w = parent * nodes[i].local()
+        world[i] = w
+        done[i] = true
+        for c in data.node_children[i] { world_of(c, w, done) }
+    }
+
+    SceneNode? node(string name) {
+        for n in nodes {
+            if n.name == name { return n }
+        }
+        return null
+    }
+    // Model-space position of a node (e.g. a hand, to attach a sword), after update().
+    Vec3 node_position(string name) {
+        for i in 0..nodes.len() {
+            if nodes[i].name == name {
+                update_world()
+                return world[i].transform_point(Vec3(0.0, 0.0, 0.0))
+            }
+        }
+        return Vec3(0.0, 0.0, 0.0)
+    }
+    // Model-space position of a point given in a node's local space (e.g. the tip of a bone).
+    Vec3 node_point(string name, Vec3 local) {
+        for i in 0..nodes.len() {
+            if nodes[i].name == name {
+                update_world()
+                return world[i].transform_point(local)
+            }
+        }
+        return local
+    }
+    void update_world() {
+        bool[] done = new bool[nodes.len()]
+        for r in data.roots { world_of(r, Mat4::identity(), done) }
+    }
+    // Bounding box of the meshes in their rest pose (model space).
+    Vec3 bounds_min() { return data.lo }
+    Vec3 bounds_max() { return data.hi }
+    Vec3 center() { return (data.lo + data.hi) * 0.5 }
+    Vec3 size() { return data.hi - data.lo }
+    int mesh_count() { return data.meshes.len() }
+    int triangle_count() {
+        int t = 0
+        for m in data.meshes { t += m.triangle_count() }
+        return t
+    }
+}
+
+// ---------------------------------------------------------------- glTF 2.0
+
+class __Gltf {
+    string path
+    string dir
+    Json doc = JNull
+    List<string> buffers = []
+    List<Texture?> textures = []
+    __Gltf(string path) {
+        this.path = path
+        this.dir = __path_dir(path)
+    }
+    string buffer(int i) {
+        while buffers.len() <= i { buffers.push("") }
+        if buffers[i] != "" { return buffers[i] }
+        Json b = doc["buffers"][i]
+        string uri = b["uri"].str_or("")
+        string data = ""
+        if uri.starts_with("data:") {
+            int k = uri.find(",")
+            data = __asset_b64(uri.substr(k + 1, uri.len()))
+        } else if uri != "" {
+            data = asset_bytes(__path_join(dir, __model_url_decode(uri)))
+        }
+        buffers[i] = data
+        return data
+    }
+    // (bytes, offset, stride, component type, components, count, normalized)
+    float[] floats(int acc) {
+        Json a = doc["accessors"][acc]
+        int count = a["count"].int_or(0)
+        int comps = __gltf_comps(a["type"].str_or("SCALAR"))
+        int ct = a["componentType"].int_or(5126)
+        bool norm = a["normalized"].bool_or(false)
+        float[] out = new float[count * comps]
+        if !a.has("bufferView") { return out }        // sparse-only / zero accessor
+        Json bv = doc["bufferViews"][a["bufferView"].int_or(0)]
+        string bytes = buffer(bv["buffer"].int_or(0))
+        int base = bv["byteOffset"].int_or(0) + a["byteOffset"].int_or(0)
+        int csize = __gltf_csize(ct)
+        int stride = bv["byteStride"].int_or(0)
+        if stride == 0 { stride = csize * comps }
+        for i in 0..count {
+            int o = base + i * stride
+            for c in 0..comps {
+                int p = o + c * csize
+                float v = 0.0
+                if ct == 5126 {
+                    v = __f32(bytes, p)
+                } else if ct == 5121 {
+                    v = float(bytes.code(p))
+                    if norm { v = v / 255.0 }
+                } else if ct == 5123 {
+                    v = float(__u16(bytes, p))
+                    if norm { v = v / 65535.0 }
+                } else if ct == 5125 {
+                    v = float(__u32(bytes, p))
+                } else if ct == 5120 {
+                    int x = bytes.code(p)
+                    if x > 127 { x -= 256 }
+                    v = float(x)
+                    if norm { v = max(v / 127.0, -1.0) }
+                } else if ct == 5122 {
+                    int x = __u16(bytes, p)
+                    if x > 32767 { x -= 65536 }
+                    v = float(x)
+                    if norm { v = max(v / 32767.0, -1.0) }
+                }
+                out[i * comps + c] = v
+            }
+        }
+        return out
+    }
+    int[] ints(int acc) {
+        float[] f = floats(acc)
+        int[] out = new int[len(f)]
+        for i in 0..len(f) { out[i] = int(f[i]) }
+        return out
+    }
+    Texture? texture(int ti) {
+        while textures.len() <= ti { textures.push(null) }
+        if let t = textures[ti] { return t }
+        Json tj = doc["textures"][ti]
+        if !tj.has("source") { return null }
+        int si = tj["source"].int_or(0)
+        Json img = doc["images"][si]
+        Texture? tex = null
+        string uri = img["uri"].str_or("")
+        if uri != "" && !uri.starts_with("data:") {
+            tex = assets.texture(__path_join(dir, __model_url_decode(uri)))
+        } else {
+            string bytes = ""
+            if uri.starts_with("data:") {
+                bytes = __asset_b64(uri.substr(uri.find(",") + 1, uri.len()))
+            } else {
+                Json bv = doc["bufferViews"][img["bufferView"].int_or(0)]
+                string b = buffer(bv["buffer"].int_or(0))
+                int o = bv["byteOffset"].int_or(0)
+                bytes = b.substr(o, o + bv["byteLength"].int_or(0))
+            }
+            int h = __gfx_texture_bytes(bytes, "{path}#image{si}")
+            if h == 0 { panic("cannot decode image {si} of '{path}': {last_error()}") }
+            tex = new Texture(h)
+        }
+        if tj.has("sampler") {
+            if doc["samplers"][tj["sampler"].int_or(0)]["magFilter"].int_or(9729) == 9728 { tex?.smooth(false) }
+        }
+        textures[ti] = tex
+        return tex
+    }
+}
+
+int __gltf_comps(string t) {
+    if t == "SCALAR" { return 1 }
+    if t == "VEC2" { return 2 }
+    if t == "VEC3" { return 3 }
+    if t == "VEC4" { return 4 }
+    if t == "MAT2" { return 4 }
+    if t == "MAT3" { return 9 }
+    if t == "MAT4" { return 16 }
+    return 1
+}
+int __gltf_csize(int ct) {
+    if ct == 5120 || ct == 5121 { return 1 }
+    if ct == 5122 || ct == 5123 { return 2 }
+    return 4
+}
+string __model_url_decode(string s) {
+    if !s.contains("%") { return s }
+    List<string> out = []
+    int i = 0
+    while i < s.len() {
+        if s.char_at(i) == "%" && i + 2 < s.len() + 0 {
+            string h = s.substr(i + 1, i + 3)
+            out.push(chr(__hex_val(h)))
+            i += 3
+        } else {
+            out.push(s.char_at(i))
+            i += 1
+        }
+    }
+    return out.join("")
+}
+int __hex_val(string h) {
+    int v = 0
+    for i in 0..h.len() {
+        int c = h.code(i)
+        int d = 0
+        if c >= 48 && c <= 57 { d = c - 48 } else if c >= 97 && c <= 102 { d = c - 87 } else if c >= 65 && c <= 70 { d = c - 55 }
+        v = v * 16 + d
+    }
+    return v
+}
+float __to_srgb(float c) {
+    if c <= 0.0031308 { return c * 12.92 }
+    return 1.055 * pow(c, 1.0 / 2.4) - 0.055
+}
+
+ModelData __gltf_load(string path) {
+    string raw = asset_bytes(path)
+    __Gltf g = new __Gltf(path)
+    string json_text = raw
+    if raw.len() >= 12 && __u32(raw, 0) == 0x46546C67 {
+        // GLB: header, JSON chunk, BIN chunk
+        int o = 12
+        json_text = ""
+        while o + 8 <= raw.len() {
+            int clen = __u32(raw, o)
+            int ctype = __u32(raw, o + 4)
+            if ctype == 0x4E4F534A { json_text = raw.substr(o + 8, o + 8 + clen) }
+            if ctype == 0x004E4942 { g.buffers = [raw.substr(o + 8, o + 8 + clen)] }
+            o += 8 + clen
+        }
+    }
+    g.doc = match json_parse(json_text) {
+        Ok(v) => v,
+        Err(e) => panic("cannot load model '{path}': {e}")
+    }
+    Json doc = g.doc
+    ModelData d = new ModelData()
+    d.path = path
+    // materials
+    for mj in doc["materials"].items() {
+        Json pbr = mj["pbrMetallicRoughness"]
+        List<Json> f = pbr["baseColorFactor"].items()
+        Color col = Color(1.0, 1.0, 1.0, 1.0)
+        if f.len() == 4 { col = Color(__to_srgb(f[0].float_or(1.0)), __to_srgb(f[1].float_or(1.0)), __to_srgb(f[2].float_or(1.0)), f[3].float_or(1.0)) }
+        Material m = new Material(col).metallic(pbr["metallicFactor"].float_or(1.0)).roughness(pbr["roughnessFactor"].float_or(1.0))
+        if pbr.has("baseColorTexture") {
+            if let t = g.texture(pbr["baseColorTexture"]["index"].int_or(0)) { m.texture(t) }
+        }
+        List<Json> e = mj["emissiveFactor"].items()
+        if e.len() == 3 { m.emissive(Color(__to_srgb(e[0].float_or(0.0)), __to_srgb(e[1].float_or(0.0)), __to_srgb(e[2].float_or(0.0)), 1.0)) }
+        if mj["alphaMode"].str_or("OPAQUE") != "BLEND" { m.color(col.with_alpha(1.0)) }
+        if mj["doubleSided"].bool_or(false) { m.double_sided(true) }
+        if mj["extensions"].has("KHR_materials_unlit") { m.unlit(true) }
+        d.materials.push(m)
+    }
+    int default_mat = d.materials.len()
+    d.materials.push(new Material(Color(0.8, 0.8, 0.8, 1.0)).roughness(0.6))
+    // meshes -> primitives
+    bool first_bounds = true
+    for mj in doc["meshes"].items() {
+        List<int> prims = []
+        for pj in mj["primitives"].items() {
+            int mode = pj["mode"].int_or(4)
+            if mode != 4 { continue }      // only triangle lists
+            Json at = pj["attributes"]
+            if !at.has("POSITION") { continue }
+            float[] pos = g.floats(at["POSITION"].int_or(0))
+            int n = len(pos) / 3
+            float[] nrm = if at.has("NORMAL") { g.floats(at["NORMAL"].int_or(0)) } else { new float[0] }
+            float[] uv = if at.has("TEXCOORD_0") { g.floats(at["TEXCOORD_0"].int_or(0)) } else { new float[0] }
+            float[] v = new float[n * 8]
+            for i in 0..n {
+                v[i * 8] = pos[i * 3]
+                v[i * 8 + 1] = pos[i * 3 + 1]
+                v[i * 8 + 2] = pos[i * 3 + 2]
+                if len(nrm) >= n * 3 {
+                    v[i * 8 + 3] = nrm[i * 3]
+                    v[i * 8 + 4] = nrm[i * 3 + 1]
+                    v[i * 8 + 5] = nrm[i * 3 + 2]
+                }
+                if len(uv) >= n * 2 {
+                    v[i * 8 + 6] = uv[i * 2]
+                    v[i * 8 + 7] = uv[i * 2 + 1]
+                }
+                Vec3 p = Vec3(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2])
+                if first_bounds {
+                    d.lo = p
+                    d.hi = p
+                    first_bounds = false
+                } else {
+                    d.lo = d.lo.min(p)
+                    d.hi = d.hi.max(p)
+                }
+            }
+            int[] idx = new int[0]
+            if pj.has("indices") {
+                idx = g.ints(pj["indices"].int_or(0))
+            } else {
+                idx = new int[n]
+                for i in 0..n { idx[i] = i }
+            }
+            Mesh mesh = Mesh.create(v, idx, len(nrm) < n * 3)
+            bool skinned = at.has("JOINTS_0") && at.has("WEIGHTS_0")
+            if skinned {
+                float[] js = g.floats(at["JOINTS_0"].int_or(0))
+                float[] ws = g.floats(at["WEIGHTS_0"].int_or(0))
+                float[] jw = new float[n * 8]
+                for i in 0..n {
+                    float sum = ws[i * 4] + ws[i * 4 + 1] + ws[i * 4 + 2] + ws[i * 4 + 3]
+                    if sum <= 0.0 { sum = 1.0 }
+                    for k in 0..4 {
+                        jw[i * 8 + k] = js[i * 4 + k]
+                        jw[i * 8 + 4 + k] = ws[i * 4 + k] / sum
+                    }
+                }
+                __gfx_mesh_skin(mesh.handle, jw)
+            }
+            prims.push(d.meshes.len())
+            d.meshes.push(mesh)
+            d.prim_material.push(pj["material"].int_or(default_mat))
+            d.prim_skinned.push(skinned)
+        }
+        d.mesh_prims.push(prims)
+    }
+    // nodes
+    List<Json> njs = doc["nodes"].items()
+    for i in 0..njs.len() {
+        Json nj = njs[i]
+        d.node_names.push(nj["name"].str_or("node{i}"))
+        d.node_mesh.push(nj["mesh"].int_or(-1))
+        d.node_skin.push(nj["skin"].int_or(-1))
+        List<int> ch = []
+        for c in nj["children"].items() { ch.push(c.int_or(0)) }
+        d.node_children.push(ch)
+        Vec3 t = Vec3(0.0, 0.0, 0.0)
+        Quat r = Quat(0.0, 0.0, 0.0, 1.0)
+        Vec3 s = Vec3(1.0, 1.0, 1.0)
+        List<Json> mt = nj["matrix"].items()
+        if mt.len() == 16 {
+            float[] m = new float[16]
+            for k in 0..16 { m[k] = mt[k].float_or(0.0) }
+            t = Vec3(m[12], m[13], m[14])
+            Vec3 c0 = Vec3(m[0], m[1], m[2])
+            Vec3 c1 = Vec3(m[4], m[5], m[6])
+            Vec3 c2 = Vec3(m[8], m[9], m[10])
+            s = Vec3(c0.length(), c1.length(), c2.length())
+            r = __quat_from_axes(c0 / max(s.x, 0.000001), c1 / max(s.y, 0.000001), c2 / max(s.z, 0.000001))
+        }
+        List<Json> tj = nj["translation"].items()
+        if tj.len() == 3 { t = Vec3(tj[0].float_or(0.0), tj[1].float_or(0.0), tj[2].float_or(0.0)) }
+        List<Json> rj = nj["rotation"].items()
+        if rj.len() == 4 { r = Quat(rj[0].float_or(0.0), rj[1].float_or(0.0), rj[2].float_or(0.0), rj[3].float_or(1.0)) }
+        List<Json> sj = nj["scale"].items()
+        if sj.len() == 3 { s = Vec3(sj[0].float_or(1.0), sj[1].float_or(1.0), sj[2].float_or(1.0)) }
+        d.rest_t.push(t)
+        d.rest_r.push(r)
+        d.rest_s.push(s)
+    }
+    // roots: the scene's nodes, or every node without a parent
+    int scene = doc["scene"].int_or(0)
+    List<Json> sroots = doc["scenes"][scene]["nodes"].items()
+    if sroots.len() > 0 {
+        for r in sroots { d.roots.push(r.int_or(0)) }
+    } else {
+        bool[] child = new bool[njs.len()]
+        for ch in d.node_children {
+            for c in ch { child[c] = true }
+        }
+        for i in 0..njs.len() {
+            if !child[i] { d.roots.push(i) }
+        }
+    }
+    // skins
+    for sj in doc["skins"].items() {
+        Skin k = new Skin()
+        k.name = sj["name"].str_or("")
+        List<Json> js = sj["joints"].items()
+        k.joints = new int[js.len()]
+        for i in 0..js.len() { k.joints[i] = js[i].int_or(0) }
+        k.inverse_bind = new Mat4[js.len()]
+        if sj.has("inverseBindMatrices") {
+            float[] m = g.floats(sj["inverseBindMatrices"].int_or(0))
+            for i in 0..js.len() {
+                int o = i * 16
+                k.inverse_bind[i] = Mat4(Vec4(m[o], m[o + 1], m[o + 2], m[o + 3]), Vec4(m[o + 4], m[o + 5], m[o + 6], m[o + 7]), Vec4(m[o + 8], m[o + 9], m[o + 10], m[o + 11]), Vec4(m[o + 12], m[o + 13], m[o + 14], m[o + 15]))
+            }
+        } else {
+            for i in 0..js.len() { k.inverse_bind[i] = Mat4::identity() }
+        }
+        if len(k.joints) > 64 { panic("model '{path}': skin '{k.name}' has {len(k.joints)} joints (at most 64 are supported)") }
+        d.skins.push(k)
+    }
+    // animations
+    List<Json> ajs = doc["animations"].items()
+    for ai in 0..ajs.len() {
+        Json aj = ajs[ai]
+        AnimationClip clip = new AnimationClip(aj["name"].str_or("animation{ai}"))
+        List<Json> samplers = aj["samplers"].items()
+        for cj in aj["channels"].items() {
+            Json tg = cj["target"]
+            string p = tg["path"].str_or("")
+            int path_k = if p == "translation" { 0 } else if p == "rotation" { 1 } else if p == "scale" { 2 } else { -1 }
+            if path_k < 0 || !tg.has("node") { continue }
+            Json sm = samplers[cj["sampler"].int_or(0)]
+            string ip = sm["interpolation"].str_or("LINEAR")
+            int interp = if ip == "STEP" { 1 } else if ip == "CUBICSPLINE" { 2 } else { 0 }
+            float[] times = g.floats(sm["input"].int_or(0))
+            float[] vals = g.floats(sm["output"].int_or(0))
+            if len(times) > 0 { clip.duration = max(clip.duration, times[len(times) - 1]) }
+            clip.channels.push(new AnimChannel(tg["node"].int_or(0), path_k, interp, times, vals))
+        }
+        d.clips.push(clip)
+    }
+    return d
+}
+
+// rotation from orthonormal basis columns
+Quat __quat_from_axes(Vec3 x, Vec3 y, Vec3 z) {
+    float tr = x.x + y.y + z.z
+    if tr > 0.0 {
+        float s = sqrt(tr + 1.0) * 2.0
+        return Quat((y.z - z.y) / s, (z.x - x.z) / s, (x.y - y.x) / s, 0.25 * s).normalize()
+    }
+    if x.x > y.y && x.x > z.z {
+        float s = sqrt(1.0 + x.x - y.y - z.z) * 2.0
+        return Quat(0.25 * s, (y.x + x.y) / s, (z.x + x.z) / s, (y.z - z.y) / s).normalize()
+    }
+    if y.y > z.z {
+        float s = sqrt(1.0 + y.y - x.x - z.z) * 2.0
+        return Quat((y.x + x.y) / s, 0.25 * s, (z.y + y.z) / s, (z.x - x.z) / s).normalize()
+    }
+    float s = sqrt(1.0 + z.z - x.x - y.y) * 2.0
+    return Quat((z.x + x.z) / s, (z.y + y.z) / s, 0.25 * s, (x.y - y.x) / s).normalize()
+}
+
+// ---------------------------------------------------------------- Wavefront OBJ
+
+ModelData __obj_load(string path) {
+    string text = asset_text(path)
+    string dir = __path_dir(path)
+    ModelData d = new ModelData()
+    d.path = path
+    List<Vec3> ps = []
+    List<Vec2> ts = []
+    List<Vec3> ns = []
+    Map<string, int> mat_index = new Map<string, int>()
+    // groups: one primitive per material
+    List<string> group_mat = []
+    List<List<float>> gverts = []
+    List<List<int>> gidx = []
+    List<Map<string, int>> gseen = []
+    int cur = -1
+    bool any_normals = false
+    for line0 in text.split("\n") {
+        string line = line0.trim()
+        if line == "" || line.starts_with("#") { continue }
+        List<string> w = __split_ws(line)
+        string k = w[0]
+        if k == "v" && w.len() >= 4 {
+            Vec3 p = Vec3(__model_pf(w[1]), __model_pf(w[2]), __model_pf(w[3]))
+            if ps.len() == 0 {
+                d.lo = p
+                d.hi = p
+            } else {
+                d.lo = d.lo.min(p)
+                d.hi = d.hi.max(p)
+            }
+            ps.push(p)
+        } else if k == "vt" && w.len() >= 3 {
+            ts.push(Vec2(__model_pf(w[1]), 1.0 - __model_pf(w[2])))
+        } else if k == "vn" && w.len() >= 4 {
+            ns.push(Vec3(__model_pf(w[1]), __model_pf(w[2]), __model_pf(w[3])))
+        } else if k == "mtllib" && w.len() >= 2 {
+            __obj_mtl(__path_join(dir, line.substr(7, line.len()).trim()), d, mat_index)
+        } else if k == "usemtl" && w.len() >= 2 {
+            cur = __obj_group(w[1], group_mat, gverts, gidx, gseen)
+        } else if k == "f" && w.len() >= 4 {
+            if cur < 0 { cur = __obj_group("", group_mat, gverts, gidx, gseen) }
+            List<int> face = []
+            for i in 1..w.len() {
+                string key = w[i]
+                Map<string, int> seen = gseen[cur]
+                if seen.has(key) {
+                    face.push(seen.get(key))
+                    continue
+                }
+                List<string> parts = key.split("/")
+                int vi = __obj_idx(parts[0], ps.len())
+                int ti = if parts.len() > 1 && parts[1] != "" { __obj_idx(parts[1], ts.len()) } else { -1 }
+                int ni = if parts.len() > 2 && parts[2] != "" { __obj_idx(parts[2], ns.len()) } else { -1 }
+                List<float> vs = gverts[cur]
+                int id = vs.len() / 8
+                Vec3 p = ps[vi]
+                vs.push(p.x)
+                vs.push(p.y)
+                vs.push(p.z)
+                if ni >= 0 {
+                    any_normals = true
+                    vs.push(ns[ni].x)
+                    vs.push(ns[ni].y)
+                    vs.push(ns[ni].z)
+                } else {
+                    vs.push(0.0)
+                    vs.push(0.0)
+                    vs.push(0.0)
+                }
+                if ti >= 0 {
+                    vs.push(ts[ti].x)
+                    vs.push(ts[ti].y)
+                } else {
+                    vs.push(0.0)
+                    vs.push(0.0)
+                }
+                seen[key] = id
+                face.push(id)
+            }
+            for i in 1..(face.len() - 1) {
+                gidx[cur].push(face[0])
+                gidx[cur].push(face[i])
+                gidx[cur].push(face[i + 1])
+            }
+        }
+    }
+    int default_mat = d.materials.len()
+    d.materials.push(new Material(Color(0.8, 0.8, 0.8, 1.0)).roughness(0.6))
+    List<int> prims = []
+    for gi in 0..group_mat.len() {
+        if gidx[gi].len() == 0 { continue }
+        Mesh m = Mesh.create(gverts[gi].to_array(), gidx[gi].to_array(), !any_normals)
+        prims.push(d.meshes.len())
+        d.meshes.push(m)
+        d.prim_material.push(mat_index.get_or(group_mat[gi], default_mat))
+        d.prim_skinned.push(false)
+    }
+    d.mesh_prims.push(prims)
+    d.node_names.push(path)
+    d.node_mesh.push(0)
+    d.node_skin.push(-1)
+    d.node_children.push([])
+    d.rest_t.push(Vec3(0.0, 0.0, 0.0))
+    d.rest_r.push(Quat(0.0, 0.0, 0.0, 1.0))
+    d.rest_s.push(Vec3(1.0, 1.0, 1.0))
+    d.roots.push(0)
+    return d
+}
+
+int __obj_group(string mat, List<string> group_mat, List<List<float>> gverts, List<List<int>> gidx, List<Map<string, int>> gseen) {
+    for i in 0..group_mat.len() {
+        if group_mat[i] == mat { return i }
+    }
+    group_mat.push(mat)
+    gverts.push([])
+    gidx.push([])
+    gseen.push(new Map<string, int>())
+    return group_mat.len() - 1
+}
+
+int __obj_idx(string s, int n) {
+    int i = parse_int(s).unwrap_or(0)
+    if i < 0 { return n + i }
+    return i - 1
+}
+
+List<string> __split_ws(string s) {
+    List<string> out = []
+    for p in s.replace("\t", " ").split(" ") {
+        if p != "" { out.push(p) }
+    }
+    return out
+}
+
+void __obj_mtl(string path, ModelData d, Map<string, int> index) {
+    string b = __asset_read(path)
+    if __is_null(b) { return }
+    string dir = __path_dir(path)
+    Material? cur = null
+    for line0 in b.split("\n") {
+        string line = line0.trim()
+        List<string> w = __split_ws(line)
+        if w.len() == 0 { continue }
+        if w[0] == "newmtl" && w.len() >= 2 {
+            Material m = new Material(Color(0.8, 0.8, 0.8, 1.0)).roughness(0.7)
+            index[w[1]] = d.materials.len()
+            d.materials.push(m)
+            cur = m
+        } else if let m = cur {
+            if w[0] == "Kd" && w.len() >= 4 {
+                m.color(Color(__to_srgb(__model_pf(w[1])), __to_srgb(__model_pf(w[2])), __to_srgb(__model_pf(w[3])), 1.0))
+            } else if w[0] == "Ke" && w.len() >= 4 {
+                m.emissive(Color(__to_srgb(__model_pf(w[1])), __to_srgb(__model_pf(w[2])), __to_srgb(__model_pf(w[3])), 1.0))
+            } else if w[0] == "d" && w.len() >= 2 {
+                m.alpha(__model_pf(w[1]))
+            } else if w[0] == "Ns" && w.len() >= 2 {
+                m.roughness(clamp(1.0 - sqrt(__model_pf(w[1]) / 1000.0), 0.05, 1.0))
+            } else if w[0] == "map_Kd" && w.len() >= 2 {
+                m.texture(assets.texture(__path_join(dir, w[w.len() - 1])))
+            }
+        }
+    }
+}
+
+float __model_pf(string s) { return parse_float(s).unwrap_or(0.0) }

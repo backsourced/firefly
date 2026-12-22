@@ -1,0 +1,158 @@
+// value structs: copy semantics, stored inline, no allocation for locals
+value struct Vec2 { float x, float y }
+impl Vec2 {
+    Vec2 add(self, Vec2 o) { return Vec2(self.x + o.x, self.y + o.y) }
+    Vec2 sub(self, Vec2 o) { return Vec2(self.x - o.x, self.y - o.y) }
+    Vec2 mul(self, float k) { return Vec2(self.x * k, self.y * k) }
+    Vec2 neg(self) { return Vec2(-self.x, -self.y) }
+    float dot(self, Vec2 o) { return self.x * o.x + self.y * o.y }
+    Vec2 with_x(self, float x) { return Vec2(x, self.y) }
+    Vec2 zero() { return Vec2(0.0, 0.0) }
+}
+
+// copies
+var a = Vec2(1.0, 2.0)
+var b = a
+b.x = 10.0
+b.y += 0.5
+print(a, b)
+var s = Vec2(1.0, 2.0)
+s = Vec2(s.y, s.x)
+print(s)
+
+void bump(Vec2 v) {
+    v.x = 99.0
+    print("inside", v.x)
+}
+bump(a)
+print("after", a.x)
+
+// operators, equality, methods
+print(a + b, a - b, a * 2.0, -a, a.dot(b), a == Vec2(1.0, 2.0), a != b, Vec2::zero())
+print(a.with_x(5.0), a)
+
+// nested values
+value struct Rect { Vec2 lo, Vec2 hi }
+var r = Rect(Vec2(0.0, 0.0), Vec2(2.0, 3.0))
+var r2 = r
+r2.hi.x = 7.0
+r2.lo = Vec2(-1.0, -1.0)
+print(r.hi.x, r2.hi.x, r2.lo.y, r.lo.y)
+
+// a class holding values inline
+class Body {
+    Vec2 pos
+    Vec2 vel
+    float mass
+    Body(Vec2 p, Vec2 v) { pos = p; vel = v; mass = 1.5 }
+    void step(float dt) { pos = pos + vel * dt }
+}
+Body body = new Body(Vec2(0.0, 0.0), Vec2(1.0, 2.0))
+body.step(0.5)
+body.pos.x += 10.0
+var p = body.pos
+p.y = -5.0
+print(body.pos, body.vel, body.mass, p)
+
+// arrays are flat and mutable in place
+Vec2[] pts = new Vec2[3]
+pts[1].x = 4.0
+pts[2] = Vec2(1.0, 1.0)
+pts[2].y *= 3.0
+Vec2 sum = Vec2(0.0, 0.0)
+for q in pts { sum = sum + q }
+print(pts.len(), pts[1], pts[2], sum)
+Vec2[] lit = [Vec2(1.0, 2.0), Vec2(3.0, 4.0)]
+var cp = lit.copy()
+cp[0].x = 100.0
+print(lit[0].x, cp[0].x)
+for i in 0..lit.len() { lit[i] = lit[i] * 2.0 }
+print(lit)
+
+// lists, maps, options, tuples, enums
+List<Vec2> l = [Vec2(1.0, 1.0)]
+l.push(Vec2(2.0, 2.0))
+var t = l[0]
+t.x = 9.0
+print(l[0], t, l.len())
+l[0] = t
+print(l, l.map(v -> v.x + v.y))
+Map<string, Vec2> named = new Map<string, Vec2>()
+named["home"] = Vec2(3.0, 4.0)
+print(named["home"], named.has("away"))
+Map<Vec2, string> grid = new Map<Vec2, string>()
+grid[Vec2(1.0, 2.0)] = "tree"
+grid[Vec2(3.0, 4.0)] = "rock"
+grid[Vec2(1.0, 2.0)] = "big tree"
+print(grid.len(), grid[Vec2(1.0, 2.0)], grid.has(Vec2(3.0, 4.0)), grid.has(Vec2(0.0, 0.0)))
+Option<Vec2> found(bool ok) { if ok { return Some(Vec2(5.0, 6.0)) } return None }
+print(found(true), found(false))
+if let Some(v) = found(true) { print("found", v.x) }
+(Vec2, int) pair = (Vec2(1.0, 0.0), 3)
+var (pv, pn) = pair
+print(pv, pn)
+enum Shape { Dot(Vec2), Box(Rect) }
+float area(Shape sh) {
+    return match sh {
+        Dot(_) => 0.0,
+        Box(bx) => (bx.hi.x - bx.lo.x) * (bx.hi.y - bx.lo.y)
+    }
+}
+print(area(Dot(a)), area(Box(r)))
+
+// closures, function values, generics
+var shift = Vec2(1.0, 1.0)
+fn(Vec2) -> Vec2 mover = v -> v + shift
+print(mover(a))
+T twice<T>(T x, fn(T) -> T f) { return f(f(x)) }
+print(twice(a, mover))
+value struct Pair<T> { T first, T second }
+Pair<Vec2> pp = Pair(a, b)
+pp.second.x = 0.0
+print(pp.first, pp.second)
+var pick = if a.x > 0.0 { a } else { b }
+print(pick)
+
+// values with references inside (kept alive by the collector)
+value struct Named { string name, int n }
+Named[] ns = new Named[200]
+for i in 0..200 { ns[i] = Named("item" + str(i), i) }
+List<string> junk = []
+for i in 0..20000 { junk.push("garbage " + str(i)) }
+print(ns[7].name, ns[199].name, ns[199].n)
+
+// a global value used by a function
+Vec2 origin = Vec2(0.5, 0.5)
+Vec2 from_origin(Vec2 v) { return v - origin }
+origin.x = 1.0
+print(from_origin(a))
+
+// interfaces / virtual calls returning values
+interface Mover { Vec2 next(Vec2 v) }
+class Doubler implements Mover { Vec2 next(Vec2 v) { return v * 2.0 } }
+class Halver implements Mover { Vec2 next(Vec2 v) { return v * 0.5 } }
+List<Mover> ms = [new Doubler(), new Halver()]
+for m in ms { print(m.next(a)) }
+
+// exceptions
+Vec2 checked(float x) throws {
+    if x < 0.0 { throw new ValueError("negative") }
+    return Vec2(x, x)
+}
+try {
+    print(checked(2.0))
+    print(checked(-1.0))
+} catch (ValueError e) {
+    print("caught", e.message)
+}
+
+// JSON and reflection
+print(to_json(a), to_json(r))
+Result<Vec2, string> back = from_json("\{\"x\": 1.5, \"y\": -2.0\}")
+print(back)
+print(type_name(a), fields(a))
+
+// units inside a value
+value struct Motion { float<m> dist, float<s> time }
+var mo = Motion(100 m, 9.58 s)
+print("{mo.dist / mo.time:.2}")

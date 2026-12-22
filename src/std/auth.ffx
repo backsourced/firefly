@@ -1,0 +1,128 @@
+// ---------------------------------------------------------------- crypto and auth
+// Hashing, encoding, secure randomness and password storage (rt/src/backend/crypto.rs), and
+// the session / CSRF / rate-limit / CORS middleware of `Server`:
+//
+//   string h = hash_password("hunter2")            // argon2id, "$argon2id$v=19$..." (store this)
+//   verify_password("hunter2", h)                   // true
+//   sha256("abc"), hmac_sha256(key, msg)            // lower-case hex
+//   base64_encode(s), base64_decode(s)?, random_token(), uuid()
+//
+//   app.use_sessions(env("SESSION_SECRET"))         // signed cookie, HttpOnly, SameSite=Lax
+//   app.post("/login", req -> { req.session.set("user", name); ... })
+//   app.use_csrf()                                  // forms: csrf_field(req); fetch: X-CSRF-Token
+//   app.use_rate_limit(100, 60000)                  // per client IP: 100 requests a minute
+//   app.use_cors(["https://example.com"])           // or ["*"]
+
+/// Standard base64 (with `=` padding).
+string base64_encode(string s) { return __b64_encode(s, false) }
+/// URL-safe base64 without padding (for tokens, URLs and cookies).
+string base64url_encode(string s) { return __b64_encode(s, true) }
+/// Decodes either alphabet, with or without padding; None for anything else.
+Option<string> base64_decode(string s) {
+    string d = __b64_decode(s)
+    if __is_null(d) { return None }
+    return Some(d)
+}
+
+/// A cryptographically random token: `bytes` random bytes as URL-safe base64.
+string random_token(int bytes = 32) { return base64url_encode(random_bytes(bytes)) }
+
+/// Hashes a password with argon2id (random salt, OWASP parameters). Store the whole string.
+string hash_password(string password) {
+    string h = __hash_password(password)
+    if __is_null(h) { panic("hash_password failed") }
+    return h
+}
+
+/// `value.signature` with an HMAC-SHA256 signature (URL-safe base64).
+string sign_value(string value, string secret) { return __sign(value, secret) }
+/// The value of a string made by `sign_value` with the same secret; None if it was altered.
+Option<string> unsign_value(string signed, string secret) {
+    string v = __unsign(signed, secret)
+    if __is_null(v) { return None }
+    return Some(v)
+}
+
+/// Session data of one client (see `Server.use_sessions`): string keys and values, kept in a
+/// signed, expiring cookie (so keep it small: about 4 KB at most).
+class Session {
+    Map<string, string> values
+    bool changed
+    bool destroyed
+    Session() {
+        values = new Map<string, string>()
+        changed = false
+        destroyed = false
+    }
+    string get(string key, string fallback = "") { return values.get_or(key, fallback) }
+    bool has(string key) { return values.has(key) }
+    void set(string key, string value) {
+        values[key] = value
+        changed = true
+    }
+    void remove(string key) {
+        if values.remove(key) { changed = true }
+    }
+    /// Forgets everything (log out): the cookie is deleted.
+    void clear() {
+        values.clear()
+        destroyed = true
+        changed = true
+    }
+    List<string> keys() { return values.keys() }
+    string to_string() { return "Session({values.len()} values)" }
+}
+
+void __load_session(Server app, Request req) {
+    if app.session_secret == "" { return }
+    string raw = req.cookie(app.session_cookie)
+    if raw == "" { return }
+    match unsign_value(raw, app.session_secret) {
+        Some(v) => {
+            match base64_decode(v) {
+                Some(text) => {
+                    match json_parse(text) {
+                        Ok(j) => {
+                            if j["e"].int_or(0) < unix_time_ms() { return }
+                            Json vals = j["v"]
+                            match vals {
+                                JObj(m) => { for k, x in m { req.session.values[k] = x.str_or("") } },
+                                _ => {}
+                            }
+                        },
+                        Err(_) => {}
+                    }
+                },
+                None => {}
+            }
+        },
+        None => {}
+    }
+}
+
+void __save_session(Server app, Request req, Response resp) {
+    if app.session_secret == "" || !req.session.changed { return }
+    string secure = if req.secure || app.cookie_secure { "; Secure" } else { "" }
+    if req.session.destroyed && req.session.values.len() == 0 {
+        resp.set_cookie(app.session_cookie, "", "Path=/; HttpOnly; SameSite=Lax; Max-Age=0" + secure)
+        return
+    }
+    Map<string, Json> vals = new Map<string, Json>()
+    for k, v in req.session.values { vals[k] = JStr(v) }
+    Json payload = Json.object().set("e", unix_time_ms() + app.session_max_age * 1000).set("v", JObj(vals))
+    string value = sign_value(base64url_encode(payload.to_string()), app.session_secret)
+    resp.set_cookie(app.session_cookie, value, "Path=/; HttpOnly; SameSite=Lax; Max-Age={app.session_max_age}" + secure)
+}
+
+/// The CSRF token of the client's session (created on first use). Needs `use_sessions`.
+string csrf_token(Request req) {
+    string t = req.session.get("_csrf")
+    if t == "" {
+        t = random_token(24)
+        req.session.set("_csrf", t)
+    }
+    return t
+}
+
+/// A hidden form field carrying the CSRF token: put it inside every <form method="post">.
+string csrf_field(Request req) { return "<input type=\"hidden\" name=\"_csrf\" value=\"" + csrf_token(req) + "\">" }

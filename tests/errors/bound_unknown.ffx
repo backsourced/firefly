@@ -1,0 +1,3 @@
+// expect: unknown bound 'Numbr'
+T id<T extends Numbr>(T x) { return x }
+print(id(1))

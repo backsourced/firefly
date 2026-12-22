@@ -255,6 +255,7 @@ static void program_thread_body(void) {
     ff_stack_base = (char *)&top + 64;
     firefly_user_main();
     ff_flush();
+    ff_gc_report();
 }
 
 #define BIG_STACK ((size_t)1 << 30)

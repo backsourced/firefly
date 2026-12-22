@@ -162,6 +162,7 @@ static void list_push(i64 l, i64 v, int poll) {
         i64 ncap = cap == 0 ? 4 : cap * 2;
         i64 nd = W(ff_alloc((size_t)ncap * 8, RD(l, 3) & 1));
         if (len > 0) memcpy(P(nd), P(RD(l, 2)), (size_t)len * 8);
+        ff_wb(&RD(l, 2)); /* the old buffer was copied into an unscanned new one */
         RD(l, 2) = nd;
         RD(l, 1) = ncap;
     }
@@ -175,6 +176,7 @@ i64 firefly_list_pop(i64 l, i64 line) {
     if (len == 0) ff_rt_error(line, "pop from an empty list");
     i64 *d = (i64 *)P(RD(l, 2));
     i64 v = d[len - 1];
+    ff_wb(&d[len - 1]);
     d[len - 1] = 0;
     RD(l, 0) = len - 1;
     return v;
@@ -200,6 +202,7 @@ i64 firefly_list_remove(i64 l, i64 i, i64 line) {
     }
     i64 *d = (i64 *)P(RD(l, 2));
     i64 v = d[i];
+    ff_wb(&d[i]);
     for (i64 k = i; k < len - 1; k++) d[k] = d[k + 1];
     d[len - 1] = 0;
     RD(l, 0) = len - 1;
@@ -208,6 +211,7 @@ i64 firefly_list_remove(i64 l, i64 i, i64 line) {
 void firefly_list_clear(i64 l) {
     RD(l, 0) = 0;
     RD(l, 1) = 0;
+    ff_wb(&RD(l, 2));
     RD(l, 2) = 0;
 }
 
@@ -225,6 +229,15 @@ static u64 splitmix(u64 x) {
     return x ^ (x >> 31);
 }
 static u64 hash_key(i64 kind, i64 k) {
+    if ((kind & 0xff) == 2) { /* boxed value-type key of (kind >> 8) bytes, compared bytewise */
+        u64 h = 0xcbf29ce484222325ull;
+        const u8 *b = (const u8 *)P(k);
+        for (i64 i = 0; i < (kind >> 8); i++) {
+            h ^= b[i];
+            h *= 0x100000001b3ull;
+        }
+        return splitmix(h);
+    }
     if (kind == 1) {
         u64 h = 0xcbf29ce484222325ull;
         size_t n;
@@ -238,6 +251,7 @@ static u64 hash_key(i64 kind, i64 k) {
     return splitmix((u64)k);
 }
 static int keys_eq(i64 kind, i64 a, i64 b) {
+    if ((kind & 0xff) == 2) return memcmp(P(a), P(b), (size_t)(kind >> 8)) == 0;
     if (kind == 1) {
         size_t x, y;
         const u8 *pa = ff_bytes(a, &x), *pb = ff_bytes(b, &y);
@@ -253,6 +267,10 @@ static u64 next_pow2(u64 x) {
 static void alloc_tables(MapObj *mo, i64 cap_e) {
     mo->cap_e = cap_e;
     mo->cap_i = (i64)next_pow2((u64)(cap_e * 2));
+    ff_wb(&mo->keys); /* map_clear / rebuild: the old tables are logged while marking */
+    ff_wb(&mo->vals);
+    ff_wb(&mo->live);
+    ff_wb(&mo->idx);
     mo->keys = W(ff_alloc((size_t)cap_e * 8, mo->kptr != 0));
     mo->vals = W(ff_alloc((size_t)cap_e * 8, mo->vptr != 0));
     mo->live = W(ff_alloc((size_t)cap_e, 0));
@@ -315,6 +333,7 @@ i64 firefly_map_get(i64 mp, i64 key, i64 line) {
 void firefly_map_set(i64 mp, i64 key, i64 val) {
     i64 e = map_find(M(mp), key);
     if (e >= 0) {
+        ff_wb(&((i64 *)P(M(mp)->vals))[e]);
         ((i64 *)P(M(mp)->vals))[e] = val;
         return;
     }
@@ -337,6 +356,7 @@ i64 firefly_map_remove(i64 mp, i64 key) {
     if (e < 0) return 0;
     MapObj *mo = M(mp);
     ((u8 *)P(mo->live))[e] = 0;
+    ff_wb(&((i64 *)P(mo->vals))[e]);
     ((i64 *)P(mo->vals))[e] = 0;
     mo->len--;
     return 1;

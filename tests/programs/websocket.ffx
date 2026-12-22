@@ -1,0 +1,112 @@
+// WebSocket round trip: a server with an OO handler (rooms, broadcast, binary, close codes) and
+// a closure-style echo endpoint, driven by native clients in the same program.
+class Chat extends WebSocketHandler {
+    Atomic opened
+    Chat() {
+        super()
+        opened = new Atomic(0)
+    }
+    override void on_open(WebSocket ws) {
+        opened.add(1)
+        ws.data["name"] = ws.request.query_param("name", "anon")
+        ws.join("room:" + ws.request.param("room"))
+        ws.send("welcome " + ws.data["name"])
+    }
+    override void on_message(WebSocket ws, string msg) {
+        if msg == "bye" {
+            ws.close(4001, "see you")
+            return
+        }
+        ws.broadcast("room:" + ws.request.param("room"), ws.data["name"] + ": " + msg)
+        ws.send("sent")
+    }
+    override void on_binary(WebSocket ws, string data) {
+        ws.send_binary(data + data)
+    }
+}
+
+Server app = new Server()
+Chat chat = new Chat()
+app.ws("/chat/:room", chat)
+app.ws("/echo", ws -> {
+    ws.on_message(m -> ws.send("echo: " + m))
+})
+app.get("/", req -> Response.text("plain http still works"))
+int port = app.start(0)
+string base = "ws://127.0.0.1:{port}"
+
+// a client that records what it receives
+class Recorder extends WebSocketHandler {
+    string name
+    List<string> got
+    int close_code
+    string close_reason
+    bool opened
+    Recorder(string name) {
+        super()
+        this.name = name
+        got = new List<string>()
+        close_code = 0
+        close_reason = ""
+        opened = false
+    }
+    override void on_open(WebSocket ws) { opened = true }
+    override void on_message(WebSocket ws, string m) { got.push(m) }
+    override void on_binary(WebSocket ws, string d) { got.push("binary {d.len()} bytes: {d}") }
+    override void on_close(WebSocket ws, int code, string reason) {
+        close_code = code
+        close_reason = reason
+    }
+}
+
+Recorder ra = new Recorder("ada")
+Recorder rb = new Recorder("bob")
+WebSocket a = ws_connect(base + "/chat/lobby?name=ada", ra)
+WebSocket b = ws_connect(base + "/chat/lobby?name=bob", rb)
+print(ws_run_until(() -> ra.got.len() >= 1 && rb.got.len() >= 1, 5000), ra.opened, rb.opened)
+print(ra.got[0], "|", rb.got[0])
+print("room size", app.room_size("room:lobby"), "websockets", app.websockets())
+a.send("hello everyone")
+ws_run_until(() -> ra.got.len() >= 2 && rb.got.len() >= 2, 5000)
+print(ra.got[1], "|", rb.got[1])
+b.send_binary("xy")
+ws_run_until(() -> rb.got.len() >= 3, 5000)
+print(rb.got[2])
+app.broadcast("room:lobby", "server says hi")
+ws_run_until(() -> ra.got.len() >= 3 && rb.got.len() >= 4, 5000)
+print(ra.got[2], "|", rb.got[3])
+// a large message (several frames' worth of TCP segments)
+a.send("x".repeat(200000))
+ws_run_until(() -> rb.got.len() >= 5, 5000)
+print(rb.got[4].len())
+
+// server-initiated close with an application code
+a.send("bye")
+ws_run_until(() -> ra.close_code != 0, 5000)
+print("a closed:", ra.close_code, ra.close_reason, a.is_open())
+
+// client-initiated close
+b.close(1000, "done")
+ws_run_until(() -> rb.close_code != 0, 5000)
+print("b closed:", rb.close_code, b.is_open())
+
+// closure-style endpoint and client
+List<string> echoes = []
+bool echo_open = false
+WebSocket e = ws_connect(base + "/echo", ws -> {
+    ws.on_open(() -> { ws.send("one"); ws.send("two") })
+    ws.on_message(m -> echoes.push(m))
+})
+ws_run_until(() -> echoes.len() >= 2, 5000)
+print(echoes)
+e.close()
+
+// a route that does not exist, and a server that is not there
+Recorder rc = new Recorder("c")
+ws_connect(base + "/nope", rc)
+ws_run_until(() -> rc.close_code != 0, 5000)
+print("no route:", rc.close_code, rc.close_reason)
+print(http_get("http://127.0.0.1:{port}/").unwrap().body)
+ws_run_until(() -> app.websockets() == 0, 5000)
+print("opened on server:", chat.opened.get(), "open now:", app.websockets())
+app.stop()

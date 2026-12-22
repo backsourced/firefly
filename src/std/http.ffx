@@ -5,9 +5,11 @@
 //     app.post("/echo", req -> Response.text(req.body))
 //     app.static_dir("/assets", "public")
 //     app.listen(8080)
-// Every connection is served on its own thread, in parallel (keep-alive supported); handlers
-// that share mutable state must synchronize it (Mutex, Atomic). A handler that panics
-// produces a 500 response; the server keeps running.
+// An event-driven I/O core (rt/src/backend/server.rs: epoll/kqueue via mio) holds every
+// connection — thousands of idle keep-alive or WebSocket connections cost no thread — and hands
+// complete requests to a pool of `workers` threads that run the handlers in parallel. Handlers
+// that share mutable state must synchronize it (Mutex, Atomic). A handler that panics produces
+// a 500 response; the server keeps running. HTTPS: `app.listen_tls(443, "cert.pem", "key.pem")`.
 //     Response r = http_get("http://localhost:8080/users/7")?
 //     print(r.status, r.header("content-type"), r.body)
 
@@ -28,6 +30,10 @@ class Request {
     string body
     /// Address of the client ("ip:port").
     string remote
+    /// True when the request came over HTTPS (`listen_tls`).
+    bool secure
+    /// The session (`app.use_sessions(secret)`): signed-cookie key/value storage.
+    Session session
     Request() {
         method = "GET"
         path = "/"
@@ -39,6 +45,8 @@ class Request {
         query = new Map<string, string>()
         body = ""
         remote = ""
+        secure = false
+        session = new Session()
     }
     /// Header value ("" when missing); the name is case-insensitive.
     string header(string name) { return headers.get_or(name.lower(), "") }
@@ -61,6 +69,17 @@ class Request {
     string cookie(string name) { return cookies().get_or(name, "") }
     /// The body as an HTML form (application/x-www-form-urlencoded).
     Map<string, string> form() { return parse_query(body) }
+    /// The client's IP address (without the port).
+    string ip() {
+        int i = remote.len() - 1
+        while i >= 0 {
+            if remote.char_at(i) == ":" { break }
+            i -= 1
+        }
+        string h = if i > 0 { remote.substr(0, i) } else { remote }
+        if h.starts_with("[") && h.ends_with("]") { h = h.substr(1, h.len() - 1) }
+        return h
+    }
 }
 
 class Response {
@@ -243,11 +262,15 @@ bool __route_match(List<string> pat, List<string> segs, Map<string, string> para
     return i == segs.len()
 }
 
-Request __http_request(List<string> m, string remote) {
+Request __http_request(List<string> m, string remote) { return __http_request_at(m, 0, remote) }
+
+/// A request from the runtime's field list starting at `at`: method, target, version,
+/// name, value, ..., body.
+Request __http_request_at(List<string> m, int at, string remote) {
     Request req = new Request()
-    req.method = m[0].upper()
-    req.target = m[1]
-    req.version = m[2]
+    req.method = m[at].upper()
+    req.target = m[at + 1]
+    req.version = m[at + 2]
     int q = req.target.find("?")
     if q >= 0 {
         req.path = req.target.substr(0, q)
@@ -257,7 +280,7 @@ Request __http_request(List<string> m, string remote) {
         req.path = req.target
     }
     int n = m.len()
-    int i = 3
+    int i = at + 3
     while i + 1 < n - 1 {
         string k = m[i].lower()
         if req.headers.has(k) {
@@ -300,34 +323,11 @@ string __http_serialize(Response r, bool head, bool keep_alive) {
     return concat_all(out)
 }
 
-void __http_conn(Server app, int c) {
-    __net_set_timeout(c, app.keep_alive_ms)
-    string remote = __net_peer(c)
-    while true {
-        List<string> m = __http_read_request(c, app.max_body)
-        if m.len() == 0 { break }
-        if m[0] == "!" {
-            int code = parse_int(m[1]).unwrap_or(400)
-            __net_write(c, __http_serialize(Response.error(code, m[2]), false, false))
-            break
-        }
-        Request req = __http_request(m, remote)
-        Response resp = app.handle(req)
-        string conn = req.header("connection").lower()
-        bool keep = if req.version == "HTTP/1.0" { conn == "keep-alive" } else { conn != "close" }
-        // connections are served in parallel: the count is atomic
-        int n = app.served.add(1)
-        if app.max_requests > 0 && n >= app.max_requests { keep = false }
-        if app.stopped { keep = false }
-        if !__net_write(c, __http_serialize(resp, req.method == "HEAD", keep)) { break }
-        if app.max_requests > 0 && n >= app.max_requests { app.stop() }
-        if !keep { break }
-    }
-    __net_close(c)
-}
+struct __WsRoute { List<string> segs, WebSocketHandler handler }
 
 class Server {
     List<__Route> routes
+    List<__WsRoute> ws_routes
     List<string> static_prefixes
     List<string> static_dirs
     List<fn(Request) -> Option<Response>> befores
@@ -336,11 +336,35 @@ class Server {
     bool logging
     /// Stop after this many requests (0 = never); handy for tests and benchmarks.
     int max_requests
-    /// Largest accepted request body in bytes.
+    /// Largest accepted request body in bytes (larger: 413).
     int max_body
+    /// Largest request head (request line + headers) in bytes (larger: 431).
+    int max_header
     /// How long an idle keep-alive connection stays open.
     int keep_alive_ms
-    /// Requests answered so far (`served.get()`); updated by all connection threads.
+    /// Time allowed to receive a request's headers / its body (then 408).
+    int header_timeout_ms
+    int body_timeout_ms
+    /// A connection whose client does not read its response for this long is closed.
+    int write_timeout_ms
+    /// Open connections at most; beyond it new connections wait in the kernel's backlog.
+    int max_connections
+    /// Threads running handlers at the start; more are added (up to `max_workers`) while all
+    /// are busy and requests wait, e.g. when handlers block on a database.
+    int workers
+    int max_workers
+    Atomic __nworkers
+    List<Thread<bool>> __pool
+    Mutex __pool_lock
+    /// Complete requests waiting for a worker at most; then reading pauses (backpressure).
+    int queue_size
+    /// Largest WebSocket message in bytes (larger: close 1009).
+    int ws_max_message
+    /// An idle WebSocket is pinged after this long and closed if no pong follows as long again.
+    int ws_ping_ms
+    /// On stop(): how long requests in progress may take before connections are dropped.
+    int shutdown_timeout_ms
+    /// Requests answered so far (`served.get()`); updated by all worker threads.
     Atomic served
     bool stopped
     // 1 once stop() has begun (only one caller performs it)
@@ -348,8 +372,21 @@ class Server {
     int listener
     string host
     int port
+    // event loop handle (rt/src/backend/server.rs), TLS configuration handle
+    int core
+    int tls
+    // open WebSocket connections by id, guarded by ws_lock
+    Map<int, WebSocket> sockets
+    Mutex ws_lock
+    // sessions / middleware settings
+    string session_secret
+    string session_cookie
+    int session_max_age
+    /// Mark cookies `Secure` even without TLS here (e.g. behind an HTTPS proxy).
+    bool cookie_secure
     Server() {
         routes = new List<__Route>()
+        ws_routes = new List<__WsRoute>()
         static_prefixes = new List<string>()
         static_dirs = new List<string>()
         befores = new List<fn(Request) -> Option<Response>>()
@@ -357,13 +394,35 @@ class Server {
         logging = false
         max_requests = 0
         max_body = 16 * 1024 * 1024
+        max_header = 64 * 1024
         keep_alive_ms = 5000
+        header_timeout_ms = 10000
+        body_timeout_ms = 60000
+        write_timeout_ms = 30000
+        max_connections = 50000
+        workers = max(4, cpu_count() * 2)
+        max_workers = 256
+        __nworkers = new Atomic(0)
+        __pool = new List<Thread<bool>>()
+        __pool_lock = new Mutex()
+        queue_size = 1024
+        ws_max_message = 16 * 1024 * 1024
+        ws_ping_ms = 30000
+        shutdown_timeout_ms = 5000
         served = new Atomic(0)
         stopped = false
         stopping = new Atomic(0)
         listener = -1
         host = "0.0.0.0"
         port = 0
+        core = -1
+        tls = 0
+        sockets = new Map<int, WebSocket>()
+        ws_lock = new Mutex()
+        session_secret = ""
+        session_cookie = "ffsession"
+        session_max_age = 7 * 24 * 3600
+        cookie_secure = false
     }
     /// Adds a route. Patterns: "/users/:id" (named segment), "/files/*path" (rest of the path).
     void route(string method, string pattern, fn(Request) -> Response handler) {
@@ -374,6 +433,19 @@ class Server {
     void put(string pattern, fn(Request) -> Response h) { route("PUT", pattern, h) }
     void patch(string pattern, fn(Request) -> Response h) { route("PATCH", pattern, h) }
     void delete(string pattern, fn(Request) -> Response h) { route("DELETE", pattern, h) }
+    /// A WebSocket endpoint served by a handler object (one object for all its connections;
+    /// keep per-connection state in `ws.data` or keyed by `ws.id()`).
+    void ws(string pattern, WebSocketHandler handler) { ws_routes.push(__WsRoute(__path_segments(pattern), handler)) }
+    /// A WebSocket endpoint set up per connection: `app.ws("/chat", ws -> { ws.on_message(m -> ws.send(m)) })`.
+    void ws(string pattern, fn(WebSocket) -> void setup) { this.ws(pattern, new __FnWsHandler(setup)) }
+    /// Sends a text message to every WebSocket in `room` (see `WebSocket.join`).
+    void broadcast(string room, string message) { if core > 0 { __srv_ws_broadcast(core, room, message, false, 0) } }
+    void broadcast_binary(string room, string data) { if core > 0 { __srv_ws_broadcast(core, room, data, true, 0) } }
+    /// WebSockets currently in `room`.
+    int room_size(string room) { return if core > 0 { __srv_room_size(core, room) } else { 0 } }
+    /// Open connections (HTTP and WebSocket).
+    int connections() { return if core > 0 { __srv_stats(core)[0] } else { 0 } }
+    int websockets() { return if core > 0 { __srv_stats(core)[1] } else { 0 } }
     /// Serves files under `dir` at URL paths starting with `prefix` (GET and HEAD).
     void static_dir(string prefix, string dir) {
         string p = prefix
@@ -403,12 +475,20 @@ class Server {
         }
         return None
     }
-    Response __dispatch(Request req) {
+    Option<Response> __run_befores(Request req) {
+        __load_session(this, req)
         for b in befores {
             match b(req) {
-                Some(r) => { return r },
+                Some(r) => { return Some(r) },
                 None => {}
             }
+        }
+        return None
+    }
+    Response __dispatch(Request req) {
+        match __run_befores(req) {
+            Some(r) => { return r },
+            None => {}
         }
         List<string> segs = __path_segments(req.path)
         List<string> allowed = new List<string>()
@@ -447,6 +527,7 @@ class Server {
             bool bad = __catch(() -> { a(req, resp) })
             if bad { eprint("error: after-middleware panicked: {__panic_message()}") }
         }
+        __save_session(this, req, resp)
         if logging {
             float ms = (clock() - t0) * 1000.0
             eprint("{req.method} {req.target} {resp.status} {ms:.2}ms")
@@ -465,34 +546,235 @@ class Server {
         this.stopping.set(0)
         return Ok(this.port)
     }
-    /// Accepts connections until `stop()` is called (or `max_requests` is reached).
+    /// Serve HTTPS: PEM certificate chain and private key files (call before serve/start).
+    Result<bool, string> use_tls(string cert_file, string key_file) {
+        int t = __srv_tls(cert_file, key_file)
+        if t < 0 { return Err(__srv_error()) }
+        tls = t
+        return Ok(true)
+    }
+    /// Serves until `stop()` is called (or `max_requests` is reached).
     void serve() {
         if listener < 0 { panic("Server.serve: call bind(port) first") }
-        while !stopped {
-            int c = __net_accept(listener)
-            if stopped {
-                if c >= 0 { __net_close(c) }
-                break
-            }
-            if c < 0 {
-                sleep_ms(10)
-                continue
-            }
-            go(() -> { __http_conn(this, c) })
-        }
+        List<int> cfg = [max_body, keep_alive_ms, header_timeout_ms, body_timeout_ms, write_timeout_ms,
+                         max_connections, queue_size, ws_max_message, ws_ping_ms, shutdown_timeout_ms, max_header]
+        int h = __srv_start(listener, tls, cfg)
+        if h < 0 { panic("cannot start the server: " + __srv_error()) }
+        core = h
+        if stopped { __srv_stop(h) }
+        __nworkers.set(0)
+        __pool = new List<Thread<bool>>()
+        for i in 0..max(1, workers) { __add_worker(h) }
+        __srv_wait(h)
+        __pool_lock.lock()
+        List<Thread<bool>> pool = __pool
+        __pool_lock.unlock()
+        join_all(pool)
         __net_close(listener)
         listener = -1
+        __srv_free(h)
     }
+    void __add_worker(int h) {
+        __nworkers.add(1)
+        __pool_lock.lock()
+        __pool.push(go(() -> { this.__worker(h) }))
+        __pool_lock.unlock()
+    }
+    void __worker(int h) {
+        while true {
+            List<string> e = __srv_next(h)
+            string k = e[0]
+            if k == "X" { break }
+            if __srv_saturated(h) && __nworkers.get() < max_workers { __add_worker(h) }
+            if k == "R" || k == "S" {
+                __serve_request(h, e)
+            } else if k == "T" || k == "B" {
+                __ws_event(h, e)
+            } else if k == "C" {
+                __ws_closed(e)
+            }
+        }
+    }
+    void __serve_request(int h, List<string> e) {
+        int conn = parse_int(e[1]).unwrap_or(0)
+        Request req = __http_request_at(e, 3, e[2])
+        req.secure = e[0] == "S"
+        if ws_routes.len() > 0 && req.header("upgrade").lower() == "websocket" {
+            List<string> segs = __path_segments(req.path)
+            for r in ws_routes {
+                Map<string, string> params = new Map<string, string>()
+                if __route_match(r.segs, segs, params) {
+                    req.params = params
+                    __ws_upgrade(h, conn, req, r.handler)
+                    return
+                }
+            }
+        }
+        Response resp = handle(req)
+        string c = req.header("connection").lower()
+        bool keep = if req.version == "HTTP/1.0" { c == "keep-alive" } else { c != "close" }
+        int n = served.add(1)
+        if max_requests > 0 && n >= max_requests { keep = false }
+        if stopped { keep = false }
+        __srv_respond(h, conn, __http_serialize(resp, req.method == "HEAD", keep), keep)
+        if max_requests > 0 && n >= max_requests { stop() }
+    }
+    void __ws_upgrade(int h, int conn, Request req, WebSocketHandler handler) {
+        List<Option<Response>> slot = new List<Option<Response>>()
+        bool failed = __catch(() -> { slot.push(this.__run_befores(req)) })
+        Option<Response> early = if failed || slot.len() == 0 {
+            eprint("error: middleware for {req.method} {req.path} panicked: {__panic_message()}")
+            Some(Response.error(500, "Internal Server Error"))
+        } else {
+            slot[0]
+        }
+        string key = req.header("sec-websocket-key")
+        if early.is_none() && (key == "" || req.header("sec-websocket-version") != "13" || req.method != "GET") {
+            early = Some(Response.bad_request("bad WebSocket handshake"))
+        }
+        if let Some(r) = early {
+            __srv_respond(h, conn, __http_serialize(r, false, false), false)
+            return
+        }
+        WebSocket ws = new WebSocket(conn, false, req, handler, (op, a, b, n) -> {
+            if op == 0 { __srv_ws_send(h, conn, a, false) }
+            else if op == 1 { __srv_ws_send(h, conn, a, true) }
+            else if op == 2 { __srv_ws_close(h, conn, n, a) }
+            else if op == 3 { __srv_ws_ping(h, conn) }
+            else if op == 4 { __srv_ws_join(h, conn, a) }
+            else if op == 5 { __srv_ws_leave(h, conn, a) }
+            else if op == 6 { __srv_ws_broadcast(h, a, b, false, conn) }
+        })
+        ws_lock.lock()
+        sockets[conn] = ws
+        ws_lock.unlock()
+        string extra = ""
+        if session_secret != "" && req.session.changed {
+            Response tmp = Response.empty(101)
+            __save_session(this, req, tmp)
+            for ck in tmp.set_cookies { extra += "Set-Cookie: " + ck + "\r\n" }
+        }
+        __srv_upgrade(h, conn, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + __srv_ws_accept(key) + "\r\n" + extra + "\r\n")
+        if logging { eprint("{req.method} {req.target} 101 (WebSocket #{conn})") }
+        bool bad = __catch(() -> { handler.on_open(ws) })
+        if bad { eprint("error: WebSocket on_open panicked: {__panic_message()}") }
+        __srv_done(h, conn)
+    }
+    Option<WebSocket> __socket(int conn, bool remove) {
+        ws_lock.lock()
+        Option<WebSocket> r = if sockets.has(conn) { Some(sockets.get(conn)) } else { None }
+        if remove && r.is_some() { sockets.remove(conn) }
+        ws_lock.unlock()
+        return r
+    }
+    void __ws_event(int h, List<string> e) {
+        int conn = parse_int(e[1]).unwrap_or(0)
+        if let Some(ws) = __socket(conn, false) {
+            bool bad = __catch(() -> {
+                if e[0] == "T" { ws.handler.on_message(ws, e[2]) } else { ws.handler.on_binary(ws, e[2]) }
+            })
+            if bad { eprint("error: WebSocket message handler panicked: {__panic_message()}") }
+        }
+        __srv_done(h, conn)
+    }
+    void __ws_closed(List<string> e) {
+        int conn = parse_int(e[1]).unwrap_or(0)
+        if let Some(ws) = __socket(conn, true) {
+            ws.open = false
+            bool bad = __catch(() -> { ws.handler.on_close(ws, parse_int(e[2]).unwrap_or(1006), e[3]) })
+            if bad { eprint("error: WebSocket on_close panicked: {__panic_message()}") }
+        }
+    }
+    /// Signed-cookie sessions: `req.session.get/set/remove/clear`. `secret` should be long and
+    /// random (e.g. `random_token()` kept in an environment variable); `max_age_s` is how long
+    /// a session lasts after it last changed.
+    void use_sessions(string secret, int max_age_s = 604800) {
+        if secret.len() < 16 { panic("use_sessions: the secret must be at least 16 characters") }
+        session_secret = secret
+        session_max_age = max_age_s
+    }
+
+    /// Rejects POST/PUT/PATCH/DELETE requests (403) unless they carry the session's CSRF token
+    /// in a form field `_csrf` or an `X-CSRF-Token` header. Needs `use_sessions`.
+    void use_csrf() {
+        before(req -> {
+            if req.method == "GET" || req.method == "HEAD" || req.method == "OPTIONS" { return None }
+            if this.session_secret == "" { panic("use_csrf needs use_sessions(secret)") }
+            string want = req.session.get("_csrf")
+            string got = req.header("x-csrf-token")
+            if got == "" && req.header("content-type").starts_with("application/x-www-form-urlencoded") {
+                got = req.form().get_or("_csrf", "")
+            }
+            if want == "" || !constant_time_eq(got, want) { return Some(Response.error(403, "invalid or missing CSRF token")) }
+            return None
+        })
+    }
+
+    /// At most `limit` requests per `window_ms` from one client IP (token bucket); others get
+    /// 429 with a Retry-After header.
+    void use_rate_limit(int limit, int window_ms) {
+        string scope = "rl:{limit}:{window_ms}:"
+        before(req -> {
+            int left = __rate_hit(scope + req.ip(), limit, window_ms)
+            if left < 0 {
+                int secs = (0 - left + 999) / 1000
+                return Some(Response.error(429, "Too Many Requests").with_header("Retry-After", "{secs}"))
+            }
+            return None
+        })
+    }
+
+    /// Cross-origin requests from `origins` ("*" for any): answers preflight OPTIONS requests
+    /// and adds Access-Control-* headers. With named origins, credentials (cookies) are allowed.
+    void use_cors(List<string> origins, string methods = "GET, POST, PUT, PATCH, DELETE, OPTIONS") {
+        bool any = origins.contains("*")
+        before(req -> {
+            string origin = req.header("origin")
+            if req.method != "OPTIONS" || origin == "" || req.header("access-control-request-method") == "" { return None }
+            Response r = Response.empty(204)
+            if any || origins.contains(origin) {
+                r.with_header("Access-Control-Allow-Origin", if any { "*" } else { origin })
+                r.with_header("Access-Control-Allow-Methods", methods)
+                string hs = req.header("access-control-request-headers")
+                if hs != "" { r.with_header("Access-Control-Allow-Headers", hs) }
+                r.with_header("Access-Control-Max-Age", "600")
+                if !any { r.with_header("Access-Control-Allow-Credentials", "true") }
+            }
+            r.with_header("Vary", "Origin")
+            return Some(r)
+        })
+        after((req, resp) -> {
+            string origin = req.header("origin")
+            if origin == "" || resp.has_header("access-control-allow-origin") { return }
+            if any {
+                resp.with_header("Access-Control-Allow-Origin", "*")
+            } else if origins.contains(origin) {
+                resp.with_header("Access-Control-Allow-Origin", origin)
+                resp.with_header("Access-Control-Allow-Credentials", "true")
+                resp.with_header("Vary", "Origin")
+            }
+        })
+    }
+
     /// Binds and serves forever (prints the address first).
     void listen(int port) {
         match bind(port) {
             Ok(p) => {
-                print("Listening on http://localhost:{p}")
+                string scheme = if tls > 0 { "https" } else { "http" }
+                print("Listening on {scheme}://localhost:{p}")
                 flush()
             },
             Err(e) => panic("cannot listen on port {port}: {e}")
         }
         serve()
+    }
+    /// HTTPS: loads the certificate and key, then listens like `listen`.
+    void listen_tls(int port, string cert_file, string key_file) {
+        match use_tls(cert_file, key_file) {
+            Ok(_) => {},
+            Err(e) => panic("cannot use TLS: {e}")
+        }
+        listen(port)
     }
     /// Binds and serves on a background thread; returns the port (handy with port 0 in tests).
     int start(int port) {
@@ -500,15 +782,16 @@ class Server {
         go(() -> { this.serve() })
         return p
     }
-    /// Stops accepting connections; `serve()`/`listen()` return soon after.
+    int start_tls(int port, string cert_file, string key_file) {
+        use_tls(cert_file, key_file).unwrap()
+        return start(port)
+    }
+    /// Graceful stop: no new connections, idle ones close, requests in progress finish (up to
+    /// `shutdown_timeout_ms`), WebSockets get close code 1001; `serve()`/`listen()` return.
     void stop() {
         if !stopping.compare_swap(0, 1) { return }
         stopped = true
-        if listener >= 0 {
-            string h = if host == "0.0.0.0" || host == "::" || host == "" { "127.0.0.1" } else { host }
-            int c = __net_connect(h, port, 1000)
-            if c >= 0 { __net_close(c) }
-        }
+        if core > 0 { __srv_stop(core) }
     }
 }
 

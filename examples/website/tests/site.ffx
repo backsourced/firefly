@@ -1,0 +1,13 @@
+import shared.site.*
+
+test "validation" {
+    assert(validate(ContactForm("Ada", "ada@example.com", "Hello there, Firefly!")).len() == 0)
+    Map<string, string> e = validate(ContactForm("", "nope", "hi"))
+    assert(e.len() == 3)
+}
+
+test "server-side rendering" {
+    string html = render_page(site(), "/blog/components", "t")
+    assert(html.contains("Components with state"))
+    assert(html.contains("data-ff=\"1\""))
+}

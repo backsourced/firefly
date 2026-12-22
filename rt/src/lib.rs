@@ -61,7 +61,16 @@ macro_rules! rt_functions {
 pub mod coll;
 pub mod ffi;
 pub mod gc;
+pub mod gcstats;
 pub mod gui;
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+pub mod ui2;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod gfx;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod audio;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod assets;
 pub mod sys;
 pub mod text;
 pub mod thread;
@@ -74,6 +83,8 @@ pub mod net;
 pub mod db;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod fetch;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod backend;
 
 pub fn table() -> Vec<RtFn> {
     let mut v = Vec::new();
@@ -84,6 +95,14 @@ pub fn table() -> Vec<RtFn> {
     v.extend(thread::table_thread());
     // == more runtime tables (one line each) ==
     v.extend(gui::table_gui());
+    #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+    v.extend(ui2::table_ui2());
+    #[cfg(not(target_arch = "wasm32"))]
+    v.extend(gfx::table_gfx());
+    #[cfg(not(target_arch = "wasm32"))]
+    v.extend(audio::table_audio());
+    #[cfg(not(target_arch = "wasm32"))]
+    v.extend(assets::table_assets());
     v.extend(json::table_json());
     v.extend(recover::table_recover());
     v.extend(trace::table_trace());
@@ -94,6 +113,8 @@ pub fn table() -> Vec<RtFn> {
     v.extend(db::table_db());
     #[cfg(not(target_arch = "wasm32"))]
     v.extend(fetch::table_fetch());
+    #[cfg(not(target_arch = "wasm32"))]
+    v.extend(backend::table());
     v
 }
 
@@ -116,11 +137,27 @@ extern "C" fn user_main_shim() {
 }
 
 /// Run on a thread with a large stack so deeply recursive programs do not overflow.
+/// The calling (main) thread meanwhile serves window-system work (gui/platform.rs: macOS
+/// needs windows on the main thread; every platform uses the same structure).
 pub fn run_big_stack(entry: extern "C" fn()) {
     let h = std::thread::Builder::new()
         .stack_size(1 << 30)
-        .spawn(move || run_program(entry))
+        .spawn(move || {
+            #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+            struct Done;
+            #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+            impl Drop for Done {
+                fn drop(&mut self) {
+                    gui::platform::notify_done();
+                }
+            }
+            #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+            let _done = Done;
+            run_program(entry)
+        })
         .expect("could not start the program thread");
+    #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+    gui::platform::serve(|| h.is_finished());
     let _ = h.join();
 }
 

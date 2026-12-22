@@ -1,0 +1,5 @@
+// expect: it does not implement Comparable<Plain>
+interface Comparable<T> { int compare_to(T other) }
+class Plain { int v; Plain() { v = 1 } }
+T first<T extends Comparable<T>>(List<T> xs) { return xs[0] }
+print(first([new Plain()]).v)

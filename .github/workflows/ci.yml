@@ -1,0 +1,156 @@
+# Firefly CI: builds the compiler and runtime and runs the test suites on real Linux, Windows
+# and macOS machines (the development machine only has Linux; Windows was only tested under
+# Wine and macOS not at all).
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            rt -> rt/target
+      - name: system packages (software Vulkan for the game engine, Xvfb, Chrome deps)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mesa-vulkan-drivers xvfb gdb clang qemu-user wine64 zenity
+      - name: zig (wasm and cross targets) and playwright-core (browser tests)
+        run: |
+          pip install ziglang
+          mkdir -p /tmp/pw && (cd /tmp/pw && npm install playwright-core@1)
+      - name: build
+        run: |
+          (cd rt && cargo build --release)
+          cargo build --release
+      - name: language and runtime tests
+        run: |
+          cargo test --release
+          (cd rt && cargo test --release)
+      - name: C backend
+        run: bash tests/c_backend.sh
+      - name: WebAssembly
+        env: { PLAYWRIGHT_CORE: /tmp/pw/node_modules/playwright-core, CHROME: /usr/bin/google-chrome }
+        run: bash tests/wasm.sh
+      - name: cross-compilation (Linux arm64 under qemu, Windows under Wine)
+        run: bash tests/cross.sh
+      - name: full-stack, server, browser games, component UI
+        env: { PLAYWRIGHT_CORE: /tmp/pw/node_modules/playwright-core, CHROME: /usr/bin/google-chrome }
+        run: |
+          bash tests/fullstack.sh
+          bash tests/server.sh
+          bash tests/web_game.sh
+          bash tests/ui.sh
+      - name: threads and GC stress
+        run: bash tests/parallel_stress.sh 3
+
+  # Windows and macOS: the native toolchain (C backend through the system C compiler, the JIT,
+  # the Rust runtime) and the golden tests. The shell-script suites need bash + Linux tools and
+  # run on Linux only.
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            rt -> rt/target
+      - name: build
+        shell: bash
+        run: |
+          (cd rt && cargo build --release)
+          cargo build --release
+      - name: runtime tests
+        shell: bash
+        run: cd rt && cargo test --release
+      - name: golden tests (JIT and native executables)
+        shell: bash
+        run: cargo test --release --test run
+      - name: smoke test of the examples
+        shell: bash
+        run: |
+          for f in examples/hello.ffx examples/oop_classes.ffx examples/fib.ffx examples/bank.ffx; do
+            [ -f "$f" ] || continue
+            ./target/release/firefly "$f" > /dev/null || exit 1
+            ./target/release/firefly build "$f" -o build/smoke && ./build/smoke > /dev/null || exit 1
+          done
+      - name: game engine and component UI, headless (WARP/DX12 or skipped without a GPU)
+        shell: bash
+        continue-on-error: true
+        run: |
+          FIREFLY_GFX_SCRIPT="frames:30" ./target/release/firefly examples/game2d.ffx
+          FIREFLY_UI_SCRIPT="click:Shopping;dump" ./target/release/firefly examples/notes-app/main.ffx
+
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            rt -> rt/target
+      - name: build
+        run: |
+          (cd rt && cargo build --release)
+          cargo build --release
+      - name: runtime tests
+        run: cd rt && cargo test --release
+      - name: golden tests (JIT and native executables)
+        run: cargo test --release --test run
+      - name: smoke test of the examples
+        run: |
+          for f in examples/hello.ffx examples/fib.ffx examples/bank.ffx; do
+            ./target/release/firefly "$f" > /dev/null
+            ./target/release/firefly build "$f" -o build/smoke && ./build/smoke > /dev/null
+          done
+      - name: game engine (Metal) and component UI, headless
+        continue-on-error: true
+        run: |
+          FIREFLY_GFX_SNAPSHOT=game.png FIREFLY_GFX_SCRIPT="frames:30" ./target/release/firefly examples/game2d.ffx
+          FIREFLY_UI_SNAPSHOT=notes.png ./target/release/firefly examples/notes-app/main.ffx
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos-snapshots
+          path: "*.png"
+          if-no-files-found: ignore
+
+  # A release archive of the compiler for each OS (on tags v*).
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, windows, macos]
+    strategy:
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: build
+        shell: bash
+        run: |
+          (cd rt && cargo build --release)
+          cargo build --release
+          mkdir -p dist && cp target/release/firefly* dist/ 2>/dev/null; cp -r README.md docs examples dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firefly-${{ matrix.os }}
+          path: dist

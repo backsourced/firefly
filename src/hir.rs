@@ -28,6 +28,8 @@ pub enum Ty {
     Adt(String, Vec<Ty>),
     /// inference variable (never present after checking finishes)
     Var(u32),
+    /// `T?`: a reference that may be null; checker only, erased to `T` (see check/nulls.rs)
+    Nullable(Box<Ty>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -120,6 +122,11 @@ impl Ty {
     pub fn is_unsigned(&self) -> bool {
         matches!(self, Ty::Char) || matches!(self, Ty::Sized(k) if !k.signed())
     }
+    /// The name shown to users: entry-file items renamed to avoid a clash with a std name
+    /// (`__main.Vec2`) show their plain name.
+    pub fn shown(&self) -> String {
+        shown_name(&self.display())
+    }
     pub fn display(&self) -> String {
         match self {
             Ty::Int => "int".into(),
@@ -142,6 +149,7 @@ impl Ty {
             Ty::Adt(n, args) if args.is_empty() => n.clone(),
             Ty::Adt(n, args) => format!("{n}<{}>", args.iter().map(|t| t.display()).collect::<Vec<_>>().join(", ")),
             Ty::Var(_) => "_".into(),
+            Ty::Nullable(t) => format!("{}?", t.display()),
         }
     }
 }
@@ -360,6 +368,8 @@ pub struct Program {
     pub uses_asm: bool,
     /// source names for debuggers and stack traces
     pub dbg: DebugInfo,
+    /// layout of value types (`value struct`) and of objects holding them inline
+    pub vl: crate::vlayout::Layout,
 }
 
 /// Source-level names, for debuggers and runtime stack traces.
@@ -422,4 +432,10 @@ pub fn unit_label(d: &[(String, i32)]) -> String {
     } else {
         format!("{top}/({})", neg.join("*"))
     }
+}
+
+/// Prefix of entry-file items renamed by the module linker because they share a std name.
+pub const MAIN_PREFIX: &str = "__main.";
+pub fn shown_name(n: &str) -> String {
+    n.replace(MAIN_PREFIX, "")
 }

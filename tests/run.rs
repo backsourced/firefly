@@ -76,7 +76,7 @@ fn stack_traces_in_executables() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/errors");
     let tmp = std::env::temp_dir().join(format!("firefly-trace-test-{}", std::process::id()));
     fs::create_dir_all(&tmp).unwrap();
-    for name in ["rt_trace", "rt_trace_exception"] {
+    for name in ["rt_trace", "rt_trace_exception", "rt_trace_module"] {
         let src = dir.join(format!("{name}.ffx"));
         let text = fs::read_to_string(&src).unwrap();
         let wants: Vec<&str> = text.lines().take_while(|l| l.starts_with("// expect:")).map(|l| l.trim_start_matches("// expect:").trim()).collect();

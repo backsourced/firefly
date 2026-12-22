@@ -1,0 +1,727 @@
+// ---------------------------------------------------------------- games: 3D physics (basics)
+// Spheres, boxes and capsules (Y axis); static / dynamic / kinematic bodies; gravity,
+// restitution, friction; contact callbacks; raycasts. Sequential impulses with warm starting,
+// in Firefly (deterministic, runs in the browser too). Meant for props, balls, crates and
+// character capsules rather than large stacks. Units: metres (gravity -9.81 on Y).
+//
+//   World3D world = new World3D()
+//   world.add_box(Vec3(0.0, -0.5, 0.0), Vec3(20.0, 1.0, 20.0), Body3D.STATIC)   // ground
+//   Body3D ball = world.add_sphere(Vec3(0.0, 5.0, 0.0), 0.5, Body3D.DYNAMIC)
+//   world.step(dt);  r.mesh(sphere_mesh, mat, ball.transform())
+
+class Body3D {
+    static int STATIC = 0
+    static int DYNAMIC = 1
+    static int KINEMATIC = 2
+    static int SPHERE = 0
+    static int BOX = 1
+    static int CAPSULE = 2
+
+    int id = 0
+    int type
+    int shape = 0
+    Vec3 position
+    Quat rotation = Quat(0.0, 0.0, 0.0, 1.0)
+    Vec3 velocity = Vec3(0.0, 0.0, 0.0)
+    Vec3 angular_velocity = Vec3(0.0, 0.0, 0.0)
+    Vec3 force = Vec3(0.0, 0.0, 0.0)
+    Vec3 torque = Vec3(0.0, 0.0, 0.0)
+    float radius = 0.5                 // sphere, capsule
+    float half_height = 0.5            // capsule: half length of the segment (excluding caps)
+    Vec3 half = Vec3(0.5, 0.5, 0.5)    // box half extents
+    float density = 1.0
+    float mass = 0.0
+    float inv_mass = 0.0
+    Vec3 inv_inertia = Vec3(0.0, 0.0, 0.0)   // local, diagonal
+    float restitution = 0.2
+    float friction = 0.5
+    float linear_damping = 0.05
+    float angular_damping = 0.05
+    float gravity_scale = 1.0
+    bool lock_rotation = false          // characters: never tip over
+    bool sensor = false
+    bool enabled = true
+    int layer = 1
+    int mask = -1
+    string name = ""
+    int tag = 0
+    Vec3 lo = Vec3(0.0, 0.0, 0.0)
+    Vec3 hi = Vec3(0.0, 0.0, 0.0)
+
+    Body3D(int type, Vec3 position) {
+        this.type = type
+        this.position = position
+    }
+    Transform transform() {
+        Vec3 s = Vec3(1.0, 1.0, 1.0)
+        if shape == 0 { s = Vec3::splat(radius * 2.0) }
+        if shape == 1 { s = half * 2.0 }
+        if shape == 2 { s = Vec3(radius * 2.0, half_height * 2.0 + radius * 2.0, radius * 2.0) }
+        return Transform(position, rotation, s)
+    }
+    Mat4 matrix() { return transform().matrix() }
+    void apply_force(Vec3 f) { force = force + f }
+    void apply_impulse(Vec3 j, Vec3 at) {
+        if type != 1 { return }
+        velocity = velocity + j * inv_mass
+        angular_velocity = angular_velocity + inv_i((at - position).cross(j))
+    }
+    void apply_central_impulse(Vec3 j) {
+        if type != 1 { return }
+        velocity = velocity + j * inv_mass
+    }
+    // world inverse inertia times v
+    Vec3 inv_i(Vec3 v) {
+        if lock_rotation || type != 1 { return Vec3(0.0, 0.0, 0.0) }
+        Vec3 l = rotation.conjugate().rotate(v)
+        return rotation.rotate(Vec3(l.x * inv_inertia.x, l.y * inv_inertia.y, l.z * inv_inertia.z))
+    }
+    Vec3 velocity_at(Vec3 p) { return velocity + angular_velocity.cross(p - position) }
+    void compute_mass() {
+        float ix = 0.0
+        float iy = 0.0
+        float iz = 0.0
+        if shape == 0 {
+            mass = density * 4.0 / 3.0 * PI * radius * radius * radius
+            float k = 0.4 * mass * radius * radius
+            ix = k
+            iy = k
+            iz = k
+        } else if shape == 1 {
+            Vec3 e = half * 2.0
+            mass = density * e.x * e.y * e.z
+            ix = mass / 12.0 * (e.y * e.y + e.z * e.z)
+            iy = mass / 12.0 * (e.x * e.x + e.z * e.z)
+            iz = mass / 12.0 * (e.x * e.x + e.y * e.y)
+        } else {
+            float h = half_height * 2.0
+            float mc = density * PI * radius * radius * h
+            float ms = density * 4.0 / 3.0 * PI * radius * radius * radius
+            mass = mc + ms
+            iy = mc * radius * radius * 0.5 + ms * 0.4 * radius * radius
+            ix = mc * (3.0 * radius * radius + h * h) / 12.0 + ms * (0.4 * radius * radius + h * h / 4.0 + 3.0 * h * radius / 8.0)
+            iz = ix
+        }
+        if type != 1 || mass <= 0.0 {
+            inv_mass = 0.0
+            inv_inertia = Vec3(0.0, 0.0, 0.0)
+            return
+        }
+        inv_mass = 1.0 / mass
+        inv_inertia = Vec3(1.0 / ix, 1.0 / iy, 1.0 / iz)
+    }
+    // capsule segment end points (world)
+    Vec3 seg_a() { return position + rotation.rotate(Vec3(0.0, half_height, 0.0)) }
+    Vec3 seg_b() { return position - rotation.rotate(Vec3(0.0, half_height, 0.0)) }
+    void update_bounds() {
+        Vec3 e = Vec3::splat(radius)
+        if shape == 1 {
+            Vec3 ax = rotation.rotate(Vec3(half.x, 0.0, 0.0)).abs()
+            Vec3 ay = rotation.rotate(Vec3(0.0, half.y, 0.0)).abs()
+            Vec3 az = rotation.rotate(Vec3(0.0, 0.0, half.z)).abs()
+            e = ax + ay + az
+        } else if shape == 2 {
+            e = rotation.rotate(Vec3(0.0, half_height, 0.0)).abs() + Vec3::splat(radius)
+        }
+        lo = position - e
+        hi = position + e
+    }
+    // Point of the box (world) closest to p.
+    Vec3 box_closest(Vec3 p) {
+        Vec3 l = rotation.conjugate().rotate(p - position)
+        Vec3 c = Vec3(clamp(l.x, -half.x, half.x), clamp(l.y, -half.y, half.y), clamp(l.z, -half.z, half.z))
+        return position + rotation.rotate(c)
+    }
+}
+
+class Contact3D {
+    Body3D a
+    Body3D b
+    Vec3 normal = Vec3(0.0, 1.0, 0.0)      // from a towards b
+    List<Vec3> points = []
+    List<float> depths = []
+    // solver state per point
+    float[] pn = new float[0]
+    float[] pt1 = new float[0]
+    float[] pt2 = new float[0]
+    float[] mn = new float[0]
+    float[] mt1 = new float[0]
+    float[] mt2 = new float[0]
+    float[] bias = new float[0]
+    Vec3 t1 = Vec3(1.0, 0.0, 0.0)
+    Vec3 t2 = Vec3(0.0, 0.0, 1.0)
+    float friction = 0.5
+    float depth = 0.0
+    int key = 0
+    Contact3D(Body3D a, Body3D b) {
+        this.a = a
+        this.b = b
+    }
+    void add(Vec3 p, float d) {
+        points.push(p)
+        depths.push(d)
+        if d > depth { depth = d }
+    }
+    bool involves(Body3D x) { return a == x || b == x }
+    Body3D other(Body3D x) { return if a == x { b } else { a } }
+    bool is_sensor() { return a.sensor || b.sensor }
+    Vec3 point() {
+        Vec3 s = Vec3(0.0, 0.0, 0.0)
+        for p in points { s = s + p }
+        return s / float(max(1, points.len()))
+    }
+}
+
+class RayHit3D {
+    Body3D body
+    Vec3 point
+    Vec3 normal
+    float distance
+    RayHit3D(Body3D body, Vec3 point, Vec3 normal, float distance) {
+        this.body = body
+        this.point = point
+        this.normal = normal
+        this.distance = distance
+    }
+}
+
+class World3D {
+    Vec3 gravity = Vec3(0.0, -9.81, 0.0)
+    int iterations = 10
+    float slop = 0.005
+    float correction = 0.3
+    float bounce_threshold = 1.0
+    List<Body3D> bodies = []
+    List<Contact3D> contacts = []
+    int next_id = 1
+    Map<int, bool> touching = new Map<int, bool>()
+    Map<int, float[]> cache = new Map<int, float[]>()
+    List<fn(Contact3D) -> void> begin_cbs = []
+
+    Body3D add(Body3D b) {
+        b.id = next_id
+        next_id += 1
+        b.compute_mass()
+        b.update_bounds()
+        bodies.push(b)
+        return b
+    }
+    Body3D add_sphere(Vec3 pos, float radius, int type) {
+        Body3D b = new Body3D(type, pos)
+        b.shape = 0
+        b.radius = radius
+        return add(b)
+    }
+    Body3D add_box(Vec3 pos, Vec3 size, int type) {
+        Body3D b = new Body3D(type, pos)
+        b.shape = 1
+        b.half = size * 0.5
+        return add(b)
+    }
+    // A capsule standing on the Y axis: total height = height (including the round caps).
+    Body3D add_capsule(Vec3 pos, float radius, float height, int type) {
+        Body3D b = new Body3D(type, pos)
+        b.shape = 2
+        b.radius = radius
+        b.half_height = max(0.0, height / 2.0 - radius)
+        return add(b)
+    }
+    void remove(Body3D b) {
+        int i = bodies.index_of(b)
+        if i >= 0 { bodies.remove(i) }
+        b.enabled = false
+    }
+    void on_begin(fn(Contact3D) -> void f) { begin_cbs.push(f) }
+
+    void step(float dt) {
+        if dt <= 0.0 { return }
+        for b in bodies {
+            if !b.enabled { continue }
+            if b.type == 1 {
+                b.velocity = b.velocity + (gravity * b.gravity_scale + b.force * b.inv_mass) * dt
+                b.angular_velocity = b.angular_velocity + b.inv_i(b.torque) * dt
+                b.velocity = b.velocity * (1.0 / (1.0 + dt * b.linear_damping))
+                b.angular_velocity = b.angular_velocity * (1.0 / (1.0 + dt * b.angular_damping))
+                if b.lock_rotation { b.angular_velocity = Vec3(0.0, 0.0, 0.0) }
+            }
+            b.force = Vec3(0.0, 0.0, 0.0)
+            b.torque = Vec3(0.0, 0.0, 0.0)
+            b.update_bounds()
+        }
+        // contacts (n^2 with bounds test; fine for a few hundred bodies)
+        contacts = []
+        int n = bodies.len()
+        for i in 0..n {
+            Body3D a = bodies[i]
+            if !a.enabled { continue }
+            for j in (i + 1)..n {
+                Body3D b = bodies[j]
+                if !b.enabled { continue }
+                if a.type != 1 && b.type != 1 && !a.sensor && !b.sensor { continue }
+                if (a.layer & b.mask) == 0 || (b.layer & a.mask) == 0 { continue }
+                if a.lo.x > b.hi.x || b.lo.x > a.hi.x || a.lo.y > b.hi.y || b.lo.y > a.hi.y || a.lo.z > b.hi.z || b.lo.z > a.hi.z { continue }
+                Contact3D c = new Contact3D(a, b)
+                collide(c)
+                if c.points.len() > 0 {
+                    c.key = a.id * 1048576 + b.id
+                    contacts.push(c)
+                }
+            }
+        }
+        float inv_dt = 1.0 / dt
+        for c in contacts {
+            if !c.is_sensor() { prestep(c) }
+        }
+        for it in 0..iterations {
+            for c in contacts {
+                if !c.is_sensor() { solve(c) }
+            }
+        }
+        for b in bodies {
+            if !b.enabled || b.type == 0 { continue }
+            b.position = b.position + b.velocity * dt
+            Vec3 w = b.angular_velocity
+            if w.length_sq() > 0.0 {
+                Quat dq = Quat(w.x, w.y, w.z, 0.0) * b.rotation
+                b.rotation = Quat(b.rotation.x + dq.x * 0.5 * dt, b.rotation.y + dq.y * 0.5 * dt, b.rotation.z + dq.z * 0.5 * dt, b.rotation.w + dq.w * 0.5 * dt).normalize()
+            }
+        }
+        for c in contacts {
+            if c.is_sensor() { continue }
+            float k = c.a.inv_mass + c.b.inv_mass
+            if k <= 0.0 { continue }
+            float d = max(c.depth - slop, 0.0) * correction / k
+            c.a.position = c.a.position - c.normal * (d * c.a.inv_mass)
+            c.b.position = c.b.position + c.normal * (d * c.b.inv_mass)
+        }
+        cache.clear()
+        Map<int, bool> now = new Map<int, bool>()
+        List<Contact3D> began = []
+        for c in contacts {
+            int m = c.points.len()
+            float[] st = new float[m * 3]
+            for i in 0..m {
+                st[i * 3] = c.pn[i]
+                st[i * 3 + 1] = c.pt1[i]
+                st[i * 3 + 2] = c.pt2[i]
+            }
+            cache[c.key] = st
+            now[c.key] = true
+            if !touching.has(c.key) { began.push(c) }
+        }
+        touching = now
+        for c in began {
+            for f in begin_cbs { f(c) }
+        }
+    }
+
+    // ---- narrow phase
+    void collide(Contact3D c) {
+        Body3D a = c.a
+        Body3D b = c.b
+        int sa = a.shape
+        int sb = b.shape
+        if sa == 0 && sb == 0 { spheres(c, a.position, a.radius, b.position, b.radius); return }
+        if sa == 1 && sb == 0 { box_sphere(c, a, b.position, b.radius, false); return }
+        if sa == 0 && sb == 1 { box_sphere(c, b, a.position, a.radius, true); return }
+        if sa == 2 && sb == 0 {
+            spheres(c, __closest_on_seg(a.seg_a(), a.seg_b(), b.position), a.radius, b.position, b.radius)
+            return
+        }
+        if sa == 0 && sb == 2 {
+            spheres(c, a.position, a.radius, __closest_on_seg(b.seg_a(), b.seg_b(), a.position), b.radius)
+            return
+        }
+        if sa == 2 && sb == 2 {
+            Vec3 pa = Vec3(0.0, 0.0, 0.0)
+            Vec3 pb = Vec3(0.0, 0.0, 0.0)
+            __closest_segs(a.seg_a(), a.seg_b(), b.seg_a(), b.seg_b(), c)
+            return
+        }
+        if sa == 1 && sb == 2 { box_capsule(c, a, b, false); return }
+        if sa == 2 && sb == 1 { box_capsule(c, b, a, true); return }
+        box_box(c, a, b)
+    }
+
+    void spheres(Contact3D c, Vec3 pa, float ra, Vec3 pb, float rb) {
+        Vec3 d = pb - pa
+        float r = ra + rb
+        float dd = d.length_sq()
+        if dd >= r * r { return }
+        float dist = sqrt(dd)
+        c.normal = if dist > 0.000001 { d / dist } else { Vec3(0.0, 1.0, 0.0) }
+        float depth = r - dist
+        c.add(pa + c.normal * (ra - depth * 0.5), depth)
+    }
+
+    // box vs sphere; normal from box to sphere (flipped if the sphere is body a)
+    void box_sphere(Contact3D c, Body3D box, Vec3 p, float r, bool flip) {
+        Vec3 l = box.rotation.conjugate().rotate(p - box.position)
+        Vec3 h = box.half
+        Vec3 q = Vec3(clamp(l.x, -h.x, h.x), clamp(l.y, -h.y, h.y), clamp(l.z, -h.z, h.z))
+        Vec3 d = l - q
+        float dd = d.length_sq()
+        Vec3 nl = Vec3(0.0, 1.0, 0.0)
+        float depth = 0.0
+        if dd > 0.0000001 {
+            if dd >= r * r { return }
+            float dist = sqrt(dd)
+            nl = d / dist
+            depth = r - dist
+        } else {
+            // centre inside the box: push out through the nearest face
+            float dx = h.x - abs(l.x)
+            float dy = h.y - abs(l.y)
+            float dz = h.z - abs(l.z)
+            if dx <= dy && dx <= dz {
+                nl = Vec3(if l.x < 0.0 { -1.0 } else { 1.0 }, 0.0, 0.0)
+                depth = dx + r
+            } else if dy <= dz {
+                nl = Vec3(0.0, if l.y < 0.0 { -1.0 } else { 1.0 }, 0.0)
+                depth = dy + r
+            } else {
+                nl = Vec3(0.0, 0.0, if l.z < 0.0 { -1.0 } else { 1.0 })
+                depth = dz + r
+            }
+        }
+        Vec3 nrm = box.rotation.rotate(nl)
+        c.normal = if flip { -nrm } else { nrm }
+        c.add(p - nrm * (r - depth * 0.5), depth)
+    }
+
+    // the capsule as spheres at its two ends and its middle (enough for resting and sliding)
+    void box_capsule(Contact3D c, Body3D box, Body3D cap, bool flip) {
+        Vec3[] ps = [cap.seg_a(), cap.seg_b(), __closest_on_seg(cap.seg_a(), cap.seg_b(), box.position)]
+        Vec3 nsum = Vec3(0.0, 0.0, 0.0)
+        List<Vec3> pts = []
+        List<float> ds = []
+        for p in ps {
+            Contact3D t = new Contact3D(box, cap)
+            box_sphere(t, box, p, cap.radius, false)
+            if t.points.len() > 0 {
+                nsum = nsum + t.normal * t.depths[0]
+                pts.push(t.points[0])
+                ds.push(t.depths[0])
+            }
+        }
+        if pts.len() == 0 { return }
+        Vec3 nrm = nsum.normalize()
+        c.normal = if flip { -nrm } else { nrm }
+        for i in 0..pts.len() { c.add(pts[i], ds[i]) }
+    }
+
+    void box_box(Contact3D c, Body3D a, Body3D b) {
+        Vec3[] ua = [a.rotation.rotate(Vec3(1.0, 0.0, 0.0)), a.rotation.rotate(Vec3(0.0, 1.0, 0.0)), a.rotation.rotate(Vec3(0.0, 0.0, 1.0))]
+        Vec3[] ub = [b.rotation.rotate(Vec3(1.0, 0.0, 0.0)), b.rotation.rotate(Vec3(0.0, 1.0, 0.0)), b.rotation.rotate(Vec3(0.0, 0.0, 1.0))]
+        float[] ha = [a.half.x, a.half.y, a.half.z]
+        float[] hb = [b.half.x, b.half.y, b.half.z]
+        Vec3 d = b.position - a.position
+        float best = 1.0e30
+        Vec3 bn = Vec3(0.0, 1.0, 0.0)
+        bool edge = false
+        for k in 0..15 {
+            Vec3 ax = Vec3(0.0, 0.0, 0.0)
+            if k < 3 { ax = ua[k] } else if k < 6 { ax = ub[k - 3] } else {
+                int i = (k - 6) / 3
+                int j = (k - 6) % 3
+                ax = ua[i].cross(ub[j])
+                float l = ax.length()
+                if l < 0.0001 { continue }
+                ax = ax / l
+            }
+            float ra = 0.0
+            float rb = 0.0
+            for i in 0..3 {
+                ra += ha[i] * abs(ua[i].dot(ax))
+                rb += hb[i] * abs(ub[i].dot(ax))
+            }
+            float dist = d.dot(ax)
+            float pen = ra + rb - abs(dist)
+            if pen < 0.0 { return }
+            // prefer face axes (small bias) for stable contacts
+            float score = if k >= 6 { pen * 1.05 + 0.001 } else { pen }
+            if score < best {
+                best = score
+                bn = if dist < 0.0 { -ax } else { ax }
+                edge = k >= 6
+            }
+        }
+        c.normal = bn
+        // vertices of each box inside the other
+        for s in 0..2 {
+            Body3D p = if s == 0 { b } else { a }
+            Body3D q = if s == 0 { a } else { b }
+            for i in 0..8 {
+                Vec3 lv = Vec3(if (i & 1) == 0 { -p.half.x } else { p.half.x }, if (i & 2) == 0 { -p.half.y } else { p.half.y }, if (i & 4) == 0 { -p.half.z } else { p.half.z })
+                Vec3 w = p.position + p.rotation.rotate(lv)
+                Vec3 l = q.rotation.conjugate().rotate(w - q.position)
+                float m = 0.002
+                if abs(l.x) <= q.half.x + m && abs(l.y) <= q.half.y + m && abs(l.z) <= q.half.z + m {
+                    // depth along the normal: distance to q's surface along n
+                    float pen = 0.0
+                    Vec3 nq = if s == 0 { -bn } else { bn }       // outward from q towards p... direction to exit q
+                    float hx = q.half.x
+                    float hy = q.half.y
+                    float hz = q.half.z
+                    Vec3 nl = q.rotation.conjugate().rotate(-nq)
+                    // support distance of q along -nq minus the point's projection
+                    float sup = hx * abs(nl.x) + hy * abs(nl.y) + hz * abs(nl.z)
+                    pen = sup - l.dot(nl)
+                    if pen > 0.0 { c.add(w, min(pen, best + 0.01)) }
+                }
+            }
+        }
+        if c.points.len() == 0 {
+            // edge-edge: one point between the boxes
+            Vec3 pa = a.box_closest(b.position)
+            Vec3 pb = b.box_closest(a.position)
+            c.add((pa + pb) * 0.5, best)
+        }
+        // keep at most 4 deepest points
+        while c.points.len() > 4 {
+            int mi = 0
+            for i in 1..c.depths.len() {
+                if c.depths[i] < c.depths[mi] { mi = i }
+            }
+            c.points.remove(mi)
+            c.depths.remove(mi)
+        }
+        c.depth = 0.0
+        for dd in c.depths { c.depth = max(c.depth, dd) }
+    }
+
+    // ---- solver
+    void prestep(Contact3D c) {
+        Body3D a = c.a
+        Body3D b = c.b
+        int m = c.points.len()
+        c.pn = new float[m]
+        c.pt1 = new float[m]
+        c.pt2 = new float[m]
+        c.mn = new float[m]
+        c.mt1 = new float[m]
+        c.mt2 = new float[m]
+        c.bias = new float[m]
+        c.friction = sqrt(a.friction * b.friction)
+        float e = max(a.restitution, b.restitution)
+        Vec3 nrm = c.normal
+        Vec3 t1 = if abs(nrm.x) > 0.57 { Vec3(nrm.y, -nrm.x, 0.0) } else { Vec3(0.0, nrm.z, -nrm.y) }
+        t1 = t1.normalize()
+        Vec3 t2 = nrm.cross(t1)
+        c.t1 = t1
+        c.t2 = t2
+        bool warm = cache.has(c.key) && len(cache.get(c.key)) == m * 3
+        float[] old = if warm { cache.get(c.key) } else { new float[0] }
+        for i in 0..m {
+            Vec3 p = c.points[i]
+            Vec3 ra = p - a.position
+            Vec3 rb = p - b.position
+            c.mn[i] = __inv_k(a, b, ra, rb, nrm)
+            c.mt1[i] = __inv_k(a, b, ra, rb, t1)
+            c.mt2[i] = __inv_k(a, b, ra, rb, t2)
+            float vn = (b.velocity_at(p) - a.velocity_at(p)).dot(nrm)
+            c.bias[i] = if vn < -bounce_threshold { -e * vn } else { 0.0 }
+            if warm {
+                c.pn[i] = old[i * 3]
+                c.pt1[i] = old[i * 3 + 1]
+                c.pt2[i] = old[i * 3 + 2]
+                Vec3 j = nrm * c.pn[i] + t1 * c.pt1[i] + t2 * c.pt2[i]
+                a.apply_impulse(-j, p)
+                b.apply_impulse(j, p)
+            }
+        }
+    }
+
+    void solve(Contact3D c) {
+        Body3D a = c.a
+        Body3D b = c.b
+        Vec3 nrm = c.normal
+        for i in 0..c.points.len() {
+            Vec3 p = c.points[i]
+            float vn = (b.velocity_at(p) - a.velocity_at(p)).dot(nrm)
+            float d = c.mn[i] * (c.bias[i] - vn)
+            float acc = max(c.pn[i] + d, 0.0)
+            d = acc - c.pn[i]
+            c.pn[i] = acc
+            a.apply_impulse(nrm * -d, p)
+            b.apply_impulse(nrm * d, p)
+            float lim = c.friction * acc
+            Vec3 dv = b.velocity_at(p) - a.velocity_at(p)
+            float d1 = -c.mt1[i] * dv.dot(c.t1)
+            float n1 = clamp(c.pt1[i] + d1, -lim, lim)
+            d1 = n1 - c.pt1[i]
+            c.pt1[i] = n1
+            float d2 = -c.mt2[i] * dv.dot(c.t2)
+            float n2 = clamp(c.pt2[i] + d2, -lim, lim)
+            d2 = n2 - c.pt2[i]
+            c.pt2[i] = n2
+            Vec3 jt = c.t1 * d1 + c.t2 * d2
+            a.apply_impulse(-jt, p)
+            b.apply_impulse(jt, p)
+        }
+    }
+
+    // ---- queries
+    RayHit3D? raycast(Vec3 from, Vec3 dir, float max_dist, int mask = -1) {
+        Vec3 d = dir.normalize()
+        RayHit3D? best = null
+        float bd = max_dist
+        for b in bodies {
+            if !b.enabled || b.sensor || (b.layer & mask) == 0 { continue }
+            if let h = ray_body(b, from, d, bd) {
+                if h.distance <= bd {
+                    bd = h.distance
+                    best = h
+                }
+            }
+        }
+        return best
+    }
+    RayHit3D? ray_body(Body3D b, Vec3 o, Vec3 d, float max_dist) {
+        if b.shape == 0 { return __ray_sphere(b, o, d, b.position, b.radius, max_dist) }
+        if b.shape == 2 {
+            // sweep: nearest hit of the segment's spheres (sampled) - exact for the caps
+            RayHit3D? best = null
+            float bd = max_dist
+            int n = 2 + int(b.half_height / max(b.radius * 0.5, 0.0001))
+            for i in 0..=n {
+                Vec3 c = b.seg_a().lerp(b.seg_b(), float(i) / float(n))
+                if let h = __ray_sphere(b, o, d, c, b.radius, bd) {
+                    if h.distance < bd {
+                        bd = h.distance
+                        best = h
+                    }
+                }
+            }
+            return best
+        }
+        // box: slabs in local space
+        Quat iq = b.rotation.conjugate()
+        Vec3 lo_ = iq.rotate(o - b.position)
+        Vec3 ld = iq.rotate(d)
+        float t0 = 0.0
+        float t1 = max_dist
+        int axis = -1
+        float sign = 1.0
+        float[] os = [lo_.x, lo_.y, lo_.z]
+        float[] ds = [ld.x, ld.y, ld.z]
+        float[] hs = [b.half.x, b.half.y, b.half.z]
+        for k in 0..3 {
+            if abs(ds[k]) < 0.0000001 {
+                if os[k] < -hs[k] || os[k] > hs[k] { return null }
+                continue
+            }
+            float ta = (-hs[k] - os[k]) / ds[k]
+            float tb = (hs[k] - os[k]) / ds[k]
+            float s = -1.0
+            if ta > tb {
+                float tmp = ta
+                ta = tb
+                tb = tmp
+                s = 1.0
+            }
+            if ta > t0 {
+                t0 = ta
+                axis = k
+                sign = s
+            }
+            if tb < t1 { t1 = tb }
+            if t0 > t1 { return null }
+        }
+        Vec3 nl = Vec3(0.0, 0.0, 0.0)
+        if axis == 0 { nl = Vec3(sign, 0.0, 0.0) }
+        if axis == 1 { nl = Vec3(0.0, sign, 0.0) }
+        if axis == 2 { nl = Vec3(0.0, 0.0, sign) }
+        if axis < 0 { nl = -d }
+        return new RayHit3D(b, o + d * t0, b.rotation.rotate(nl), t0)
+    }
+    List<Body3D> touching_bodies(Body3D b) {
+        List<Body3D> out = []
+        for c in contacts {
+            if c.involves(b) { out.push(c.other(b)) }
+        }
+        return out
+    }
+    // Is a dynamic/kinematic body standing on something (a contact whose normal points up)?
+    bool grounded(Body3D b, float min_up = 0.6) {
+        for c in contacts {
+            if c.is_sensor() { continue }
+            if c.b == b && c.normal.y > min_up { return true }
+            if c.a == b && -c.normal.y > min_up { return true }
+        }
+        return false
+    }
+}
+
+float __inv_k(Body3D a, Body3D b, Vec3 ra, Vec3 rb, Vec3 n) {
+    float k = a.inv_mass + b.inv_mass
+    k += a.inv_i(ra.cross(n)).cross(ra).dot(n)
+    k += b.inv_i(rb.cross(n)).cross(rb).dot(n)
+    return if k > 0.0 { 1.0 / k } else { 0.0 }
+}
+
+RayHit3D? __ray_sphere(Body3D b, Vec3 o, Vec3 d, Vec3 c, float r, float max_dist) {
+    Vec3 m = o - c
+    float bq = m.dot(d)
+    float cq = m.dot(m) - r * r
+    if cq > 0.0 && bq > 0.0 { return null }
+    float disc = bq * bq - cq
+    if disc < 0.0 { return null }
+    float t = max(0.0, -bq - sqrt(disc))
+    if t > max_dist { return null }
+    Vec3 p = o + d * t
+    return new RayHit3D(b, p, (p - c).normalize(), t)
+}
+
+Vec3 __closest_on_seg(Vec3 a, Vec3 b, Vec3 p) {
+    Vec3 ab = b - a
+    float l = ab.length_sq()
+    if l <= 0.0000001 { return a }
+    float t = clamp((p - a).dot(ab) / l, 0.0, 1.0)
+    return a + ab * t
+}
+
+// closest points of two capsule segments -> sphere contact into c
+void __closest_segs(Vec3 p1, Vec3 q1, Vec3 p2, Vec3 q2, Contact3D c) {
+    Vec3 d1 = q1 - p1
+    Vec3 d2 = q2 - p2
+    Vec3 r = p1 - p2
+    float a = d1.dot(d1)
+    float e = d2.dot(d2)
+    float f = d2.dot(r)
+    float s = 0.0
+    float t = 0.0
+    if a <= 0.0000001 && e <= 0.0000001 {
+        s = 0.0
+        t = 0.0
+    } else if a <= 0.0000001 {
+        t = clamp(f / e, 0.0, 1.0)
+    } else {
+        float cc = d1.dot(r)
+        if e <= 0.0000001 {
+            s = clamp(-cc / a, 0.0, 1.0)
+        } else {
+            float bb = d1.dot(d2)
+            float den = a * e - bb * bb
+            s = if den != 0.0 { clamp((bb * f - cc * e) / den, 0.0, 1.0) } else { 0.0 }
+            t = (bb * s + f) / e
+            if t < 0.0 {
+                t = 0.0
+                s = clamp(-cc / a, 0.0, 1.0)
+            } else if t > 1.0 {
+                t = 1.0
+                s = clamp((bb - cc) / a, 0.0, 1.0)
+            }
+        }
+    }
+    Vec3 ca = p1 + d1 * s
+    Vec3 cb = p2 + d2 * t
+    Vec3 dd = cb - ca
+    float rr = c.a.radius + c.b.radius
+    float l2 = dd.length_sq()
+    if l2 >= rr * rr { return }
+    float dist = sqrt(l2)
+    c.normal = if dist > 0.000001 { dd / dist } else { Vec3(1.0, 0.0, 0.0) }
+    float depth = rr - dist
+    c.add(ca + c.normal * (c.a.radius - depth * 0.5), depth)
+}

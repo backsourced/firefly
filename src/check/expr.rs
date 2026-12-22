@@ -45,6 +45,10 @@ impl Checker {
                 return self.lit_retype(e, &t, line, col);
             }
         }
+        // the literal 0 is a zero of any quantity (`T acc = 0` in generic maths over units)
+        if matches!(t, Ty::Unit(_)) && matches!(e.kind, TK::Int(0)) || matches!(t, Ty::Unit(_)) && matches!(e.kind, TK::Float(z) if z == 0.0) {
+            return Ok(mk(TK::Float(0.0), t.clone(), e.line));
+        }
         // numbers convert to "number-like" types that define `__lift_<Type>(float)` (Dual, Var, ...)
         let lift = match &t {
             Ty::Adt(n, a) if a.is_empty() && matches!(from, Ty::Int | Ty::Float) => self.free_fns.get(&format!("__lift_{n}")).copied(),
@@ -101,6 +105,24 @@ impl Checker {
         }
         if self.try_unify(&e.ty, to) {
             return Ok(e);
+        }
+        // `T` -> `T?` (and `Sub?` -> `Base?`)
+        if let Ty::Nullable(inner) = &t {
+            let src = match &from {
+                Ty::Nullable(x) => (**x).clone(),
+                _ => from.clone(),
+            };
+            let mut probe = e.clone();
+            probe.ty = src;
+            if let Ok(mut c) = self.coerce(probe, inner, line, col) {
+                c.ty = t.clone();
+                return Ok(c);
+            }
+        }
+        if let Ty::Nullable(inner) = &from {
+            if self.try_unify(inner, &t) || matches!(**inner, Ty::Adt(..)) && matches!(t, Ty::Adt(..)) && self.is_subtype(inner, &t) {
+                return self.null_use_err(&from, &format!("expected {}", self.show(&t)), line, col);
+            }
         }
         if matches!(from, Ty::Adt(..)) && matches!(t, Ty::Adt(..)) && self.is_subtype(&e.ty, to) {
             let mut e = e;
@@ -167,6 +189,11 @@ impl Checker {
             Want::Value(h) => h.clone(),
             Want::Discard => None,
         };
+        // an expected `T?` guides the expression like `T` (the value converts afterwards)
+        let hint = match hint.as_ref().map(|h| self.shallow(h)) {
+            Some(Ty::Nullable(x)) if !matches!(&e.kind, ExprKind::Ident(n) if n == "null") => Some(*x),
+            _ => hint,
+        };
         let hint = hint.as_ref();
         let line = e.line;
         match &e.kind {
@@ -199,16 +226,19 @@ impl Checker {
             ExprKind::Unary(op, x) => self.check_unary(*op, x, e, hint),
             ExprKind::Binary(op, a, b) => self.check_binary(*op, a, b, e),
             ExprKind::Call { callee, args } => self.check_call(callee, args, e, hint),
-            ExprKind::MethodCall { recv, name, args } => self.check_method_call(recv, name, args, e),
+            ExprKind::MethodCall { recv, name, args } => {
+                self.null_discard = matches!(want, Want::Discard) && matches!(recv.kind, ExprKind::Try(_));
+                self.check_method_call(recv, name, args, e)
+            }
             ExprKind::Field(o, n) => self.check_field(o, n, e),
             ExprKind::Index(a, i) => self.check_index(a, i, e),
             ExprKind::NewArray { elem, len } => {
                 let el = self.resolve_ty(elem)?;
-                if !matches!(el, Ty::Int | Ty::Float | Ty::Bool | Ty::Str | Ty::Char | Ty::Sized(_) | Ty::F32) {
+                if !matches!(el, Ty::Int | Ty::Float | Ty::Bool | Ty::Str | Ty::Char | Ty::Sized(_) | Ty::F32) && !self.is_value_ty(&el) {
                     return err(
                         elem.line,
                         elem.col,
-                        format!("`new {}[n]` is not supported: arrays can only be created for number, char, bool and string elements (use a List or an array literal)", self.show(&el)),
+                        format!("`new {}[n]` is not supported: arrays can only be created for number, char, bool, string and value-struct elements (use a List or an array literal)", self.show(&el)),
                     );
                 }
                 let n = self.check_to(len, &Ty::Int)?;
@@ -378,6 +408,9 @@ impl Checker {
 
     fn check_ident(&mut self, name: &str, e: &Expr, hint: Option<&Ty>) -> Result<TExpr> {
         let line = e.line;
+        if name == "null" && self.lookup_var("null").is_none() {
+            return Ok(self.null_lit(hint, line));
+        }
         if let Some((id, ty)) = self.lookup_var(name) {
             return Ok(self.var_expr(id, ty, line));
         }
@@ -628,17 +661,26 @@ impl Checker {
                 _ => err(e.line, e.col, "`throws` marks a lambda"),
             },
             ExprKind::Ident(n) if n == "__to_exception" && self.lookup_var(n).is_none() => self.check_to_exception(args, e.line, e.col),
+            ExprKind::Ident(n) if n == "__not_null" && args.len() == 1 => self.check_not_null(args, e),
+            ExprKind::Ident(n) if n == "__coalesce" && args.len() == 2 => self.check_coalesce(args, e, hint),
             ExprKind::Ident(name) => {
                 if let Some((id, ty)) = self.lookup_var(name) {
                     let f = self.var_expr(id, ty, callee.line);
                     return self.call_value(f, args, e);
                 }
+                // inside a class, its own methods come before globals (a user global named `ws`
+                // must not hide `ws(...)` called from a method of the std `Server`)
+                if let Some(me) = self.implicit_method(name, callee, args, e) {
+                    return me;
+                }
+                // a bare `name(...)` naming a field of the class that holds a function value
+                if let Some(fe) = self.implicit_field(name, callee) {
+                    let f = self.check_expr(&fe, None)?;
+                    return self.call_value(f, args, e);
+                }
                 if let Some(&g) = self.globals.get(name) {
                     let f = mk(TK::Global(g), self.global_tys[g].clone(), callee.line);
                     return self.call_value(f, args, e);
-                }
-                if let Some(me) = self.implicit_method(name, callee, args, e) {
-                    return me;
                 }
                 if let Some(&xi) = self.externs.get(name) {
                     return self.call_extern(xi, args, e);
@@ -815,6 +857,26 @@ impl Checker {
         if self.fns[decl].item.params.first().map(|p| p.name.as_str()) != Some("self") {
             return None;
         }
+        // a method that cannot take these arguments does not hide a free function of the
+        // same name (`wrap(v)` inside a class that inherits a `wrap()` method)
+        let free = self.fn_overloads.contains_key(name) || self.free_fns.contains_key(name);
+        if free {
+            let n = args.len() + 1;
+            let mut decls: Vec<usize> = if self.method_variants.contains_key(name) {
+                self.method_cands(&cur, name).into_iter().map(|c| c.0).collect()
+            } else {
+                vec![]
+            };
+            decls.push(decl);
+            let fits = decls.iter().any(|&d| {
+                let ps = &self.fns[d].item.params;
+                let required = ps.iter().filter(|p| p.default.is_none()).count();
+                n >= required && (n <= ps.len() || ps.iter().any(|p| p.variadic))
+            });
+            if !fits {
+                return None;
+            }
+        }
         self.lookup_var("self")?;
         let selfe = Expr { kind: ExprKind::Ident("self".into()), line: callee.line, col: callee.col };
         Some(self.check_method_call(&selfe, name, args, e))
@@ -889,8 +951,41 @@ impl Checker {
                 return self.check_call(&callee, args, e, None);
             }
         }
+        // `x?.m()`: safe call when `x` is nullable, else `?` on an Option / Result
+        if let ExprKind::Try(inner) = &recv.kind {
+            let scalar_ok = std::mem::take(&mut self.null_scalar_ok);
+            let discard = std::mem::take(&mut self.null_discard);
+            let x = self.check_expr(inner, None)?;
+            if self.nullable_inner(&x.ty).is_some() {
+                self.null_scalar_ok = scalar_ok;
+                if discard {
+                    // a statement: run the call when non-null, nothing otherwise
+                    let line = e.line;
+                    let inner_t = self.nullable_inner(&x.ty).unwrap();
+                    let tmp = self.new_var(inner_t.clone());
+                    let mut x = x;
+                    x.ty = inner_t.clone();
+                    let call = self.method_on(mk(TK::Var(tmp), inner_t.clone(), line), recv, name, args, e)?;
+                    let isnull = mk(TK::Intr(Intr::IsNull, vec![mk(TK::Var(tmp), inner_t, line)]), Ty::Bool, line);
+                    let run = mk(TK::Block(vec![TStmt::Expr(call)], bx(mk(TK::Unit, Ty::Void, line))), Ty::Void, line);
+                    let body = mk(TK::If(bx(isnull), bx(mk(TK::Unit, Ty::Void, line)), bx(run)), Ty::Void, line);
+                    return Ok(mk(TK::Block(vec![TStmt::Let(tmp, Some(x))], bx(body)), Ty::Void, line));
+                }
+                return self.safe_nav(x, e, |s, nn| s.method_on(nn, recv, name, args, e));
+            }
+            let r = self.try_on(x, recv)?;
+            return self.method_on(r, recv, name, args, e);
+        }
         let r = self.check_expr(recv, None)?;
+        self.method_on(r, recv, name, args, e)
+    }
+
+    /// `r.name(args)` on an already-checked receiver.
+    fn method_on(&mut self, r: TExpr, recv: &Expr, name: &str, args: &[Arg], e: &Expr) -> Result<TExpr> {
         let rt = self.shallow(&r.ty);
+        if matches!(rt, Ty::Nullable(_)) {
+            return self.null_use_err(&rt, &format!("cannot call '.{name}()'"), recv.line, recv.col);
+        }
         if matches!(rt, Ty::Var(_)) {
             return err(
                 recv.line,
@@ -971,9 +1066,25 @@ impl Checker {
             let id = Expr { kind: ExprKind::Ident(m), line: e.line, col: e.col };
             return self.check_expr(&id, None);
         }
+        if let ExprKind::Try(inner) = &obj.kind {
+            let scalar_ok = std::mem::take(&mut self.null_scalar_ok);
+            let x = self.check_expr(inner, None)?;
+            if self.nullable_inner(&x.ty).is_some() {
+                self.null_scalar_ok = scalar_ok;
+                return self.safe_nav(x, e, |s, nn| s.field_on(nn, obj, name, e));
+            }
+            let o = self.try_on(x, obj)?;
+            return self.field_on(o, obj, name, e);
+        }
         let o = self.check_expr(obj, None)?;
+        self.field_on(o, obj, name, e)
+    }
+
+    /// `o.name` on an already-checked object.
+    fn field_on(&mut self, o: TExpr, obj: &Expr, name: &str, e: &Expr) -> Result<TExpr> {
         let t = self.shallow(&o.ty);
         match &t {
+            Ty::Nullable(_) => self.null_use_err(&t, &format!("cannot read field '{name}'"), obj.line, obj.col),
             Ty::Adt(n, _) if self.is_struct_like(n) => {
                 let AdtInfo::Struct { fields, .. } = self.adt_info(&t)? else { unreachable!() };
                 if name == "__vt" {
@@ -999,6 +1110,9 @@ impl Checker {
     fn check_index(&mut self, a: &Expr, i: &Expr, e: &Expr) -> Result<TExpr> {
         let base = self.check_expr(a, None)?;
         let t = self.shallow(&base.ty);
+        if matches!(t, Ty::Nullable(_)) {
+            return self.null_use_err(&t, "cannot index", a.line, a.col);
+        }
         match t {
             Ty::Array(el) => {
                 let idx = self.check_to(i, &Ty::Int)?;
@@ -1139,10 +1253,16 @@ impl Checker {
     }
 
     fn check_binary(&mut self, op: BinOp, a: &Expr, b: &Expr, e: &Expr) -> Result<TExpr> {
+        if let Some(t) = self.check_null_compare(op, a, b, e)? {
+            return Ok(t);
+        }
         match op {
             BinOp::And | BinOp::Or => {
                 let l = self.check_to(a, &Ty::Bool)?;
-                let r = self.check_to(b, &Ty::Bool)?;
+                // `p != null && p.alive`, `p == null || p.dead`: narrowed on the right
+                let (yes, no) = self.null_facts(a);
+                let facts = if op == BinOp::And { yes } else { no };
+                let r = self.with_narrowed(&facts, |s| s.check_to(b, &Ty::Bool))?;
                 let k = if op == BinOp::And { TK::And(bx(l), bx(r)) } else { TK::Or(bx(l), bx(r)) };
                 Ok(mk(k, Ty::Bool, e.line))
             }
@@ -1439,8 +1559,13 @@ impl Checker {
     // ------------------------------------------------------------------ ?
 
     fn check_try(&mut self, x: &Expr, e: &Expr) -> Result<TExpr> {
-        let line = e.line;
         let v = self.check_expr(x, None)?;
+        self.try_on(v, e)
+    }
+
+    /// `v?` on an already-checked Option / Result.
+    fn try_on(&mut self, v: TExpr, e: &Expr) -> Result<TExpr> {
+        let line = e.line;
         let t = self.shallow(&v.ty);
         let Ty::Adt(n, targs) = &t else {
             return err(e.line, e.col, format!("`?` needs an Option or Result, found {}", self.show(&t)));

@@ -1,0 +1,3 @@
+// expect: does not satisfy the bound `T extends Number` of 'Stats'
+class Stats<T extends Number> { List<T> xs; Stats() { xs = [] } }
+Stats<string> s = new Stats<string>()

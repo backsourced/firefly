@@ -1,0 +1,18 @@
+// Target of tests/server.sh: short timeouts and limits, a slow route and a stop route.
+Server app = new Server()
+app.header_timeout_ms = 1000
+app.keep_alive_ms = 60000
+app.max_body = 1000
+app.workers = 4
+app.get("/", req -> Response.text("ok"))
+app.get("/slow", req -> {
+    sleep_ms(1500)
+    return Response.text("slow done")
+})
+app.post("/stop", req -> {
+    app.stop()
+    return Response.text("stopping")
+})
+app.ws("/echo", ws -> { ws.on_message(m -> ws.send(m)) })
+app.listen(parse_int(env("PORT")).unwrap_or(8095))
+print("server stopped cleanly")

@@ -1,0 +1,1 @@
+int explode(List<int> xs) { return xs[5] }

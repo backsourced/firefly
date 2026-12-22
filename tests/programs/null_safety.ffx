@@ -1,0 +1,84 @@
+// null safety: `T?` may be null, `T` may not
+class Player {
+    string name
+    int score
+    Player? rival
+    Player(string n, int s) { name = n; score = s }
+    string greet() { return "hi " + name }
+}
+
+Player ann = new Player("ann", 10)
+Player? nobody = null
+Player? maybe = ann
+print(nobody == null, maybe != null, nobody)
+
+// ?. and ??
+print(maybe?.name ?? "-", nobody?.name ?? "-", nobody?.score ?? -1, maybe?.score ?? -1)
+print(maybe?.greet() ?? "", nobody?.greet() ?? "no greeting")
+print(ann.rival?.name ?? "no rival")
+ann.rival = new Player("bob", 7)
+print(ann.rival?.name ?? "no rival", ann.rival?.rival?.name ?? "none")
+nobody?.greet()
+
+// !! asserts non-null
+print(maybe!!.name, ann.rival!!.score)
+
+// narrowing
+void show(Player? p) {
+    if p != null {
+        print("player", p.name, p.score)
+    } else {
+        print("nobody")
+    }
+}
+show(ann)
+show(null)
+int score_of(Player? p) {
+    if p == null { return 0 }
+    return p.score              // p is a Player from here on
+}
+print(score_of(ann), score_of(nobody))
+print(maybe != null && maybe.score > 5, nobody == null || nobody.score > 5)
+
+// walking a chain
+Player? cur = ann
+int n = 0
+while cur != null {
+    n += 1
+    cur = cur.rival
+}
+print("chain length", n)
+
+// if let
+if let p = ann.rival { print("rival is", p.name) }
+if let p = nobody { print("never") } else { print("no one") }
+
+// collections of nullables, generics
+List<Player?> slots = [ann, null, ann.rival]
+int filled = 0
+for s in slots { if s != null { filled += 1 } }
+print(filled, slots.len())
+T first_or<T>(List<T?> xs, T d) {
+    for x in xs { if x != null { return x } }
+    return d
+}
+print(first_or([null, maybe], ann).name)
+Player? find(List<Player> ps, string name) {
+    for p in ps { if p.name == name { return p } }
+    return null
+}
+List<Player> team = [ann, ann.rival!!]
+print(find(team, "bob")?.score ?? 0, find(team, "zed")?.score ?? 0)
+Player pick = find(team, "zed") ?? ann
+print(pick.name)
+
+// ?? chains, nullable defaults
+Player? none2 = null
+Player? r = none2 ?? nobody
+print(r == null, (none2 ?? nobody ?? ann).name)
+
+// lists / maps as nullable references
+List<int>? xs = null
+print(xs?.len() ?? 0)
+xs = [1, 2, 3]
+print(xs?.len() ?? 0, xs!![1])

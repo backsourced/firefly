@@ -1,0 +1,59 @@
+// Chat server: one WebSocket endpoint; every message is broadcast to the room. Thousands of
+// idle sockets cost no threads (event-driven core). Also serves the built client from public/.
+import "shared/model"
+
+class Room extends WebSocketHandler {
+    Server app
+    List<Line> history
+    Mutex lock
+    int next_id
+    Room(Server app) {
+        super()
+        this.app = app
+        history = new List<Line>()
+        lock = new Mutex()
+        next_id = 1
+    }
+    Line add(string name, string text) {
+        lock.lock()
+        Line l = Line(next_id, name, text)
+        next_id += 1
+        history.push(l)
+        if history.len() > 100 { history.remove(0) }
+        lock.unlock()
+        return l
+    }
+    void send_all(Event e) { app.broadcast("lobby", to_json(e).to_string()) }
+    override void on_open(WebSocket ws) {
+        ws.join("lobby")
+        lock.lock()
+        List<Line> last = history.copy()
+        lock.unlock()
+        ws.send(to_json(Event("history", last, app.room_size("lobby"))).to_string())
+        send_all(Event("presence", [], app.room_size("lobby")))
+    }
+    override void on_message(WebSocket ws, string msg) {
+        match Say::from_json(msg) {
+            Ok(s) => {
+                string name = s.name.trim()
+                string text = s.text.trim()
+                if name == "" || text == "" || text.len() > 500 { return }
+                ws.data["name"] = name
+                send_all(Event("line", [add(name, text)], app.room_size("lobby")))
+            },
+            Err(e) => ws.close(4000, "bad message: " + e)
+        }
+    }
+    override void on_close(WebSocket ws, int code, string reason) {
+        send_all(Event("presence", [], app.room_size("lobby")))
+    }
+}
+
+Server app = new Server()
+app.log_requests(env("FIREFLY_DEV") != "")
+app.ws(chat_path(), new Room(app))
+app.get("/api/health", req -> Response.json(Json.object().set("online", app.room_size("lobby"))))
+app.static_dir("/", "public")
+int port = parse_int(env("PORT")).unwrap_or(8080)
+print("chat: http://localhost:{port}/")
+app.listen(port)

@@ -163,6 +163,26 @@ fn word_at(text: &str, line: usize, ch: usize) -> (String, bool, String) {
     (word, dot, prefix)
 }
 
+/// The dotted name before the `.` that precedes the identifier under the cursor
+/// (`game.physics` in `game.physics.st|`), or "".
+fn qualifier_at(text: &str, line: usize, ch: usize) -> String {
+    let Some(l) = text.lines().nth(line) else { return String::new() };
+    let cs: Vec<char> = l.chars().collect();
+    let mut a = ch.min(cs.len());
+    while a > 0 && (cs[a - 1].is_alphanumeric() || cs[a - 1] == '_') {
+        a -= 1;
+    }
+    if a == 0 || cs[a - 1] != '.' {
+        return String::new();
+    }
+    let end = a - 1;
+    let mut b = end;
+    while b > 0 && (cs[b - 1].is_alphanumeric() || cs[b - 1] == '_' || cs[b - 1] == '.') {
+        b -= 1;
+    }
+    cs[b..end].iter().collect()
+}
+
 // ---------------------------------------------------------------- indexing
 
 fn src_line(text: &str, line: u32) -> String {
@@ -321,6 +341,12 @@ impl Source for Overlay<'_> {
     fn parent(&self, key: &str) -> String {
         self.disk.parent(key)
     }
+    fn search_roots(&self) -> Vec<String> {
+        self.disk.search_roots()
+    }
+    fn packages(&self) -> Vec<(String, String)> {
+        self.disk.packages()
+    }
 }
 
 impl Server {
@@ -387,6 +413,34 @@ impl Server {
         v
     }
 
+    /// The file of the module that `qual` (`physics`, `phys`, `game.physics`) names in the
+    /// imports of document `uri`.
+    fn module_uri(&self, uri: &str, qual: &str) -> Option<String> {
+        if qual.is_empty() {
+            return None;
+        }
+        let text = self.docs.get(uri)?;
+        let p = parse_items(text, &self.prelude_units)?;
+        let imp = p.items.imports.iter().find(|i| match &i.form {
+            ast::ImportForm::Module(Some(a)) => a == qual,
+            ast::ImportForm::Module(None) => i.path == qual || i.path.rsplit('.').next() == Some(qual),
+            _ => false,
+        })?;
+        let rel = format!("/{}.ffx", imp.path.replace('.', "/"));
+        let first = imp.path.split('.').next().unwrap_or("");
+        let srcs = self.loaded.get(uri)?;
+        let keys: Vec<&String> = srcs.iter().skip(2).map(|(k, _)| k).collect();
+        let k = keys
+            .iter()
+            .find(|k| k.ends_with(&rel))
+            .or_else(|| {
+                // a package: `import mathx` is mathx/src/lib.ffx, `mathx.v` is mathx/src/v.ffx
+                let rest = imp.path.split_once('.').map(|x| x.1.replace('.', "/")).unwrap_or_else(|| "lib".into());
+                keys.iter().find(|k| k.contains(&format!("/{first}/")) && k.ends_with(&format!("/{rest}.ffx")))
+            })?;
+        Some(path_to_uri(k))
+    }
+
     fn lookup(&self, uri: &str, line: usize, ch: usize) -> Option<(Sym, bool)> {
         let text = self.docs.get(uri)?;
         let (word, dot, _) = word_at(text, line, ch);
@@ -408,6 +462,14 @@ impl Server {
         }
         let syms = self.all_syms(uri);
         let top = |s: &&Sym| s.container.is_none() || s.container.as_deref() == Some("unit");
+        if dot {
+            // `module.item`: an item of an imported module
+            if let Some(mu) = self.module_uri(uri, &qualifier_at(text, line, ch)) {
+                if let Some(p) = syms.iter().filter(|s| s.name == word && s.uri == mu).find(top) {
+                    return Some((p.clone(), false));
+                }
+            }
+        }
         let pick = if dot {
             syms.iter().filter(|s| s.name == word && s.container.is_some()).min_by_key(|s| (s.uri != uri) as u8)
         } else {
@@ -462,7 +524,18 @@ impl Server {
         };
         // LSP CompletionItemKind: 2 method, 3 function, 5 field, 6 variable, 7 class, 14 keyword, 21 constant, 25 type param
         let syms = self.all_syms(uri);
-        if dot {
+        let module = if dot { self.module_uri(uri, &qualifier_at(text, line, ch)) } else { None };
+        if let Some(mu) = module {
+            // `module.`: the module's top-level items
+            for sy in syms.iter().filter(|s| s.uri == mu && s.container.is_none() && !s.sig.starts_with("private ")) {
+                let kind = match sy.kind {
+                    K_CLASS | K_STRUCT | K_ENUM | K_INTERFACE => 7,
+                    K_CONSTANT => 21,
+                    _ => 3,
+                };
+                push(&sy.name, kind, sy.sig.clone());
+            }
+        } else if dot {
             for sy in &syms {
                 if let Some(c) = &sy.container {
                     let kind = if sy.kind == K_FIELD { 5 } else { 2 };

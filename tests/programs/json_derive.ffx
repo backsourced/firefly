@@ -5,9 +5,9 @@ class Project {
     string name
     List<Todo> todos
     Map<string, int> counts
-    Shape shape
-    List<Tag> tags
-    int[] ids
+    Shape? shape
+    List<Tag>? tags
+    int[]? ids
     Project() { name = ""; todos = []; counts = new Map<string, int>() }
 }
 
@@ -56,12 +56,12 @@ Page<Todo> pg = Page([Todo(9, "nine", true)], 1)
 print(to_json(pg))
 Result<Page<Todo>, string> pg2 = from_json(to_json(pg))
 print(pg2)
-class Owner { string name; Owner boss; Owner(string n) { name = n } }
+class Owner { string name; Owner? boss; Owner(string n) { name = n } }
 Owner o = new Owner("ann")
 print(to_json(o))
 o.boss = new Owner("bob")
 Owner o2 = Owner::from_json(to_json(o)).unwrap()
-print(o2.name, o2.boss.name, __is_null(o2.boss.boss))
+print(o2.name, o2.boss!!.name, o2.boss?.boss == null)
 Map<int, float> mi = new Map<int, float>()
 mi[3] = 1.5
 Result<Map<int, float>, string> mi2 = from_json(to_json(mi))

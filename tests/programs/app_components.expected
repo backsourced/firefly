@@ -1,0 +1,24 @@
+mounted milk
+mounted eggs
+mounted bread
+initial ops: 72 nodes: 20
+Todo for ada Add Reverse Drop first milk: 0 + eggs: 0 + bread: 0 +
+after +: ["p 11 text milk: 1"]
+Todo for ada Add Reverse Drop first milk: 1 + eggs: 0 + bread: 0 +
+reverse ops: ["k 9 16,13,10"]
+Todo for ada Add Reverse Drop first bread: 0 + eggs: 0 + milk: 1 +
+typing ops: []
+mounted jam
+add creates 3 elements
+Todo for ada Add Reverse Drop first bread: 0 + eggs: 0 + milk: 1 + jam: 0 +
+unmounted bread
+drop: ["d 16"]
+Todo for ada Add Reverse Drop first eggs: 0 + milk: 1 + jam: 0 +
+store: ["p 4 text Todo for grace"]
+Home About us
+About | path: /about
+Post #42
+<div data-ff="1" class="ff f2qkzi058l"><h3 data-ff="2" class="ff f1y0w7y6ud1">Hello</h3><span data-ff="3" class="ff f1lzj230fn5">&lt;b&gt;escaped&lt;/b&gt; &amp; safe</span></div>
+rules: true true
+true
+ticks 1

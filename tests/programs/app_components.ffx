@@ -1,0 +1,137 @@
+// The component UI without a host: state, re-rendering, keyed lists, two-way binding,
+// lifecycle, stores, routing and server-side rendering (std/app.ffx).
+
+class Counter extends Component {
+    State<int> count = state(0)
+    string label
+    Counter(string label) {
+        super()
+        this.label = label
+    }
+    View render() {
+        return row([
+            text("{label}: {count.get()}"),
+            button("+", () -> count.set(count.get() + 1))
+        ]).gap(8)
+    }
+    void mounted() { print("mounted", label) }
+    void unmounted() { print("unmounted", label) }
+}
+
+class Prefs extends Store {
+    State<bool> dark = state(false)
+    State<string> user = state("ada")
+}
+var prefs = new Prefs()
+
+class Item {
+    int id
+    string name
+    Item(int id, string name) {
+        this.id = id
+        this.name = name
+    }
+}
+
+List<Item> initial_items() { return [new Item(1, "milk"), new Item(2, "eggs"), new Item(3, "bread")] }
+
+class TodoApp extends Component {
+    State<List<Item>> items = state(initial_items())
+    State<string> draft = state("")
+    State<bool> show_done = state(false)
+    int next = 4
+    View render() {
+        List<View> rows = for_each(items.get(), it -> "{it.id}", it -> new Counter(it.name))
+        return column([
+            heading("Todo for {prefs.user.get()}"),
+            text_input(draft).placeholder("New item"),
+            button("Add", () -> {
+                List<Item> l = items.peek().copy()
+                l.push(new Item(next, draft.peek()))
+                next += 1
+                items.set(l)
+                draft.set("")
+            }),
+            button("Reverse", () -> items.set(items.peek().reversed())),
+            button("Drop first", () -> items.set(items.peek().slice_from(1))),
+            column(rows).gap(4),
+            if_(show_done.get(), () -> text("done!"))
+        ]).gap(8).padding(12)
+    }
+}
+
+var t = test_mount(new TodoApp())
+List<string> first = t.ops()
+print("initial ops:", first.len(), "nodes:", t.node_count())
+print(t.text())
+t.click("+")
+print("after +:", t.ops())
+print(t.text())
+// keyed reorder keeps the counters' state
+t.send(t.find("Reverse"), "click", "")
+List<string> rev = t.ops()
+print("reverse ops:", rev)
+print(t.text())
+// two-way binding + adding an item
+t.type_into("New item", "jam")
+print("typing ops:", t.ops())
+t.click("Add")
+List<string> add = t.ops()
+print("add creates", add.filter(o -> o.starts_with("c ")).len(), "elements")
+print(t.text())
+t.click("Drop first")
+print("drop:", t.ops().filter(o -> o.starts_with("d ")))
+print(t.text())
+// a store read by the component
+prefs.user.set("grace")
+t.update()
+print("store:", t.ops())
+
+// router
+class Home extends Component {
+    View render() { return column([heading("Home"), link("About us", "/about")]) }
+}
+class Post extends Component {
+    string id
+    Post(string id) {
+        super()
+        this.id = id
+    }
+    View render() { return text("Post #{id}") }
+}
+Router routes() {
+    return new Router().route("/", p -> new Home()).route("/post/:id", p -> new Post(p.get("id"))).route("/about", p -> text("About"))
+}
+var r = test_mount(routes())
+print(r.text())
+r.click("About us")
+print(r.text(), "| path:", current_path())
+navigate("/post/42?x=1")
+r.update()
+print(r.text())
+
+// server-side rendering (deterministic ids and class names)
+class Card extends Component {
+    string title
+    Card(string title) {
+        super()
+        this.title = title
+    }
+    View render() {
+        return column([heading(title, 3), paragraph("<b>escaped</b> & safe")]).padding(12).radius(8).background(hex("#ffffff"))
+    }
+}
+string html = render_to_html(new Card("Hello"))
+print(html.substr(html.find("</style>") + 8, html.len()))
+print("rules:", html.contains(".ff\{"), html.contains("padding:12px"))
+print(render_page(new Card("Page"), "/", "My site").contains("<div id=\"app\" data-ff-ssr=\"1\">"))
+
+// timers and toasts
+class Clock extends Component {
+    State<int> ticks = state(0)
+    void mounted() { after(100, () -> ticks.set(ticks.peek() + 1)) }
+    View render() { return text("ticks {ticks.get()}") }
+}
+var c = test_mount(new Clock())
+c.run_timers()
+print(c.text())

@@ -1,0 +1,763 @@
+// ---------------------------------------------------------------- games: GPU 2D + 3D engine
+// Subclass Game, override start() / update(dt) / draw(r), and call run_game(new MyGame()).
+// Positions, sizes and directions are Vec2 / Vec3, rotations Quat, matrices Mat4 and colours
+// Color (std/math3d.ffx). The runtime boundary (`__gfx_*` builtins) is in docs/gfx.md.
+//
+//   class Hello extends Game {
+//       Vec2 pos = Vec2(100.0, 100.0)
+//       void update(float dt) { pos.x += keys.axis("Left", "Right") * 200.0 * dt }
+//       void draw(Renderer r) {
+//           r.clear(Color::hex(0x202830))
+//           r.rect(pos, Vec2(40.0, 40.0), Color::hex(0xFFCC00))
+//           r.text("Hello, games", Vec2(20.0, 20.0), 24.0, Color::white())
+//       }
+//   }
+//   run_game(new Hello())
+
+// Colour -> the runtime's packed int (0xRRGGBB, top byte = 255 - alpha).
+int __gfx_c(Color c) {
+    int a = int(clamp(c.a, 0.0, 1.0) * 255.0 + 0.5)
+    int r = int(clamp(c.r, 0.0, 1.0) * 255.0 + 0.5)
+    int g = int(clamp(c.g, 0.0, 1.0) * 255.0 + 0.5)
+    int b = int(clamp(c.b, 0.0, 1.0) * 255.0 + 0.5)
+    return ((255 - a) << 24) | (r << 16) | (g << 8) | b
+}
+
+float __gfx_pick(float v, float fallback) {
+    if v > 0.0 { return v }
+    return fallback
+}
+
+float __gfx_b2f(bool b) {
+    if b { return 1.0 }
+    return 0.0
+}
+
+// Blend modes for Renderer.blend().
+class Blend {
+    static int ALPHA = 0
+    static int ADD = 1
+    static int MULTIPLY = 2
+    static int NONE = 3          // replaces the pixels (transparent texels too)
+}
+
+// ---------------------------------------------------------------- input
+
+class Keyboard {
+    // Held right now. Names: "A".."Z", "0".."9", "Space", "Enter", "Escape", "Tab",
+    // "Backspace", "Left", "Right", "Up", "Down", "Shift", "Ctrl", "Alt", "F1".."F12", ...
+    // (physical keys: "W" is the key at W's place on any layout).
+    bool down(string key) { return __gfx_key(key, 0) }
+    // Went down since the previous update (true in exactly one update per press).
+    bool pressed(string key) { return __gfx_key(key, 1) }
+    bool released(string key) { return __gfx_key(key, 2) }
+    // Text typed since the previous update (layout and shift applied).
+    string text() { return __gfx_text() }
+    // -1, 0 or +1 from two keys, e.g. axis("Left", "Right").
+    float axis(string neg, string pos) {
+        float v = 0.0
+        if __gfx_key(neg, 0) { v -= 1.0 }
+        if __gfx_key(pos, 0) { v += 1.0 }
+        return v
+    }
+    // A direction from four keys, e.g. vector("A", "D", "W", "S") (y down, not normalized).
+    Vec2 vector(string left, string right, string up, string down) { return Vec2(axis(left, right), axis(up, down)) }
+}
+
+class Mouse {
+    // Position in game coordinates (window pixels, or virtual pixels with a virtual size).
+    Vec2 position() { return Vec2(__gfx_mouse(0), __gfx_mouse(1)) }
+    float x() { return __gfx_mouse(0) }
+    float y() { return __gfx_mouse(1) }
+    // Movement since the previous update (also while the cursor is locked).
+    Vec2 delta() { return Vec2(__gfx_mouse(2), __gfx_mouse(3)) }
+    // Wheel steps since the previous update (+ = away from the user).
+    float wheel() { return __gfx_mouse(4) }
+    float wheel_x() { return __gfx_mouse(5) }
+    // Buttons: 0 left, 1 right, 2 middle, 3 back, 4 forward.
+    bool down(int button) { return __gfx_button(button, 0) }
+    bool pressed(int button) { return __gfx_button(button, 1) }
+    bool released(int button) { return __gfx_button(button, 2) }
+    bool left() { return __gfx_button(0, 0) }
+    bool right() { return __gfx_button(1, 0) }
+    bool clicked() { return __gfx_button(0, 1) }
+    void show() { __gfx_cursor(0) }
+    void hide() { __gfx_cursor(1) }
+    // Hide the cursor and keep it in the window; use delta() for mouse look.
+    void lock() { __gfx_cursor(2) }
+}
+
+class Gamepad {
+    int index
+    Gamepad(int index) { this.index = index }
+    bool connected() { return __gfx_pad_name(index) != "" }
+    string name() { return __gfx_pad_name(index) }
+    // Buttons: "A", "B", "X", "Y" (also "South", "Cross", ...), "LB", "RB", "LT", "RT",
+    // "Back", "Start", "Guide", "LStick", "RStick", "DPadUp", "DPadDown", "DPadLeft", "DPadRight".
+    bool down(string button) { return __gfx_pad_button(index, button, 0) }
+    bool pressed(string button) { return __gfx_pad_button(index, button, 1) }
+    bool released(string button) { return __gfx_pad_button(index, button, 2) }
+    // Axes: "LeftX", "LeftY", "RightX", "RightY" in [-1, 1] (y down = +), "LT", "RT" in [0, 1].
+    float axis(string name) { return __gfx_pad_axis(index, name) }
+    Vec2 left_stick() { return Vec2(__gfx_pad_axis(index, "LeftX"), __gfx_pad_axis(index, "LeftY")) }
+    Vec2 right_stick() { return Vec2(__gfx_pad_axis(index, "RightX"), __gfx_pad_axis(index, "RightY")) }
+}
+
+// ---------------------------------------------------------------- resources
+
+class Texture {
+    int handle
+    Texture(int handle) { this.handle = handle }
+    // PNG or JPEG file.
+    static Texture load(string path) { return new Texture(__gfx_texture_load(path)) }
+    // w * h packed colours 0xRRGGBB (top byte = 255 - alpha; see pixel()), row by row from the top-left.
+    static Texture from_pixels(int w, int h, int[] pixels) { return new Texture(__gfx_texture_pixels(w, h, pixels)) }
+    static Texture from_colors(int w, int h, Color[] colors) {
+        int[] px = new int[len(colors)]
+        for i in 0..len(colors) { px[i] = __gfx_c(colors[i]) }
+        return new Texture(__gfx_texture_pixels(w, h, px))
+    }
+    // The packed pixel value of a colour (for from_pixels).
+    static int pixel(Color c) { return __gfx_c(c) }
+    int width() { return __gfx_texture_size(handle, 0) }
+    int height() { return __gfx_texture_size(handle, 1) }
+    Vec2 size() { return Vec2(float(width()), float(height())) }
+    // Smooth (bilinear, the default) or crisp (nearest: pixel art) sampling.
+    void smooth(bool on) { __gfx_texture_filter(handle, on) }
+}
+
+// A texture you can draw into: r.begin_target(t) ... r.end_target(), then draw it like a texture.
+class RenderTarget extends Texture {
+    RenderTarget(int w, int h) { super(__gfx_target_create(w, h)) }
+}
+
+class Font {
+    int handle
+    Font(int handle) { this.handle = handle }
+    // A TrueType/OpenType font file.
+    static Font load(string path) { return new Font(__gfx_font_load(path)) }
+    // The built-in font (DejaVu Sans).
+    static Font builtin() { return new Font(0) }
+    Vec2 measure(string s, float size) { return Vec2(__gfx_text_size(handle, s, size, 0), __gfx_text_size(handle, s, size, 1)) }
+    float width(string s, float size) { return __gfx_text_size(handle, s, size, 0) }
+}
+
+// A drawable image: a texture (or a region of one), placed, rotated, scaled and tinted.
+class Sprite {
+    Texture texture
+    Vec2 position = Vec2(0.0, 0.0)
+    // region of the texture in pixels (sw = 0: the whole texture)
+    float sx = 0.0
+    float sy = 0.0
+    float sw = 0.0
+    float sh = 0.0
+    Vec2 scale = Vec2(1.0, 1.0)            // drawn size = region size * scale
+    float rotation = 0.0                   // radians, clockwise on screen
+    Vec2 origin = Vec2(0.5, 0.5)           // pivot for position/rotation, 0..1 of the size (centre)
+    Color tint = Color(1.0, 1.0, 1.0, 1.0)
+    bool flip_x = false
+    bool flip_y = false
+    Sprite(Texture texture) { this.texture = texture }
+    Sprite(Texture texture, Vec2 position) {
+        this.texture = texture
+        this.position = position
+    }
+    void region(float sx, float sy, float sw, float sh) {
+        this.sx = sx
+        this.sy = sy
+        this.sw = sw
+        this.sh = sh
+    }
+    // Drawn size in pixels.
+    Vec2 size() { return Vec2(__gfx_pick(sw, float(texture.width())) * abs(scale.x), __gfx_pick(sh, float(texture.height())) * abs(scale.y)) }
+}
+
+// A texture cut into equal cells (an atlas / sprite sheet / animation strip).
+class SpriteSheet {
+    Texture texture
+    int cell_w
+    int cell_h
+    int columns
+    int rows
+    SpriteSheet(Texture texture, int cell_w, int cell_h) {
+        this.texture = texture
+        this.cell_w = cell_w
+        this.cell_h = cell_h
+        this.columns = max(1, texture.width() / cell_w)
+        this.rows = max(1, texture.height() / cell_h)
+    }
+    int count() { return columns * rows }
+    // A new sprite showing cell `index` (row by row from the top-left).
+    Sprite sprite(int index) {
+        Sprite s = new Sprite(texture)
+        set_frame(s, index)
+        return s
+    }
+    // Point an existing sprite at cell `index` (for animation).
+    void set_frame(Sprite s, int index) {
+        int i = ((index % count()) + count()) % count()
+        s.region(float((i % columns) * cell_w), float((i / columns) * cell_h), float(cell_w), float(cell_h))
+    }
+}
+
+class Camera2D {
+    Vec2 position = Vec2(0.0, 0.0)         // world point shown at the centre of the screen
+    float zoom = 1.0
+    float rotation = 0.0
+    Camera2D() {}
+    Camera2D(Vec2 position) { this.position = position }
+    // Move smoothly towards `target`: `t` = fraction of the way per call (0..1).
+    void follow(Vec2 target, float t) { position = position.lerp(target, t) }
+}
+
+// ---------------------------------------------------------------- 3D resources
+
+class Mesh {
+    int handle
+    Mesh(int handle) { this.handle = handle }
+    // Unit-sized shapes centred on the origin (cube 1x1x1, sphere/cylinder diameter 1, height 1;
+    // plane 1x1 in XZ facing up). `detail` = segments (0 = default).
+    static Mesh cube() { return new Mesh(__gfx_mesh_primitive("cube", 0)) }
+    static Mesh sphere(int detail = 0) { return new Mesh(__gfx_mesh_primitive("sphere", detail)) }
+    static Mesh plane(int subdivisions = 1) { return new Mesh(__gfx_mesh_primitive("plane", subdivisions)) }
+    static Mesh cylinder(int detail = 0) { return new Mesh(__gfx_mesh_primitive("cylinder", detail)) }
+    // Your own mesh: 8 floats per vertex (x, y, z, nx, ny, nz, u, v) and 3 indices per triangle
+    // (counter-clockwise = front). With compute_normals the nx, ny, nz you pass are replaced.
+    static Mesh create(float[] vertices, int[] indices, bool compute_normals = false) {
+        return new Mesh(__gfx_mesh_create(vertices, indices, compute_normals))
+    }
+    // From positions (and optional uvs, one Vec2 per position; empty = zeros); normals computed.
+    static Mesh from_points(Vec3[] positions, Vec2[] uvs, int[] indices) {
+        int n = len(positions)
+        float[] v = new float[n * 8]
+        for i in 0..n {
+            v[i * 8] = positions[i].x
+            v[i * 8 + 1] = positions[i].y
+            v[i * 8 + 2] = positions[i].z
+            if i < len(uvs) {
+                v[i * 8 + 6] = uvs[i].x
+                v[i * 8 + 7] = uvs[i].y
+            }
+        }
+        return new Mesh(__gfx_mesh_create(v, indices, true))
+    }
+    int vertex_count() { return __gfx_mesh_info(handle, 0) }
+    int triangle_count() { return __gfx_mesh_info(handle, 1) }
+}
+
+// A WGSL fragment function `fn shade(s: Surface) -> vec4<f32>` (see docs/gfx.md); call lit(s)
+// for the built-in lighting. In a string literal write braces as \{ and \}, or use Shader.load.
+class Shader {
+    int handle
+    Shader(string wgsl) { this.handle = __gfx_shader_create(wgsl) }
+    static Shader load(string path) {
+        if !file_exists(path) { panic("cannot load shader '{path}': no such file") }
+        return new Shader(__read_file(path))
+    }
+}
+
+// Surface appearance (PBR-lite: colour, texture, metallic/roughness, emissive).
+class Material {
+    int handle
+    Material() { this.handle = __gfx_material_create() }
+    Material(Color c) {
+        this.handle = __gfx_material_create()
+        __gfx_material_color(handle, "color", __gfx_c(c))
+    }
+    Material color(Color c) { __gfx_material_color(handle, "color", __gfx_c(c)); return this }
+    Material emissive(Color c) { __gfx_material_color(handle, "emissive", __gfx_c(c)); return this }
+    Material texture(Texture t) { __gfx_material_texture(handle, t.handle); return this }
+    Material metallic(float v) { __gfx_material_set(handle, "metallic", v); return this }
+    Material roughness(float v) { __gfx_material_set(handle, "roughness", v); return this }
+    // < 1: transparent (drawn after opaque objects, back to front)
+    Material alpha(float v) { __gfx_material_set(handle, "alpha", v); return this }
+    Material unlit(bool on) { __gfx_material_set(handle, "unlit", __gfx_b2f(on)); return this }
+    Material double_sided(bool on) { __gfx_material_set(handle, "double_sided", __gfx_b2f(on)); return this }
+    Material cast_shadows(bool on) { __gfx_material_set(handle, "cast_shadows", __gfx_b2f(on)); return this }
+    Material wireframe(bool on) { __gfx_material_set(handle, "wireframe", __gfx_b2f(on)); return this }
+    Material uv_scale(Vec2 s) {
+        __gfx_material_set(handle, "uv_scale_x", s.x)
+        __gfx_material_set(handle, "uv_scale_y", s.y)
+        return this
+    }
+    Material shader(Shader s) { __gfx_material_shader(handle, s.handle); return this }
+}
+
+// Position, rotation and scale (a value: builder methods return a changed copy).
+//   Transform::at(Vec3(0.0, 1.0, 0.0)).scaled(2.0).rotated_y(0.5)
+value struct Transform { Vec3 position, Quat rotation, Vec3 scale }
+
+impl Transform {
+    Transform identity() { return Transform(Vec3(0.0, 0.0, 0.0), Quat(0.0, 0.0, 0.0, 1.0), Vec3(1.0, 1.0, 1.0)) }
+    Transform at(Vec3 p) { return Transform(p, Quat(0.0, 0.0, 0.0, 1.0), Vec3(1.0, 1.0, 1.0)) }
+    Transform moved(self, Vec3 d) { return Transform(self.position + d, self.rotation, self.scale) }
+    Transform with_position(self, Vec3 p) { return Transform(p, self.rotation, self.scale) }
+    Transform with_rotation(self, Quat q) { return Transform(self.position, q, self.scale) }
+    Transform scaled(self, float s) { return Transform(self.position, self.rotation, Vec3(s, s, s)) }
+    Transform scaled3(self, Vec3 s) { return Transform(self.position, self.rotation, s) }
+    // Rotate further by `angle` radians about a world axis.
+    Transform rotated(self, Vec3 axis, float angle) {
+        return Transform(self.position, (Quat::from_axis_angle(axis, angle) * self.rotation).normalize(), self.scale)
+    }
+    Transform rotated_x(self, float a) { return self.rotated(Vec3(1.0, 0.0, 0.0), a) }
+    Transform rotated_y(self, float a) { return self.rotated(Vec3(0.0, 1.0, 0.0), a) }
+    Transform rotated_z(self, float a) { return self.rotated(Vec3(0.0, 0.0, 1.0), a) }
+    // translation * rotation * scale (column-major, column vectors)
+    Mat4 matrix(self) { return Mat4::translation(self.position) * self.rotation.to_mat4() * Mat4::scaling(self.scale) }
+}
+
+// Scene graph node: a transform relative to its parent, optionally a mesh to draw, and children.
+class SceneNode {
+    string name = ""
+    Vec3 position = Vec3(0.0, 0.0, 0.0)
+    Quat rotation = Quat(0.0, 0.0, 0.0, 1.0)
+    Vec3 scale = Vec3(1.0, 1.0, 1.0)
+    Mesh? mesh = null
+    Material? material = null
+    Color tint = Color(1.0, 1.0, 1.0, 1.0)
+    bool visible = true
+    Skin? skin = null              // skinned mesh (glTF): drawn with the skin's joint palette
+    List<SceneNode> children = new List<SceneNode>()
+    SceneNode() {}
+    SceneNode(Mesh mesh, Material material) {
+        this.mesh = mesh
+        this.material = material
+    }
+    SceneNode add(SceneNode child) {
+        children.push(child)
+        return child
+    }
+    // Rotate further by `angle` radians about an axis (in the parent's space).
+    void rotate(Vec3 axis, float angle) { rotation = (Quat::from_axis_angle(axis, angle) * rotation).normalize() }
+    Transform transform() { return Transform(position, rotation, scale) }
+    void set_transform(Transform t) {
+        position = t.position
+        rotation = t.rotation
+        scale = t.scale
+    }
+    Mat4 local() { return Mat4::translation(position) * rotation.to_mat4() * Mat4::scaling(scale) }
+    // World matrix of this node under `parent`.
+    Mat4 world(Mat4 parent) { return parent * local() }
+    int count() {
+        int n = 1
+        for c in children { n += c.count() }
+        return n
+    }
+}
+
+class Camera3D {
+    Vec3 position = Vec3(0.0, 2.0, 6.0)
+    Vec3 target = Vec3(0.0, 0.0, 0.0)
+    Vec3 up = Vec3(0.0, 1.0, 0.0)
+    float fov = 60.0               // vertical field of view in degrees (perspective)
+    float near = 0.1
+    float far = 500.0
+    float ortho_height = 0.0       // > 0: orthographic projection showing this many units vertically
+    Camera3D() {}
+    Camera3D(Vec3 position) { this.position = position }
+    Camera3D look_at(Vec3 target) {
+        this.target = target
+        return this
+    }
+    // Unit vector the camera looks along.
+    Vec3 forward() { return (target - position).normalize() }
+}
+
+// Orbit camera helper: drag with the left mouse button (or arrow keys) to rotate, wheel to zoom.
+class OrbitCamera {
+    Camera3D camera = new Camera3D()
+    Vec3 center = Vec3(0.0, 0.0, 0.0)
+    float yaw = 0.6
+    float pitch = 0.45
+    float distance = 8.0
+    OrbitCamera() { apply() }
+    OrbitCamera(float distance) {
+        this.distance = distance
+        apply()
+    }
+    void update(Keyboard keys, Mouse mouse, float dt) {
+        if mouse.left() {
+            Vec2 d = mouse.delta()
+            yaw -= d.x * 0.01
+            pitch += d.y * 0.01
+        }
+        yaw -= keys.axis("Left", "Right") * 1.5 * dt
+        pitch += keys.axis("Down", "Up") * 1.5 * dt
+        pitch = clamp(pitch, -1.5, 1.5)
+        distance = clamp(distance * (1.0 - mouse.wheel() * 0.1), 0.5, 1000.0)
+        apply()
+    }
+    void apply() {
+        camera.position = center + Vec3(cos(pitch) * sin(yaw), sin(pitch), cos(pitch) * cos(yaw)) * distance
+        camera.target = center
+    }
+}
+
+// Free-fly camera helper: WASD + Space/Shift (or E/Q) to move, mouse to look (lock the cursor).
+class FlyCamera {
+    Camera3D camera = new Camera3D()
+    float yaw = 0.0                // 0 looks towards -Z
+    float pitch = 0.0
+    float speed = 5.0
+    float sensitivity = 0.003
+    FlyCamera() { apply() }
+    FlyCamera(Vec3 position) {
+        camera.position = position
+        apply()
+    }
+    Vec3 forward() { return Vec3(-sin(yaw) * cos(pitch), sin(pitch), -cos(yaw) * cos(pitch)) }
+    void update(Keyboard keys, Mouse mouse, float dt) {
+        Vec2 d = mouse.delta()
+        yaw -= d.x * sensitivity
+        pitch = clamp(pitch - d.y * sensitivity, -1.55, 1.55)
+        Vec3 right = Vec3(cos(yaw), 0.0, -sin(yaw))
+        float u = 0.0
+        if keys.down("Space") || keys.down("E") { u += 1.0 }
+        if keys.down("Shift") || keys.down("Q") { u -= 1.0 }
+        Vec3 move = forward() * keys.axis("S", "W") + right * keys.axis("A", "D") + Vec3(0.0, u, 0.0)
+        camera.position = camera.position + move * (speed * dt)
+        apply()
+    }
+    void apply() { camera.target = camera.position + forward() }
+}
+
+// ---------------------------------------------------------------- the renderer
+
+// Passed to Game.draw(). Everything drawn is recorded and rendered on the GPU after draw()
+// returns: 2D in call order within a layer (lower layers first), sprites that share a texture
+// are batched into one draw call; 3D meshes are sorted and instanced automatically.
+class Renderer {
+    // ---- frame & state
+    // Clear the screen (or the current render target) with a colour.
+    void clear(Color c) { __gfx_clear(__gfx_c(c)) }
+    // Later layers draw on top; default 0. Applies to everything drawn after the call.
+    void layer(int z) { __gfx_layer(z) }
+    // Blend.ALPHA (default), Blend.ADD, Blend.MULTIPLY, Blend.NONE
+    void blend(int mode) { __gfx_blend(mode) }
+    // 2D drawing after this call uses the camera (world coordinates).
+    void camera(Camera2D c) { __gfx_camera2d(c.position.x, c.position.y, c.zoom, c.rotation) }
+    // Back to screen coordinates (pixels from the top-left): for HUDs.
+    void screen() { __gfx_camera_reset() }
+    void begin_target(RenderTarget t) { __gfx_begin_target(t.handle) }
+    void end_target() { __gfx_end_target() }
+    // Draw `body` into the render target.
+    void to_target(RenderTarget t, fn() -> void body) {
+        __gfx_begin_target(t.handle)
+        body()
+        __gfx_end_target()
+    }
+    Vec2 size() { return Vec2(__gfx_size(0), __gfx_size(1)) }
+
+    // ---- 2D
+    void draw(Sprite s) {
+        int flags = 0
+        if s.flip_x { flags = flags | 1 }
+        if s.flip_y { flags = flags | 2 }
+        float w = __gfx_pick(s.sw, float(s.texture.width())) * s.scale.x
+        float h = __gfx_pick(s.sh, float(s.texture.height())) * s.scale.y
+        __gfx_sprite(s.texture.handle, s.sx, s.sy, s.sw, s.sh, s.position.x, s.position.y, w, h, s.rotation, s.origin.x, s.origin.y, __gfx_c(s.tint), flags)
+    }
+    // A whole texture centred on `pos`, rotated (radians) and scaled.
+    void sprite(Texture t, Vec2 pos, float rotation = 0.0, float scale = 1.0) {
+        __gfx_sprite(t.handle, 0.0, 0.0, 0.0, 0.0, pos.x, pos.y, float(t.width()) * scale, float(t.height()) * scale, rotation, 0.5, 0.5, 0xFFFFFF, 0)
+    }
+    void sprite(Texture t, Vec2 pos, float rotation, float scale, Color tint) {
+        __gfx_sprite(t.handle, 0.0, 0.0, 0.0, 0.0, pos.x, pos.y, float(t.width()) * scale, float(t.height()) * scale, rotation, 0.5, 0.5, __gfx_c(tint), 0)
+    }
+    // A whole texture with its top-left corner at `pos`, at its own size.
+    void image(Texture t, Vec2 pos) {
+        __gfx_sprite(t.handle, 0.0, 0.0, 0.0, 0.0, pos.x, pos.y, -1.0, -1.0, 0.0, 0.0, 0.0, 0xFFFFFF, 0)
+    }
+    // A whole texture stretched to the rectangle (pos, size), tinted.
+    void image(Texture t, Vec2 pos, Vec2 size) {
+        __gfx_sprite(t.handle, 0.0, 0.0, 0.0, 0.0, pos.x, pos.y, size.x, size.y, 0.0, 0.0, 0.0, 0xFFFFFF, 0)
+    }
+    void image(Texture t, Vec2 pos, Vec2 size, Color tint) {
+        __gfx_sprite(t.handle, 0.0, 0.0, 0.0, 0.0, pos.x, pos.y, size.x, size.y, 0.0, 0.0, 0.0, __gfx_c(tint), 0)
+    }
+    // Part (src_pos, src_size; texture pixels) of a texture drawn to (pos, size).
+    void image_region(Texture t, Vec2 src_pos, Vec2 src_size, Vec2 pos, Vec2 size) {
+        __gfx_sprite(t.handle, src_pos.x, src_pos.y, src_size.x, src_size.y, pos.x, pos.y, size.x, size.y, 0.0, 0.0, 0.0, 0xFFFFFF, 0)
+    }
+    void image_region(Texture t, Vec2 src_pos, Vec2 src_size, Vec2 pos, Vec2 size, Color tint) {
+        __gfx_sprite(t.handle, src_pos.x, src_pos.y, src_size.x, src_size.y, pos.x, pos.y, size.x, size.y, 0.0, 0.0, 0.0, __gfx_c(tint), 0)
+    }
+    void rect(Vec2 pos, Vec2 size, Color c) { __gfx_rect(pos.x, pos.y, size.x, size.y, 0.0, 0.0, 0.0, __gfx_c(c)) }
+    void rect(float x, float y, float w, float h, Color c) { __gfx_rect(x, y, w, h, 0.0, 0.0, 0.0, __gfx_c(c)) }
+    // A rectangle of `size` centred on `center`, rotated by `angle` radians.
+    void rect_rotated(Vec2 center, Vec2 size, float angle, Color c) { __gfx_rect(center.x, center.y, size.x, size.y, angle, 0.5, 0.5, __gfx_c(c)) }
+    void rect_outline(Vec2 pos, Vec2 size, float thickness, Color c) {
+        int k = __gfx_c(c)
+        float t = thickness
+        __gfx_rect(pos.x, pos.y, size.x, t, 0.0, 0.0, 0.0, k)
+        __gfx_rect(pos.x, pos.y + size.y - t, size.x, t, 0.0, 0.0, 0.0, k)
+        __gfx_rect(pos.x, pos.y + t, t, size.y - 2.0 * t, 0.0, 0.0, 0.0, k)
+        __gfx_rect(pos.x + size.x - t, pos.y + t, t, size.y - 2.0 * t, 0.0, 0.0, 0.0, k)
+    }
+    void circle(Vec2 center, float radius, Color c) { __gfx_circle(center.x, center.y, radius, __gfx_c(c), 0.0) }
+    void circle(float x, float y, float radius, Color c) { __gfx_circle(x, y, radius, __gfx_c(c), 0.0) }
+    void circle_outline(Vec2 center, float radius, float thickness, Color c) { __gfx_circle(center.x, center.y, radius, __gfx_c(c), thickness) }
+    void line(Vec2 a, Vec2 b, float width, Color c) { __gfx_line(a.x, a.y, b.x, b.y, width, __gfx_c(c)) }
+    void line(float x1, float y1, float x2, float y2, float width, Color c) { __gfx_line(x1, y1, x2, y2, width, __gfx_c(c)) }
+    // A filled polygon (any simple polygon, convex or not).
+    void polygon(Vec2[] points, Color c) {
+        int n = len(points)
+        float[] xs = new float[n]
+        float[] ys = new float[n]
+        for i in 0..n {
+            xs[i] = points[i].x
+            ys[i] = points[i].y
+        }
+        __gfx_poly(xs, ys, __gfx_c(c))
+    }
+    // Text with the built-in font; `pos` is the top-left corner; `size` in pixels.
+    void text(string s, Vec2 pos, float size, Color c) { __gfx_text_draw(0, s, pos.x, pos.y, size, __gfx_c(c)) }
+    void text(string s, float x, float y, float size, Color c) { __gfx_text_draw(0, s, x, y, size, __gfx_c(c)) }
+    void text(Font f, string s, Vec2 pos, float size, Color c) { __gfx_text_draw(f.handle, s, pos.x, pos.y, size, __gfx_c(c)) }
+    float text_width(string s, float size) { return __gfx_text_size(0, s, size, 0) }
+
+    // ---- 3D
+    // Start 3D drawing with a camera; lights and sky set after this apply to this frame.
+    void begin3d(Camera3D c) {
+        Vec3 p = c.position
+        Vec3 t = c.target
+        Vec3 u = c.up
+        __gfx_camera3d(p.x, p.y, p.z, t.x, t.y, t.z, u.x, u.y, u.z, c.fov, c.near, c.far, c.ortho_height)
+    }
+    // A vertical gradient behind the 3D scene.
+    void sky(Color top, Color horizon, Color bottom) { __gfx_sky(__gfx_c(top), __gfx_c(horizon), __gfx_c(bottom)) }
+    void ambient(Color c, float intensity) { __gfx_ambient(__gfx_c(c), intensity) }
+    // A sun: light travelling in `direction`. At most 4; the first with shadows casts them.
+    void directional_light(Vec3 direction, Color c, float intensity, bool shadows = false) {
+        __gfx_dir_light(direction.x, direction.y, direction.z, __gfx_c(c), intensity, shadows)
+    }
+    void point_light(Vec3 pos, Color c, float intensity, float range) { __gfx_point_light(pos.x, pos.y, pos.z, __gfx_c(c), intensity, range) }
+    // Half-size of the square area (around the camera's target) covered by the shadow map.
+    void shadow_area(float half_size) { __gfx_shadow_area(half_size) }
+    void mesh(Mesh m, Material mat, Transform t) { mesh(m, mat, t, Color(1.0, 1.0, 1.0, 1.0)) }
+    void mesh(Mesh m, Material mat, Transform t, Color tint) {
+        Vec3 p = t.position
+        Quat q = t.rotation
+        Vec3 s = t.scale
+        __gfx_draw_trs(m.handle, mat.handle, p.x, p.y, p.z, q.x, q.y, q.z, q.w, s.x, s.y, s.z, __gfx_c(tint))
+    }
+    void mesh_at(Mesh m, Material mat, Vec3 pos, float scale = 1.0) {
+        __gfx_draw_trs(m.handle, mat.handle, pos.x, pos.y, pos.z, 0.0, 0.0, 0.0, 1.0, scale, scale, scale, 0xFFFFFF)
+    }
+    void mesh_at(Mesh m, Material mat, Vec3 pos, float scale, Color tint) {
+        __gfx_draw_trs(m.handle, mat.handle, pos.x, pos.y, pos.z, 0.0, 0.0, 0.0, 1.0, scale, scale, scale, __gfx_c(tint))
+    }
+    void mesh_matrix(Mesh m, Material mat, Mat4 matrix) { __gfx_draw_matrix(m.handle, mat.handle, matrix.to_array(), 0xFFFFFF) }
+    // Many copies in one draw call.
+    void instances(Mesh m, Material mat, Mat4[] matrices) {
+        int n = len(matrices)
+        float[] a = new float[n * 16]
+        for i in 0..n {
+            Mat4 k = matrices[i]
+            int o = i * 16
+            a[o] = k.c0.x
+            a[o + 1] = k.c0.y
+            a[o + 2] = k.c0.z
+            a[o + 3] = k.c0.w
+            a[o + 4] = k.c1.x
+            a[o + 5] = k.c1.y
+            a[o + 6] = k.c1.z
+            a[o + 7] = k.c1.w
+            a[o + 8] = k.c2.x
+            a[o + 9] = k.c2.y
+            a[o + 10] = k.c2.z
+            a[o + 11] = k.c2.w
+            a[o + 12] = k.c3.x
+            a[o + 13] = k.c3.y
+            a[o + 14] = k.c3.z
+            a[o + 15] = k.c3.w
+        }
+        __gfx_draw_instances(m.handle, mat.handle, a, 0xFFFFFF)
+    }
+    // ... or straight from 16 floats (column-major) per copy, tinted.
+    void instances(Mesh m, Material mat, float[] matrices, Color tint) { __gfx_draw_instances(m.handle, mat.handle, matrices, __gfx_c(tint)) }
+    Mat4 model_root = Mat4(Vec4(1.0, 0.0, 0.0, 0.0), Vec4(0.0, 1.0, 0.0, 0.0), Vec4(0.0, 0.0, 1.0, 0.0), Vec4(0.0, 0.0, 0.0, 1.0))
+    // Draw a node and all its descendants.
+    void node(SceneNode n) {
+        model_root = Mat4::identity()
+        draw_node(n, Mat4::identity())
+    }
+    void node(SceneNode n, Transform t) {
+        model_root = t.matrix()
+        draw_node(n, model_root)
+    }
+    // Draw a loaded model (glTF / OBJ) in its current pose.
+    void model(Model m, Transform t) {
+        model_root = t.matrix()
+        draw_node(m.root, model_root)
+    }
+    void model(Model m, Transform t, Color tint) {
+        m.root.tint = tint
+        model(m, t)
+    }
+    void draw_node(SceneNode n, Mat4 parent) {
+        if !n.visible { return }
+        Mat4 w = parent * n.local()
+        if let mesh = n.mesh {
+            if let mat = n.material {
+                if let sk = n.skin {
+                    // skinned: joint matrices are in model space; the node's own transform is ignored
+                    __gfx_draw_skinned(mesh.handle, mat.handle, model_root.to_array(), sk.palette, __gfx_c(n.tint))
+                } else {
+                    __gfx_draw_matrix(mesh.handle, mat.handle, w.to_array(), __gfx_c(n.tint))
+                }
+            }
+        }
+        for c in n.children { draw_node(c, w) }
+    }
+    void line3d(Vec3 a, Vec3 b, Color c) { __gfx_line3d(a.x, a.y, a.z, b.x, b.y, b.z, __gfx_c(c)) }
+    // A grid on the XZ plane: `cells` cells each way of `size` units, centred on the origin.
+    void grid(int cells, float size, Color c) {
+        int k = __gfx_c(c)
+        float h = float(cells) * size / 2.0
+        for i in 0..=cells {
+            float p = -h + float(i) * size
+            __gfx_line3d(p, 0.0, -h, p, 0.0, h, k)
+            __gfx_line3d(-h, 0.0, p, h, 0.0, p, k)
+        }
+    }
+    // X (red), Y (green), Z (blue) axes of length `len` at the origin.
+    void axes(float len) {
+        __gfx_line3d(0.0, 0.0, 0.0, len, 0.0, 0.0, 0xFF3030)
+        __gfx_line3d(0.0, 0.0, 0.0, 0.0, len, 0.0, 0x30FF30)
+        __gfx_line3d(0.0, 0.0, 0.0, 0.0, 0.0, len, 0x3080FF)
+    }
+    // Screen position (game coordinates) of a world point under the current 3D camera.
+    Vec2 project(Vec3 p) { return Vec2(__gfx_project(p.x, p.y, p.z, 0), __gfx_project(p.x, p.y, p.z, 1)) }
+    // Distance in front of the camera (negative: behind it).
+    float project_depth(Vec3 p) { return __gfx_project(p.x, p.y, p.z, 2) }
+
+    // ---- statistics of the previous frame
+    int draw_calls() { return __gfx_stat("draw_calls") }
+    int sprite_count() { return __gfx_stat("sprites") }
+}
+
+// ---------------------------------------------------------------- the game
+
+abstract class Game {
+    // window settings: set them in your constructor (read when run_game opens the window)
+    string title = "Firefly"
+    int width = 960
+    int height = 540
+    bool vsync = true
+    bool fullscreen = false
+    bool resizable = true
+    int msaa = 4                   // 1 (off) or 4
+    // A fixed game resolution (0 = the window size), scaled to fit the window with black bars.
+    int virtual_width = 0
+    int virtual_height = 0
+    // Pixel art: crisp textures, whole-number scaling of the virtual resolution.
+    bool pixel_art = false
+    // update() runs this often (seconds), however fast frames are drawn.
+    float fixed_dt = 1.0 / 60.0
+
+    Keyboard keys = new Keyboard()
+    Mouse mouse = new Mouse()
+    // How far (0..1) the time is between the last update and the next: for smooth drawing.
+    float alpha = 0.0
+
+    // Called once after the window opens (load textures, build the scene).
+    void start() {}
+    // Called every fixed_dt seconds with dt = fixed_dt.
+    void update(float dt) {}
+    // Called once per displayed frame.
+    void draw(Renderer r) {}
+    // Called after the last frame.
+    void stop() {}
+
+    // End the game after this frame.
+    void quit() { __gfx_quit() }
+    Gamepad gamepad(int i) { return new Gamepad(i) }
+    int gamepad_count() { return __gfx_pad_count() }
+    // Game-coordinate size (the virtual resolution, or the window size in logical pixels).
+    Vec2 screen_size() { return Vec2(__gfx_size(0), __gfx_size(1)) }
+    // Physical pixels per logical pixel (DPI scale).
+    float dpi_scale() { return __gfx_size(2) }
+    // Seconds since the game started (in headless runs: frame / 60).
+    float time() { return __gfx_time() }
+    float fps() { return __gfx_fps() }
+    int frame() { return __gfx_frame() }
+    void set_title(string t) { __gfx_set_title(t) }
+    void set_fullscreen(bool on) { __gfx_set_fullscreen(on) }
+    void set_vsync(bool on) { __gfx_set_vsync(on) }
+    // Statistics of the previous frame: "draw_calls", "sprites", "triangles", "meshes",
+    // "commands", "passes", "textures", "gpu" (1 if rendering on a GPU).
+    int stat(string name) { return __gfx_stat(name) }
+    string gpu_name() { return __gfx_gpu_name() }
+}
+
+// One displayed frame of run_game: input, fixed updates (with the automatic tweens and
+// timers), draw, present. Returns false (after stop() and shutdown) when the game ends.
+class __GameLoop {
+    Game game
+    Renderer r = new Renderer()
+    float step
+    float acc = 0.0
+    __GameLoop(Game game) {
+        this.game = game
+        this.step = max(game.fixed_dt, 0.0001)
+    }
+    bool frame() {
+        if !__gfx_poll() {
+            game.stop()
+            __gfx_shutdown()
+            return false
+        }
+        float frame_start = clock()
+        float dt = __gfx_dt()
+        acc += dt
+        int n = 0
+        while acc >= step - 0.000000001 && n < 8 {
+            __game_tick(step)
+            game.update(step)
+            __gfx_end_update()
+            acc -= step
+            n += 1
+        }
+        if n == 8 { acc = 0.0 }
+        if acc < 0.0 { acc = 0.0 }
+        assets.__tick(dt)
+        __audio_advance(dt)
+        game.alpha = acc / step
+        game.draw(r)
+        // idle time of the frame (the previous frame interval minus this frame's work and a
+        // 2 ms margin) goes to the garbage collector, so its work rarely lands inside a frame
+        float idle = dt - (clock() - frame_start) - 0.002
+        if idle > 0.0005 { gc_step(int(idle * 1000000.0)) }
+        __gfx_present()
+        return true
+    }
+}
+
+// Open the window and run the game loop until the window closes or game.quit() is called.
+// FIREFLY_GFX_SNAPSHOT=out.png renders offscreen (no window) and saves the last frame;
+// FIREFLY_GFX_SCRIPT (or gfx_script()) drives input headlessly for tests.
+// In the browser (wasm target) frames run from requestAnimationFrame: run_game returns at
+// once and the game keeps running.
+void run_game(Game game) {
+    int flags = 0
+    if game.vsync { flags = flags | 1 }
+    if game.fullscreen { flags = flags | 2 }
+    if game.resizable { flags = flags | 4 }
+    if game.pixel_art { flags = flags | 8 }
+    __gfx_virtual(game.virtual_width, game.virtual_height)
+    __gfx_open(game.title, game.width, game.height, flags, game.msaa)
+    game.start()
+    __GameLoop l = new __GameLoop(game)
+    if __gfx_run_async(() -> { l.frame() }) { return }
+    while l.frame() {}
+}
+
+// Make the next run_game() headless, driven by a script instead of a player, e.g.
+//   "frames:10; key:Space; hold:Right=30; mouse:100,200; click; type:hi; pad:A; axis:LeftX=1"
+// run_game() returns when the script is done, so a program can then check its state.
+void gfx_script(string script) { __gfx_script(script) }
+
+// Fraction (0..1) of pixels that differ by more than `tolerance` (0..255 per channel) between
+// two PNG/JPEG files (1.0 if their sizes differ). For golden-image tests of snapshots.
+float image_diff(string a, string b, int tolerance = 16) { return __gfx_image_diff(a, b, tolerance) }

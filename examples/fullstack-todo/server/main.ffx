@@ -1,5 +1,5 @@
 // Back end: a JSON API over SQLite, plus the built client in public/.
-import "shared/model"
+import shared.model.*
 
 string db_path = if env("TODO_DB") != "" { env("TODO_DB") } else { "todos.db" }
 Db db = Db.open(db_path).unwrap()

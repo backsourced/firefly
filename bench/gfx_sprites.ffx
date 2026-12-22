@@ -1,0 +1,69 @@
+// Sprite throughput: N moving, rotating, tinted sprites from one texture per frame.
+//   FIREFLY_GFX_HEADLESS=1 FIREFLY_GFX_GPU=1 FIREFLY_GFX_FRAMES=120 firefly run bench/gfx_sprites.ffx 20000
+// (headless GPU rendering; or run it in a window: it prints the fps of a real window)
+class Bench extends Game {
+    int n
+    Texture? tex = null
+    float[] xs = new float[0]
+    float[] ys = new float[0]
+    float[] vx = new float[0]
+    float[] vy = new float[0]
+    int frames = 0
+    float t0 = 0.0
+    float spent = 0.0
+    Bench(int n) {
+        this.n = n
+        width = 960
+        height = 540
+        vsync = false
+        msaa = 1
+    }
+    void start() {
+        Color[] px = new Color[16 * 16]
+        for i in 0..256 { px[i] = Color::rgb(255, 255 - (i % 16) * 8, (i / 16) * 16) }
+        tex = Texture.from_colors(16, 16, px)
+        xs = new float[n]
+        ys = new float[n]
+        vx = new float[n]
+        vy = new float[n]
+        seed(1)
+        for i in 0..n {
+            xs[i] = rand() * 960.0
+            ys[i] = rand() * 540.0
+            vx[i] = rand() * 200.0 - 100.0
+            vy[i] = rand() * 200.0 - 100.0
+        }
+    }
+    void update(float dt) {
+        for i in 0..n {
+            xs[i] += vx[i] * dt
+            ys[i] += vy[i] * dt
+            if xs[i] < 0.0 || xs[i] > 960.0 { vx[i] = -vx[i] }
+            if ys[i] < 0.0 || ys[i] > 540.0 { vy[i] = -vy[i] }
+        }
+    }
+    void draw(Renderer r) {
+        frames += 1
+        if frames == 11 { t0 = clock() }
+        r.clear(Color::hex(0x101018))
+        Sprite s = new Sprite(tex!!)
+        for i in 0..n {
+            s.position = Vec2(xs[i], ys[i])
+            s.rotation = float(i) * 0.01
+            s.tint = Color::hex(0xFFFFFF - (i % 64) * 0x020202)
+            r.draw(s)
+        }
+        r.screen()
+        r.text("{n} sprites, {fps():.0} fps, {stat("draw_calls")} draw calls", Vec2(10.0, 10.0), 18.0, Color::white())
+    }
+    void stop() {
+        float secs = clock() - t0
+        int measured = frames - 11
+        if measured <= 0 { return }
+        print("{n} sprites: {float(measured) / secs:.1} frames/s ({secs * 1000.0 / float(measured):.2} ms/frame over {measured} frames), draw calls/frame {stat("draw_calls")}")
+    }
+}
+int n = 10000
+List<string> a = args()
+if a.len() > 0 { n = parse_int(a[0]).unwrap_or(10000) }
+run_game(new Bench(n))

@@ -73,7 +73,7 @@ pub fn rt_error(line: i64, msg: &str) -> ! {
 }
 
 
-fn set_err(s: String) {
+pub(crate) fn set_err(s: String) {
     LAST_ERR.with(|e| *e.borrow_mut() = s);
 }
 

@@ -1,0 +1,66 @@
+// Engine data structures without a window: transforms, scene graph, meshes, sprite sheets,
+// colours, projection, and a short headless run that draws a 3D scene + HUD.
+Transform t = Transform::at(Vec3(1.0, 2.0, 3.0)).rotated_y(PI / 2.0)
+Mat4 m = t.matrix()
+print("matrix col0 = {m.c0.x:.3} {m.c0.y:.3} {m.c0.z:.3}, translation = {m.c3.x} {m.c3.y} {m.c3.z}")
+Vec3 moved = m.transform_point(Vec3(1.0, 0.0, 0.0))
+print("x axis lands at {moved.x:.3} {moved.y:.3} {moved.z:.3}")
+
+Mesh cube = Mesh.cube()
+Mesh sphere = Mesh.sphere(16)
+Mesh plane = Mesh.plane(4)
+Mesh cyl = Mesh.cylinder(12)
+print("cube {cube.vertex_count()}/{cube.triangle_count()}, sphere {sphere.triangle_count()}, plane {plane.triangle_count()}, cylinder {cyl.triangle_count()}")
+Vec3[] tri_pts = [Vec3(0.0, 0.0, 0.0), Vec3(1.0, 0.0, 0.0), Vec3(0.0, 1.0, 0.0)]
+Vec2[] no_uvs = []
+Mesh tri = Mesh.from_points(tri_pts, no_uvs, [0, 1, 2])
+print("custom mesh {tri.vertex_count()} vertices, {tri.triangle_count()} triangle")
+
+Color[] px = new Color[16]
+for i in 0..16 { px[i] = Color::rgb(i * 16, 0, 255 - i * 16) }
+Texture tex = Texture.from_colors(4, 4, px)
+SpriteSheet sheet = new SpriteSheet(tex, 2, 2)
+Sprite s = sheet.sprite(3)
+print("sheet {sheet.count()} cells, cell 3 at {s.sx},{s.sy} size {s.size().x}x{s.size().y}")
+print("packed: {Texture.pixel(Color::rgba(255, 0, 0, 128))}, {Texture.pixel(Color::hex(0x00FF00).with_alpha(0.0))}")
+
+SceneNode root = new SceneNode()
+SceneNode arm = root.add(new SceneNode(cube, new Material(Color::red())))
+arm.position = Vec3(2.0, 0.0, 0.0)
+SceneNode hand = arm.add(new SceneNode(sphere, new Material(Color::green())))
+hand.position = Vec3(1.0, 0.0, 0.0)
+root.rotate(Vec3::unit_y(), PI / 2.0)
+Mat4 w = hand.world(arm.world(root.world(Mat4::identity())))
+print("scene graph: {root.count()} nodes, hand at {w.c3.x:.3} {w.c3.y:.3} {w.c3.z:.3}")
+
+class Scene extends Game {
+    Camera3D cam = new Camera3D(Vec3(0.0, 0.0, 5.0))
+    Material mat = new Material(Color::hex(0x3080FF))
+    Mesh box = Mesh.cube()
+    SceneNode tree
+    Vec2 origin = Vec2(0.0, 0.0)
+    int calls = 0
+    Scene(SceneNode tree) {
+        this.tree = tree
+        width = 400
+        height = 300
+    }
+    void draw(Renderer r) {
+        r.clear(Color::black())
+        r.begin3d(cam)
+        r.sky(Color::hex(0x3060A0), Color::hex(0xA0C0E0), Color::hex(0x404040))
+        r.directional_light(Vec3(-1.0, -1.0, -1.0), Color::white(), 3.0, true)
+        r.ambient(Color::white(), 0.2)
+        for i in 0..10 { r.mesh_at(box, mat, Vec3(float(i), 0.0, 0.0)) }
+        r.node(tree)
+        r.grid(4, 1.0, Color::hex(0x808080))
+        origin = r.project(Vec3(0.0, 0.0, 0.0))
+        r.screen()
+        r.text("HUD", Vec2(4.0, 4.0), 14.0, Color::white())
+        calls = stat("meshes")
+    }
+}
+gfx_script("frames:2")
+Scene sc = new Scene(root)
+run_game(sc)
+print("origin projects to {sc.origin.x:.1}, {sc.origin.y:.1}; meshes last frame = {sc.calls}")

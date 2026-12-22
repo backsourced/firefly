@@ -1,0 +1,129 @@
+// Write-barrier torture test for the incremental collector. Several threads keep moving
+// objects around inside an old heap while marking is in progress (tiny marking slices), in
+// the pattern that loses objects without a snapshot-at-the-beginning barrier: load an object
+// from a slot the marker has not reached yet, clear that slot, store the object into a slot
+// the marker has already scanned. Covers array elements, object fields, list elements, map
+// values, list remove/insert and globals. At the end every object must be intact (freed
+// objects are poisoned under FIREFLY_GC_POISON=1, so a lost one shows up as garbage).
+class Item {
+    int id
+    string tag
+    int[] data
+    Item(int id) {
+        this.id = id
+        this.tag = "item{id}"
+        this.data = [id, id * 2, id * 3]
+    }
+    bool ok() { return tag == "item{id}" && data[0] == id && data[1] == id * 2 && data[2] == id * 3 }
+}
+
+class Holder {
+    Item item
+    Holder(Item item) { this.item = item }
+}
+
+int N = 4000
+int THREADS = 4
+int band = N / THREADS
+List<Item> tmp = new List<Item>()
+for i in 0..N { tmp.push(new Item(i)) }
+Item[] slots = tmp.to_array()
+tmp.clear()
+Item empty = new Item(-1)
+List<Holder> holders = new List<Holder>()
+for i in 0..N { holders.push(new Holder(new Item(N + i))) }
+List<Item> pool = new List<Item>()
+for i in 0..N { pool.push(new Item(2 * N + i)) }
+Map<int, Item> table = new Map<int, Item>()
+for i in 0..N { table[i] = new Item(3 * N + i) }
+Item hot = new Item(4 * N)
+List<Item> mine = new List<Item>()
+for i in 0..200 { mine.push(new Item(6 * N + i)) }
+
+gc_set_pause_target_ms(0.01) // 10 µs slices: marking stays active across many stores
+seed(7)
+
+int work(int k, int rounds) {
+    int lo = k * band
+    int moved = 0
+    for r in 0..rounds {
+        for s in 0..64 {
+            int i = lo + (r * 31 + s * 17) % band
+            int j = lo + (r * 13 + s * 29 + 1) % band
+            // array: swap through the stack, clearing the source first
+            Item a = slots[i]
+            slots[i] = empty
+            Item b = slots[j]
+            slots[j] = a
+            slots[i] = b
+            // object fields: rotate items between holders
+            Holder hi = holders[i]
+            Holder hj = holders[j]
+            Item x = hi.item
+            hi.item = hj.item
+            hj.item = x
+            // list elements
+            Item p = pool[i]
+            pool[i] = pool[j]
+            pool[j] = p
+            // map values (overwrite existing keys)
+            Item ti = table[i]
+            table[i] = table[j]
+            table[j] = ti
+            moved += 1
+        }
+        // garbage, so allocation keeps driving collector slices
+        List<string> junk = new List<string>()
+        for g in 0..40 { junk.push("junk {k} {r} {g}") }
+        moved += junk.len() - 40
+    }
+    return moved
+}
+
+List<Thread<int>> ts = new List<Thread<int>>()
+for k in 0..THREADS { ts.push(spawn(() -> work(k, 300))) }
+// main thread: globals and list remove/insert while the workers run
+int main_moves = 0
+for r in 0..3000 {
+    Item old = hot
+    hot = new Item(5 * N + r)
+    hot = old
+    if r % 3 == 0 {
+        Item last = mine.remove(mine.len() - 1)
+        List<string> junk = new List<string>()
+        for g in 0..10 { junk.push("m{r}{g}") }
+        mine.insert(0, last)
+    }
+    main_moves += 1
+}
+int total = 0
+for t in ts { total += t.join() }
+gc_collect()
+
+// every object must still be there, exactly once, and intact
+bool[] seen = new bool[6 * N + 200]
+int bad = 0
+int dup = 0
+for it in slots {
+    if !it.ok() { bad += 1 } else if seen[it.id] { dup += 1 } else { seen[it.id] = true }
+}
+for h in holders {
+    if !h.item.ok() { bad += 1 } else if seen[h.item.id] { dup += 1 } else { seen[h.item.id] = true }
+}
+for it in pool {
+    if !it.ok() { bad += 1 } else if seen[it.id] { dup += 1 } else { seen[it.id] = true }
+}
+for key, it in table {
+    if !it.ok() { bad += 1 } else if seen[it.id] { dup += 1 } else { seen[it.id] = true }
+}
+if !hot.ok() || hot.id != 4 * N { bad += 1 } else { seen[hot.id] = true }
+for it in mine {
+    if !it.ok() { bad += 1 } else if seen[it.id] { dup += 1 } else { seen[it.id] = true }
+}
+int missing = 0
+for i in 0..4 * N + 1 { if !seen[i] { missing += 1 } }
+for i in 6 * N..6 * N + 200 { if !seen[i] { missing += 1 } }
+print("moves", total, main_moves)
+print("bad", bad, "duplicates", dup, "missing", missing)
+GcStats st = gc_stats()
+print("collections ran", st.collections > 0)

@@ -113,9 +113,10 @@ fn unknown(t: &str) -> String {
 
 const NATIVE_C: &str = include_str!("../rt-c/native.c");
 
-/// The C runtime for native targets: the wasm runtime's files without the DOM UI and browser fetch (net.c), plus native.c.
+/// The C runtime for native targets: the wasm runtime's files without the DOM UI, browser fetch (net.c) and
+/// the browser game engine (gfx.c), plus native.c.
 fn rt_files() -> Vec<(&'static str, &'static str)> {
-    let mut v: Vec<(&str, &str)> = crate::wasm::RT_FILES.iter().copied().filter(|(n, _)| *n != "ui.c" && *n != "net.c").collect();
+    let mut v: Vec<(&str, &str)> = crate::wasm::RT_FILES.iter().copied().filter(|(n, _)| *n != "ui.c" && *n != "net.c" && *n != "gfx.c" && *n != "app.c").collect();
     v.push(("native.c", NATIVE_C));
     v
 }
@@ -152,8 +153,16 @@ fn unsupported_reason(name: &str, t: &Target) -> String {
         format!("the desktop GUI (ui_app) is not available when cross-compiling for {tn}")
     } else if f.starts_with("http") || f.starts_with("net_") {
         format!("networking (sockets, the HTTP server and client) is not available when cross-compiling for {tn}")
+    } else if f.starts_with("db_pg_") {
+        format!("PostgreSQL is not available when cross-compiling for {tn}")
+    } else if f.starts_with("crypto_") {
+        format!("the crypto/auth helpers (hashing, passwords, random tokens) are not available when cross-compiling for {tn}")
     } else if f.starts_with("db_") {
         format!("SQLite databases are not available when cross-compiling for {tn}")
+    } else if f.starts_with("app_") {
+        format!("the component UI (run_app) is not available when cross-compiling for {tn} (build on the target OS, or use --target wasm for the web)")
+    } else if f.starts_with("gfx_") {
+        format!("the game engine (run_game, textures, meshes) is not available when cross-compiling for {tn} (build on the target OS)")
     } else if f == "catch" || f == "panic_message" {
         format!("recovering from panics (__catch) is not available when cross-compiling for {tn}")
     } else {

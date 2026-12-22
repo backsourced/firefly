@@ -1,0 +1,3 @@
+// expect: does not satisfy the bound `T extends Number` of 'twice'
+T twice<T extends Number>(T x) { return x + x }
+print(twice("ab"))

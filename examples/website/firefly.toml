@@ -1,0 +1,12 @@
+[package]
+name = "website"
+version = "0.1.0"
+main = "server/main.ffx"
+
+[web]
+client = "client/main.ffx"
+server = "server/main.ffx"
+public = "public"
+port = 8080
+
+[dependencies]

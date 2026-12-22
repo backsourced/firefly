@@ -6,7 +6,7 @@ N=${1:-50}
 FIREFLY=${FIREFLY:-target/release/firefly}
 OUT=$(mktemp -d)
 fail=0
-for p in ${PROGRAMS:-threads async_await parallel parallel_gc http exceptions}; do
+for p in ${PROGRAMS:-threads async_await parallel parallel_gc gc_barrier http exceptions}; do
   $FIREFLY build tests/programs/$p.ffx -o $OUT/$p --backend c >/dev/null || { echo "BUILD FAIL $p"; fail=1; continue; }
   for th in 4096 1; do
     for mode in jit c; do

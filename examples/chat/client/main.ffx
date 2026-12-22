@@ -1,0 +1,47 @@
+// Chat client: compiled to WebAssembly, runs in the browser; talks to the server over a
+// WebSocket. (Natively: `fetch_base("http://localhost:8080")`, then `firefly run`.)
+import "shared/model"
+
+List<Line> lines = []
+int online = 0
+string name = ""
+string draft = ""
+string status = "connecting..."
+
+class ChatClient extends WebSocketHandler {
+    ChatClient() { super() }
+    override void on_open(WebSocket ws) { status = "" }
+    override void on_message(WebSocket ws, string msg) {
+        Result<Event, string> r = from_json(msg)
+        match r {
+            Ok(e) => {
+                online = e.online
+                if e.kind == "history" { lines = e.lines } else { for l in e.lines { lines.push(l) } }
+                while lines.len() > 30 { lines.remove(0) }
+            },
+            Err(err) => { status = "bad message from the server: " + err }
+        }
+    }
+    override void on_close(WebSocket ws, int code, string reason) { status = "disconnected ({code}) {reason}" }
+}
+
+if env("CHAT_SERVER") != "" { fetch_base(env("CHAT_SERVER")) }
+WebSocket conn = ws_connect(chat_path(), new ChatClient())
+
+ui_app("Firefly chat", 620, 520, ui -> {
+    ui.heading("Chat")
+    ui.text("{online} online")
+    ui.separator()
+    for l in lines { ui.text("{l.name}: {l.text}") }
+    if lines.len() == 0 { ui.text("No messages yet.") }
+    ui.separator()
+    ui.row(() -> {
+        name = ui.text_input("Your name", name)
+        draft = ui.text_input("Message", draft)
+        if ui.button("Send") && name.trim() != "" && draft.trim() != "" {
+            conn.send(to_json(Say(name.trim(), draft.trim())).to_string())
+            draft = ""
+        }
+    })
+    if status != "" { ui.text(status) }
+})

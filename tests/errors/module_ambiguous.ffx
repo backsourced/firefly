@@ -1,0 +1,4 @@
+// expect: `Body` is defined in both mods.a and mods.b; import one explicitly
+import mods.a.*
+import mods.b.*
+Body b = new Body()

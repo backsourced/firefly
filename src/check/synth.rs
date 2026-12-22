@@ -42,7 +42,7 @@ impl Checker {
             }
             Ty::Adt(..) => match self.adt_info(ty)? {
                 AdtInfo::Struct { name, fields } => {
-                    let mut parts = vec![s(&format!("{name} {{"))];
+                    let mut parts = vec![s(&format!("{} {{", crate::hir::shown_name(&name)))];
                     for (i, (fname, ft)) in fields.iter().enumerate() {
                         parts.push(s(&format!("{} {fname}: ", if i > 0 { "," } else { "" })));
                         let ft = self.deep(ft);

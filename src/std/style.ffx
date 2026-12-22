@@ -1,0 +1,292 @@
+// ---------------------------------------------------------------- UI styling (std/style.ffx)
+// CSS-like styles for the component UI (std/app.ffx). A `Style` is a list of CSS declarations
+// built with chained calls; every View has the same modifiers (`text("hi").padding(8)`).
+// Lengths are logical pixels (ints) unless the name says otherwise (`width_pct`).
+//
+//   Style card = new Style().padding(12).background(theme().surface).radius(8)
+//                       .hover(s -> s.background(theme().hover))
+//   column([...]).style(card).gap(8)
+//
+// The browser and server-side rendering use the declarations as real CSS (one generated class
+// per distinct style, with :hover/:active/:focus-visible/:disabled rules); the desktop renderer
+// parses the same CSS subset (docs/ui.md lists it), so both look alike.
+
+/// A colour from CSS text: "#rgb", "#rrggbb", "#rrggbbaa" (other text gives black).
+Color hex(string s) {
+    string t = s.trim()
+    if t.starts_with("#") { t = t.substr(1, t.len()) }
+    if t.len() == 3 {
+        t = t.char_at(0) + t.char_at(0) + t.char_at(1) + t.char_at(1) + t.char_at(2) + t.char_at(2)
+    }
+    return Color::parse("#" + t).unwrap_or(Color::black())
+}
+
+string __hex2(int v) {
+    string d = "0123456789abcdef"
+    int x = max(0, min(255, v))
+    return d.char_at(x / 16) + d.char_at(x % 16)
+}
+
+/// CSS text of a colour: "#rrggbb", or "rgba(r,g,b,a)" when translucent.
+string css_color(Color c) {
+    int r = int(round(c.r * 255.0))
+    int g = int(round(c.g * 255.0))
+    int b = int(round(c.b * 255.0))
+    if c.a >= 0.999 { return "#" + __hex2(r) + __hex2(g) + __hex2(b) }
+    return "rgba({max(0, min(255, r))},{max(0, min(255, g))},{max(0, min(255, b))},{__css_num(max(0.0, min(1.0, c.a)))})"
+}
+
+/// A number for CSS: integers without a fraction, others with up to 3 decimals.
+string __css_num(float v) {
+    if v == floor(v) && abs(v) < 1.0e15 { return "{int(v)}" }
+    string s = "{v:.3}"
+    while s.ends_with("0") { s = s.substr(0, s.len() - 1) }
+    if s.ends_with(".") { s = s.substr(0, s.len() - 1) }
+    return s
+}
+
+string __px(int v) { return if v == 0 { "0" } else { "{v}px" } }
+
+/// Mixes two colours: t = 0 gives `a`, 1 gives `b`.
+Color mix(Color a, Color b, float t) { return a.lerp(b, t) }
+
+// ---------------------------------------------------------------- themes
+
+/// Colours and metrics used by the built-in widgets. `theme()` returns the current one
+/// (reading it makes the component re-render when the theme changes).
+class Theme {
+    bool dark
+    Color bg
+    Color surface
+    Color surface2
+    Color hover
+    Color pressed
+    Color border
+    Color text
+    Color muted
+    Color accent
+    Color accent_hover
+    Color on_accent
+    Color danger
+    Color success
+    Color warning
+    Color selection
+    Color shadow
+    int radius
+    int font_size
+    string font
+    Theme() {
+        dark = false
+        bg = hex("#f6f7f9")
+        surface = hex("#ffffff")
+        surface2 = hex("#eef0f3")
+        hover = hex("#e8eef9")
+        pressed = hex("#d6e2f7")
+        border = hex("#d0d5dd")
+        text = hex("#1f2328")
+        muted = hex("#6b7280")
+        accent = hex("#3b82f6")
+        accent_hover = hex("#2563eb")
+        on_accent = hex("#ffffff")
+        danger = hex("#dc2626")
+        success = hex("#16a34a")
+        warning = hex("#d97706")
+        selection = hex("#bfdbfe")
+        shadow = Color(0.0, 0.0, 0.0, 0.18)
+        radius = 6
+        font_size = 15
+        font = "DejaVu Sans, Verdana, system-ui, sans-serif"
+    }
+    static Theme light() { return new Theme() }
+    static Theme dark_theme() {
+        Theme t = new Theme()
+        t.dark = true
+        t.bg = hex("#1b1d21")
+        t.surface = hex("#24272c")
+        t.surface2 = hex("#2c3036")
+        t.hover = hex("#333840")
+        t.pressed = hex("#3d434c")
+        t.border = hex("#41464e")
+        t.text = hex("#e6e7e9")
+        t.muted = hex("#9aa0a6")
+        t.accent = hex("#4c8df6")
+        t.accent_hover = hex("#6aa1f8")
+        t.on_accent = hex("#ffffff")
+        t.danger = hex("#f05252")
+        t.success = hex("#31c48d")
+        t.warning = hex("#f59e0b")
+        t.selection = hex("#2c4a7a")
+        t.shadow = Color(0.0, 0.0, 0.0, 0.45)
+        return t
+    }
+}
+
+// ---------------------------------------------------------------- Style
+
+/// A reusable list of CSS declarations plus optional state variants.
+class Style {
+    List<string> decls
+    Option<Style> hover_s
+    Option<Style> active_s
+    Option<Style> focus_s
+    Option<Style> disabled_s
+    Style() {
+        decls = new List<string>()
+        hover_s = None
+        active_s = None
+        focus_s = None
+        disabled_s = None
+    }
+
+    /// Any CSS declaration (escape hatch): `css("letter-spacing", "1px")`.
+    Style css(string prop, string value) {
+        decls.push(prop + ":" + value)
+        return this
+    }
+    /// Appends every declaration and state variant of `o` (later declarations win).
+    Style merge(Style o) {
+        for d in o.decls { decls.push(d) }
+        if let Some(h) = o.hover_s { hover(h) }
+        if let Some(h) = o.active_s { pressed(h) }
+        if let Some(h) = o.focus_s { focused(h) }
+        if let Some(h) = o.disabled_s { disabled_style(h) }
+        return this
+    }
+    Style copy() { return new Style().merge(this) }
+
+    // -- state variants (`:hover`, `:active`, `:focus-visible`, `:disabled`)
+    Style hover(Style s) {
+        hover_s = Some(match hover_s { Some(h) => h.merge(s), None => s.copy() })
+        return this
+    }
+    Style hover(fn(Style) -> Style f) { return hover(f(new Style())) }
+    Style pressed(Style s) {
+        active_s = Some(match active_s { Some(h) => h.merge(s), None => s.copy() })
+        return this
+    }
+    Style pressed(fn(Style) -> Style f) { return pressed(f(new Style())) }
+    Style focused(Style s) {
+        focus_s = Some(match focus_s { Some(h) => h.merge(s), None => s.copy() })
+        return this
+    }
+    Style focused(fn(Style) -> Style f) { return focused(f(new Style())) }
+    Style disabled_style(Style s) {
+        disabled_s = Some(match disabled_s { Some(h) => h.merge(s), None => s.copy() })
+        return this
+    }
+    Style disabled_style(fn(Style) -> Style f) { return disabled_style(f(new Style())) }
+
+    // -- box model
+    Style padding(int all) { return css("padding", __px(all)) }
+    Style padding(int vertical, int horizontal) { return css("padding", __px(vertical) + " " + __px(horizontal)) }
+    Style padding(int top, int right, int bottom, int left) { return css("padding", __px(top) + " " + __px(right) + " " + __px(bottom) + " " + __px(left)) }
+    Style padding_x(int v) { return css("padding-left", __px(v)).css("padding-right", __px(v)) }
+    Style padding_y(int v) { return css("padding-top", __px(v)).css("padding-bottom", __px(v)) }
+    Style margin(int all) { return css("margin", __px(all)) }
+    Style margin(int vertical, int horizontal) { return css("margin", __px(vertical) + " " + __px(horizontal)) }
+    Style margin(int top, int right, int bottom, int left) { return css("margin", __px(top) + " " + __px(right) + " " + __px(bottom) + " " + __px(left)) }
+    Style margin_top(int v) { return css("margin-top", __px(v)) }
+    Style margin_bottom(int v) { return css("margin-bottom", __px(v)) }
+    Style margin_left(int v) { return css("margin-left", __px(v)) }
+    Style margin_right(int v) { return css("margin-right", __px(v)) }
+    Style margin_left_auto() { return css("margin-left", "auto") }
+    Style width(int v) { return css("width", __px(v)) }
+    Style height(int v) { return css("height", __px(v)) }
+    Style size(int w, int h) { return width(w).height(h) }
+    Style width_pct(float v) { return css("width", __css_num(v) + "%") }
+    Style height_pct(float v) { return css("height", __css_num(v) + "%") }
+    Style fill_width() { return css("width", "100%") }
+    Style fill_height() { return css("height", "100%") }
+    Style min_width(int v) { return css("min-width", __px(v)) }
+    Style max_width(int v) { return css("max-width", __px(v)) }
+    Style min_height(int v) { return css("min-height", __px(v)) }
+    Style max_height(int v) { return css("max-height", __px(v)) }
+
+    // -- flexbox
+    Style horizontal() { return css("flex-direction", "row") }
+    Style vertical() { return css("flex-direction", "column") }
+    Style wrap() { return css("flex-wrap", "wrap") }
+    Style gap(int v) { return css("gap", __px(v)) }
+    Style gap(int row_gap, int column_gap) { return css("row-gap", __px(row_gap)).css("column-gap", __px(column_gap)) }
+    Style grow(float v) { return css("flex-grow", __css_num(v)) }
+    Style grow() { return grow(1.0).css("flex-basis", "0").css("min-width", "0").css("min-height", "0") }
+    Style shrink(float v) { return css("flex-shrink", __css_num(v)) }
+    Style no_shrink() { return css("flex-shrink", "0") }
+    Style basis(int v) { return css("flex-basis", __px(v)) }
+    /// "start", "center", "end", "space-between", "space-around", "space-evenly"
+    Style justify(string v) { return css("justify-content", __flex_kw(v)) }
+    /// "start", "center", "end", "stretch", "baseline"
+    Style align(string v) { return css("align-items", __flex_kw(v)) }
+    Style align_self(string v) { return css("align-self", __flex_kw(v)) }
+    Style center() { return justify("center").align("center") }
+
+    // -- positioning
+    Style relative() { return css("position", "relative") }
+    Style absolute() { return css("position", "absolute") }
+    /// Positioned against the window (modals, toasts, context menus); drawn above the rest.
+    Style fixed() { return css("position", "fixed") }
+    Style top(int v) { return css("top", __px(v)) }
+    Style left(int v) { return css("left", __px(v)) }
+    Style right(int v) { return css("right", __px(v)) }
+    Style bottom(int v) { return css("bottom", __px(v)) }
+    Style inset(int v) { return top(v).left(v).right(v).bottom(v) }
+    Style z(int v) { return css("z-index", "{v}") }
+
+    // -- overflow
+    Style clip() { return css("overflow", "hidden") }
+    Style scroll() { return css("overflow", "auto") }
+    Style scroll_y() { return css("overflow-x", "hidden").css("overflow-y", "auto") }
+    Style scroll_x() { return css("overflow-x", "auto").css("overflow-y", "hidden") }
+
+    // -- paint
+    Style background(Color c) { return css("background", css_color(c)) }
+    Style background(string c) { return css("background", c) }
+    Style color(Color c) { return css("color", css_color(c)) }
+    Style color(string c) { return css("color", c) }
+    Style radius(int v) { return css("border-radius", __px(v)) }
+    Style border(int w, Color c) { return css("border", __px(w) + " solid " + css_color(c)) }
+    Style border_top(int w, Color c) { return css("border-top", __px(w) + " solid " + css_color(c)) }
+    Style border_bottom(int w, Color c) { return css("border-bottom", __px(w) + " solid " + css_color(c)) }
+    Style border_left(int w, Color c) { return css("border-left", __px(w) + " solid " + css_color(c)) }
+    Style border_right(int w, Color c) { return css("border-right", __px(w) + " solid " + css_color(c)) }
+    Style border_color(Color c) { return css("border-color", css_color(c)) }
+    Style opacity(float v) { return css("opacity", __css_num(v)) }
+    /// A soft drop shadow (`elevation` 1..4).
+    Style shadow(int elevation) {
+        int e = max(1, min(4, elevation))
+        return css("box-shadow", "0 {e * 2}px {e * 6}px rgba(0,0,0,{__css_num(0.10 + 0.04 * float(e))})")
+    }
+    Style cursor(string v) { return css("cursor", v) }
+    Style pointer() { return cursor("pointer") }
+    /// Animate changes of colours, opacity and size/position over `ms` milliseconds.
+    Style animate(int ms) { return css("transition", "all {ms}ms ease") }
+    Style hidden() { return css("display", "none") }
+
+    // -- text
+    Style font_size(int v) { return css("font-size", __px(v)) }
+    Style bold() { return css("font-weight", "700") }
+    Style font_weight(int w) { return css("font-weight", "{w}") }
+    Style italic() { return css("font-style", "italic") }
+    Style mono() { return css("font-family", "DejaVu Sans Mono, Menlo, Consolas, monospace") }
+    Style line_height(float v) { return css("line-height", __css_num(v)) }
+    /// "left", "center", "right"
+    Style text_align(string v) { return css("text-align", v) }
+    Style nowrap() { return css("white-space", "nowrap") }
+    Style ellipsis() { return css("white-space", "nowrap").css("overflow", "hidden").css("text-overflow", "ellipsis") }
+    Style underline() { return css("text-decoration", "underline") }
+    Style uppercase() { return css("text-transform", "uppercase") }
+
+    string __css() { return decls.join(";") }
+}
+
+string __flex_kw(string v) {
+    return match v {
+        "start" => "flex-start",
+        "end" => "flex-end",
+        "between" => "space-between",
+        "around" => "space-around",
+        "evenly" => "space-evenly",
+        _ => v
+    }
+}
+

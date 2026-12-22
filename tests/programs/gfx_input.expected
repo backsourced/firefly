@@ -1,0 +1,6 @@
+x = 30.00, y = -60.00
+jumps = 1, clicks = 1 at 100.0,50.0, wheel = 3.0
+typed = 'hi!', pad A = 1, pad x = 0.5
+updates = 103, frames = 103
+["start 320.0x200.0", "jump@36", "release@37", "stop"]
+draw calls = 2, sprites = 105, gpu = 0

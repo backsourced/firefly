@@ -1,0 +1,6 @@
+class Body {
+    string text
+    Body(string text) { this.text = text }
+}
+
+void update() { print("ui.layout.update") }

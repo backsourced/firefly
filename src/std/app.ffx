@@ -1,0 +1,1562 @@
+// ---------------------------------------------------------------- component UI (std/app.ffx)
+// A retained, reactive component UI for desktop apps and websites (docs/ui.md).
+//
+//   class Counter extends Component {
+//       State<int> count = state(0)
+//       View render() {
+//           return column([
+//               text("Count: {count.get()}"),
+//               button("+", () -> count.set(count.get() + 1))
+//           ]).gap(8)
+//       }
+//   }
+//   run_app(new Counter(), title: "Counter")
+//
+// Each render builds a fresh tree of `View`s; the reconciler diffs it against the previous one
+// and sends minimal changes ("ops") to the host: the desktop renderer (rt/src/ui2: flexbox
+// layout, GPU or software painting) or the browser DOM (web/app.js). `render_to_html` turns
+// the same tree into HTML on the server; the browser then hydrates it.
+//
+// The host protocol is four builtins: __app_run(title, w, h, deliver), __app_commit(ops),
+// __app_poll() -> event, __app_call(cmd, arg) -> string (docs/ui.md, "Host protocol").
+
+string __RS() { return chr(30) }
+string __US() { return chr(31) }
+
+// ---------------------------------------------------------------- reactive state
+
+/// A component (or the root) that re-renders when state it read changes.
+class __Slot {
+    Component comp
+    bool dirty
+    bool alive
+    int depth
+    __Slot(Component c, int depth) {
+        comp = c
+        dirty = false
+        alive = true
+        this.depth = depth
+    }
+}
+
+/// Something views can depend on: reading it during a render subscribes the component.
+class __Signal {
+    List<__Slot> subs
+    __Signal() { subs = new List<__Slot>() }
+    void track() {
+        if let Some(s) = __App.current {
+            for x in subs { if x == s { return } }
+            subs.push(s)
+        }
+    }
+    void notify() {
+        List<__Slot> keep = new List<__Slot>()
+        for s in subs {
+            if s.alive {
+                keep.push(s)
+                __App.invalidate(s)
+            }
+        }
+        subs = keep
+    }
+}
+
+class __Cell<T> extends __Signal {
+    T value
+    __Cell(T v) {
+        super()
+        value = v
+    }
+}
+
+/// Base of State and Ref: what a component keeps across re-renders.
+abstract class StateBase {
+    abstract void __adopt(StateBase old)
+}
+
+/// A reactive value. Components that `get()` it during `render()` re-render after `set()`.
+/// Create it in a component with `state(initial)`, in a Store, or anywhere with `new State<T>(v)`.
+class State<T> extends StateBase {
+    __Cell<T> cell
+    State(T v) { cell = new __Cell<T>(v) }
+    /// The value; subscribes the component being rendered.
+    T get() {
+        cell.track()
+        return cell.value
+    }
+    /// The value without subscribing.
+    T peek() { return cell.value }
+    /// Replaces the value and re-renders the components that read it.
+    void set(T v) {
+        cell.value = v
+        cell.notify()
+    }
+    void update(fn(T) -> T f) { set(f(cell.value)) }
+    /// Re-render readers after mutating the value in place (`items.peek().push(x); items.touch()`).
+    void touch() { cell.notify() }
+    void __adopt(StateBase old) {
+        State<T> o = old as State<T>
+        cell = o.cell
+    }
+    string to_string() { return "State({cell.value})" }
+}
+
+/// A value kept across re-renders that does not trigger them (timer ids, caches).
+class Ref<T> extends StateBase {
+    __Cell<T> cell
+    Ref(T v) { cell = new __Cell<T>(v) }
+    T get() { return cell.value }
+    void set(T v) { cell.value = v }
+    void __adopt(StateBase old) {
+        Ref<T> o = old as Ref<T>
+        cell = o.cell
+    }
+}
+
+/// Shared application state: subclass it and declare `State` fields; any component that reads
+/// them re-renders when they change. Share one instance (a global or a constructor argument).
+abstract class Store {
+    State<T> state<T>(T v) { return new State<T>(v) }
+}
+
+/// The result of loading something asynchronously (`load_json`).
+class Async<T> {
+    State<int> status
+    State<string> err
+    Ref<Option<T>> data
+    Async() {
+        status = new State<int>(0)
+        err = new State<string>("")
+        data = new Ref<Option<T>>(None)
+    }
+    bool loading() { return status.get() == 0 }
+    bool failed() { return status.get() == 2 }
+    bool ready() { return status.get() == 1 }
+    string error() { return err.get() }
+    Option<T> value() {
+        status.get()
+        return data.get()
+    }
+    void resolve(T v) {
+        data.set(Some(v))
+        status.set(1)
+    }
+    void fail(string e) {
+        err.set(e)
+        status.set(2)
+    }
+}
+
+/// GETs `url` and decodes the body with `parse`; the returned Async re-renders readers when done.
+Async<T> load_json<T>(string url, fn(string) -> Result<T, string> parse) {
+    Async<T> a = new Async<T>()
+    fetch_json(url, resp -> {
+        if !resp.ok() {
+            a.fail(if resp.error != "" { resp.error } else { "HTTP {resp.status}" })
+        } else {
+            match parse(resp.body) {
+                Ok(v) => a.resolve(v),
+                Err(e) => a.fail(e)
+            }
+        }
+    })
+    return a
+}
+
+// ---------------------------------------------------------------- events
+
+/// An input event delivered to a handler.
+class Event {
+    string type
+    int target
+    string value
+    float x
+    float y
+    float wx
+    float wy
+    float w
+    float h
+    int button
+    string key
+    bool ctrl
+    bool shift
+    bool alt
+    bool meta
+    float scroll_top
+    float scroll_left
+    float client_w
+    float client_h
+    float scroll_h
+    bool stopped
+    Event(string type) {
+        this.type = type
+        target = 0
+        value = ""
+        x = 0.0
+        y = 0.0
+        wx = 0.0
+        wy = 0.0
+        w = 0.0
+        h = 0.0
+        button = 0
+        key = ""
+        ctrl = false
+        shift = false
+        alt = false
+        meta = false
+        scroll_top = 0.0
+        scroll_left = 0.0
+        client_w = 0.0
+        client_h = 0.0
+        scroll_h = 0.0
+        stopped = false
+    }
+    /// Stop bubbling to the parent elements.
+    void stop() { stopped = true }
+    /// Also keeps the browser/host default action (link navigation, Ctrl+S) from happening.
+    void prevent_default() { __App.prevent = true }
+    bool checked() { return value == "1" || value == "true" }
+    /// "Ctrl+S", "Shift+Tab", "Enter": the key with its modifiers.
+    string combo() {
+        string k = key
+        if k.len() == 1 { k = k.upper() }
+        if k == " " { k = "Space" }
+        string m = ""
+        if ctrl || meta { m = m + "Ctrl+" }
+        if alt { m = m + "Alt+" }
+        if shift && key.len() > 1 { m = m + "Shift+" }
+        return m + k
+    }
+}
+
+float __pf(string s) { return parse_float(s).unwrap_or(0.0) }
+
+Event __parse_event(string s) {
+    List<string> f = s.split(__US())
+    Event e = new Event(f[0])
+    if f.len() > 1 { e.target = parse_int(f[1]).unwrap_or(0) }
+    string t = f[0]
+    if t == "click" || t == "dblclick" || t == "down" || t == "move" || t == "up" || t == "ctx" {
+        if f.len() >= 9 {
+            e.x = __pf(f[2])
+            e.y = __pf(f[3])
+            e.wx = __pf(f[4])
+            e.wy = __pf(f[5])
+            e.w = __pf(f[6])
+            e.h = __pf(f[7])
+            e.button = parse_int(f[8]).unwrap_or(0)
+        }
+        if f.len() >= 10 { __mods(e, f[9]) }
+    } else if t == "key" {
+        if f.len() > 2 { e.key = f[2] }
+        if f.len() > 3 { __mods(e, f[3]) }
+    } else if t == "scroll" {
+        if f.len() >= 7 {
+            e.scroll_top = __pf(f[2])
+            e.scroll_left = __pf(f[3])
+            e.client_h = __pf(f[4])
+            e.client_w = __pf(f[5])
+            e.scroll_h = __pf(f[6])
+        }
+    } else if t == "resize" {
+        if f.len() >= 4 {
+            e.w = __pf(f[2])
+            e.h = __pf(f[3])
+        }
+    } else {
+        if f.len() > 2 { e.value = f[2] }
+    }
+    return e
+}
+
+void __mods(Event e, string m) {
+    e.ctrl = m.contains("c")
+    e.shift = m.contains("s")
+    e.alt = m.contains("a")
+    e.meta = m.contains("m")
+}
+
+// ---------------------------------------------------------------- views
+
+/// A node of the view tree: an element (box, text, button, input, ...) or a Component.
+/// Modifiers (padding, background, on_click, key, ...) return the view for chaining.
+class View {
+    string kind
+    string tag
+    string __key
+    Map<string, string> props
+    List<View> kids
+    Style st
+    Map<string, fn(Event) -> void> handlers
+    // reconciliation
+    int __hid
+    string __cls
+    string __on
+    Option<View> __parent
+    View(string kind, string tag) {
+        this.kind = kind
+        this.tag = tag
+        __key = ""
+        props = new Map<string, string>()
+        kids = new List<View>()
+        st = new Style()
+        handlers = new Map<string, fn(Event) -> void>()
+        __hid = 0
+        __cls = ""
+        __on = ""
+        __parent = None
+    }
+    bool is_component() { return false }
+
+    /// Identity among siblings (lists): keeps state and host nodes when items move.
+    View key(string k) {
+        __key = k
+        return this
+    }
+    View key(int k) { return key("{k}") }
+    /// An attribute: id, title, role, aria-*, href, alt, tabindex, ...
+    View attr(string name, string value) {
+        props[name] = value
+        return this
+    }
+    /// The element id (find it with `#id` in test scripts; `id` in the DOM).
+    View id(string v) { return attr("id", v) }
+    /// A native tooltip (the `title` attribute).
+    View tip(string v) { return attr("title", v) }
+    View disabled(bool d) {
+        if d { props["disabled"] = "1" } else { props.remove("disabled") }
+        return this
+    }
+    View placeholder(string p) { return attr("placeholder", p) }
+    View add(View child) {
+        kids.push(child)
+        return this
+    }
+    View children(List<View> cs) {
+        for c in cs { kids.push(c) }
+        return this
+    }
+
+    // -- events
+    View on(string type, fn(Event) -> void h) {
+        if handlers.has(type) {
+            fn(Event) -> void prev = handlers.get(type)
+            handlers[type] = e -> {
+                prev(e)
+                h(e)
+            }
+        } else {
+            handlers[type] = h
+        }
+        return this
+    }
+    View on_click(fn() -> void h) { return on("click", e -> h()) }
+    View on_click(fn(Event) -> void h) { return on("click", h) }
+    View on_double_click(fn() -> void h) { return on("dblclick", e -> h()) }
+    View on_input(fn(string) -> void h) { return on("input", e -> h(e.value)) }
+    View on_change(fn(string) -> void h) { return on("change", e -> h(e.value)) }
+    View on_key(fn(Event) -> void h) { return on("key", h) }
+    /// Enter in a text field (or a form's submit).
+    View on_submit(fn() -> void h) {
+        return on("key", e -> {
+            if e.key == "Enter" && !e.shift && kind != "textarea" { h() }
+        })
+    }
+    View on_focus(fn() -> void h) { return on("focus", e -> h()) }
+    View on_blur(fn() -> void h) { return on("blur", e -> h()) }
+    View on_pointer_down(fn(Event) -> void h) { return on("down", h) }
+    View on_pointer_move(fn(Event) -> void h) { return on("move", h) }
+    View on_pointer_up(fn(Event) -> void h) { return on("up", h) }
+    View on_enter(fn() -> void h) { return on("enter", e -> h()) }
+    View on_leave(fn() -> void h) { return on("leave", e -> h()) }
+    View on_scroll(fn(Event) -> void h) { return on("scroll", h) }
+    /// The element's laid-out size (w, h) whenever it changes.
+    View on_resize(fn(Event) -> void h) { return on("resize", h) }
+    View on_context_menu(fn(Event) -> void h) { return on("ctx", h) }
+
+    // -- style
+    View style(Style s) {
+        st.merge(s)
+        return this
+    }
+    View css(string prop, string value) { st.css(prop, value); return this }
+    View hover(Style s) { st.hover(s); return this }
+    View hover(fn(Style) -> Style f) { st.hover(f); return this }
+    View pressed(Style s) { st.pressed(s); return this }
+    View pressed(fn(Style) -> Style f) { st.pressed(f); return this }
+    View focused(Style s) { st.focused(s); return this }
+    View focused(fn(Style) -> Style f) { st.focused(f); return this }
+    View disabled_style(Style s) { st.disabled_style(s); return this }
+    View disabled_style(fn(Style) -> Style f) { st.disabled_style(f); return this }
+    View padding(int all) { st.padding(all); return this }
+    View padding(int v, int h) { st.padding(v, h); return this }
+    View padding(int t, int r, int b, int l) { st.padding(t, r, b, l); return this }
+    View padding_x(int v) { st.padding_x(v); return this }
+    View padding_y(int v) { st.padding_y(v); return this }
+    View margin(int all) { st.margin(all); return this }
+    View margin(int v, int h) { st.margin(v, h); return this }
+    View margin(int t, int r, int b, int l) { st.margin(t, r, b, l); return this }
+    View margin_top(int v) { st.margin_top(v); return this }
+    View margin_bottom(int v) { st.margin_bottom(v); return this }
+    View margin_left(int v) { st.margin_left(v); return this }
+    View margin_right(int v) { st.margin_right(v); return this }
+    View margin_left_auto() { st.margin_left_auto(); return this }
+    View width(int v) { st.width(v); return this }
+    View height(int v) { st.height(v); return this }
+    View size(int w, int h) { st.size(w, h); return this }
+    View width_pct(float v) { st.width_pct(v); return this }
+    View height_pct(float v) { st.height_pct(v); return this }
+    View fill_width() { st.fill_width(); return this }
+    View fill_height() { st.fill_height(); return this }
+    View min_width(int v) { st.min_width(v); return this }
+    View max_width(int v) { st.max_width(v); return this }
+    View min_height(int v) { st.min_height(v); return this }
+    View max_height(int v) { st.max_height(v); return this }
+    View horizontal() { st.horizontal(); return this }
+    View vertical() { st.vertical(); return this }
+    View wrap() { st.wrap(); return this }
+    View gap(int v) { st.gap(v); return this }
+    View gap(int r, int c) { st.gap(r, c); return this }
+    View grow(float v) { st.grow(v); return this }
+    View grow() { st.grow(); return this }
+    View shrink(float v) { st.shrink(v); return this }
+    View no_shrink() { st.no_shrink(); return this }
+    View basis(int v) { st.basis(v); return this }
+    View justify(string v) { st.justify(v); return this }
+    View align(string v) { st.align(v); return this }
+    View align_self(string v) { st.align_self(v); return this }
+    View center() { st.center(); return this }
+    View relative() { st.relative(); return this }
+    View absolute() { st.absolute(); return this }
+    View fixed() { st.fixed(); return this }
+    View top(int v) { st.top(v); return this }
+    View left(int v) { st.left(v); return this }
+    View right(int v) { st.right(v); return this }
+    View bottom(int v) { st.bottom(v); return this }
+    View inset(int v) { st.inset(v); return this }
+    View z(int v) { st.z(v); return this }
+    View clip() { st.clip(); return this }
+    View scroll() { st.scroll(); return this }
+    View scroll_y() { st.scroll_y(); return this }
+    View scroll_x() { st.scroll_x(); return this }
+    View background(Color c) { st.background(c); return this }
+    View background(string c) { st.background(c); return this }
+    View color(Color c) { st.color(c); return this }
+    View color(string c) { st.color(c); return this }
+    View radius(int v) { st.radius(v); return this }
+    View border(int w, Color c) { st.border(w, c); return this }
+    View border_top(int w, Color c) { st.border_top(w, c); return this }
+    View border_bottom(int w, Color c) { st.border_bottom(w, c); return this }
+    View border_left(int w, Color c) { st.border_left(w, c); return this }
+    View border_right(int w, Color c) { st.border_right(w, c); return this }
+    View border_color(Color c) { st.border_color(c); return this }
+    View opacity(float v) { st.opacity(v); return this }
+    View shadow(int e) { st.shadow(e); return this }
+    View cursor(string v) { st.cursor(v); return this }
+    View pointer() { st.pointer(); return this }
+    View animate(int ms) { st.animate(ms); return this }
+    View hidden() { st.hidden(); return this }
+    View font_size(int v) { st.font_size(v); return this }
+    View bold() { st.bold(); return this }
+    View font_weight(int w) { st.font_weight(w); return this }
+    View italic() { st.italic(); return this }
+    View mono() { st.mono(); return this }
+    View line_height(float v) { st.line_height(v); return this }
+    View text_align(string v) { st.text_align(v); return this }
+    View nowrap() { st.nowrap(); return this }
+    View ellipsis() { st.ellipsis(); return this }
+    View underline() { st.underline(); return this }
+    View uppercase() { st.uppercase(); return this }
+
+    /// The host node of this view (for components: of what they rendered).
+    int __host() { return __hid }
+    string to_string() { return "View({kind} {tag} #{__hid})" }
+}
+
+// ---------------------------------------------------------------- components
+
+/// A reusable piece of UI with its own state. Props are constructor arguments / fields; state
+/// is `State` fields made with `state(initial)`. Override `render()`; optionally `mounted()`,
+/// `unmounted()` and `updated()`.
+///
+/// When a parent re-renders, a component in the same place (same class and key) keeps its
+/// State and Ref values: the new instance (with new props) adopts them. Plain fields are props;
+/// keep anything that must survive in `state(...)` or `ref(...)`.
+abstract class Component extends View {
+    List<StateBase> __states
+    Option<__Slot> __slot
+    Option<View> __rendered
+    Option<View> __host_parent
+    int __window
+    Component() {
+        super("component", "")
+        __states = new List<StateBase>()
+        __slot = None
+        __rendered = None
+        __host_parent = None
+        __window = 0
+    }
+    bool is_component() { return true }
+    /// Component state: re-renders this component when changed.
+    State<T> state<T>(T v) {
+        State<T> s = new State<T>(v)
+        __states.push(s)
+        return s
+    }
+    /// A value kept across re-renders that does not cause one.
+    Ref<T> ref<T>(T v) {
+        Ref<T> r = new Ref<T>(v)
+        __states.push(r)
+        return r
+    }
+    abstract View render()
+    /// After the component's elements exist on the host (first render).
+    void mounted() {}
+    /// After it was removed.
+    void unmounted() {}
+    /// After a re-render was applied.
+    void updated() {}
+    /// Re-render even though no state changed.
+    void invalidate() {
+        if let Some(s) = __slot { __App.invalidate(s) }
+    }
+    int __host() {
+        if let Some(r) = __rendered { return r.__host() }
+        return 0
+    }
+}
+
+/// A Component given as a closure: `component(() -> text("now: {clock.get()}"))`.
+class FnComponent extends Component {
+    fn() -> View body
+    FnComponent(fn() -> View body) {
+        super()
+        this.body = body
+    }
+    View render() { return body() }
+}
+
+View component(fn() -> View body) { return new FnComponent(body) }
+
+// ---------------------------------------------------------------- element constructors
+
+View el(string kind, string tag) { return new View(kind, tag) }
+
+/// A flex container laying out `children` top to bottom.
+View column(List<View> children) { return new View("box", "div").children(children) }
+/// A flex container laying out `children` left to right (vertically centred).
+View row(List<View> children) {
+    View v = new View("box", "div").children(children)
+    v.st.css("flex-direction", "row").css("align-items", "center")
+    return v
+}
+/// A container whose children can be positioned with `.absolute()` and `top/left/...`.
+View stack(List<View> children) { return new View("box", "div").children(children) }
+View box(View child) { return new View("box", "div").add(child) }
+View div(List<View> children) { return column(children) }
+/// An empty box (size and colour it with modifiers).
+View block() { return new View("box", "div") }
+/// A box that grows to fill the free space of its row/column.
+View spacer() { return new View("box", "div").grow() }
+/// Nothing (for conditional rendering): `if_(cond, () -> ...)`.
+View nothing() { return new View("box", "div").hidden() }
+View if_(bool cond, fn() -> View make) {
+    if cond { return make() }
+    return nothing()
+}
+/// A scrolling column (vertical): give it a height or let it grow.
+View scroll_view(List<View> children) { return column(children).scroll_y().grow() }
+
+/// Text; wraps at spaces, `\n` breaks lines. Selectable in the browser.
+View text(string s) {
+    View v = new View("text", "span")
+    v.props["text"] = s
+    return v
+}
+View heading(string s, int level) {
+    int l = max(1, min(4, level))
+    View v = new View("text", "h{l}")
+    v.props["text"] = s
+    int size = match l { 1 => 28, 2 => 22, 3 => 18, _ => 16 }
+    v.st.font_size(size).bold()
+    return v
+}
+View heading(string s) { return heading(s, 2) }
+View paragraph(string s) { return text(s).line_height(1.5) }
+/// A small, dimmed text.
+View caption(string s) {
+    View v = text(s)
+    v.st.font_size(13).color(theme().muted)
+    return v
+}
+/// Children in one line of text (`p` on the web).
+View rich(List<View> parts) {
+    View v = new View("box", "p").children(parts)
+    v.st.horizontal().wrap().css("align-items", "baseline")
+    return v
+}
+
+/// A link: in-app paths ("/about") navigate with the Router, other URLs open normally.
+View link(string label, string href) {
+    View v = new View("link", "a")
+    v.props["href"] = href
+    v.props["text"] = label
+    v.st.color(theme().accent).pointer().hover(s -> s.underline())
+    if href.starts_with("/") || href.starts_with("#") {
+        v.props["nav"] = "1"
+        v.on("click", e -> {
+            e.prevent_default()
+            navigate(href)
+        })
+    }
+    return v
+}
+
+/// An image file (desktop: a path relative to the working directory; web: a URL).
+View image(string src) {
+    View v = new View("img", "img")
+    v.props["src"] = src
+    v.props["alt"] = ""
+    return v
+}
+
+/// An HTML form: Enter in a field or a submit button calls `on_submit`.
+View form(List<View> children, fn() -> void on_submit) {
+    View v = new View("box", "form").children(children)
+    v.on("submit", e -> {
+        e.prevent_default()
+        on_submit()
+    })
+    return v
+}
+
+// ---------------------------------------------------------------- the app runtime
+
+/// A top-level window of a desktop app (on the web: a floating panel in the page).
+abstract class Window extends Component {
+    string title
+    int win_width
+    int win_height
+    Window(string title, int width, int height) {
+        super()
+        this.title = title
+        win_width = width
+        win_height = height
+    }
+    /// Called when the user closes the window; return false to keep it open.
+    bool on_close() { return true }
+}
+
+class __WinRec {
+    int id
+    Component root
+    __WinRec(int id, Component root) {
+        this.id = id
+        this.root = root
+    }
+}
+
+class __App {
+    static Map<int, View> nodes = new Map<int, View>()
+    static int next_id = 1
+    static int next_win = 1
+    static List<string> ops = new List<string>()
+    static Option<__Slot> current = None
+    static List<__Slot> dirty = new List<__Slot>()
+    static Map<string, string> classes = new Map<string, string>()
+    static Map<string, bool> sent = new Map<string, bool>()
+    static List<string> ssr_rules = new List<string>()
+    static bool ssr = false
+    static bool running = false
+    static bool prevent = false
+    static List<Component> mounted_q = new List<Component>()
+    static List<Component> updated_q = new List<Component>()
+    static Map<int, fn() -> void> timers = new Map<int, fn() -> void>()
+    static Map<int, int> intervals = new Map<int, int>()
+    static int next_timer = 1
+    static Map<int, __WinRec> windows = new Map<int, __WinRec>()
+    static Map<string, fn() -> void> shortcuts = new Map<string, fn() -> void>()
+    static Map<int, fn(string, string) -> void> file_cbs = new Map<int, fn(string, string) -> void>()
+    static int next_file = 1
+    static bool host = false
+    static bool page_mode = false
+    static int renders = 0
+    static int ops_sent = 0
+
+    static void invalidate(__Slot s) {
+        if !s.alive || s.dirty { return }
+        s.dirty = true
+        dirty.push(s)
+    }
+    static void op(string a) { ops.push(a) }
+    static void op2(string a, string b) { ops.push(a + __US() + b) }
+    static void op3(string a, string b, string c) { ops.push(a + __US() + b + __US() + c) }
+    static void op4(string a, string b, string c, string d) { ops.push(a + __US() + b + __US() + c + __US() + d) }
+}
+
+string __clean(string s) {
+    if s.contains(chr(30)) || s.contains(chr(31)) { return s.replace(chr(30), " ").replace(chr(31), " ") }
+    return s
+}
+
+/// FNV-1a hash of a string as a short base-36 name (stable on every platform).
+string __hash_name(string s) {
+    int h = 2166136261
+    for c in s.char_list() {
+        h = (h ^ c.code()) * 16777619
+        h = h & 0xFFFFFFFFFFFF
+    }
+    string digits = "0123456789abcdefghijklmnopqrstuvwxyz"
+    string out = ""
+    int x = h
+    while x > 0 {
+        out = digits.char_at(x % 36) + out
+        x = x / 36
+    }
+    return "f" + out
+}
+
+/// The class name for a style (rules are sent to the host / collected for SSR once).
+string __class_for(Style s) {
+    string base = s.__css()
+    string key = base
+    string hv = ""
+    string ac = ""
+    string fc = ""
+    string ds = ""
+    if let Some(h) = s.hover_s { hv = h.__css(); key = key + "|h:" + hv }
+    if let Some(h) = s.active_s { ac = h.__css(); key = key + "|a:" + ac }
+    if let Some(h) = s.focus_s { fc = h.__css(); key = key + "|f:" + fc }
+    if let Some(h) = s.disabled_s { ds = h.__css(); key = key + "|d:" + ds }
+    if key == "" { return "" }
+    if __App.classes.has(key) { return __App.classes.get(key) }
+    string name = __hash_name(key)
+    __App.classes[key] = name
+    __rule("." + name, base)
+    if hv != "" { __rule("." + name + ":hover:not([disabled])", hv) }
+    if ac != "" { __rule("." + name + ":active:not([disabled])", ac) }
+    if fc != "" { __rule("." + name + ":focus-visible", fc) }
+    if ds != "" { __rule("." + name + "[disabled]", ds) }
+    return name
+}
+
+void __rule(string sel, string body) {
+    if body == "" { return }
+    if __App.ssr {
+        __App.ssr_rules.push(sel + "\{" + body + "\}")
+    }
+    __App.op3("s", sel, __clean(body))
+}
+
+// ---------------------------------------------------------------- reconciler
+
+/// Whether an old node can be updated into the new one (same element kind / component class).
+bool __same(View old, View nu) {
+    if old.is_component() != nu.is_component() { return false }
+    if old.__key != nu.__key { return false }
+    if nu.is_component() { return type_name(old) == type_name(nu) }
+    return old.kind == nu.kind && old.tag == nu.tag
+}
+
+string __on_list(View v) {
+    if v.handlers.len() == 0 { return "" }
+    List<string> ks = v.handlers.keys()
+    ks.sort()
+    return ks.join(",")
+}
+
+/// Brings the host in line with `nu` (given what `old` showed); returns the node now in place.
+View __patch(Option<View> old, View nu, Option<View> parent, int depth, int win) {
+    if nu.is_component() {
+        Component c = nu as Component
+        c.__host_parent = parent
+        c.__window = win
+        if let Some(o) = old {
+            if __same(o, nu) && o.is_component() {
+                Component oc = o as Component
+                if oc != c {
+                    int n = min(oc.__states.len(), c.__states.len())
+                    for i in 0..n { c.__states[i].__adopt(oc.__states[i]) }
+                    c.__slot = oc.__slot
+                    if let Some(s) = c.__slot { s.comp = c }
+                    c.__rendered = oc.__rendered
+                }
+                __render_component(c, depth)
+                __App.updated_q.push(c)
+                return c
+            }
+            __unmount(o, true)
+        }
+        c.__slot = Some(new __Slot(c, depth))
+        c.__rendered = None
+        __render_component(c, depth)
+        __App.mounted_q.push(c)
+        return c
+    }
+    nu.__parent = parent
+    if let Some(o) = old {
+        if __same(o, nu) && !o.is_component() {
+            nu.__hid = o.__hid
+            string sid = "{nu.__hid}"
+            for k, v in nu.props {
+                if !o.props.has(k) || o.props.get(k) != v { __App.op4("p", sid, k, __clean(v)) }
+            }
+            for k, v in o.props {
+                if !nu.props.has(k) { __App.op3("r", sid, k) }
+            }
+            nu.__cls = __class_for(nu.st)
+            if nu.__cls != o.__cls { __App.op4("p", sid, "class", nu.__cls) }
+            nu.__on = __on_list(nu)
+            if nu.__on != o.__on { __App.op4("p", sid, "on", nu.__on) }
+            __App.nodes[nu.__hid] = nu
+            __patch_children(o, nu, depth, win)
+            return nu
+        }
+        __unmount(o, true)
+    }
+    // create
+    int id = __App.next_id
+    __App.next_id += 1
+    nu.__hid = id
+    string sid = "{id}"
+    __App.op4("c", sid, nu.kind, nu.tag)
+    for k, v in nu.props { __App.op4("p", sid, k, __clean(v)) }
+    nu.__cls = __class_for(nu.st)
+    if nu.__cls != "" { __App.op4("p", sid, "class", nu.__cls) }
+    nu.__on = __on_list(nu)
+    if nu.__on != "" { __App.op4("p", sid, "on", nu.__on) }
+    __App.nodes[id] = nu
+    if nu.kids.len() > 0 {
+        List<string> ids = new List<string>()
+        for i in 0..nu.kids.len() {
+            View k = __patch(None, nu.kids[i], Some(nu), depth + 1, win)
+            nu.kids[i] = k
+            ids.push("{k.__host()}")
+        }
+        __App.op3("k", sid, ids.join(","))
+    }
+    return nu
+}
+
+void __render_component(Component c, int depth) {
+    __Slot slot = c.__slot.unwrap()
+    slot.dirty = false
+    slot.depth = depth
+    Option<__Slot> saved = __App.current
+    __App.current = Some(slot)
+    View root = c.render()
+    __App.current = saved
+    __App.renders += 1
+    // modifiers applied to the component itself go to what it rendered
+    if c.st.decls.len() > 0 || c.st.hover_s.is_some() || c.st.active_s.is_some() || c.st.focus_s.is_some() { root.st.merge(c.st) }
+    for k, h in c.handlers { root.on(k, h) }
+    for k, v in c.props {
+        if !root.props.has(k) { root.props[k] = v }
+    }
+    c.__rendered = Some(__patch(c.__rendered, root, c.__host_parent, depth + 1, c.__window))
+}
+
+void __patch_children(View o, View nu, int depth, int win) {
+    Map<string, View> keyed = new Map<string, View>()
+    List<View> unkeyed = new List<View>()
+    for c in o.kids {
+        if c.__key != "" && !keyed.has(c.__key) { keyed[c.__key] = c } else { unkeyed.push(c) }
+    }
+    int ui = 0
+    List<string> ids = new List<string>()
+    for i in 0..nu.kids.len() {
+        View k = nu.kids[i]
+        Option<View> match_ = None
+        if k.__key != "" && keyed.has(k.__key) {
+            match_ = Some(keyed.get(k.__key))
+            keyed.remove(k.__key)
+        } else if k.__key == "" && ui < unkeyed.len() {
+            match_ = Some(unkeyed[ui])
+            ui += 1
+        }
+        View r = __patch(match_, k, Some(nu), depth + 1, win)
+        nu.kids[i] = r
+        ids.push("{r.__host()}")
+    }
+    for k, v in keyed { __unmount(v, true) }
+    while ui < unkeyed.len() {
+        __unmount(unkeyed[ui], true)
+        ui += 1
+    }
+    List<string> old_ids = new List<string>()
+    for c in o.kids { old_ids.push("{c.__host()}") }
+    string a = ids.join(",")
+    if a != old_ids.join(",") { __App.op3("k", "{nu.__hid}", a) }
+}
+
+/// Removes a subtree: unmount callbacks, forget nodes, destroy the host node (top only).
+void __unmount(View v, bool top) {
+    if v.is_component() {
+        Component c = v as Component
+        if let Some(s) = c.__slot { s.alive = false }
+        if let Some(r) = c.__rendered { __unmount(r, top) }
+        c.unmounted()
+        return
+    }
+    for k in v.kids { __unmount(k, false) }
+    __App.nodes.remove(v.__hid)
+    if top { __App.op2("d", "{v.__hid}") }
+}
+
+/// Re-renders a component on its own (its state changed).
+void __rerender(Component c) {
+    int before = c.__host()
+    __Slot s = c.__slot.unwrap()
+    __render_component(c, s.depth)
+    __App.updated_q.push(c)
+    int after = c.__host()
+    if before != after {
+        if let Some(p) = c.__host_parent {
+            List<string> ids = new List<string>()
+            for k in p.kids { ids.push("{k.__host()}") }
+            __App.op3("k", "{p.__hid}", ids.join(","))
+        } else {
+            __App.op3("R", "{c.__window}", "{after}")
+        }
+    }
+}
+
+/// Re-render everything that is dirty, send the ops, run lifecycle callbacks; repeat while
+/// callbacks change state (at most 20 rounds).
+void __flush() {
+    int rounds = 0
+    while rounds < 20 {
+        rounds += 1
+        while __App.dirty.len() > 0 {
+            List<__Slot> d = __App.dirty
+            __App.dirty = new List<__Slot>()
+            d.sort_by((a, b) -> a.depth - b.depth)
+            for s in d {
+                if s.alive && s.dirty { __rerender(s.comp) }
+            }
+        }
+        __commit()
+        if __App.mounted_q.len() == 0 && __App.updated_q.len() == 0 { break }
+        List<Component> m = __App.mounted_q
+        List<Component> u = __App.updated_q
+        __App.mounted_q = new List<Component>()
+        __App.updated_q = new List<Component>()
+        for c in m { c.mounted() }
+        for c in u { c.updated() }
+        if __App.dirty.len() == 0 && __App.ops.len() == 0 { break }
+    }
+}
+
+void __commit() {
+    if __App.ops.len() == 0 { return }
+    __App.ops_sent += __App.ops.len()
+    string s = __App.ops.join(__RS())
+    __App.ops = new List<string>()
+    if __App.host { __app_commit(s) }
+}
+
+// ---------------------------------------------------------------- event dispatch
+
+void __dispatch(Event e) {
+    string t = e.type
+    if t == "timer" {
+        int id = parse_int(e.value).unwrap_or(0)
+        if __App.timers.has(id) {
+            fn() -> void cb = __App.timers.get(id)
+            if !__App.intervals.has(id) { __App.timers.remove(id) }
+            cb()
+        }
+        return
+    }
+    if t == "route" {
+        __AppRoute.path.set(e.value)
+        return
+    }
+    if t == "close" {
+        int w = e.target
+        if __App.windows.has(w) {
+            __WinRec r = __App.windows.get(w)
+            bool ok = true
+            if r.root is Window { ok = (r.root as Window).on_close() }
+            if ok { __close_window_id(w) }
+        }
+        return
+    }
+    if t == "file" {
+        List<string> f = e.value.split(__US())
+        int id = e.target
+        if __App.file_cbs.has(id) {
+            fn(string, string) -> void cb = __App.file_cbs.get(id)
+            __App.file_cbs.remove(id)
+            string content = if f.len() > 1 { __app_call("file_content", "{id}") } else { "" }
+            cb(f[0], content)
+        }
+        return
+    }
+    if t == "flush" { return }
+    if !__App.nodes.has(e.target) {
+        if t == "key" { __shortcut(e) }
+        return
+    }
+    View v = __App.nodes.get(e.target)
+    // the host's current value, so the next diff compares against what it shows
+    if t == "input" || t == "change" {
+        if v.kind == "input" || v.kind == "textarea" { v.props["value"] = e.value }
+    }
+    bool bubbles = t == "click" || t == "key" || t == "down" || t == "ctx" || t == "dblclick" || t == "submit"
+    Option<View> cur = Some(v)
+    while let Some(n) = cur {
+        if n.handlers.has(t) {
+            fn(Event) -> void h = n.handlers.get(t)
+            h(e)
+            if e.stopped { return }
+        }
+        if !bubbles { return }
+        cur = n.__parent
+    }
+    if t == "key" { __shortcut(e) }
+}
+
+void __shortcut(Event e) {
+    string c = e.combo()
+    if __App.shortcuts.has(c) {
+        fn() -> void f = __App.shortcuts.get(c)
+        e.prevent_default()
+        f()
+    }
+}
+
+/// A keyboard shortcut for the whole app: `shortcut("Ctrl+S", () -> save())` ("Ctrl" also
+/// matches Cmd on macOS).
+void shortcut(string combo, fn() -> void f) { __App.shortcuts[combo] = f }
+
+/// Called by the host whenever events are waiting (and after fetch/WebSocket results).
+void __app_deliver() {
+    __fetch_pump()
+    __ws_pump()
+    while true {
+        string s = __app_poll()
+        if s == "" { break }
+        __dispatch(__parse_event(s))
+    }
+    __flush()
+    if __fetch_inflight() > 0 || __wsc_pending() > 0 { __app_call("tick", "16") }
+    if __App.prevent {
+        __App.prevent = false
+        __app_call("prevent", "")
+    }
+    // collector work while the app waits for input (keeps pauses out of interactions)
+    gc_step(1000)
+}
+
+// ---------------------------------------------------------------- timers
+
+/// Runs `f` once after `ms` milliseconds (on the UI thread); returns an id for `cancel_timer`.
+int after(int ms, fn() -> void f) {
+    int id = __App.next_timer
+    __App.next_timer += 1
+    __App.timers[id] = f
+    __App.op3("t", "{id}", "{max(0, ms)}")
+    if !__App.running { __commit() }
+    return id
+}
+/// Runs `f` every `ms` milliseconds until `cancel_timer(id)`.
+int every(int ms, fn() -> void f) {
+    int id = __App.next_timer
+    __App.next_timer += 1
+    __App.timers[id] = f
+    __App.intervals[id] = ms
+    __App.op3("i", "{id}", "{max(1, ms)}")
+    return id
+}
+void cancel_timer(int id) {
+    __App.timers.remove(id)
+    __App.intervals.remove(id)
+    __App.op2("x", "{id}")
+}
+
+// ---------------------------------------------------------------- windows & running
+
+class __Root extends Component {
+    Component user
+    bool page
+    __Root(Component user, bool page) {
+        super()
+        this.user = user
+        this.page = page
+    }
+    View render() {
+        Theme t = theme()
+        View body = user
+        View main = column([body]).grow(1.0)
+        if !page { main.st.css("min-height", "0") }
+        View root = column([main, new __OverlayLayer()])
+        root.st.background(t.bg).color(t.text).css("font-family", t.font).font_size(t.font_size).css("line-height", "1.35")
+        if page { root.st.css("min-height", "100vh") } else { root.st.css("height", "100vh").clip() }
+        root.on("key", e -> __shortcut(e))
+        return root.attr("data-root", "1")
+    }
+}
+
+/// Opens the main window (desktop) or mounts into the page (web, hydrating server-rendered
+/// HTML when present) and runs until the last window closes (desktop). `page: true` lets the
+/// whole page scroll (websites); otherwise the root fills the window exactly (apps).
+void run_app(Component root, string title = "Firefly", int width = 900, int height = 640, bool page = false) {
+    __App.page_mode = page
+    __App.host = true
+    __App.running = true
+    __Fetch.ui_depth += 1
+    __App.ops = new List<string>()
+    __AppRoute.path.set(__app_call("location", ""))
+    // the first window is opened by __app_run itself
+    int w = __App.next_win
+    __App.next_win += 1
+    Component r = new __Root(root, page)
+    __App.windows[w] = new __WinRec(w, r)
+    __mount_window(w, r, title)
+    __app_run(title, width, height, () -> __app_deliver())
+    __Fetch.ui_depth -= 1
+    __App.running = false
+}
+
+void __mount_window(int w, Component r, string title) {
+    __App.op2("B", __base_css())
+    View m = __patch(None, r, None, 0, w)
+    __App.op3("R", "{w}", "{m.__host()}")
+    __App.op3("T", "{w}", __clean(title))
+}
+
+/// Opens another window showing `w` (on the web: a floating panel).
+void open_window(Window win) {
+    int w = __App.next_win
+    __App.next_win += 1
+    Component r = new __Root(win, false)
+    __App.windows[w] = new __WinRec(w, r)
+    __App.ops.push("W" + __US() + "{w}" + __US() + __clean(win.title) + __US() + "{win.win_width}" + __US() + "{win.win_height}")
+    __mount_window(w, r, win.title)
+    if !__App.running { __commit() }
+}
+
+void close_window(Window win) {
+    for id, r in __App.windows {
+        if r.root is __Root && (r.root as __Root).user == win {
+            __close_window_id(id)
+            return
+        }
+    }
+}
+
+void __close_window_id(int id) {
+    if !__App.windows.has(id) { return }
+    __WinRec r = __App.windows.get(id)
+    __App.windows.remove(id)
+    __unmount(r.root, true)
+    __App.op2("X", "{id}")
+}
+
+/// Ends the app (closes every window).
+void quit_app() { __App.op("Q") }
+
+/// Sets the main window's title (the document title on the web).
+void set_title(string t) { __App.op3("T", "1", __clean(t)) }
+
+/// Moves keyboard focus to the element with this `.id(...)`.
+void focus(string dom_id) { __App.op2("F", __clean(dom_id)) }
+
+// ---------------------------------------------------------------- theme
+
+class __ThemeState {
+    static State<Theme> current = new State<Theme>(new Theme())
+}
+
+/// The current theme (re-renders the reader when it changes).
+Theme theme() { return __ThemeState.current.get() }
+void set_theme(Theme t) { __ThemeState.current.set(t) }
+bool is_dark() { return theme().dark }
+void set_dark(bool on) { set_theme(if on { Theme.dark_theme() } else { Theme.light() }) }
+
+// ---------------------------------------------------------------- clipboard, files, storage
+
+void clipboard_set(string s) { __app_call("clip_set", s) }
+/// The clipboard's text (desktop; in the browser only after a user gesture, else "").
+string clipboard_get() { return __app_call("clip_get", "") }
+
+/// Asks the user for a file to open; `done(name, content)` gets its text (desktop: a file
+/// dialog — xdg portal via zenity/kdialog when available, else an in-app picker; web: <input
+/// type=file>). Nothing is called when cancelled.
+void open_file(fn(string, string) -> void done, string filter = "") {
+    int id = __App.next_file
+    __App.next_file += 1
+    __App.file_cbs[id] = done
+    __app_call("open_file", "{id}" + __US() + filter)
+}
+
+/// Saves `content` under a name the user picks (desktop: dialog; web: a download).
+/// `done(path)` gets the chosen path (web: the file name).
+void save_file(string suggested, string content, fn(string) -> void done) {
+    int id = __App.next_file
+    __App.next_file += 1
+    __App.file_cbs[id] = (path, c) -> done(path)
+    __app_call("save_file", "{id}" + __US() + suggested + __US() + content)
+}
+
+/// Small persistent settings (desktop: a file per app in the config directory; web:
+/// localStorage).
+string storage_get(string key) { return __app_call("store_get", key) }
+void storage_set(string key, string value) { __app_call("store_set", key + __US() + value) }
+
+// ---------------------------------------------------------------- routing
+
+class __AppRoute {
+    static State<string> path = new State<string>("/")
+}
+
+/// Path parameters (`/post/:id`) and the query string of the current route.
+class Params {
+    string path
+    Map<string, string> values
+    Map<string, string> query
+    Params(string path) {
+        this.path = path
+        values = new Map<string, string>()
+        query = new Map<string, string>()
+    }
+    string get(string name) { return values.get_or(name, query.get_or(name, "")) }
+}
+
+class __RouteDef {
+    List<string> segs
+    fn(Params) -> View make
+    __RouteDef(string pattern, fn(Params) -> View make) {
+        segs = new List<string>()
+        for s in pattern.split("/") { if s != "" { segs.push(s) } }
+        this.make = make
+    }
+    Option<Params> matches(string path) {
+        string p = path
+        string q = ""
+        int qi = p.find("?")
+        if qi >= 0 {
+            q = p.substr(qi + 1, p.len())
+            p = p.substr(0, qi)
+        }
+        List<string> parts = new List<string>()
+        for s in p.split("/") { if s != "" { parts.push(s) } }
+        Params ps = new Params(p)
+        int i = 0
+        while i < segs.len() {
+            string s = segs[i]
+            if s == "*" {
+                List<string> rest = new List<string>()
+                for j in i..parts.len() { rest.push(parts[j]) }
+                ps.values["*"] = rest.join("/")
+                i = segs.len()
+                break
+            }
+            if i >= parts.len() { return None }
+            if s.starts_with(":") {
+                ps.values[s.substr(1, s.len())] = url_decode(parts[i])
+            } else if s != parts[i] {
+                return None
+            }
+            i += 1
+        }
+        if segs.len() == 0 || segs[segs.len() - 1] != "*" {
+            if parts.len() != segs.len() { return None }
+        }
+        if q != "" {
+            for kv in q.split("&") {
+                int e = kv.find("=")
+                if e >= 0 { ps.query[url_decode(kv.substr(0, e))] = url_decode(kv.substr(e + 1, kv.len())) } else { ps.query[url_decode(kv)] = "" }
+            }
+        }
+        return Some(ps)
+    }
+}
+
+/// Multi-page apps: `new Router().route("/", p -> new Home()).route("/post/:id", p -> new Post(p.get("id")))`.
+/// Renders the first route matching the current path; `navigate(path)` changes it (and the
+/// browser history on the web; back/forward work).
+class Router extends Component {
+    List<__RouteDef> routes
+    fn(Params) -> View fallback
+    Router() {
+        super()
+        routes = new List<__RouteDef>()
+        fallback = p -> column([heading("Not found"), text("No page at {p.path}")]).padding(24)
+    }
+    Router route(string pattern, fn(Params) -> View make) {
+        routes.push(new __RouteDef(pattern, make))
+        return this
+    }
+    Router not_found(fn(Params) -> View make) {
+        fallback = make
+        return this
+    }
+    /// The view for a path (used for server-side rendering too).
+    View view_for(string path) {
+        for r in routes {
+            if let Some(p) = r.matches(path) {
+                View v = r.make(p)
+                return v.key(path)
+            }
+        }
+        return this.fallback(new Params(path))
+    }
+    View render() { return view_for(current_path()) }
+}
+
+/// The current route path ("/post/3?x=1").
+string current_path() { return __AppRoute.path.get() }
+
+/// Goes to another page of the app (pushes a browser history entry on the web).
+void navigate(string path) {
+    if path == __AppRoute.path.peek() { return }
+    __AppRoute.path.set(path)
+    __App.op3("h", "push", __clean(path))
+}
+
+// ---------------------------------------------------------------- server-side rendering
+
+class __SsrLock {
+    // created on first use, so programs that never render on the server (browser builds,
+    // which have no threads) never make a Mutex
+    static Mutex? m = null
+    static Mutex get() {
+        if let r = m { return r }
+        Mutex made = new Mutex()
+        m = made
+        return made
+    }
+}
+
+/// Renders a component tree to HTML (no host needed): element ids match what the browser
+/// build creates, so `run_app` in the browser adopts (hydrates) these elements.
+string render_to_html(Component root, string path = "/") {
+    List<string> out = new List<string>()
+    __SsrLock.get().lock()
+    __App.ssr = true
+    __App.host = false
+    __App.ops = new List<string>()
+    __App.ssr_rules = new List<string>()
+    __App.classes = new Map<string, string>()
+    __App.nodes = new Map<int, View>()
+    __App.next_id = 1
+    __App.mounted_q = new List<Component>()
+    __App.updated_q = new List<Component>()
+    __AppRoute.path.set(path)
+    View tree = __patch(None, root, None, 0, 1)
+    __App.ops = new List<string>()
+    __App.mounted_q = new List<Component>()
+    __App.updated_q = new List<Component>()
+    List<string> body = new List<string>()
+    __html(tree, body)
+    out.push("<style id=\"ff-styles\">")
+    out.push(__base_css())
+    for r in __App.ssr_rules { out.push(r) }
+    out.push("</style>")
+    for b in body { out.push(b) }
+    __App.ssr = false
+    __App.nodes = new Map<int, View>()
+    __App.next_id = 1
+    __App.classes = new Map<string, string>()
+    __SsrLock.get().unlock()
+    return concat_all(out)
+}
+
+void __html(View v, List<string> out) {
+    if v.is_component() {
+        Component c = v as Component
+        if let Some(r) = c.__rendered { __html(r, out) }
+        return
+    }
+    string tag = if v.tag == "" { "div" } else { v.tag }
+    out.push("<" + tag + " data-ff=\"{v.__hid}\" class=\"ff")
+    if v.__cls != "" { out.push(" " + v.__cls) }
+    out.push("\"")
+    string inner = ""
+    for k, val in v.props {
+        if k == "text" {
+            inner = html_escape(val)
+        } else if k == "value" && tag == "textarea" {
+            inner = html_escape(val)
+        } else if k == "disabled" || k == "checked" || k == "nav" {
+            if k != "nav" { out.push(" " + k) }
+        } else if k == "draw" || k == "on" {
+            // canvas commands and event lists are applied by the client
+        } else {
+            out.push(" " + html_escape(k) + "=\"" + html_escape(val) + "\"")
+        }
+    }
+    out.push(">")
+    if tag == "input" || tag == "img" || tag == "br" || tag == "hr" { return }
+    out.push(inner)
+    for k in v.kids { __html(k, out) }
+    out.push("</" + tag + ">")
+}
+
+/// A whole HTML page with the server-rendered app inside `<div id="app">` and the client
+/// script (the wasm build's JS, default "/app.js") that hydrates it.
+string render_page(Component root, string path = "/", string title = "Firefly", string script = "/app.js", string head = "") {
+    string inner = render_to_html(new __Root(root, true), path)
+    List<string> out = new List<string>()
+    out.push("<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">")
+    out.push("<title>" + html_escape(title) + "</title>" + head + "</head><body style=\"margin:0\">")
+    out.push("<div id=\"app\" data-ff-ssr=\"1\">")
+    out.push(inner)
+    out.push("</div>")
+    if script != "" {
+        out.push("<script type=\"module\">import run from \"" + html_escape(script) + "\"; run();</script>")
+    }
+    out.push("</body></html>")
+    return concat_all(out)
+}
+
+// SSR routes on the Firefly Server: `app.page("/", req -> new HomePage())`.
+impl Server {
+    /// Serves `make(req)` rendered to HTML at `pattern` (path parameters work as in `get`).
+    void page(self, string pattern, fn(Request) -> Component make, string title = "Firefly", string script = "/app.js") {
+        self.get(pattern, req -> Response.html(render_page(make(req), req.path, title, script)))
+    }
+    /// Serves every route of a Router (made fresh per request) with server-side rendering.
+    void pages(self, fn() -> Router make, List<string> patterns, string title = "Firefly", string script = "/app.js") {
+        for p in patterns {
+            self.get(p, req -> Response.html(render_page(make(), __full_path(req), title, script)))
+        }
+    }
+}
+
+string __full_path(Request req) {
+    if req.query_string == "" { return req.path }
+    return req.path + "?" + req.query_string
+}
+
+// Base CSS shared by the browser host and server-side rendering (the desktop renderer has the
+// same defaults built in).
+string __base_css() { return "html,body\{height:100%;margin:0\}.ff\{box-sizing:border-box;display:flex;flex-direction:column;position:relative;margin:0;padding:0;border:0 solid transparent;flex-shrink:1;outline:none\}:where(span,h1,h2,h3,h4,a).ff\{display:block;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;font-size:inherit\}:where(h1,h2,h3,h4).ff\{font-weight:700\}:where(a).ff\{color:inherit;text-decoration:none;cursor:pointer\}:where(button).ff\{font:inherit;color:inherit;background:none;text-align:inherit;cursor:pointer;align-items:center;justify-content:center\}:where(input,textarea).ff\{font:inherit;color:inherit;background:none;resize:none\}:where(textarea).ff\{white-space:pre-wrap\}:where(canvas).ff\{display:block\}:where(img).ff\{object-fit:contain\}:where(.ff[disabled])\{cursor:default\}" }
+
+// ---------------------------------------------------------------- testing without a host
+
+/// Runs a component without any host (unit tests, benchmarks): events are dispatched straight
+/// to the handlers and the ops the reconciler produces can be inspected.
+class TestApp {
+    Component root
+    View tree
+    List<string> log
+    TestApp(Component root) {
+        this.root = root
+        __App.host = false
+        __App.ssr = false
+        __App.ops = new List<string>()
+        __App.nodes = new Map<int, View>()
+        __App.next_id = 1
+        __App.classes = new Map<string, string>()
+        log = new List<string>()
+        Component r = new __Root(root, true)
+        tree = __patch(None, r, None, 0, 1)
+        __flush_test(this)
+    }
+    /// Ops of the last update in readable form ("c 3 text span", "p 3 text Hi", ...).
+    List<string> ops() {
+        List<string> out = log
+        log = new List<string>()
+        return out
+    }
+    /// Re-render what changed (after state changes made outside handlers).
+    void update() { __flush_test(this) }
+    /// Id of the first element whose text is (or contains) `s`; 0 when none.
+    int find(string s) {
+        for id, v in __App.nodes {
+            if v.props.get_or("text", "") == s { return id }
+        }
+        for id, v in __App.nodes {
+            if v.props.get_or("text", "").contains(s) || v.props.get_or("placeholder", "") == s || v.props.get_or("id", "") == s { return id }
+        }
+        return 0
+    }
+    /// Sends an event to an element (bubbling like the hosts do), then updates.
+    void send(int id, string type, string value) {
+        Event e = new Event(type)
+        e.target = id
+        e.value = value
+        __dispatch(e)
+        __flush_test(this)
+    }
+    void click(string text) { send(find(text), "click", "") }
+    void type_into(string field, string value) { send(find(field), "input", value) }
+    void key(string field, string key) {
+        Event e = new Event("key")
+        e.target = find(field)
+        e.key = key
+        __dispatch(e)
+        __flush_test(this)
+    }
+    /// Fires every pending timer once.
+    void run_timers() {
+        List<int> ids = __App.timers.keys()
+        for id in ids {
+            Event e = new Event("timer")
+            e.value = "{id}"
+            __dispatch(e)
+        }
+        __flush_test(this)
+    }
+    /// The current tree as HTML (the same serialisation as server-side rendering).
+    string html() {
+        List<string> out = new List<string>()
+        __html(tree, out)
+        return concat_all(out)
+    }
+    /// Text content of the whole tree (texts joined by spaces).
+    string text() {
+        List<string> out = new List<string>()
+        __texts(tree, out)
+        return out.join(" ")
+    }
+    int node_count() { return __App.nodes.len() }
+}
+
+void __texts(View v, List<string> out) {
+    if v.is_component() {
+        Component c = v as Component
+        if let Some(r) = c.__rendered { __texts(r, out) }
+        return
+    }
+    if v.props.has("text") && v.props.get("text") != "" && !v.st.__css().contains("display:none") { out.push(v.props.get("text")) }
+    if v.props.has("value") && v.props.get("value") != "" { out.push("[" + v.props.get("value") + "]") }
+    for k in v.kids { __texts(k, out) }
+}
+
+void __flush_test(TestApp t) {
+    __flush_ops(t.log)
+}
+
+void __flush_ops(List<string> log) {
+    int rounds = 0
+    while rounds < 20 {
+        rounds += 1
+        while __App.dirty.len() > 0 {
+            List<__Slot> d = __App.dirty
+            __App.dirty = new List<__Slot>()
+            d.sort_by((a, b) -> a.depth - b.depth)
+            for s in d {
+                if s.alive && s.dirty { __rerender(s.comp) }
+            }
+        }
+        for o in __App.ops {
+            if !o.starts_with("s" + __US()) && !o.starts_with("B" + __US()) { log.push(o.replace(__US(), " ")) }
+        }
+        __App.ops = new List<string>()
+        if __App.mounted_q.len() == 0 && __App.updated_q.len() == 0 { break }
+        List<Component> m = __App.mounted_q
+        List<Component> u = __App.updated_q
+        __App.mounted_q = new List<Component>()
+        __App.updated_q = new List<Component>()
+        for c in m { c.mounted() }
+        for c in u { c.updated() }
+        if __App.dirty.len() == 0 { break }
+    }
+}
+
+/// Mounts `root` without a host (see TestApp).
+TestApp test_mount(Component root) { return new TestApp(root) }

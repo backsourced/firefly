@@ -1,0 +1,29 @@
+// The website's server: every page rendered on the server (SSR), the contact form's API, and the
+// browser build (public/app.js + app.wasm) that hydrates the pages.
+import shared.site.*
+
+Server app = new Server()
+app.log_requests(env("FIREFLY_DEV") != "")
+
+// server-side rendered pages for every route of the shared router
+app.pages(() -> site(), site_paths(), title: "Firefly — apps and websites")
+
+app.post("/api/contact", req -> {
+    return match ContactForm::from_json(req.body) {
+        Ok(f) => {
+            Map<string, string> errors = validate(f)
+            if errors.len() > 0 {
+                return Response.json(to_json(ContactReply(false, errors, ""))).with_status(422)
+            }
+            append_file("messages.txt", "{f.name} <{f.email}>: {f.message.replace("\n", " ")}\n")
+            Response.json(to_json(ContactReply(true, errors, "Thanks, {f.name}! We'll get back to you.")))
+        },
+        Err(e) => Response.bad_request(e)
+    }
+})
+
+app.static_dir("/", "public")
+
+int port = parse_int(env("PORT")).unwrap_or(8080)
+print("website: http://localhost:{port}/")
+app.listen(port)

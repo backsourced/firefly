@@ -1,0 +1,70 @@
+// modules: qualified access, aliases, selective and wildcard imports, private items,
+// same names in different modules, shadowing std names, cyclic imports
+import mods.geometry
+import mods.geometry as geo
+import mods.physics.{Body, step}
+import mods.render
+import mods.render as r
+import mods.util.*
+import mods.ui.layout
+import mods.ui.layout.Body as Box
+
+// shadows the standard library's http `Server` in this file only
+class Server {
+    int port
+    Server(int port) { this.port = port }
+}
+
+// same name as functions in three imported modules
+void update() { print("main.update") }
+
+geometry.Vec2 a = geometry.Vec2(3.0, 4.0)
+geo.Vec2 b = geo.add(a, geo.Vec2(1.0, 1.0))
+print(b.x, b.y, geometry.length(a), geometry.UNIT)
+
+render.Vec2 p = r.Vec2(1, 2)
+print(p.x + p.y)
+print(type_name(a), type_name(p))
+
+Body body = new Body(a, geo.Vec2(0.5, 0.0))
+step(body, 2.0)
+print(body.pos.x, body.speed())
+print(r.draw(body))
+print(physics_sprite(body))
+
+update()
+geometry.update()
+render.update()
+layout.update()
+
+print(clamp01(1.5), clamp01(0.25), reveal())
+Counter c = new Counter()
+c.tick()
+c.tick()
+print(c.n)
+
+Box bx = new Box("hello")
+layout.Body lb = new layout.Body("world")
+print(bx.text, lb.text)
+
+r.Shape s = r.Shape::Circle(1.0)
+print(r.area(s), render.area(render.Shape::Square(2.0)))
+var label = match s {
+    r.Shape::Circle(_) => "circle",
+    _ => "other"
+}
+print(label)
+
+Server srv = new Server(8080)
+print(srv.port, type_name(srv))
+
+// a local variable named like a module wins over the module
+var geometry = 7
+print(geometry + 1)
+
+string physics_sprite(Body bd) {
+    var sp = mods_physics_sprite(bd)
+    return "{sp.name}@{sp.x}"
+}
+
+render.Sprite mods_physics_sprite(Body bd) { return r.Sprite("body", int(bd.pos.x)) }

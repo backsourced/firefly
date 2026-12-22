@@ -1,0 +1,22 @@
+// Crypto helpers (deterministic parts), password hashing, signed values.
+print(sha256(""))
+print(sha256("abc"))
+print(hmac_sha256("Jefe", "what do ya want for nothing?"))
+print(hex_encode(sha256_bytes("abc")) == sha256("abc"), sha256_bytes("abc").len())
+print(base64_encode("Firefly ✨"), base64url_encode(chr(255) + "?>~"), base64_encode(""))
+print(base64_decode("RmlyZWZseSDinKg=").unwrap_or("?"), base64_decode("RmlyZWZseSDinKg").unwrap_or("?"))
+print(base64_decode("not base64!").is_none())
+print(random_bytes(16).len(), random_token().len(), random_token(9).len(), random_token() != random_token())
+string u = uuid()
+print(u.len(), u.char_at(14), u.split("-").len(), uuid() != u)
+int r = secure_random_int(10, 20)
+print(r >= 10 && r < 20)
+print(constant_time_eq("abc", "abc"), constant_time_eq("abc", "abd"), constant_time_eq("abc", "ab"))
+
+string h = hash_password("correct horse battery staple")
+print(h.starts_with("$argon2id$v=19$"), h != hash_password("correct horse battery staple"))
+print(verify_password("correct horse battery staple", h), verify_password("Correct horse battery staple", h), verify_password("x", "garbage"))
+
+string s = sign_value("user=42", "k3y")
+print(s.starts_with("user=42."), unsign_value(s, "k3y").unwrap_or("?"))
+print(unsign_value(s, "other").is_none(), unsign_value("user=43" + s.substr(7, s.len()), "k3y").is_none())

@@ -1,0 +1,2 @@
+class Body { int x = 1 }
+private int hidden() { return 1 }

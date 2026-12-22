@@ -52,7 +52,7 @@
     "declarations": {
       "patterns": [
         {
-          "match": "\\b(class|interface|struct|enum|trait)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "match": "\\b(?:value\\s+)?(class|interface|struct|enum|trait)\\s+([A-Za-z_][A-Za-z0-9_]*)",
           "captures": { "1": { "name": "keyword.declaration.ffx" }, "2": { "name": "entity.name.type.ffx" } }
         },
         {
@@ -69,9 +69,9 @@
       "patterns": [
         { "name": "keyword.control.ffx", "match": "\\b(if|else|while|for|in|step|match|return|break|continue|try|catch|finally|throw|throws|await|async|go|yield)\\b" },
         { "name": "keyword.other.ffx", "match": "\\b(var|const|fn|impl|import|new|extends|implements|this|super|self|is|as|unsafe|extern|link|asm|macro|unit|let)\\b" },
-        { "name": "storage.modifier.ffx", "match": "\\b(public|private|protected|static|abstract|final|override)\\b" },
+        { "name": "storage.modifier.ffx", "match": "\\b(public|private|protected|static|abstract|final|override|value)\\b" },
         { "name": "keyword.declaration.ffx", "match": "\\b(class|interface|struct|enum|trait)\\b" },
-        { "name": "constant.language.ffx", "match": "\\b(true|false|None|Some|Ok|Err|PI|E)\\b" }
+        { "name": "constant.language.ffx", "match": "\\b(true|false|null|None|Some|Ok|Err|PI|E)\\b" }
       ]
     },
     "types": {

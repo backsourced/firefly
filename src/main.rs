@@ -15,14 +15,17 @@ mod hir;
 mod lexer;
 mod lsp;
 mod minijson;
+mod modules;
 mod macros;
 mod parser;
 mod project;
 mod repl;
 mod tools;
 mod wasm;
+mod webassets;
 mod cross;
 mod webproj;
+mod vlayout;
 
 use driver::{Backend, VERSION};
 use std::path::{Path, PathBuf};
@@ -61,6 +64,8 @@ building
 projects
   new <name>                create a project        init            turn this directory into one
   new --web <name>          full-stack web project: shared/, server/ (HTTP API), client/ (browser UI)
+  new --app <name>          component UI app (desktop window; web page with --target wasm)
+  new --game <name>         2D game on the GPU engine
   dev [--port N]            web project: build the client to wasm, run the server, rebuild on changes
   add <name> [path|git:url[#rev]]  add a dependency (name alone: look it up in the registry)
   install                   fetch dependencies (honours firefly.lock)   update [name]   move to newest versions
@@ -95,6 +100,16 @@ fn entry(arg: Option<&String>) -> Result<PathBuf, String> {
 
 fn run_file(path: &Path, args: Vec<String>, timing: bool) -> ExitCode {
     let t0 = std::time::Instant::now();
+    // games: assets are also looked up next to the program (rt/src/assets.rs); a bundle may
+    // carry an asset pack
+    if std::env::var_os("FIREFLY_PROGRAM_DIR").is_none() {
+        if let Some(dir) = path.canonicalize().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())) {
+            std::env::set_var("FIREFLY_PROGRAM_DIR", dir);
+        }
+    }
+    if std::env::var_os("FIREFLY_ASSET_PACK").is_none() {
+        std::env::set_var("FIREFLY_ASSET_PACK", path);
+    }
     // a bundle is recognised by its header (bundles made before 0.4.1 were named .ffx)
     let head = std::fs::read(path).ok().filter(|d| bundle::is_bundle(d));
     if path.extension().map(|e| e == "ffb").unwrap_or(false) || head.is_some() {
@@ -346,6 +361,19 @@ fn main() -> ExitCode {
                             }
                         })
                     };
+                    // games: the program's assets/ folder (and files it names) go along, unless the
+                    // executable embeds the compiler (its own trailer must stay last)
+                    let r = r.and_then(|()| {
+                        if o.exe && embed {
+                            return Ok(());
+                        }
+                        webassets::set_entry(&input);
+                        let n = webassets::append_pack(&std::fs::read_to_string(&input).unwrap_or_default(), &out)?;
+                        if n > 0 {
+                            println!("packed {n} asset file(s)");
+                        }
+                        Ok(())
+                    });
                     match r {
                         Ok(()) => {
                             let size = std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
@@ -376,6 +404,7 @@ fn main() -> ExitCode {
                 _ if o.wasm => {
                     let out = o.out.clone().unwrap_or_else(|| default_out(&input, ""));
                     let src = std::fs::read_to_string(&input).unwrap_or_default();
+                    webassets::set_entry(&input);
                     let opts = wasm::WasmOpts { exports: o.exports.clone(), keep_c: std::env::var("FIREFLY_KEEP_C").is_ok() };
                     match driver::compile_file(&input).and_then(|p| wasm::build(&p, &src, &out, &opts)) {
                         Ok(files) => {
@@ -389,6 +418,16 @@ fn main() -> ExitCode {
                 _ => {
                     let out = driver::exe_path(o.out.clone().unwrap_or_else(|| default_out(&input, "")));
                     let r = driver::compile_file(&input).and_then(|p| driver::build_program(&p, &out, o.backend, o.native));
+                    // games: the program's assets/ folder (and asset files it names) are appended
+                    // to the executable, which reads them back (rt/src/assets.rs)
+                    let r = r.and_then(|()| {
+                        webassets::set_entry(&input);
+                        let n = webassets::append_pack(&std::fs::read_to_string(&input).unwrap_or_default(), &out)?;
+                        if n > 0 {
+                            println!("packed {n} asset file(s)");
+                        }
+                        Ok(())
+                    });
                     match r {
                         Ok(()) => {
                             println!("built {}", out.display());
@@ -397,6 +436,19 @@ fn main() -> ExitCode {
                         Err(e) => fail(e),
                     }
                 }
+            }
+        }
+        "new" if rest.len() == 2 && (rest[0] == "--app" || rest[0] == "--game") => {
+            let dir = PathBuf::from(&rest[1]);
+            let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| rest[1].clone());
+            let made = if rest[0] == "--app" { project::scaffold_app(&dir, &name) } else { project::scaffold_game(&dir, &name) };
+            match made {
+                Ok(()) => {
+                    let what = if rest[0] == "--app" { "app" } else { "game" };
+                    println!("created {what} project '{name}'\n  cd {} && firefly run", rest[1]);
+                    ExitCode::SUCCESS
+                }
+                Err(e) => fail(e),
             }
         }
         "new" if rest.len() == 2 && rest[0] == "--web" => {

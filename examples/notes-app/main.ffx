@@ -1,0 +1,181 @@
+// Notes — one program, a desktop app and a web app (docs/ui.md).
+//   firefly run examples/notes-app/main.ffx                      desktop window
+//   firefly build --target wasm examples/notes-app/main.ffx -o out/notes   then open out/notes.html
+// Sidebar with search, editor, menu bar with shortcuts, file open/save, dark mode; notes are
+// kept between runs (a settings file on the desktop, localStorage in the browser).
+
+struct Note { int id, string title, string body, int updated }
+
+class NotesStore extends Store {
+    State<List<Note>> notes = state(new List<Note>())
+    State<int> selected = state(0)
+    State<string> query = state("")
+    int next_id = 1
+
+    void load() {
+        string saved = storage_get("notes")
+        Result<List<Note>, string> r = from_json(saved)
+        List<Note> l = match r { Ok(v) => v, Err(_) => new List<Note>() }
+        if l.len() == 0 {
+            l.push(Note(1, "Welcome to Notes", "Notes is written in Firefly.\n\nThe same code runs as a desktop app and in the browser. Try the search box, the File menu (Ctrl+N, Ctrl+S, Ctrl+O) and View > Dark mode.", 3))
+            l.push(Note(2, "Shopping", "milk\neggs\nbread\ncoffee", 2))
+            l.push(Note(3, "Ideas", "A game editor with an embedded canvas.\nA dashboard for the build farm.", 1))
+        }
+        for n in l { if n.id >= next_id { next_id = n.id + 1 } }
+        notes.set(l)
+        selected.set(l[0].id)
+    }
+    void save() { storage_set("notes", to_json(notes.peek()).to_string()) }
+    Option<Note> current() {
+        int id = selected.get()
+        for n in notes.get() { if n.id == id { return Some(n) } }
+        return None
+    }
+    void update(int id, string title, string body) {
+        List<Note> l = new List<Note>()
+        int stamp = 0
+        for n in notes.peek() { stamp = max(stamp, n.updated) }
+        for n in notes.peek() {
+            if n.id == id { l.push(Note(id, title, body, stamp + 1)) } else { l.push(n) }
+        }
+        notes.set(l)
+        save()
+    }
+    void add(string title, string body) {
+        List<Note> l = notes.peek().copy()
+        int stamp = 0
+        for n in l { stamp = max(stamp, n.updated) }
+        l.insert(0, Note(next_id, title, body, stamp + 1))
+        selected.set(next_id)
+        next_id += 1
+        notes.set(l)
+        save()
+    }
+    void remove(int id) {
+        notes.set(notes.peek().filter(n -> n.id != id))
+        if notes.peek().len() > 0 { selected.set(notes.peek()[0].id) } else { selected.set(0) }
+        save()
+    }
+    List<Note> visible() {
+        string q = query.get().lower()
+        return notes.get().filter(n -> q == "" || n.title.lower().contains(q) || n.body.lower().contains(q))
+    }
+}
+
+var store = new NotesStore()
+
+class Sidebar extends Component {
+    View render() {
+        Theme t = theme()
+        List<View> items = new List<View>()
+        for n in store.visible() {
+            bool sel = n.id == store.selected.get()
+            string first = n.body.split("\n")[0]
+            View item = column([
+                text(if n.title == "" { "Untitled" } else { n.title }).bold().ellipsis(),
+                caption(first).ellipsis()
+            ]).gap(2).padding(8, 10).radius(6).pointer()
+            if sel { item.background(t.selection) } else { item.hover(s -> s.background(t.hover)) }
+            int id = n.id
+            item.on_click(() -> store.selected.set(id))
+            item.on_context_menu(e -> show_context_menu(e.wx, e.wy, [
+                menu_item("Open", () -> store.selected.set(id)),
+                menu_separator(),
+                menu_item("Delete", () -> {
+                    store.remove(id)
+                    toast("Note deleted")
+                })
+            ]))
+            items.push(item.key(id))
+        }
+        View search = text_input(store.query).placeholder("Search notes").fill_width().id("search")
+        View list = column(items).gap(2).scroll_y().grow()
+        if items.len() == 0 { list.add(caption("No notes match.").padding(10)) }
+        return column([
+            row([search, icon_button("plus", () -> new_note())]).gap(6),
+            list,
+            caption("{store.notes.get().len()} notes")
+        ]).gap(8).padding(10).background(t.surface2).border_right(1, t.border).fill_height()
+    }
+}
+
+class Editor extends Component {
+    State<string> title = state("")
+    State<string> body = state("")
+    Ref<int> shown = ref(-1)
+    View render() {
+        Theme t = theme()
+        Option<Note> cur = store.current()
+        if cur.is_none() {
+            return column([text("No note selected").color(t.muted)]).center().grow()
+        }
+        Note n = cur.unwrap()
+        if shown.get() != n.id {
+            // another note was selected: load it into the fields
+            shown.set(n.id)
+            title.set(n.title)
+            body.set(n.body)
+        }
+        int id = n.id
+        View title_field = text_input(title).placeholder("Title").font_size(20).bold().fill_width().id("title")
+        title_field.st.css("border", "none").css("background", "transparent").padding(4, 0)
+        title_field.on_input(v -> store.update(id, v, body.peek()))
+        View body_field = text_area(body).placeholder("Write something…").grow().fill_width().line_height(1.5).id("body")
+        body_field.on_input(v -> store.update(id, title.peek(), v))
+        int words = 0
+        for w in body.get().replace("\n", " ").split(" ") { if w != "" { words += 1 } }
+        return column([
+            title_field,
+            body_field,
+            row([caption("{words} words"), spacer(), button("Delete", () -> {
+                store.remove(id)
+                toast("Note deleted")
+            })]).gap(8)
+        ]).gap(10).padding(16).grow()
+    }
+}
+
+void new_note() {
+    store.add("", "")
+    focus("title")
+}
+
+void save_current() {
+    if let Some(n) = store.current() {
+        string name = (if n.title == "" { "note" } else { n.title }) + ".txt"
+        save_file(name, n.title + "\n\n" + n.body, path -> toast("Saved to {path}", "success"))
+    }
+}
+
+void open_note() {
+    open_file((name, content) -> {
+        List<string> lines = content.split("\n")
+        string title = if lines.len() > 0 { lines[0] } else { name }
+        string body = if lines.len() > 2 { lines.slice_from(2).join("\n") } else { "" }
+        store.add(title, body)
+        toast("Opened {name}", "success")
+    })
+}
+
+class NotesApp extends Component {
+    View render() {
+        View menus = menu_bar([
+            menu("File", [
+                menu_item("New note", () -> new_note(), "Ctrl+N"),
+                menu_item("Open…", () -> open_note(), "Ctrl+O"),
+                menu_item("Save as…", () -> save_current(), "Ctrl+S"),
+                menu_separator(),
+                menu_item("Quit", () -> quit_app(), "Ctrl+Q")
+            ]),
+            menu("View", [
+                menu_item(if is_dark() { "Light mode" } else { "Dark mode" }, () -> set_dark(!is_dark()), "Ctrl+D"),
+                menu_item("Find", () -> focus("search"), "Ctrl+F")
+            ])
+        ])
+        return column([menus, split_pane(new Sidebar(), new Editor(), 260, 180)]).grow()
+    }
+    void mounted() { store.load() }
+}
+
+if env("NOTES_DARK") == "1" { set_dark(true) }
+run_app(new NotesApp(), title: "Notes", width: 900, height: 600)

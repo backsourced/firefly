@@ -41,8 +41,9 @@ pub struct Session {
     rs: check::ReplState,
 }
 
+/// One word per field of the largest value type (see vlayout.rs), else one word.
 fn new_cell() -> usize {
-    Box::leak(Box::new(0u64)) as *mut u64 as usize
+    Box::leak(Box::new([0u64; crate::vlayout::MAX_LEAVES + 1])) as *mut [u64; crate::vlayout::MAX_LEAVES + 1] as usize
 }
 
 fn ty_mentions(t: &Ty, names: &[String]) -> bool {

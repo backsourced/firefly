@@ -12,6 +12,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 mod asm;
+mod bounds;
 mod builtins;
 pub(crate) use builtins::builtin_names;
 mod class;
@@ -24,7 +25,9 @@ mod serde;
 mod expr;
 mod stmt;
 mod synth;
+mod nulls;
 mod units;
+mod values;
 mod zonk;
 
 pub struct FnDecl {
@@ -113,6 +116,9 @@ pub struct FnCtx {
     pub tries: Vec<exc::TryFrame>,
     /// source names of declared variables (for debug info)
     pub var_names: HashMap<usize, String>,
+    /// nullable locals currently known to be non-null (see nulls.rs), saved per scope
+    pub narrowed: HashSet<usize>,
+    pub narrow_saved: Vec<HashSet<usize>>,
 }
 
 impl FnCtx {
@@ -136,6 +142,8 @@ impl FnCtx {
             throws_void: false,
             tries: Vec::new(),
             var_names: HashMap::new(),
+            narrowed: HashSet::new(),
+            narrow_saved: Vec::new(),
         }
     }
 }
@@ -177,6 +185,8 @@ pub struct Checker {
     pub links: Vec<String>,
     /// `extern struct` names (C layout)
     pub c_structs: HashSet<String>,
+    /// `value struct` names (see values.rs)
+    pub values: HashSet<String>,
     /// Firefly function -> its C-callable callback version (see ffi.rs)
     pub ffi_callbacks: HashMap<usize, usize>,
     /// REPL mode (see tools.rs): every top-level variable is a global, redeclaring one shadows it
@@ -222,6 +232,12 @@ pub struct Checker {
     pub method_variants: HashMap<String, Vec<String>>,
     /// inline assembly was used (see asm.rs)
     pub uses_asm: bool,
+    /// the `?.` being checked is the left side of `??`, so it may yield a non-reference type
+    pub null_scalar_ok: bool,
+    /// the `?.m()` being checked is a statement: its result is discarded
+    pub null_discard: bool,
+    /// generic instantiations whose bounds were checked (see bounds.rs)
+    pub bounds_done: HashSet<(usize, Vec<Ty>)>,
 }
 
 pub fn err<T>(line: u32, col: u32, msg: impl Into<String>) -> Result<T> {
@@ -233,7 +249,8 @@ const BUILTIN_TYPE_NAMES: &[&str] = &["int", "float", "bool", "string", "void", 
 impl Checker {
     // ------------------------------------------------------------ set-up
 
-    pub fn new(items: Items) -> Result<Checker> {
+    pub fn new(mut items: Items) -> Result<Checker> {
+        values::shadow_prelude_types(&mut items);
         let mut ck = Checker {
             fns: Vec::new(),
             free_fns: HashMap::new(),
@@ -248,6 +265,7 @@ impl Checker {
             extern_sigs: Vec::new(),
             links: Vec::new(),
             c_structs: HashSet::new(),
+            values: HashSet::new(),
             ffi_callbacks: HashMap::new(),
             repl: false,
             global_variants: HashMap::new(),
@@ -279,7 +297,11 @@ impl Checker {
             method_ovl: HashSet::new(),
             method_variants: HashMap::new(),
             uses_asm: false,
+            null_scalar_ok: false,
+            null_discard: false,
+            bounds_done: HashSet::new(),
         };
+        ck.values = items.structs.iter().filter(|s| s.is_value).map(|s| s.name.clone()).collect();
         let (_free_ovl, meth_ovl) = overload::overloaded_names(&items);
         ck.method_ovl = meth_ovl;
 
@@ -334,6 +356,7 @@ impl Checker {
                 diag::report(e);
             }
         }
+        let class_items = items.classes.clone();
         for c in items.classes {
             if let Err(e) = ck.add_class(c) {
                 diag::report(e);
@@ -386,6 +409,11 @@ impl Checker {
                 continue;
             }
             ck.consts.insert(c.name.clone(), c);
+        }
+        for c in &class_items {
+            if let Err(e) = ck.check_field_init(c) {
+                diag::report(e);
+            }
         }
         Ok(ck)
     }
@@ -589,6 +617,7 @@ impl Checker {
             Ty::Tuple(ts) => Ty::Tuple(ts.iter().map(|x| self.deep(x)).collect()),
             Ty::Fn(ps, r) => Ty::Fn(ps.iter().map(|x| self.deep(x)).collect(), Box::new(self.deep(&r))),
             Ty::Adt(n, args) => Ty::Adt(n, args.iter().map(|x| self.deep(x)).collect()),
+            Ty::Nullable(x) => Ty::Nullable(Box::new(self.deep(&x))),
             other => other,
         }
     }
@@ -596,7 +625,7 @@ impl Checker {
     fn occurs(&self, v: u32, t: &Ty) -> bool {
         match self.shallow(t) {
             Ty::Var(w) => v == w,
-            Ty::Array(x) | Ty::List(x) => self.occurs(v, &x),
+            Ty::Array(x) | Ty::List(x) | Ty::Nullable(x) => self.occurs(v, &x),
             Ty::Map(k, x) => self.occurs(v, &k) || self.occurs(v, &x),
             Ty::Tuple(ts) => ts.iter().any(|x| self.occurs(v, x)),
             Ty::Fn(ps, r) => ps.iter().any(|x| self.occurs(v, x)) || self.occurs(v, &r),
@@ -621,7 +650,7 @@ impl Checker {
                 true
             }
             (Ty::Never, _) | (_, Ty::Never) => true,
-            (Ty::Array(x), Ty::Array(y)) | (Ty::List(x), Ty::List(y)) => self.unify(&x, &y),
+            (Ty::Array(x), Ty::Array(y)) | (Ty::List(x), Ty::List(y)) | (Ty::Nullable(x), Ty::Nullable(y)) => self.unify(&x, &y),
             (Ty::Map(k1, v1), Ty::Map(k2, v2)) => self.unify(&k1, &k2) && self.unify(&v1, &v2),
             (Ty::Tuple(a), Ty::Tuple(b)) => {
                 a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| self.unify(x, y))
@@ -730,6 +759,7 @@ impl Checker {
                         need(1, &targs)?;
                         Ok(Ty::List(Box::new(targs.remove(0))))
                     }
+                    "?" => self.nullable_of(targs.remove(0), te.line, te.col),
                     "Map" => {
                         need(2, &targs)?;
                         let v = targs.pop().unwrap();
@@ -949,21 +979,9 @@ impl Checker {
             let st = self.resolve_ty(&te)?;
             self.st.env.insert("Self".into(), st);
         }
-        // trait bounds on type parameters
-        for (g, t) in generics.iter().zip(&targs) {
-            for b in &g.bounds {
-                if !self.traits.contains_key(b) {
-                    return err(item.line, item.col, format!("unknown trait '{b}'"));
-                }
-                if !self.implements(t, b) {
-                    return err(
-                        item.line,
-                        item.col,
-                        format!("type '{}' does not implement trait '{b}' (required by `{}: {b}` on '{}')", t.display(), g.name, item.name),
-                    );
-                }
-            }
-        }
+        // bounds on type parameters (normally already checked at the call site, see bounds.rs)
+        self.check_bound_names(&generics)?;
+        self.check_decl_bounds(decl, &targs, item.line)?;
         let ret = self.resolve_ty(&item.ret)?;
         let mut ctx = FnCtx::new(ret.clone(), false);
         ctx.throws_inner = self.is_throws_ty(&ret);
@@ -1056,10 +1074,17 @@ impl Checker {
     }
 
     pub fn push_scope(&mut self) {
-        self.ctx().scopes.push(HashMap::new());
+        let c = self.ctx();
+        c.scopes.push(HashMap::new());
+        let n = c.narrowed.clone();
+        c.narrow_saved.push(n);
     }
     pub fn pop_scope(&mut self) {
-        self.ctx().scopes.pop();
+        let c = self.ctx();
+        c.scopes.pop();
+        if let Some(n) = c.narrow_saved.pop() {
+            c.narrowed = n;
+        }
     }
 
     pub fn new_var(&mut self, ty: Ty) -> usize {
@@ -1096,6 +1121,7 @@ impl Checker {
         }
         let (l, mut id) = found?;
         let ty = self.st.ctxs[l].var_tys[id].clone();
+        let ty = self.narrowed_ty(l, id, ty);
         let boxed = self.st.ctxs[l].boxed.contains(&id);
         for j in l + 1..=top {
             let c = &mut self.st.ctxs[j];
@@ -1377,7 +1403,8 @@ fn check_program_with(mut prog: Program_, prior: Option<&[(String, Ty)]>, rs: Op
         rs.slots = ck.slots.clone();
         rs.class_ids = ck.class_ids.clone();
     }
-    let mut prog = crate::hir::Program { funcs, main: main_idx, adts: ck.adt_cache, vtables, n_slots, slot_single, globals, externs: ck.extern_sigs, links: ck.links, uses_asm: ck.uses_asm, dbg };
+    let mut prog = crate::hir::Program { funcs, main: main_idx, adts: ck.adt_cache, vtables, n_slots, slot_single, globals, externs: ck.extern_sigs, links: ck.links, uses_asm: ck.uses_asm, dbg, vl: Default::default() };
+    prog.vl = crate::vlayout::Layout::new(&prog.adts, &ck.values);
     crate::bce::optimize(&mut prog);
     Ok((prog, names))
 }

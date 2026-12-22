@@ -204,7 +204,10 @@ pub struct CatchClause {
 #[derive(Clone, Debug)]
 pub struct GenericParam {
     pub name: String,
+    /// head name of each bound (`Comparable` for `Comparable<T>`)
     pub bounds: Vec<String>,
+    /// the bounds as written: `T extends Number & Comparable<T>` or `T: Shape + Named`
+    pub bound_types: Vec<TypeExpr>,
 }
 
 #[derive(Clone, Debug)]
@@ -256,6 +259,8 @@ pub struct StructItem {
     pub name: String,
     pub generics: Vec<GenericParam>,
     pub fields: Vec<(String, TypeExpr)>,
+    /// `value struct`: copied on assignment, stored inline
+    pub is_value: bool,
     pub line: u32,
     pub col: u32,
 }
@@ -341,9 +346,24 @@ pub struct ConstItem {
 
 #[derive(Clone, Debug)]
 pub struct ImportItem {
+    /// `import "lib/x"`: the file path as written; `import game.physics`: the dotted module path
     pub path: String,
     pub line: u32,
     pub col: u32,
+    /// what the import brings into scope (see docs/modules.md)
+    pub form: ImportForm,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ImportForm {
+    /// `import "path"` (the original form): every public item of the file, unqualified
+    File,
+    /// `import game.physics` / `import game.physics as phys`: the module, used qualified
+    Module(Option<String>),
+    /// `import game.physics.{World, Body as B}`: (name, alias, line, col)
+    Select(Vec<(String, Option<String>, u32, u32)>),
+    /// `import game.physics.*`: every public item, unqualified
+    All,
 }
 
 #[derive(Debug, Default)]
@@ -362,6 +382,8 @@ pub struct Items {
     pub impls: Vec<ImplItem>,
     pub consts: Vec<ConstItem>,
     pub imports: Vec<ImportItem>,
+    /// top-level items marked `private`: visible only inside their own file (module)
+    pub private: Vec<String>,
 }
 
 impl Items {

@@ -1,0 +1,710 @@
+// ---------------------------------------------------------------- widgets (std/components.ffx)
+// Built-in widgets of the component UI (std/app.ffx). Each one is a function returning a View
+// (or a Component with its own state), styled from `theme()`; chain modifiers to restyle.
+// Inputs bind to a State: `text_input(name)` shows `name` and sets it when the user types.
+
+// ---------------------------------------------------------------- shared styles
+
+Style __focus_ring() { return new Style().css("box-shadow", "0 0 0 2px " + css_color(theme().accent.with_alpha(0.55))) }
+
+/// The default look of `button`.
+Style button_style() {
+    Theme t = theme()
+    return new Style().horizontal().center().padding(7, 14).radius(t.radius).background(t.surface).border(1, t.border).color(t.text)
+        .css("min-height", "34px").nowrap().no_shrink().pointer()
+        .hover(s -> s.background(t.hover))
+        .pressed(s -> s.background(t.pressed))
+        .focused(__focus_ring())
+        .disabled_style(s -> s.opacity(0.5))
+}
+
+/// The look of `primary_button`.
+Style primary_style() {
+    Theme t = theme()
+    return button_style().background(t.accent).color(t.on_accent).border(1, t.accent)
+        .hover(s -> s.background(t.accent_hover)).pressed(s -> s.background(t.accent_hover).opacity(0.9))
+}
+
+Style __field_style() {
+    Theme t = theme()
+    return new Style().padding(7, 10).radius(t.radius).background(t.surface).border(1, t.border).color(t.text)
+        .css("min-height", "34px").focused(s -> s.border_color(t.accent).css("box-shadow", "0 0 0 2px " + css_color(t.accent.with_alpha(0.25))))
+}
+
+// ---------------------------------------------------------------- buttons, text fields
+
+/// A push button; `on_click` runs when it is clicked (or Enter/Space while focused).
+View button(string label, fn() -> void on_click) {
+    View v = new View("button", "button")
+    v.props["text"] = label
+    v.props["type"] = "button"
+    v.st.merge(button_style())
+    return v.on_click(on_click)
+}
+
+/// A button with any content (icon + text, ...).
+View button(List<View> content, fn() -> void on_click) {
+    View v = new View("button", "button").children(content)
+    v.props["type"] = "button"
+    v.st.merge(button_style()).gap(6)
+    return v.on_click(on_click)
+}
+
+/// A button in the accent colour (the main action).
+View primary_button(string label, fn() -> void on_click) {
+    View v = button(label, on_click)
+    v.st.merge(primary_style())
+    return v
+}
+
+/// A borderless button showing an icon.
+View icon_button(string icon_name, fn() -> void on_click) {
+    Theme t = theme()
+    List<View> content = [icon(icon_name)]
+    View v = button(content, on_click)
+    v.st.padding(6).css("min-height", "30px").background("transparent").border_color(Color::transparent())
+        .hover(s -> s.background(t.hover))
+    return v.attr("aria-label", icon_name)
+}
+
+/// A one-line text field bound to `value`.
+View text_input(State<string> value) {
+    View v = new View("input", "input")
+    v.props["value"] = value.get()
+    v.props["type"] = "text"
+    v.st.merge(__field_style())
+    return v.on("input", e -> value.set(e.value))
+}
+
+/// A password field (characters hidden).
+View password_input(State<string> value) { return text_input(value).attr("type", "password") }
+
+/// A multi-line text field bound to `value` (wraps; Enter inserts a line break).
+View text_area(State<string> value) {
+    View v = new View("textarea", "textarea")
+    v.props["value"] = value.get()
+    v.st.merge(__field_style()).css("min-height", "80px").line_height(1.4)
+    return v.on("input", e -> value.set(e.value))
+}
+
+/// A field label above a control.
+View labeled(string label, View control) {
+    return column([caption(label), control]).gap(4)
+}
+
+// ---------------------------------------------------------------- toggles
+
+/// A checkbox with a label, bound to `value`.
+View checkbox(State<bool> value, string label) {
+    Theme t = theme()
+    bool on = value.get()
+    View b = row([text(if on { "✓" } else { "" }).font_size(12).color(t.on_accent).bold()]).center().size(18, 18).radius(4).no_shrink()
+    if on { b.background(t.accent).border(1, t.accent) } else { b.background(t.surface).border(1, t.border) }
+    View v = row([b, text(label)]).gap(8).pointer()
+    v.attr("role", "checkbox").attr("aria-checked", if on { "true" } else { "false" }).attr("tabindex", "0")
+    v.st.radius(4).focused(__focus_ring())
+    v.on("click", e -> value.set(!value.peek()))
+    v.on("key", e -> {
+        if e.key == " " || e.key == "Enter" {
+            value.set(!value.peek())
+            e.prevent_default()
+            e.stop()
+        }
+    })
+    return v
+}
+
+/// An on/off switch with a label, bound to `value`.
+View toggle(State<bool> value, string label) {
+    Theme t = theme()
+    bool on = value.get()
+    View knob = block().size(16, 16).radius(8).background(hex("#ffffff")).shadow(1).absolute().top(2).animate(150)
+    if on { knob.left(20) } else { knob.left(2) }
+    View track = stack([knob]).size(38, 20).radius(10).no_shrink().animate(150)
+    if on { track.background(t.accent) } else { track.background(t.border) }
+    View v = row([track, text(label)]).gap(8).pointer()
+    v.attr("role", "switch").attr("aria-checked", if on { "true" } else { "false" }).attr("tabindex", "0")
+    v.st.radius(4).focused(__focus_ring())
+    v.on("click", e -> value.set(!value.peek()))
+    v.on("key", e -> {
+        if e.key == " " || e.key == "Enter" {
+            value.set(!value.peek())
+            e.prevent_default()
+            e.stop()
+        }
+    })
+    return v
+}
+
+/// Radio buttons, one per option; `value` is the selected index.
+View radio_group(State<int> value, List<string> options) {
+    Theme t = theme()
+    List<View> items = new List<View>()
+    int sel = value.get()
+    for i, o in options {
+        bool on = i == sel
+        View dot = box(if on { block().size(8, 8).radius(4).background(t.on_accent) } else { nothing() }).center().size(18, 18).radius(9).no_shrink()
+        if on { dot.background(t.accent).border(1, t.accent) } else { dot.background(t.surface).border(1, t.border) }
+        int idx = i
+        View item = row([dot, text(o)]).gap(8).pointer().attr("role", "radio").attr("aria-checked", if on { "true" } else { "false" }).attr("tabindex", "0")
+        item.st.radius(4).focused(__focus_ring())
+        item.on("click", e -> value.set(idx))
+        item.on("key", e -> {
+            if e.key == " " || e.key == "Enter" { value.set(idx); e.prevent_default(); e.stop() }
+            if e.key == "ArrowDown" || e.key == "ArrowRight" { value.set(min(options.len() - 1, value.peek() + 1)); e.prevent_default(); e.stop() }
+            if e.key == "ArrowUp" || e.key == "ArrowLeft" { value.set(max(0, value.peek() - 1)); e.prevent_default(); e.stop() }
+        })
+        items.push(item.key(o))
+    }
+    return column(items).gap(6).attr("role", "radiogroup")
+}
+
+// ---------------------------------------------------------------- slider, progress
+
+/// A horizontal slider for `value` in [lo, hi] (drag, click on the track, or arrow keys).
+class Slider extends Component {
+    State<float> value
+    float lo
+    float hi
+    float step
+    Slider(State<float> value, float lo, float hi, float step) {
+        super()
+        this.value = value
+        this.lo = lo
+        this.hi = hi
+        this.step = step
+    }
+    void set_from(Event e) {
+        if e.w <= 0.0 { return }
+        float f = max(0.0, min(1.0, (e.x - 8.0) / max(1.0, e.w - 16.0)))
+        float v = lo + f * (hi - lo)
+        if step > 0.0 { v = lo + round((v - lo) / step) * step }
+        value.set(max(lo, min(hi, v)))
+    }
+    View render() {
+        Theme t = theme()
+        float f = if hi > lo { max(0.0, min(1.0, (value.get() - lo) / (hi - lo))) } else { 0.0 }
+        int pct = int(round(f * 1000.0))
+        View fill = block().height(4).radius(2).background(t.accent)
+        fill.st.width_pct(f * 100.0)
+        View track = stack([fill]).absolute().left(8).right(8).top(9).height(4).radius(2).background(t.border)
+        View thumb = block().absolute().top(3).size(16, 16).radius(8).background(t.surface).border(2, t.accent)
+        thumb.st.css("left", __css_num(f * 100.0) + "%").css("margin-left", __css_num(-f * 16.0) + "px")
+        View v = stack([track, thumb]).height(22).min_width(120).pointer().no_shrink()
+        v.attr("role", "slider").attr("aria-valuenow", __css_num(value.peek())).attr("tabindex", "0").attr("data-pct", "{pct}")
+        v.st.radius(11).focused(__focus_ring())
+        v.on("down", e -> set_from(e))
+        v.on("move", e -> { if e.button == 1 { set_from(e) } })
+        v.on("key", e -> {
+            float d = if step > 0.0 { step } else { (hi - lo) / 20.0 }
+            if e.key == "ArrowRight" || e.key == "ArrowUp" { value.set(min(hi, value.peek() + d)); e.prevent_default() }
+            if e.key == "ArrowLeft" || e.key == "ArrowDown" { value.set(max(lo, value.peek() - d)); e.prevent_default() }
+        })
+        return v
+    }
+}
+
+View slider(State<float> value, float lo, float hi, float step = 0.0) { return new Slider(value, lo, hi, step) }
+
+/// A progress bar; `fraction` in [0, 1].
+View progress(float fraction) {
+    Theme t = theme()
+    float f = if fraction != fraction { 0.0 } else { max(0.0, min(1.0, fraction)) }
+    View bar = block().height(8).radius(4).background(t.accent).animate(200)
+    bar.st.width_pct(f * 100.0)
+    return column([bar]).height(8).radius(4).background(t.surface2).clip().attr("role", "progressbar").attr("aria-valuenow", __css_num(f))
+}
+
+// ---------------------------------------------------------------- icons
+
+/// A small built-in icon set (symbol glyphs that every platform's fonts have).
+/// Names: check, close, plus, minus, search, menu, settings, star, heart, home, file, folder,
+/// save, edit, trash, left, right, up, down, info, warning, sun, moon, user, mail, play, pause.
+View icon(string name) {
+    string g = match name {
+        "check" => "✓", "close" => "✕", "plus" => "+", "minus" => "−", "search" => "⌕", "menu" => "☰",
+        "settings" => "⚙", "star" => "★", "heart" => "♥", "home" => "⌂", "file" => "▤", "folder" => "▭",
+        "save" => "⤓", "edit" => "✎", "trash" => "✗", "left" => "←", "right" => "→", "up" => "↑",
+        "down" => "↓", "info" => "ℹ", "warning" => "⚠", "sun" => "☀", "moon" => "☾", "user" => "☺",
+        "mail" => "✉", "play" => "▶", "pause" => "‖", "chevron" => "▾", "dot" => "•",
+        _ => "?"
+    }
+    View v = text(g).nowrap()
+    v.st.font_size(16).line_height(1.0)
+    return v.attr("aria-hidden", "true")
+}
+
+// ---------------------------------------------------------------- select (dropdown)
+
+/// A dropdown list; `value` is the selected index (-1: none, shows `placeholder`).
+class Select extends Component {
+    State<int> value
+    List<string> options
+    string placeholder
+    State<bool> open = state(false)
+    Select(State<int> value, List<string> options, string placeholder) {
+        super()
+        this.value = value
+        this.options = options
+        this.placeholder = placeholder
+    }
+    View render() {
+        Theme t = theme()
+        int sel = value.get()
+        string label = if sel >= 0 && sel < options.len() { options[sel] } else { placeholder }
+        View head = button([text(label).grow(), icon("chevron").font_size(12).color(t.muted)], () -> open.set(!open.peek()))
+        head.st.justify("space-between").min_width(160).fill_width()
+        head.attr("aria-haspopup", "listbox").attr("aria-expanded", if open.get() { "true" } else { "false" })
+        head.on("key", e -> {
+            if e.key == "Escape" { open.set(false) }
+            if e.key == "ArrowDown" { value.set(min(options.len() - 1, value.peek() + 1)); e.prevent_default() }
+            if e.key == "ArrowUp" { value.set(max(0, value.peek() - 1)); e.prevent_default() }
+        })
+        List<View> kids = [head]
+        if open.get() {
+            List<View> items = new List<View>()
+            for i, o in options {
+                int idx = i
+                View it = text(o).padding(6, 10).radius(4).pointer().hover(s -> s.background(t.hover)).attr("role", "option")
+                if idx == sel { it.background(t.selection) }
+                it.on("click", e -> {
+                    value.set(idx)
+                    open.set(false)
+                    e.stop()
+                })
+                items.push(it.key("{i}"))
+            }
+            View list = column(items).absolute().left(0).right(0).z(50).padding(4).background(t.surface).border(1, t.border).radius(t.radius).shadow(2)
+            list.st.css("top", "100%").margin_top(4).css("max-height", "260px").scroll_y()
+            kids.push(list.attr("role", "listbox"))
+        }
+        return stack(kids).min_width(160)
+    }
+}
+
+View select(State<int> value, List<string> options, string placeholder = "Choose…") { return new Select(value, options, placeholder) }
+
+// ---------------------------------------------------------------- tabs
+
+/// A row of tabs; shows `content(i)` for the selected tab `value`.
+View tabs(State<int> value, List<string> titles, fn(int) -> View content) {
+    Theme t = theme()
+    int sel = value.get()
+    List<View> heads = new List<View>()
+    for i, title in titles {
+        int idx = i
+        View h = text(title).padding(8, 14).pointer().attr("role", "tab").attr("tabindex", "0")
+        h.attr("aria-selected", if idx == sel { "true" } else { "false" })
+        if idx == sel { h.color(t.accent).border_bottom(2, t.accent).bold() } else { h.color(t.muted).border_bottom(2, Color::transparent()).hover(s -> s.color(t.text)) }
+        h.on("click", e -> value.set(idx))
+        h.on("key", e -> { if e.key == "Enter" || e.key == " " { value.set(idx) } })
+        heads.push(h.key(title))
+    }
+    View bar = row(heads).border_bottom(1, t.border).attr("role", "tablist")
+    // grows into free space from its content size (flex-basis 0 would collapse it inside a
+    // column whose height comes from its content, e.g. a scrolling page)
+    View body = column([content(sel).key("tab{sel}")]).padding(12, 0).attr("role", "tabpanel")
+    body.st.css("flex-grow", "1").css("min-height", "0")
+    return column([bar, body])
+}
+
+// ---------------------------------------------------------------- overlays: modal, toast, tooltip, menus
+
+/// A dialog over the window while `open` is true (Escape or the backdrop closes it).
+View modal(State<bool> open, string title, View content, List<View> actions) {
+    if !open.get() { return nothing() }
+    Theme t = theme()
+    View head = row([text(title).bold().font_size(17).grow(), icon_button("close", () -> open.set(false))])
+    View foot = row(actions).gap(8).justify("end")
+    View dialog = column([head, content, foot]).gap(14).padding(18).background(t.surface).radius(10).shadow(4).min_width(320).max_width(560)
+    dialog.attr("role", "dialog").attr("aria-modal", "true").on("click", e -> e.stop())
+    View back = column([dialog]).fixed().inset(0).z(900).center().background(Color(0.0, 0.0, 0.0, 0.45))
+    back.on("click", e -> open.set(false))
+    back.on("key", e -> { if e.key == "Escape" { open.set(false) } })
+    return back
+}
+
+class __Toast {
+    int id
+    string text
+    string kind
+    __Toast(int id, string text, string kind) {
+        this.id = id
+        this.text = text
+        this.kind = kind
+    }
+}
+
+class __Overlay {
+    static State<List<__Toast>> toasts = new State<List<__Toast>>(new List<__Toast>())
+    static int next = 1
+    static State<List<MenuItem>> menu = new State<List<MenuItem>>(new List<MenuItem>())
+    static float mx = 0.0
+    static float my = 0.0
+}
+
+/// Shows a short notification at the bottom right for `ms` milliseconds.
+/// `kind`: "info", "success", "error".
+void toast(string message, string kind = "info", int ms = 3000) {
+    int id = __Overlay.next
+    __Overlay.next += 1
+    List<__Toast> l = __Overlay.toasts.peek().copy()
+    l.push(new __Toast(id, message, kind))
+    __Overlay.toasts.set(l)
+    after(ms, () -> {
+        __Overlay.toasts.set(__Overlay.toasts.peek().filter(x -> x.id != id))
+    })
+}
+
+/// A menu entry (an empty label is a separator).
+class MenuItem {
+    string label
+    string shortcut_keys
+    fn() -> void action
+    bool enabled
+    MenuItem(string label, string shortcut_keys, fn() -> void action) {
+        this.label = label
+        this.shortcut_keys = shortcut_keys
+        this.action = action
+        enabled = true
+    }
+    bool is_separator() { return label == "" }
+}
+
+MenuItem menu_item(string label, fn() -> void action, string shortcut_keys = "") {
+    if shortcut_keys != "" { shortcut(shortcut_keys, action) }
+    return new MenuItem(label, shortcut_keys, action)
+}
+MenuItem menu_separator() { return new MenuItem("", "", () -> {}) }
+
+/// A titled menu of a menu bar.
+class Menu {
+    string title
+    List<MenuItem> items
+    Menu(string title, List<MenuItem> items) {
+        this.title = title
+        this.items = items
+    }
+}
+
+Menu menu(string title, List<MenuItem> items) { return new Menu(title, items) }
+
+View __menu_list(List<MenuItem> items, fn() -> void close) {
+    Theme t = theme()
+    List<View> rows = new List<View>()
+    for i, it in items {
+        if it.is_separator() {
+            rows.push(block().height(1).background(t.border).margin(4, 0).key("sep{i}"))
+        } else {
+            MenuItem m = it
+            View r = row([text(m.label).grow(), caption(m.shortcut_keys)]).gap(24).padding(6, 12).radius(4).pointer().hover(s -> s.background(t.hover))
+            r.attr("role", "menuitem")
+            r.on("click", e -> {
+                close()
+                e.stop()
+                m.action()
+            })
+            rows.push(r.key("{i}" + m.label))
+        }
+    }
+    return column(rows).padding(4).background(t.surface).border(1, t.border).radius(t.radius).shadow(3).min_width(180).attr("role", "menu")
+}
+
+/// Opens a context menu at window position (x, y) — use the `wx`/`wy` of an event.
+void show_context_menu(float x, float y, List<MenuItem> items) {
+    __Overlay.mx = x
+    __Overlay.my = y
+    __Overlay.menu.set(items)
+}
+
+class __OverlayLayer extends Component {
+    View render() {
+        Theme t = theme()
+        List<View> kids = new List<View>()
+        List<__Toast> ts = __Overlay.toasts.get()
+        if ts.len() > 0 {
+            List<View> items = new List<View>()
+            for x in ts {
+                Color c = match x.kind { "success" => t.success, "error" => t.danger, _ => t.text }
+                View tv = text(x.text).padding(10, 14).radius(8).background(t.surface).color(t.text).border_left(4, c).shadow(3).max_width(360)
+                items.push(tv.attr("role", "status").key("{x.id}"))
+            }
+            kids.push(column(items).gap(8).fixed().right(16).bottom(16).z(1000).align("end").key("toasts"))
+        }
+        List<MenuItem> m = __Overlay.menu.get()
+        if m.len() > 0 {
+            View back = block().fixed().inset(0).z(950)
+            back.on("down", e -> __Overlay.menu.set(new List<MenuItem>()))
+            View list = __menu_list(m, () -> __Overlay.menu.set(new List<MenuItem>())).fixed().z(960)
+            list.st.left(int(__Overlay.mx)).top(int(__Overlay.my))
+            kids.push(back.key("ctxback"))
+            kids.push(list.key("ctxmenu"))
+        }
+        return column(kids).absolute().left(0).top(0).size(0, 0)
+    }
+}
+
+/// A menu bar (File, Edit, ...); items' shortcuts work while the window has focus.
+class MenuBar extends Component {
+    List<Menu> menus
+    State<int> open = state(-1)
+    MenuBar(List<Menu> menus) {
+        super()
+        this.menus = menus
+    }
+    View render() {
+        Theme t = theme()
+        int o = open.get()
+        List<View> heads = new List<View>()
+        for i, m in menus {
+            int idx = i
+            View h = text(m.title).padding(5, 10).radius(4).pointer().hover(s -> s.background(t.hover))
+            if idx == o { h.background(t.hover) }
+            h.on("click", e -> open.set(if open.peek() == idx { -1 } else { idx }))
+            h.on("enter", e -> { if open.peek() >= 0 && open.peek() != idx { open.set(idx) } })
+            List<View> parts = [h]
+            if idx == o {
+                View list = __menu_list(m.items, () -> open.set(-1)).absolute().left(0).z(800)
+                list.st.css("top", "100%")
+                parts.push(list)
+            }
+            heads.push(stack(parts).key(m.title))
+        }
+        List<View> kids = [row(heads).gap(2).padding(3, 6).background(t.surface).border_bottom(1, t.border).z(700).attr("role", "menubar")]
+        if o >= 0 {
+            View back = block().fixed().inset(0).z(600)
+            back.on("down", e -> open.set(-1))
+            kids.push(back)
+        }
+        return stack(kids).z(700)
+    }
+}
+
+View menu_bar(List<Menu> menus) { return new MenuBar(menus) }
+
+/// Shows `tip` near `child` while the pointer is over it.
+class Tooltip extends Component {
+    View child
+    string tip
+    State<bool> shown = state(false)
+    Tooltip(View child, string tip) {
+        super()
+        this.child = child
+        this.tip = tip
+    }
+    View render() {
+        Theme t = theme()
+        List<View> kids = [child]
+        if shown.get() {
+            View b = text(tip).font_size(12).padding(4, 8).radius(4).background(if t.dark { hex("#e6e7e9") } else { hex("#1f2328") })
+            b.color(if t.dark { hex("#1f2328") } else { hex("#ffffff") }).nowrap().absolute().z(990).attr("role", "tooltip")
+            b.st.css("top", "100%").margin_top(6).left(0)
+            kids.push(b)
+        }
+        View v = stack(kids)
+        v.on("enter", e -> shown.set(true))
+        v.on("leave", e -> shown.set(false))
+        return v
+    }
+}
+
+View tooltip(View child, string tip) { return new Tooltip(child, tip) }
+
+// ---------------------------------------------------------------- split pane
+
+/// Two panes side by side with a draggable divider; `first` starts `size` pixels wide.
+class SplitPane extends Component {
+    View a
+    View b
+    State<int> size
+    State<bool> dragging = state(false)
+    Ref<float> start_x = ref(0.0)
+    Ref<int> start_size = ref(0)
+    int min_size
+    SplitPane(View a, View b, int size, int min_size) {
+        super()
+        this.a = a
+        this.b = b
+        this.size = state(size)
+        this.min_size = min_size
+    }
+    View render() {
+        Theme t = theme()
+        View handle = block().width(6).no_shrink().cursor("col-resize").background(if dragging.get() { t.accent } else { t.border })
+        handle.st.hover(s -> s.background(t.accent))
+        handle.on("down", e -> {
+            dragging.set(true)
+            start_x.set(e.wx)
+            start_size.set(size.peek())
+        })
+        handle.on("move", e -> {
+            if e.button == 1 && dragging.peek() {
+                size.set(max(min_size, start_size.get() + int(e.wx - start_x.get())))
+            }
+        })
+        handle.on("up", e -> dragging.set(false))
+        View left = column([a]).width(size.get()).no_shrink().clip()
+        View right = column([b]).grow().clip()
+        return row([left, handle, right]).align("stretch").grow()
+    }
+}
+
+View split_pane(View first, View second, int size = 240, int min_size = 80) { return new SplitPane(first, second, size, min_size) }
+
+// ---------------------------------------------------------------- virtual list & table
+
+/// A scrolling list of `count` rows of `row_height` pixels that only creates the visible rows
+/// (fast for 100 000 rows). `make(i)` builds row i.
+class VirtualList extends Component {
+    int count
+    int row_height
+    fn(int) -> View make
+    State<float> top = state(0.0)
+    State<float> viewport = state(600.0)
+    VirtualList(int count, int row_height, fn(int) -> View make) {
+        super()
+        this.count = count
+        this.row_height = row_height
+        this.make = make
+    }
+    View render() {
+        int rh = max(1, row_height)
+        int first = max(0, int(top.get()) / rh - 4)
+        int last = min(count, (int(top.get()) + int(viewport.get())) / rh + 5)
+        List<View> rows = new List<View>()
+        for i in first..last {
+            View r = make(i).height(rh).no_shrink()
+            rows.push(r.key(i))
+        }
+        View inner = column(rows).no_shrink()
+        inner.st.css("height", "{count * rh}px").css("padding-top", "{first * rh}px")
+        View v = column([inner]).scroll_y().grow()
+        v.on("scroll", e -> {
+            if int(e.scroll_top) / rh != int(top.peek()) / rh { top.set(e.scroll_top) }
+            if e.client_h > 0.0 && e.client_h != viewport.peek() { viewport.set(e.client_h) }
+        })
+        v.on("resize", e -> { if e.h > 0.0 && e.h != viewport.peek() { viewport.set(e.h) } })
+        return v
+    }
+}
+
+View virtual_list(int count, int row_height, fn(int) -> View make) { return new VirtualList(count, row_height, make) }
+
+/// A table with a header and virtual scrolling: `cell(row, col)` gives each cell's text.
+View table(List<string> headers, List<int> widths, int rows, fn(int, int) -> string cell, fn(int) -> void on_row_click = r -> {}) {
+    Theme t = theme()
+    List<View> hs = new List<View>()
+    for i, h in headers {
+        View c = text(h).bold().padding(6, 10).ellipsis().no_shrink()
+        if i < widths.len() && widths[i] > 0 { c.width(widths[i]) } else { c.grow() }
+        hs.push(c)
+    }
+    View head = row(hs).background(t.surface2).border_bottom(1, t.border).no_shrink()
+    View body = virtual_list(rows, 30, r -> {
+        List<View> cs = new List<View>()
+        for i in 0..headers.len() {
+            View c = text(cell(r, i)).padding(0, 10).ellipsis().no_shrink()
+            if i < widths.len() && widths[i] > 0 { c.width(widths[i]) } else { c.grow() }
+            cs.push(c)
+        }
+        View rv = row(cs).border_bottom(1, t.surface2).pointer().hover(s -> s.background(t.hover))
+        if r % 2 == 1 { rv.background(mix(t.surface, t.surface2, 0.5)) }
+        return rv.on_click(() -> on_row_click(r))
+    })
+    // size it with .height(...) or .grow() (fills a parent of known height)
+    View tv = column([head, body]).border(1, t.border).radius(t.radius).clip().attr("role", "table")
+    tv.st.css("min-height", "0")
+    return tv
+}
+
+// ---------------------------------------------------------------- canvas
+
+/// Records drawing for a `canvas`: coordinates in pixels from the top-left of the canvas.
+class Painter {
+    float width
+    float height
+    List<string> cmds
+    Painter(float w, float h) {
+        width = w
+        height = h
+        cmds = new List<string>()
+    }
+    string __n(float v) { return __css_num(round(v * 100.0) / 100.0) }
+    void __cmd(List<string> parts) { cmds.push(parts.join(chr(28))) }
+    void clear(Color c) { __cmd(["C", css_color(c)]) }
+    void fill_rect(float x, float y, float w, float h, Color c) { __cmd(["R", __n(x), __n(y), __n(w), __n(h), css_color(c)]) }
+    void round_rect(float x, float y, float w, float h, float r, Color c) { __cmd(["Q", __n(x), __n(y), __n(w), __n(h), __n(r), css_color(c)]) }
+    void rect(float x, float y, float w, float h, float lw, Color c) { __cmd(["r", __n(x), __n(y), __n(w), __n(h), __n(lw), css_color(c)]) }
+    void line(float x1, float y1, float x2, float y2, float lw, Color c) { __cmd(["L", __n(x1), __n(y1), __n(x2), __n(y2), __n(lw), css_color(c)]) }
+    void fill_circle(float cx, float cy, float r, Color c) { __cmd(["O", __n(cx), __n(cy), __n(r), css_color(c)]) }
+    void circle(float cx, float cy, float r, float lw, Color c) { __cmd(["o", __n(cx), __n(cy), __n(r), __n(lw), css_color(c)]) }
+    /// Text with its top-left corner at (x, y).
+    void text(float x, float y, string s, float size, Color c) { __cmd(["T", __n(x), __n(y), __n(size), css_color(c), s]) }
+    void polyline(List<float> xs, List<float> ys, float lw, Color c) {
+        List<string> pts = new List<string>()
+        for i in 0..min(xs.len(), ys.len()) {
+            pts.push(__n(xs[i]))
+            pts.push(__n(ys[i]))
+        }
+        __cmd(["P", __n(lw), css_color(c), pts.join(",")])
+    }
+    void polygon(List<float> xs, List<float> ys, Color c) {
+        List<string> pts = new List<string>()
+        for i in 0..min(xs.len(), ys.len()) {
+            pts.push(__n(xs[i]))
+            pts.push(__n(ys[i]))
+        }
+        __cmd(["G", css_color(c), pts.join(",")])
+    }
+    string __encode() { return cmds.join(chr(29)) }
+}
+
+/// A drawing surface sized by layout (give it a size or let it grow); `draw` runs on every
+/// render and whenever the canvas is resized, and re-runs when state it reads changes.
+class CanvasView extends Component {
+    fn(Painter) -> void draw
+    State<float> w = state(0.0)
+    State<float> h = state(0.0)
+    CanvasView(fn(Painter) -> void draw) {
+        super()
+        this.draw = draw
+    }
+    View render() {
+        Painter p = new Painter(w.get(), h.get())
+        if p.width > 0.0 && p.height > 0.0 { draw(p) }
+        View v = new View("canvas", "canvas")
+        v.props["draw"] = p.__encode()
+        v.props["cw"] = __css_num(p.width)
+        v.props["ch"] = __css_num(p.height)
+        v.on("resize", e -> {
+            if e.w != w.peek() { w.set(e.w) }
+            if e.h != h.peek() { h.set(e.h) }
+        })
+        return v
+    }
+}
+
+View canvas(fn(Painter) -> void draw) { return new CanvasView(draw) }
+
+// ---------------------------------------------------------------- small helpers
+
+/// A panel with padding, background, border and rounded corners.
+View card(List<View> children) {
+    Theme t = theme()
+    return column(children).gap(8).padding(14).background(t.surface).border(1, t.border).radius(t.radius + 2)
+}
+
+/// A thin horizontal line.
+View divider() { return block().height(1).fill_width().background(theme().border).no_shrink() }
+
+/// A small rounded label.
+View badge(string s, Color c) {
+    return text(s).font_size(12).padding(2, 8).radius(10).background(c.with_alpha(0.15)).color(c).nowrap()
+}
+
+/// A list built from items: `for_each(todos, t -> "{t.id}", t -> new TodoRow(t))`.
+List<View> for_each<T>(List<T> items, fn(T) -> string key, fn(T) -> View make) {
+    List<View> out = new List<View>()
+    for x in items { out.push(make(x).key(key(x))) }
+    return out
+}

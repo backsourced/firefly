@@ -32,7 +32,7 @@ impl Checker {
                 return err(line, 1, format!("internal: {name} called with {} for {}", self.show(&a.ty), self.show(p)));
             }
         }
-        let r = self.deep(&r);
+        let r = self.deep_nn(&r);
         Ok(mk(TK::Call(FnRef::Pending(decl, targs), args), r, line))
     }
 
@@ -88,7 +88,7 @@ impl Checker {
 
     /// Encode `v` inline when cheap, else through its encoder function.
     fn encode(&mut self, v: TExpr, line: u32) -> Result<TExpr> {
-        let t = self.deep(&v.ty);
+        let t = self.deep_nn(&v.ty);
         match t {
             Ty::Int | Ty::Float | Ty::Bool | Ty::Str => self.encode_value(v, line),
             Ty::Adt(ref n, _) if n == "Json" => Ok(v),
@@ -100,7 +100,7 @@ impl Checker {
     }
 
     fn encode_value(&mut self, v: TExpr, line: u32) -> Result<TExpr> {
-        let t = self.deep(&v.ty);
+        let t = self.deep_nn(&v.ty);
         let elem_fn = |c: &mut Self, el: &Ty| -> Result<TExpr> {
             let f = c.to_json_fn(el, line)?;
             Ok(c.serde_closure(f, Ty::Fn(vec![el.clone()], Box::new(json_ty())), line))
@@ -162,7 +162,7 @@ impl Checker {
                     if fname == "__vt" {
                         continue;
                     }
-                    let fty = self.deep(fty);
+                    let fty = self.deep_nn(fty);
                     if matches!(fty, Ty::Fn(..)) {
                         continue; // function-valued fields are not data
                     }
@@ -189,7 +189,7 @@ impl Checker {
                     let mut pats = Vec::new();
                     let mut vals = Vec::new();
                     for ft in ftys {
-                        let ft = self.deep(ft);
+                        let ft = self.deep_nn(ft);
                         let b = self.new_var(ft.clone());
                         pats.push(TPatN { pat: TPat::Bind(b), ty: ft.clone() });
                         vals.push(mk(TK::Var(b), ft, line));
@@ -287,7 +287,7 @@ impl Checker {
             }
             Ty::Map(k, vt) => {
                 let f = elem_fn(self, vt)?;
-                match self.deep(k) {
+                match self.deep_nn(k) {
                     Ty::Str => self.serde_call("__jd_map", vec![d, j, p, f], line),
                     Ty::Int => self.serde_call("__jd_map_int", vec![d, j, p, f], line),
                     _ => self.serde_unsupported(t, line, "read from"),
@@ -303,7 +303,7 @@ impl Checker {
                 for (i, et) in ts.iter().enumerate() {
                     let path = concat(var(2, Ty::Str), s(&format!("[{i}]"), line), line);
                     let elem = self.serde_call("__jd_elem", vec![var(0, dec_ty()), var(1, json_ty()), mk(TK::Int(i as i64), Ty::Int, line), var(2, Ty::Str)], line)?;
-                    let et = self.deep(et);
+                    let et = self.deep_nn(et);
                     vals.push(self.decode(&et, var(0, dec_ty()), elem, path, line)?);
                 }
                 Ok(mk(TK::TupleNew(vals), t.clone(), line))
@@ -325,7 +325,7 @@ impl Checker {
                         vals.push(None);
                         continue;
                     }
-                    let fty = self.deep(fty);
+                    let fty = self.deep_nn(fty);
                     if matches!(fty, Ty::Fn(..)) {
                         vals.push(None);
                         continue;
@@ -353,7 +353,7 @@ impl Checker {
                         match v {
                             Some(v) => xs.push(v),
                             None => {
-                                let ft = self.deep(fty);
+                                let ft = self.deep_nn(fty);
                                 xs.push(self.zero(&ft, line));
                             }
                         }
@@ -372,7 +372,7 @@ impl Checker {
                 for (vi, (vname, ftys)) in variants.iter().enumerate().rev() {
                     let mut fields = Vec::new();
                     for (k, ft) in ftys.iter().enumerate() {
-                        let ft = self.deep(ft);
+                        let ft = self.deep_nn(ft);
                         let path = concat(var(2, Ty::Str), s(&format!(".values[{k}]"), line), line);
                         let pj = self.serde_call("__jd_payload", vec![var(0, dec_ty()), var(1, json_ty()), mk(TK::Int(k as i64), Ty::Int, line), var(2, Ty::Str)], line)?;
                         fields.push(self.decode(&ft, var(0, dec_ty()), pj, path, line)?);
@@ -392,7 +392,7 @@ impl Checker {
 
     /// `to_json(x)` / `x.to_json()`.
     pub fn serde_to_json(&mut self, v: TExpr, line: u32, col: u32) -> Result<TExpr> {
-        let t = self.deep(&v.ty);
+        let t = self.deep_nn(&v.ty);
         if super::zonk::has_var(&t) {
             return err(line, col, "the type of this value is not known yet; add a type annotation before to_json()");
         }
@@ -402,13 +402,13 @@ impl Checker {
     /// `T::from_json(x)` / `from_json(x)` with a known `Result<T, string>`: `x` is a `Json` or a
     /// JSON text (`string`).
     pub fn serde_from_json(&mut self, target: &Ty, arg: TExpr, line: u32, col: u32) -> Result<TExpr> {
-        let t = self.deep(target);
+        let t = self.deep_nn(target);
         if super::zonk::has_var(&t) {
             return err(line, col, "from_json needs a known result type: write `T::from_json(j)` or `Result<T, string> r = from_json(j)`");
         }
         let dv = self.new_var(dec_ty());
         let jv = self.new_var(json_ty());
-        let at = self.deep(&arg.ty);
+        let at = self.deep_nn(&arg.ty);
         let new_d = self.serde_call("__jd_new", vec![], line)?;
         let mut stmts = vec![TStmt::Let(dv, Some(new_d))];
         let j = match at {
@@ -437,7 +437,7 @@ impl Checker {
         if name == "to_json" {
             return self.serde_to_json(v, line, col).map(Some);
         }
-        let target = match hint.map(|h| self.deep(h)) {
+        let target = match hint.map(|h| self.deep_nn(h)) {
             Some(Ty::Adt(n, a)) if n == "Result" && a.len() == 2 && a[1] == Ty::Str && !super::zonk::has_var(&a[0]) => a[0].clone(),
             _ => return err(line, col, "from_json needs a known result type: write `T::from_json(j)` or `Result<T, string> r = from_json(j)`"),
         };

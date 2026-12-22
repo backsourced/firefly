@@ -1,0 +1,2 @@
+// expect: cannot find module 'mods.nothere'
+import mods.nothere

@@ -1,0 +1,2 @@
+// expect: a string is never null
+string? s = null

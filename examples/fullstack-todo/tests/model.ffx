@@ -1,4 +1,4 @@
-import "../shared/model"
+import shared.model.*
 
 void test_todo_round_trip() {
     Todo t = Todo(7, "milk \"2%\"", true)

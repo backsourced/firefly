@@ -316,6 +316,14 @@ impl Parser {
                 items.structs.push(st);
                 return Ok(());
             }
+            if matches!(&self.peek().tok, Tok::Ident(w) if w == "value") && matches!(self.peek_at(1), Tok::KwStruct) {
+                // `value struct Name { ... }`: copied on assignment, stored inline (see check/values.rs)
+                self.next();
+                let mut st = self.parse_struct()?;
+                st.is_value = true;
+                items.structs.push(st);
+                return Ok(());
+            }
             if matches!(&self.peek().tok, Tok::Ident(w) if w == "extern")
                 && !matches!(self.peek_at(1), Tok::Assign | Tok::Dot | Tok::LParen | Tok::Comma)
             {
@@ -348,12 +356,28 @@ impl Parser {
                 }
                 Tok::KwConst => items.consts.push(self.parse_const()?),
                 Tok::KwImport => {
-                    let t = self.next();
-                    match self.next().tok {
-                        Tok::Str(path) => items.imports.push(ImportItem { path, line: t.line, col: t.col }),
-                        _ => return Err(FireflyError::new(t.line, t.col, "expected a file path string after `import`")),
-                    }
+                    let imp = self.parse_import()?;
+                    items.imports.push(imp);
                     self.eat(&Tok::Semi);
+                }
+                Tok::Ident(ref w)
+                    if w == "private"
+                        && !self.peek_at_nl(1)
+                        && !matches!(self.peek_at(1), Tok::Assign | Tok::Dot | Tok::LParen | Tok::Comma | Tok::Semi | Tok::ColonColon) =>
+                {
+                    // `private` top-level item: visible only inside this file (module)
+                    let t = self.next();
+                    let before = item_names(items);
+                    let n_main = main.len();
+                    self.parse_top(items, main)?;
+                    if main.len() != n_main {
+                        return Err(FireflyError::new(t.line, t.col, "`private` applies to top-level definitions (functions, classes, structs, enums, interfaces, traits, constants), not statements"));
+                    }
+                    for n in item_names(items) {
+                        if !before.contains(&n) {
+                            items.private.push(n);
+                        }
+                    }
                 }
                 _ => {
                     if self.is_fn_header() {
@@ -365,6 +389,94 @@ impl Parser {
             }
         }
         Ok(())
+    }
+
+    /// `import "path"`, `import a.b`, `import a.b as c`, `import a.b.{X, Y as Z}`, `import a.b.*`
+    fn parse_import(&mut self) -> Result<ImportItem> {
+        let t = self.next();
+        let (line, col) = (t.line, t.col);
+        if let Tok::Str(path) = &self.peek().tok {
+            let path = path.clone();
+            self.next();
+            return Ok(ImportItem { path, line, col, form: ImportForm::File });
+        }
+        let (first, _, _) = self.expect_ident("a module path (`import game.physics`) or a file path string after `import`")?;
+        let mut segs = vec![first];
+        let mut form = ImportForm::Module(None);
+        while self.at(&Tok::Dot) && !self.peek_at_nl(0) {
+            self.next();
+            match self.peek().tok.clone() {
+                Tok::Ident(n) => {
+                    self.next();
+                    segs.push(n);
+                }
+                Tok::Star => {
+                    self.next();
+                    form = ImportForm::All;
+                    break;
+                }
+                Tok::LBrace => {
+                    self.next();
+                    let mut names = Vec::new();
+                    while !self.at(&Tok::RBrace) {
+                        let (n, l, c) = self.expect_ident("a name to import")?;
+                        let alias = if matches!(&self.peek().tok, Tok::Ident(w) if w == "as") {
+                            self.next();
+                            Some(self.expect_ident("a name after `as`")?.0)
+                        } else {
+                            None
+                        };
+                        names.push((n, alias, l, c));
+                        if !self.eat(&Tok::Comma) {
+                            break;
+                        }
+                    }
+                    self.expect(Tok::RBrace, "'}'")?;
+                    form = ImportForm::Select(names);
+                    break;
+                }
+                _ => return self.err("expected a name, `*` or `{` after `.` in an import"),
+            }
+        }
+        if form == ImportForm::Module(None) && matches!(&self.peek().tok, Tok::Ident(w) if w == "as") && !self.peek().nl_before {
+            self.next();
+            form = ImportForm::Module(Some(self.expect_ident("a name after `as`")?.0));
+        }
+        Ok(ImportItem { path: segs.join("."), line, col, form })
+    }
+
+    /// Tokens `a . b ... ::` starting at the current position (a module-qualified `Type::member`):
+    /// the number of `.`-joined identifiers before the `::`, or 0.
+    fn dotted_path_len(&self) -> usize {
+        let mut n = 1;
+        let mut i = 0;
+        loop {
+            if !matches!(self.peek_at(i), Tok::Ident(_)) {
+                return 0;
+            }
+            match self.peek_at(i + 1) {
+                Tok::Dot if !self.peek_at_nl(i + 1) => {
+                    i += 2;
+                    n += 1;
+                }
+                Tok::ColonColon => return if n > 1 { n } else { 0 },
+                _ => return 0,
+            }
+        }
+    }
+
+    /// Consume `a.b.C` (after `dotted_path_len` said so) and return it joined with dots.
+    fn take_dotted(&mut self, n: usize) -> String {
+        let mut segs = Vec::new();
+        for k in 0..n {
+            if k > 0 {
+                self.next();
+            }
+            if let Tok::Ident(w) = self.next().tok {
+                segs.push(w);
+            }
+        }
+        segs.join(".")
     }
 
     /// Does a function declaration start here: `Type name [<T>] (`?
@@ -484,6 +596,14 @@ impl Parser {
             }
             Tok::Ident(name) => {
                 self.next();
+                let mut name = name;
+                // module-qualified type: `physics.Body`, `game.physics.Body`
+                while self.at(&Tok::Dot) && !self.peek().nl_before && matches!(self.peek_at(1), Tok::Ident(_)) && !self.peek_at_nl(1) {
+                    self.next();
+                    if let Tok::Ident(w) = self.next().tok {
+                        name = format!("{name}.{w}");
+                    }
+                }
                 let mut args = Vec::new();
                 if self.at(&Tok::Lt) {
                     self.next();
@@ -540,6 +660,11 @@ impl Parser {
             self.next();
             ty = TypeExpr { kind: TyKind::Array(Box::new(ty)), line, col };
         }
+        // `Player?`: may be null (see check/nulls.rs); written as the pseudo type `?<Player>`
+        if self.at(&Tok::Question) && !self.peek().nl_before && !matches!(self.peek_at(1), Tok::Question | Tok::Dot) {
+            self.next();
+            ty = TypeExpr { kind: TyKind::Named("?".into(), vec![ty]), line, col };
+        }
         Ok(ty)
     }
 
@@ -548,17 +673,26 @@ impl Parser {
         let mut gs = Vec::new();
         loop {
             let (name, _, _) = self.expect_ident("a type parameter name")?;
-            let mut bounds = Vec::new();
-            if self.eat(&Tok::Colon) {
+            let mut bound_types = Vec::new();
+            // `T extends A & B` / `T implements A` (Java style) or `T: A + B`
+            let java = matches!(&self.peek().tok, Tok::Ident(w) if w == "extends" || w == "implements");
+            if java || self.at(&Tok::Colon) {
+                self.next();
                 loop {
-                    let (b, _, _) = self.expect_ident("a trait name")?;
-                    bounds.push(b);
-                    if !self.eat(&Tok::Plus) {
+                    bound_types.push(self.parse_type()?);
+                    if !(self.eat(&Tok::Amp) || self.eat(&Tok::Plus)) {
                         break;
                     }
                 }
             }
-            gs.push(GenericParam { name, bounds });
+            let bounds = bound_types
+                .iter()
+                .map(|t| match &t.kind {
+                    TyKind::Named(n, _) => n.clone(),
+                    _ => String::new(),
+                })
+                .collect();
+            gs.push(GenericParam { name, bounds, bound_types });
             if !self.eat(&Tok::Comma) {
                 break;
             }
@@ -678,7 +812,7 @@ impl Parser {
             }
         }
         self.expect(Tok::RBrace, "'}'")?;
-        Ok(StructItem { name, generics, fields, line: t.line, col: t.col })
+        Ok(StructItem { name, generics, fields, is_value: false, line: t.line, col: t.col })
     }
 
     fn parse_enum(&mut self) -> Result<EnumItem> {
@@ -976,7 +1110,12 @@ impl Parser {
             return 0;
         }
         let save = self.pos;
-        let r = if self.parse_type().is_ok() && matches!(self.peek().tok, Tok::Ident(_)) {
+        let ty_ok = match self.parse_type() {
+            // `a.b` followed by a name on the next line is two statements, not `Type name`
+            Ok(t) => !(matches!(&t.kind, TyKind::Named(n, _) if n.contains('.')) && self.peek().nl_before),
+            Err(_) => false,
+        };
+        let r = if ty_ok && matches!(self.peek().tok, Tok::Ident(_)) {
             self.next();
             if matches!(self.peek().tok, Tok::LParen | Tok::Lt) { 2 } else { 1 }
         } else {
@@ -1278,7 +1417,8 @@ impl Parser {
                 }
             }
             Tok::Ident(name) => {
-                self.next();
+                let dl = self.dotted_path_len();
+                let name = if dl > 1 { self.take_dotted(dl) } else { self.next(); name };
                 if name == "_" && !self.at(&Tok::LParen) && !self.at(&Tok::ColonColon) {
                     return Ok(mk(PatKind::Wild));
                 }
@@ -1374,6 +1514,17 @@ impl Parser {
             {
                 break; // `>>=`
             }
+            // `a ?? b` (null default; right-associative, loosest) ==> `__coalesce(a, b)`
+            if matches!(t.tok, Tok::Question) && matches!(self.peek_at(1), Tok::Question) {
+                let (line, col) = (t.line, t.col);
+                self.next();
+                self.next();
+                let rhs = self.parse_binary(1)?;
+                let callee = Expr { kind: ExprKind::Ident("__coalesce".into()), line, col };
+                let args = vec![Arg { name: None, value: lhs }, Arg { name: None, value: rhs }];
+                lhs = Expr { kind: ExprKind::Call { callee: Box::new(callee), args }, line, col };
+                continue;
+            }
             let Some((op, prec)) = (if is_shr { Some((BinOp::Shr, 8)) } else { Self::binop_info(&t.tok) }) else { break };
             if prec < min_prec {
                 break;
@@ -1453,9 +1604,17 @@ impl Parser {
                         e = Expr { kind: ExprKind::Index(Box::new(e), lo.unwrap()), line: t.line, col: t.col };
                     }
                 }
+                Tok::Question if !t.nl_before && matches!(self.peek_at(1), Tok::Question) => break,
                 Tok::Question if !t.nl_before => {
                     self.next();
                     e = Expr { kind: ExprKind::Try(Box::new(e)), line: t.line, col: t.col };
+                }
+                // `x!!` (assert non-null) ==> `__not_null(x)`
+                Tok::Bang if !t.nl_before && matches!(self.peek_at(1), Tok::Bang) => {
+                    self.next();
+                    self.next();
+                    let callee = Expr { kind: ExprKind::Ident("__not_null".into()), line: t.line, col: t.col };
+                    e = Expr { kind: ExprKind::Call { callee: Box::new(callee), args: vec![Arg { name: None, value: e }] }, line: t.line, col: t.col };
                 }
                 Tok::Dot => {
                     self.next();
@@ -1715,7 +1874,8 @@ impl Parser {
                     }
                     self.pos = save;
                 }
-                self.next();
+                let dl = self.dotted_path_len();
+                let name = if dl > 1 { self.take_dotted(dl) } else { self.next(); name };
                 if self.at(&Tok::ColonColon) {
                     let mut path = vec![name];
                     while self.eat(&Tok::ColonColon) {
@@ -1841,4 +2001,18 @@ pub fn describe(t: &Tok) -> String {
         Tok::Dot => "'.'".into(),
         other => format!("{:?}", other).to_lowercase(),
     }
+}
+
+/// Names of the items in `items` (used to find what a `private` definition declared).
+fn item_names(items: &Items) -> Vec<String> {
+    let mut v: Vec<String> = Vec::new();
+    v.extend(items.fns.iter().map(|x| x.name.clone()));
+    v.extend(items.structs.iter().map(|x| x.name.clone()));
+    v.extend(items.classes.iter().map(|x| x.name.clone()));
+    v.extend(items.interfaces.iter().map(|x| x.name.clone()));
+    v.extend(items.enums.iter().map(|x| x.name.clone()));
+    v.extend(items.traits.iter().map(|x| x.name.clone()));
+    v.extend(items.consts.iter().map(|x| x.name.clone()));
+    v.extend(items.externs.iter().map(|x| x.item.name.clone()));
+    v
 }

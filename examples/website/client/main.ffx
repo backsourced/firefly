@@ -1,0 +1,5 @@
+// The browser side: the same router; hydrates the server-rendered page, then navigates without
+// reloading (History API).
+import shared.site.*
+
+run_app(site(), title: "Firefly — apps and websites", page: true)

@@ -98,10 +98,10 @@ pub fn display_name(ck: &Checker, decl: usize) -> String {
     let base = overload::pretty_name(&d.item.name);
     if let Some(i) = d.impl_id {
         if let TyKind::Named(n, _) = &ck.impls[i].self_ty.kind {
-            return format!("{n}.{base}");
+            return crate::hir::shown_name(&format!("{n}.{base}"));
         }
     }
-    base
+    crate::hir::shown_name(&base)
 }
 
 #[derive(Clone)]

@@ -1,0 +1,86 @@
+// Sessions (signed cookies), CSRF protection, rate limiting and CORS through real HTTP.
+Server app = new Server()
+app.use_sessions("a-long-random-test-secret-0123456789")
+app.use_csrf()
+app.get("/form", req -> Response.html("<form method=post>" + csrf_field(req) + "</form>"))
+app.get("/token", req -> Response.text(csrf_token(req)))
+app.post("/login", req -> {
+    req.session.set("user", req.form().get_or("name", "?"))
+    return Response.text("logged in")
+})
+app.get("/me", req -> Response.text("user=" + req.session.get("user", "(none)")))
+app.post("/logout", req -> {
+    req.session.clear()
+    return Response.text("bye")
+})
+int port = app.start(0)
+string base = "http://127.0.0.1:{port}"
+
+string jar = ""
+// keep the session cookie like a browser would
+void remember(Response r) {
+    for c in r.set_cookies {
+        if c.starts_with("ffsession=") { jar = c.split(";")[0] }
+    }
+}
+Response req(string method, string path, string body, string token) {
+    Map<string, string> h = new Map<string, string>()
+    if jar != "" { h["Cookie"] = jar }
+    if body != "" { h["Content-Type"] = "application/x-www-form-urlencoded" }
+    if token != "" { h["X-CSRF-Token"] = token }
+    Response r = http_request(method, base + path, h, body).unwrap()
+    remember(r)
+    return r
+}
+
+print(req("GET", "/me", "", "").body)
+Response f = req("GET", "/form", "", "")
+print(f.body.contains("name=\"_csrf\""), f.set_cookies.len(), f.set_cookies[0].contains("HttpOnly"), f.set_cookies[0].contains("SameSite=Lax"))
+string token = req("GET", "/token", "", "").body
+print("no token:", req("POST", "/login", "name=ada", "").status)
+print("wrong token:", req("POST", "/login", "name=ada", "nope").status)
+Response ok = req("POST", "/login", "name=ada&_csrf=" + url_encode(token), "")
+print("form token:", ok.status, ok.body)
+print(req("GET", "/me", "", "").body)
+// a tampered cookie is ignored
+string saved = jar
+jar = jar.replace("ffsession=", "ffsession=x")
+print(req("GET", "/me", "", "").body)
+jar = saved
+print(req("GET", "/me", "", "").body)
+Response out = req("POST", "/logout", "", token)
+print("header token:", out.status, out.set_cookies[0].contains("Max-Age=0"))
+jar = ""
+print(req("GET", "/me", "", "").body)
+app.stop()
+
+// rate limiting and CORS
+Server api = new Server()
+api.use_rate_limit(3, 60000)
+api.use_cors(["https://app.example"])
+api.get("/data", req -> Response.json(Json.object().set("ok", true)))
+int p2 = api.start(0)
+List<int> codes = []
+for i in 0..5 { codes.push(http_get("http://127.0.0.1:{p2}/data").unwrap().status) }
+print(codes)
+Response limited = http_get("http://127.0.0.1:{p2}/data").unwrap()
+print(limited.status, limited.header("retry-after") != "")
+api.stop()
+
+Server api2 = new Server()
+api2.use_cors(["https://app.example"])
+api2.get("/data", req -> Response.json(Json.object().set("ok", true)))
+int p3 = api2.start(0)
+Map<string, string> pre = new Map<string, string>()
+pre["Origin"] = "https://app.example"
+pre["Access-Control-Request-Method"] = "POST"
+pre["Access-Control-Request-Headers"] = "content-type"
+Response pf = http_request("OPTIONS", "http://127.0.0.1:{p3}/data", pre, "").unwrap()
+print(pf.status, pf.header("access-control-allow-origin"), pf.header("access-control-allow-headers"), pf.header("access-control-allow-credentials"))
+Map<string, string> o = new Map<string, string>()
+o["Origin"] = "https://evil.example"
+Response bad = http_request("GET", "http://127.0.0.1:{p3}/data", o, "").unwrap()
+print(bad.status, bad.header("access-control-allow-origin") == "")
+o["Origin"] = "https://app.example"
+print(http_request("GET", "http://127.0.0.1:{p3}/data", o, "").unwrap().header("access-control-allow-origin"))
+api2.stop()

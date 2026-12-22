@@ -1,0 +1,14 @@
+//! 2D vectors (module `mods.geometry`)
+
+struct Vec2 { float x, float y }
+
+const float UNIT = 1.0
+
+Vec2 add(Vec2 a, Vec2 b) { return Vec2(a.x + b.x, a.y + b.y) }
+
+float length(Vec2 v) { return sqrt(sq(v.x) + sq(v.y)) }
+
+// file-only helper
+private float sq(float x) { return x * x }
+
+void update() { print("geometry.update") }

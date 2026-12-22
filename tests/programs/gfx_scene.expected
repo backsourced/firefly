@@ -1,0 +1,8 @@
+matrix col0 = 0.000 0.000 -1.000, translation = 1.0 2.0 3.0
+x axis lands at 1.000 2.000 2.000
+cube 24/12, sphere 224, plane 32, cylinder 48
+custom mesh 3 vertices, 1 triangle
+sheet 4 cells, cell 3 at 2.0,2.0 size 2.0x2.0
+packed: 2147418112, 4278255360
+scene graph: 3 nodes, hand at 0.000 0.000 -3.000
+origin projects to 200.0, 150.0; meshes last frame = 12

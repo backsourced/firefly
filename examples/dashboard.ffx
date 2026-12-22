@@ -1,0 +1,112 @@
+// no-autorun
+// A small dashboard: KPI cards, a live canvas chart, a 10,000-row virtual table, tabs and
+// controls. Runs as a desktop app (`firefly run`) or in the browser (--target wasm).
+
+class Metrics extends Store {
+    State<List<float>> series = state(new List<float>())
+    State<float> speed = state(1.0)
+    State<bool> live = state(true)
+    State<int> tab = state(0)
+    int t = 0
+    void tick() {
+        if !live.peek() { return }
+        List<float> s = series.peek().copy()
+        t += 1
+        float v = 50.0 + 25.0 * sin(float(t) * 0.15 * speed.peek()) + 10.0 * sin(float(t) * 0.53) + rand() * 6.0
+        s.push(v)
+        if s.len() > 120 { s = s.slice_from(s.len() - 120) }
+        series.set(s)
+    }
+}
+
+var m = new Metrics()
+
+View kpi(string label, string value, string delta, Color c) {
+    return card([caption(label), text(value).font_size(26).bold(), badge(delta, c)]).gap(4).grow()
+}
+
+void draw_chart(Painter p) {
+    Theme t = theme()
+    List<float> s = m.series.get()
+    p.clear(t.surface)
+    float pad = 28.0
+    float w = p.width - pad - 10.0
+    float h = p.height - 2.0 * 14.0
+    for i in 0..5 {
+        float y = 14.0 + h * float(i) / 4.0
+        p.line(pad, y, pad + w, y, 1.0, t.border)
+        p.text(2.0, y - 7.0, "{100 - i * 25}", 11.0, t.muted)
+    }
+    if s.len() < 2 { return }
+    List<float> xs = new List<float>()
+    List<float> ys = new List<float>()
+    for i, v in s {
+        xs.push(pad + w * float(i) / 119.0)
+        ys.push(14.0 + h * (1.0 - v / 100.0))
+    }
+    List<float> ax = xs.copy()
+    List<float> ay = ys.copy()
+    ax.push(xs[xs.len() - 1])
+    ay.push(14.0 + h)
+    ax.push(xs[0])
+    ay.push(14.0 + h)
+    p.polygon(ax, ay, t.accent.with_alpha(0.15))
+    p.polyline(xs, ys, 2.0, t.accent)
+    p.fill_circle(xs[xs.len() - 1], ys[ys.len() - 1], 4.0, t.accent)
+}
+
+void draw_bars(Painter p) {
+    Theme t = theme()
+    p.clear(t.surface)
+    List<string> names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+    List<float> vals = [42.0, 55.0, 61.0, 48.0, 70.0, 33.0, 28.0]
+    float bw = (p.width - 20.0) / 7.0
+    for i in 0..7 {
+        float bh = (p.height - 30.0) * vals[i] / 80.0
+        float x = 10.0 + bw * float(i)
+        p.round_rect(x + 6.0, p.height - 20.0 - bh, bw - 12.0, bh, 4.0, if i == 4 { t.accent } else { t.accent.with_alpha(0.45) })
+        p.text(x + bw / 2.0 - 12.0, p.height - 16.0, names[i], 11.0, t.muted)
+    }
+}
+
+class Dashboard extends Component {
+    View render() {
+        Theme t = theme()
+        List<float> s = m.series.get()
+        float last = if s.len() > 0 { s[s.len() - 1] } else { 0.0 }
+        View header = row([
+            heading("Build farm", 2),
+            spacer(),
+            toggle(m.live, "Live"),
+            icon_button(if is_dark() { "sun" } else { "moon" }, () -> set_dark(!is_dark())).tip("Dark mode")
+        ]).gap(16)
+        View kpis = row([
+            kpi("Load", "{last:.1}%", "+2.4%", t.success),
+            kpi("Builds today", "1,284", "+12%", t.success),
+            kpi("Failures", "17", "-3", t.danger),
+            kpi("Queue", "6", "steady", t.muted)
+        ]).gap(12).align("stretch")
+        View controls = row([caption("Speed"), slider(m.speed, 0.2, 3.0).width(200), text("{m.speed.get():.1}x")]).gap(10)
+        View chart = card([row([text("CPU load").bold(), spacer(), controls]), canvas(p -> draw_chart(p)).height(220).fill_width()])
+        View body = tabs(m.tab, ["Overview", "Jobs"], i -> {
+            if i == 0 {
+                return column([chart, card([text("Builds per day").bold(), canvas(p -> draw_bars(p)).height(160).fill_width()])]).gap(12)
+            }
+            return table(["#", "Job", "Status", "Duration"], [70, 0, 110, 110], 10000, (r, c) -> {
+                return match c {
+                    0 => "{r + 1}",
+                    1 => "build-{(r * 7919) % 1000}-{if r % 3 == 0 { "linux" } else { "macos" }}",
+                    2 => if r % 17 == 0 { "failed" } else { "passed" },
+                    _ => "{(r * 37) % 300 + 20}s"
+                }
+            }).height(360)
+        })
+        return column([header, kpis, body]).gap(16).padding(20).scroll_y()
+    }
+    void mounted() {
+        for i in 0..80 { m.tick() }
+        every(500, () -> m.tick())
+    }
+}
+
+run_app(new Dashboard(), title: "Dashboard", width: 1000, height: 760)

@@ -1,0 +1,18 @@
+//! A tiny physics module that uses another module.
+import mods.geometry.{Vec2, add}
+import mods.geometry as geo
+
+class Body {
+    Vec2 pos
+    Vec2 vel
+    Body(Vec2 pos, Vec2 vel) { this.pos = pos; this.vel = vel }
+    // `update` is also a top-level function in other modules: the method wins here
+    void update(float dt) { pos = add(pos, Vec2(vel.x * dt, vel.y * dt)) }
+    float speed() { return geo.length(vel) }
+}
+
+void step(Body b, float dt) { b.update(dt) }
+
+// a cyclic import: render imports physics, physics uses render's Sprite type
+import mods.render
+render.Sprite sprite_of(Body b) { return render.Sprite("body", int(b.pos.x)) }

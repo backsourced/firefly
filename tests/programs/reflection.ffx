@@ -10,7 +10,7 @@ class Circle extends Shape {
     float area() { return 3.0 * r * r }
     void grow(float k) { r *= k }
 }
-class Named { string name; List<int> tags }
+class Named { string name; List<int>? tags }
 enum Color { Red, Green, Rgb(int, int, int) }
 
 Point p = Point(1.0, 2.0)

@@ -1,0 +1,13 @@
+1
+new id 2
+1 Ada 36 9.5 true false it's "quoted"; DROP TABLE x
+2 Bob 41 0.0 false true 
+[{"name":"Ada","admin":true,"score":9.5},{"name":"Bob","admin":false,"score":null}]
+2 2
+error: ERROR 42P01: relation "no_such_table" does not exist
+inside: true
+Err("changed my mind")
+true
+Ada,Bob,Cy
+parallel total 486080 pool true
+bad login: true

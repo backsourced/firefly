@@ -50,6 +50,7 @@ pub fn erase_units(t: Ty) -> Ty {
         Ty::Tuple(ts) => Ty::Tuple(ts.into_iter().map(erase_units).collect()),
         Ty::Fn(ps, r) => Ty::Fn(ps.into_iter().map(erase_units).collect(), Box::new(erase_units(*r))),
         Ty::Adt(n, args) => Ty::Adt(n, args.into_iter().map(erase_units).collect()),
+        Ty::Nullable(x) => erase_units(*x),
         other => other,
     }
 }

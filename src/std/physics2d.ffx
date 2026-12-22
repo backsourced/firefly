@@ -1,0 +1,802 @@
+// ---------------------------------------------------------------- games: 2D rigid-body physics
+// Circles, boxes and convex polygons; static / dynamic / kinematic bodies; gravity,
+// restitution, friction, damping; collision filtering (layer/mask); sensors; begin/end
+// contact callbacks; raycasts and point/box queries. A sequential-impulse solver with warm
+// starting (the Box2D-lite design), written in Firefly: deterministic (same steps, same
+// results on every platform, also in the browser) and fast enough for a few hundred bodies.
+// Units are up to you; the defaults suit pixels (gravity 980 px/s^2, y down).
+//
+//   World2D world = new World2D()
+//   Body2D ground = world.add_box(Vec2(400.0, 580.0), Vec2(800.0, 40.0), Body2D.STATIC)
+//   Body2D ball = world.add_circle(Vec2(400.0, 100.0), 16.0, Body2D.DYNAMIC)
+//   ball.restitution = 0.6
+//   world.on_begin(c -> { if c.involves(ball) { bounce.play() } })
+//   world.step(dt)                         // call from update(): fixed dt
+//   if let hit = world.raycast(a, b) { ... hit.body, hit.point, hit.normal ... }
+
+class Body2D {
+    static int STATIC = 0
+    static int DYNAMIC = 1
+    static int KINEMATIC = 2
+    static int CIRCLE = 0
+    static int POLYGON = 1
+
+    int id = 0
+    int type
+    int shape = 0
+    Vec2 position
+    float angle = 0.0
+    Vec2 velocity = Vec2(0.0, 0.0)
+    float angular_velocity = 0.0
+    Vec2 force = Vec2(0.0, 0.0)
+    float torque = 0.0
+    float density = 1.0
+    float mass = 0.0
+    float inv_mass = 0.0
+    float inertia = 0.0
+    float inv_inertia = 0.0
+    float restitution = 0.1
+    float friction = 0.5
+    float linear_damping = 0.0
+    float angular_damping = 0.0
+    float gravity_scale = 1.0
+    bool fixed_rotation = false
+    bool sensor = false              // detects overlaps (events) but does not collide
+    bool enabled = true
+    int layer = 1                    // collision filtering: a and b collide when
+    int mask = -1                    //   (a.layer & b.mask) != 0 && (b.layer & a.mask) != 0
+    string name = ""
+    int tag = 0                      // free for game use
+    float radius = 0.0               // circle
+    Vec2[] verts = new Vec2[0]       // polygon, local space, centroid at the origin, CCW in y-up
+    Vec2[] normals = new Vec2[0]
+    // world-space cache (updated every step)
+    Vec2[] wverts = new Vec2[0]
+    Vec2[] wnormals = new Vec2[0]
+    Vec2 lo = Vec2(0.0, 0.0)
+    Vec2 hi = Vec2(0.0, 0.0)
+
+    Body2D(int type, Vec2 position) {
+        this.type = type
+        this.position = position
+    }
+    bool is_dynamic() { return type == 1 }
+    bool is_static() { return type == 0 }
+    void apply_force(Vec2 f) { force = force + f }
+    void apply_torque(float t) { torque += t }
+    // An instant change of momentum at a world point.
+    void apply_impulse(Vec2 j, Vec2 at) {
+        if type != 1 { return }
+        velocity = velocity + j * inv_mass
+        angular_velocity += inv_inertia * (at - position).cross(j)
+    }
+    void apply_central_impulse(Vec2 j) {
+        if type != 1 { return }
+        velocity = velocity + j * inv_mass
+    }
+    // Velocity of the body's material at a world point.
+    Vec2 velocity_at(Vec2 p) {
+        Vec2 r = p - position
+        return velocity + Vec2(-angular_velocity * r.y, angular_velocity * r.x)
+    }
+    Vec2 to_world(Vec2 local) { return position + local.rotate(angle) }
+    Vec2 to_local(Vec2 world) { return (world - position).rotate(-angle) }
+    void set_mass(float m) {
+        if type != 1 || m <= 0.0 { return }
+        float k = m / max(mass, 0.000001)
+        mass = m
+        inv_mass = 1.0 / m
+        inertia *= k
+        inv_inertia = if fixed_rotation || inertia <= 0.0 { 0.0 } else { 1.0 / inertia }
+    }
+    void compute_mass() {
+        if shape == 0 {
+            mass = density * PI * radius * radius
+            inertia = mass * radius * radius * 0.5
+        } else {
+            float area = 0.0
+            float I = 0.0
+            int n = len(verts)
+            for i in 0..n {
+                Vec2 a = verts[i]
+                Vec2 b = verts[(i + 1) % n]
+                float c = a.cross(b)
+                area += c * 0.5
+                I += c * (a.dot(a) + a.dot(b) + b.dot(b)) / 12.0
+            }
+            mass = density * abs(area)
+            inertia = density * abs(I)
+        }
+        if type != 1 {
+            inv_mass = 0.0
+            inv_inertia = 0.0
+            return
+        }
+        inv_mass = if mass > 0.0 { 1.0 / mass } else { 0.0 }
+        inv_inertia = if fixed_rotation || inertia <= 0.0 { 0.0 } else { 1.0 / inertia }
+    }
+    void set_fixed_rotation(bool on) {
+        fixed_rotation = on
+        compute_mass()
+        if on { angular_velocity = 0.0 }
+    }
+    void update_cache() {
+        if shape == 0 {
+            lo = position - Vec2(radius, radius)
+            hi = position + Vec2(radius, radius)
+            return
+        }
+        int n = len(verts)
+        if len(wverts) != n {
+            wverts = new Vec2[n]
+            wnormals = new Vec2[n]
+        }
+        float c = cos(angle)
+        float s = sin(angle)
+        float x0 = 1.0e30
+        float y0 = 1.0e30
+        float x1 = -1.0e30
+        float y1 = -1.0e30
+        for i in 0..n {
+            Vec2 v = verts[i]
+            Vec2 w = Vec2(position.x + v.x * c - v.y * s, position.y + v.x * s + v.y * c)
+            wverts[i] = w
+            Vec2 m = normals[i]
+            wnormals[i] = Vec2(m.x * c - m.y * s, m.x * s + m.y * c)
+            x0 = min(x0, w.x)
+            y0 = min(y0, w.y)
+            x1 = max(x1, w.x)
+            y1 = max(y1, w.y)
+        }
+        lo = Vec2(x0, y0)
+        hi = Vec2(x1, y1)
+    }
+    // World-space corners (polygons) for drawing.
+    Vec2[] world_points() {
+        update_cache()
+        return wverts.copy()
+    }
+    bool contains(Vec2 p) {
+        if shape == 0 { return (p - position).length_sq() <= radius * radius }
+        update_cache()
+        for i in 0..len(wverts) {
+            if wnormals[i].dot(p - wverts[i]) > 0.0 { return false }
+        }
+        return true
+    }
+}
+
+class Contact2D {
+    Body2D a
+    Body2D b
+    Vec2 normal = Vec2(0.0, 0.0)      // from a towards b
+    float depth = 0.0
+    int count = 0
+    Vec2 p0 = Vec2(0.0, 0.0)
+    Vec2 p1 = Vec2(0.0, 0.0)
+    float d0 = 0.0
+    float d1 = 0.0
+    // solver state per point
+    float pn0 = 0.0
+    float pn1 = 0.0
+    float pt0 = 0.0
+    float pt1 = 0.0
+    float mn0 = 0.0
+    float mn1 = 0.0
+    float mt0 = 0.0
+    float mt1 = 0.0
+    float bias0 = 0.0
+    float bias1 = 0.0
+    float friction = 0.0
+    float restitution = 0.0
+    int key = 0
+    Contact2D(Body2D a, Body2D b) {
+        this.a = a
+        this.b = b
+    }
+    bool involves(Body2D x) { return a == x || b == x }
+    // The body that is not `x`.
+    Body2D other(Body2D x) { return if a == x { b } else { a } }
+    Vec2 point() { return if count > 1 { (p0 + p1) * 0.5 } else { p0 } }
+    bool is_sensor() { return a.sensor || b.sensor }
+    // Total normal impulse applied this step (how hard the hit was).
+    float impulse() { return pn0 + pn1 }
+}
+
+class RayHit2D {
+    Body2D body
+    Vec2 point
+    Vec2 normal
+    float fraction
+    float distance
+    RayHit2D(Body2D body, Vec2 point, Vec2 normal, float fraction, float distance) {
+        this.body = body
+        this.point = point
+        this.normal = normal
+        this.fraction = fraction
+        this.distance = distance
+    }
+}
+
+class World2D {
+    Vec2 gravity = Vec2(0.0, 980.0)
+    int iterations = 10
+    float slop = 0.5                  // allowed overlap (units) before position correction
+    float correction = 0.25           // fraction of the overlap removed per step
+    float bounce_threshold = 40.0     // relative speed below which restitution is ignored
+    bool warm_starting = true
+    List<Body2D> bodies = []
+    List<Contact2D> contacts = []
+    int next_id = 1
+    Map<int, bool> touching = new Map<int, bool>()
+    Map<int, Contact2D> pairs = new Map<int, Contact2D>()
+    Map<int, Vec4> cache = new Map<int, Vec4>()       // warm start impulses per pair
+    List<fn(Contact2D) -> void> begin_cbs = []
+    List<fn(Body2D, Body2D) -> void> end_cbs = []
+    int steps = 0
+
+    World2D() {}
+    World2D(Vec2 gravity) { this.gravity = gravity }
+
+    Body2D add(Body2D b) {
+        b.id = next_id
+        next_id += 1
+        b.compute_mass()
+        b.update_cache()
+        bodies.push(b)
+        return b
+    }
+    Body2D add_circle(Vec2 pos, float radius, int type) {
+        Body2D b = new Body2D(type, pos)
+        b.shape = 0
+        b.radius = radius
+        return add(b)
+    }
+    Body2D add_box(Vec2 center, Vec2 size, int type) {
+        float hx = size.x / 2.0
+        float hy = size.y / 2.0
+        return add_polygon(center, [Vec2(-hx, -hy), Vec2(hx, -hy), Vec2(hx, hy), Vec2(-hx, hy)], type)
+    }
+    // A convex polygon; points are relative to `pos` (re-centred on their centroid).
+    Body2D add_polygon(Vec2 pos, Vec2[] points, int type) {
+        int n = len(points)
+        if n < 3 { panic("a polygon body needs at least 3 points") }
+        // orientation and centroid
+        float area = 0.0
+        Vec2 c = Vec2(0.0, 0.0)
+        for i in 0..n {
+            Vec2 a = points[i]
+            Vec2 b2 = points[(i + 1) % n]
+            float cr = a.cross(b2)
+            area += cr * 0.5
+            c = c + (a + b2) * (cr / 6.0)
+        }
+        if abs(area) < 0.0000001 { panic("degenerate polygon body") }
+        c = c / area
+        Vec2[] vs = new Vec2[n]
+        for i in 0..n {
+            int k = if area > 0.0 { i } else { n - 1 - i }
+            vs[i] = points[k] - c
+        }
+        Body2D b = new Body2D(type, pos + c)
+        b.shape = 1
+        b.verts = vs
+        b.normals = new Vec2[n]
+        for i in 0..n {
+            Vec2 e = vs[(i + 1) % n] - vs[i]
+            b.normals[i] = Vec2(e.y, -e.x).normalize()
+        }
+        return add(b)
+    }
+    void remove(Body2D b) {
+        int i = bodies.index_of(b)
+        if i >= 0 { bodies.remove(i) }
+        b.enabled = false
+    }
+    void clear() {
+        bodies.clear()
+        contacts.clear()
+        touching.clear()
+        cache.clear()
+    }
+    void on_begin(fn(Contact2D) -> void f) { begin_cbs.push(f) }
+    void on_end(fn(Body2D, Body2D) -> void f) { end_cbs.push(f) }
+
+    // ---------------------------------------------------------------- stepping
+    void step(float dt) {
+        if dt <= 0.0 { return }
+        steps += 1
+        // 1. forces -> velocities
+        for b in bodies {
+            if !b.enabled { continue }
+            if b.type == 1 {
+                b.velocity = b.velocity + (gravity * b.gravity_scale + b.force * b.inv_mass) * dt
+                b.angular_velocity += b.torque * b.inv_inertia * dt
+                if b.linear_damping > 0.0 { b.velocity = b.velocity * (1.0 / (1.0 + dt * b.linear_damping)) }
+                if b.angular_damping > 0.0 { b.angular_velocity *= 1.0 / (1.0 + dt * b.angular_damping) }
+            }
+            b.force = Vec2(0.0, 0.0)
+            b.torque = 0.0
+            b.update_cache()
+        }
+        // 2. collisions
+        find_contacts()
+        // 3. solve velocities
+        float inv_dt = 1.0 / dt
+        for c in contacts {
+            if !c.is_sensor() { prestep(c, inv_dt) }
+        }
+        for it in 0..iterations {
+            for c in contacts {
+                if !c.is_sensor() { solve(c) }
+            }
+        }
+        // 4. integrate positions
+        for b in bodies {
+            if !b.enabled || b.type == 0 { continue }
+            b.position = b.position + b.velocity * dt
+            b.angle += b.angular_velocity * dt
+        }
+        // 5. push overlapping bodies apart
+        for c in contacts {
+            if c.is_sensor() || c.count == 0 { continue }
+            float k = c.a.inv_mass + c.b.inv_mass
+            if k <= 0.0 { continue }
+            float d = max(c.depth - slop, 0.0) * correction / k
+            if d <= 0.0 { continue }
+            c.a.position = c.a.position - c.normal * (d * c.a.inv_mass)
+            c.b.position = c.b.position + c.normal * (d * c.b.inv_mass)
+        }
+        // 6. remember impulses, fire events
+        cache.clear()
+        Map<int, bool> now = new Map<int, bool>()
+        List<Contact2D> began = []
+        for c in contacts {
+            cache[c.key] = Vec4(c.pn0, c.pn1, c.pt0, c.pt1)
+            now[c.key] = true
+            if !touching.has(c.key) { began.push(c) }
+        }
+        List<int> ended = []
+        for k in touching.keys() {
+            if !now.has(k) { ended.push(k) }
+        }
+        Map<int, Contact2D> old_pairs = pairs
+        pairs = new Map<int, Contact2D>()
+        for c in contacts { pairs[c.key] = c }
+        touching = now
+        for c in began {
+            for f in begin_cbs { f(c) }
+        }
+        for k in ended {
+            if old_pairs.has(k) {
+                Contact2D c = old_pairs.get(k)
+                for f in end_cbs { f(c.a, c.b) }
+            }
+        }
+    }
+
+    bool filter(Body2D a, Body2D b) {
+        if !a.enabled || !b.enabled { return false }
+        if a.type != 1 && b.type != 1 && !a.sensor && !b.sensor { return false }
+        return (a.layer & b.mask) != 0 && (b.layer & a.mask) != 0
+    }
+
+    void find_contacts() {
+        contacts = []
+        // sort and sweep on x
+        List<Body2D> xs = []
+        for b in bodies {
+            if b.enabled { xs.push(b) }
+        }
+        int n = xs.len()
+        Body2D[] arr = xs.to_array()
+        // insertion sort by lo.x (bodies are mostly sorted from the previous step)
+        for i in 1..n {
+            Body2D t = arr[i]
+            int j = i - 1
+            while j >= 0 && arr[j].lo.x > t.lo.x {
+                arr[j + 1] = arr[j]
+                j -= 1
+            }
+            arr[j + 1] = t
+        }
+        for i in 0..n {
+            Body2D a = arr[i]
+            for j in (i + 1)..n {
+                Body2D b = arr[j]
+                if b.lo.x > a.hi.x { break }
+                if b.lo.y > a.hi.y || a.lo.y > b.hi.y { continue }
+                if !filter(a, b) { continue }
+                Body2D p = a
+                Body2D q = b
+                if p.id > q.id {
+                    p = b
+                    q = a
+                }
+                Contact2D c = new Contact2D(p, q)
+                collide(c)
+                if c.count > 0 {
+                    c.key = p.id * 1048576 + q.id
+                    contacts.push(c)
+                }
+            }
+        }
+    }
+
+    // ---- narrow phase: fills c.normal (a -> b), c.depth, points
+    void collide(Contact2D c) {
+        Body2D a = c.a
+        Body2D b = c.b
+        if a.shape == 0 && b.shape == 0 {
+            Vec2 d = b.position - a.position
+            float r = a.radius + b.radius
+            float dd = d.length_sq()
+            if dd >= r * r { return }
+            float dist = sqrt(dd)
+            Vec2 nrm = if dist > 0.000001 { d / dist } else { Vec2(0.0, 1.0) }
+            c.normal = nrm
+            c.depth = r - dist
+            c.count = 1
+            c.p0 = a.position + nrm * (a.radius - c.depth * 0.5)
+            c.d0 = c.depth
+            return
+        }
+        if a.shape == 1 && b.shape == 0 {
+            poly_circle(c, a, b, false)
+            return
+        }
+        if a.shape == 0 && b.shape == 1 {
+            poly_circle(c, b, a, true)
+            return
+        }
+        poly_poly(c)
+    }
+
+    void poly_circle(Contact2D c, Body2D poly, Body2D circ, bool flip) {
+        Vec2 p = circ.position
+        float r = circ.radius
+        int n = len(poly.wverts)
+        float best = -1.0e30
+        int bi = 0
+        for i in 0..n {
+            float s = poly.wnormals[i].dot(p - poly.wverts[i])
+            if s > r { return }
+            if s > best {
+                best = s
+                bi = i
+            }
+        }
+        Vec2 v1 = poly.wverts[bi]
+        Vec2 v2 = poly.wverts[(bi + 1) % n]
+        Vec2 nrm = poly.wnormals[bi]
+        float depth = r - best
+        if best > 0.0 {
+            // outside the face: maybe a vertex region
+            float u1 = (p - v1).dot(v2 - v1)
+            float u2 = (p - v2).dot(v1 - v2)
+            if u1 <= 0.0 {
+                float dl = (p - v1).length()
+                if dl > r { return }
+                nrm = (p - v1) / max(dl, 0.000001)
+                depth = r - dl
+            } else if u2 <= 0.0 {
+                float dl = (p - v2).length()
+                if dl > r { return }
+                nrm = (p - v2) / max(dl, 0.000001)
+                depth = r - dl
+            }
+        }
+        // nrm points from poly to circle
+        c.count = 1
+        c.depth = depth
+        c.d0 = depth
+        c.p0 = p - nrm * (r - depth * 0.5)
+        c.normal = if flip { -nrm } else { nrm }
+    }
+
+    // max separation of b's vertices along a's face normals: (separation, face index)
+    Vec2 max_separation(Body2D a, Body2D b) {
+        float best = -1.0e30
+        int bi = 0
+        int na = len(a.wverts)
+        int nb = len(b.wverts)
+        for i in 0..na {
+            Vec2 nrm = a.wnormals[i]
+            Vec2 v = a.wverts[i]
+            float mn = 1.0e30
+            for j in 0..nb {
+                float d = nrm.dot(b.wverts[j] - v)
+                if d < mn { mn = d }
+            }
+            if mn > best {
+                best = mn
+                bi = i
+            }
+        }
+        return Vec2(best, float(bi))
+    }
+
+    void poly_poly(Contact2D c) {
+        Body2D a = c.a
+        Body2D b = c.b
+        Vec2 sa = max_separation(a, b)
+        if sa.x > 0.0 { return }
+        Vec2 sb = max_separation(b, a)
+        if sb.x > 0.0 { return }
+        Body2D ref = a
+        Body2D inc = b
+        int face = int(sa.y)
+        bool flip = false
+        if sb.x > sa.x * 0.95 + 0.01 * 1.0 {
+            ref = b
+            inc = a
+            face = int(sb.y)
+            flip = true
+        }
+        int nr = len(ref.wverts)
+        Vec2 nrm = ref.wnormals[face]
+        Vec2 r1 = ref.wverts[face]
+        Vec2 r2 = ref.wverts[(face + 1) % nr]
+        // incident edge: the face of inc most anti-parallel to nrm
+        int ni = len(inc.wverts)
+        int ie = 0
+        float mn = 1.0e30
+        for i in 0..ni {
+            float d = inc.wnormals[i].dot(nrm)
+            if d < mn {
+                mn = d
+                ie = i
+            }
+        }
+        Vec2 i1 = inc.wverts[ie]
+        Vec2 i2 = inc.wverts[(ie + 1) % ni]
+        // clip the incident edge to the side planes of the reference face
+        Vec2 tangent = (r2 - r1).normalize()
+        Vec2 cl = __clip_seg(i1, i2, -tangent, -tangent.dot(r1))
+        if cl.x < -1.0e29 { return }
+        Vec2 a1 = i1.lerp(i2, cl.x)
+        Vec2 a2 = i1.lerp(i2, cl.y)
+        Vec2 cl2 = __clip_seg(a1, a2, tangent, tangent.dot(r2))
+        if cl2.x < -1.0e29 { return }
+        Vec2 q1 = a1.lerp(a2, cl2.x)
+        Vec2 q2 = a1.lerp(a2, cl2.y)
+        float front = nrm.dot(r1)
+        float s1 = front - nrm.dot(q1)
+        float s2 = front - nrm.dot(q2)
+        int count = 0
+        if s1 >= 0.0 {
+            c.p0 = q1 + nrm * (s1 * 0.5)
+            c.d0 = s1
+            count = 1
+        }
+        if s2 >= 0.0 {
+            if count == 0 {
+                c.p0 = q2 + nrm * (s2 * 0.5)
+                c.d0 = s2
+            } else {
+                c.p1 = q2 + nrm * (s2 * 0.5)
+                c.d1 = s2
+            }
+            count += 1
+        }
+        if count == 0 { return }
+        c.count = count
+        c.depth = if count == 2 { max(c.d0, c.d1) } else { c.d0 }
+        c.normal = if flip { -nrm } else { nrm }
+    }
+
+    // ---- solver
+    void prestep(Contact2D c, float inv_dt) {
+        Body2D a = c.a
+        Body2D b = c.b
+        c.friction = sqrt(a.friction * b.friction)
+        c.restitution = max(a.restitution, b.restitution)
+        Vec2 nrm = c.normal
+        Vec2 t = Vec2(-nrm.y, nrm.x)
+        Vec4 old = Vec4(0.0, 0.0, 0.0, 0.0)
+        if warm_starting && cache.has(c.key) { old = cache.get(c.key) }
+        for k in 0..c.count {
+            Vec2 p = if k == 0 { c.p0 } else { c.p1 }
+            Vec2 ra = p - a.position
+            Vec2 rb = p - b.position
+            float rna = ra.cross(nrm)
+            float rnb = rb.cross(nrm)
+            float kn = a.inv_mass + b.inv_mass + a.inv_inertia * rna * rna + b.inv_inertia * rnb * rnb
+            float rta = ra.cross(t)
+            float rtb = rb.cross(t)
+            float kt = a.inv_mass + b.inv_mass + a.inv_inertia * rta * rta + b.inv_inertia * rtb * rtb
+            Vec2 dv = b.velocity_at(p) - a.velocity_at(p)
+            float vn = dv.dot(nrm)
+            float bias = 0.0
+            if vn < -bounce_threshold { bias = -c.restitution * vn }
+            float pn = if k == 0 { old.x } else { old.y }
+            float pt = if k == 0 { old.z } else { old.w }
+            if k == 0 {
+                c.mn0 = if kn > 0.0 { 1.0 / kn } else { 0.0 }
+                c.mt0 = if kt > 0.0 { 1.0 / kt } else { 0.0 }
+                c.bias0 = bias
+                c.pn0 = pn
+                c.pt0 = pt
+            } else {
+                c.mn1 = if kn > 0.0 { 1.0 / kn } else { 0.0 }
+                c.mt1 = if kt > 0.0 { 1.0 / kt } else { 0.0 }
+                c.bias1 = bias
+                c.pn1 = pn
+                c.pt1 = pt
+            }
+            // warm start
+            Vec2 j = nrm * pn + t * pt
+            if pn != 0.0 || pt != 0.0 {
+                a.apply_impulse(-j, p)
+                b.apply_impulse(j, p)
+            }
+        }
+    }
+
+    void solve(Contact2D c) {
+        Body2D a = c.a
+        Body2D b = c.b
+        Vec2 nrm = c.normal
+        Vec2 t = Vec2(-nrm.y, nrm.x)
+        for k in 0..c.count {
+            Vec2 p = if k == 0 { c.p0 } else { c.p1 }
+            // normal
+            Vec2 dv = b.velocity_at(p) - a.velocity_at(p)
+            float vn = dv.dot(nrm)
+            float mn = if k == 0 { c.mn0 } else { c.mn1 }
+            float bias = if k == 0 { c.bias0 } else { c.bias1 }
+            float d = mn * (bias - vn)
+            float old = if k == 0 { c.pn0 } else { c.pn1 }
+            float acc = max(old + d, 0.0)
+            d = acc - old
+            if k == 0 { c.pn0 = acc } else { c.pn1 = acc }
+            Vec2 j = nrm * d
+            a.apply_impulse(-j, p)
+            b.apply_impulse(j, p)
+            // friction
+            dv = b.velocity_at(p) - a.velocity_at(p)
+            float vt = dv.dot(t)
+            float mt = if k == 0 { c.mt0 } else { c.mt1 }
+            float dt2 = -mt * vt
+            float limit = c.friction * acc
+            float oldt = if k == 0 { c.pt0 } else { c.pt1 }
+            float acct = clamp(oldt + dt2, -limit, limit)
+            dt2 = acct - oldt
+            if k == 0 { c.pt0 = acct } else { c.pt1 = acct }
+            Vec2 jt = t * dt2
+            a.apply_impulse(-jt, p)
+            b.apply_impulse(jt, p)
+        }
+    }
+
+    // ---------------------------------------------------------------- queries
+    // The first body hit by the segment from `from` to `to` (respecting `mask`; sensors skipped).
+    RayHit2D? raycast(Vec2 from, Vec2 to, int mask = -1) {
+        RayHit2D? best = null
+        float bf = 2.0
+        for b in bodies {
+            if !b.enabled || b.sensor || (b.layer & mask) == 0 { continue }
+            if let h = ray_body(b, from, to) {
+                if h.fraction < bf {
+                    bf = h.fraction
+                    best = h
+                }
+            }
+        }
+        return best
+    }
+    // Every body hit, nearest first.
+    List<RayHit2D> raycast_all(Vec2 from, Vec2 to, int mask = -1) {
+        List<RayHit2D> out = []
+        for b in bodies {
+            if !b.enabled || (b.layer & mask) == 0 { continue }
+            if let h = ray_body(b, from, to) { out.push(h) }
+        }
+        out.sort_by((x, y) -> if x.fraction < y.fraction { -1 } else if x.fraction > y.fraction { 1 } else { 0 })
+        return out
+    }
+    RayHit2D? ray_body(Body2D b, Vec2 from, Vec2 to) {
+        Vec2 d = to - from
+        float len_ = d.length()
+        if len_ <= 0.0 { return null }
+        if b.shape == 0 {
+            Vec2 m = from - b.position
+            float bq = m.dot(d)
+            float cq = m.dot(m) - b.radius * b.radius
+            float aq = d.dot(d)
+            float disc = bq * bq - aq * cq
+            if disc < 0.0 { return null }
+            float t = (-bq - sqrt(disc)) / aq
+            if cq < 0.0 { t = 0.0 }           // starts inside
+            if t < 0.0 || t > 1.0 { return null }
+            Vec2 p = from + d * t
+            Vec2 nrm = (p - b.position).normalize()
+            return new RayHit2D(b, p, nrm, t, t * len_)
+        }
+        b.update_cache()
+        float t0 = 0.0
+        float t1 = 1.0
+        int face = -1
+        for i in 0..len(b.wverts) {
+            Vec2 nrm = b.wnormals[i]
+            float num = nrm.dot(b.wverts[i] - from)
+            float den = nrm.dot(d)
+            if den == 0.0 {
+                if num < 0.0 { return null }
+            } else if den < 0.0 {
+                float t = num / den
+                if t > t0 {
+                    t0 = t
+                    face = i
+                }
+            } else {
+                float t = num / den
+                if t < t1 { t1 = t }
+            }
+            if t1 < t0 { return null }
+        }
+        if face < 0 { return new RayHit2D(b, from, (from - b.position).normalize(), 0.0, 0.0) }
+        Vec2 p = from + d * t0
+        return new RayHit2D(b, p, b.wnormals[face], t0, t0 * len_)
+    }
+    List<Body2D> query_point(Vec2 p) {
+        List<Body2D> out = []
+        for b in bodies {
+            if b.enabled && b.contains(p) { out.push(b) }
+        }
+        return out
+    }
+    List<Body2D> query_box(Vec2 lo, Vec2 hi) {
+        List<Body2D> out = []
+        for b in bodies {
+            if !b.enabled { continue }
+            b.update_cache()
+            if b.lo.x <= hi.x && b.hi.x >= lo.x && b.lo.y <= hi.y && b.hi.y >= lo.y { out.push(b) }
+        }
+        return out
+    }
+    // Bodies currently touching `b` (from the last step).
+    List<Body2D> touching_bodies(Body2D b) {
+        List<Body2D> out = []
+        for c in contacts {
+            if c.involves(b) { out.push(c.other(b)) }
+        }
+        return out
+    }
+    bool is_touching(Body2D a, Body2D b) {
+        Body2D p = a
+        Body2D q = b
+        if p.id > q.id {
+            p = b
+            q = a
+        }
+        return touching.has(p.id * 1048576 + q.id)
+    }
+
+    // Debug drawing: outlines of every body (in the current camera).
+    void draw_debug(Renderer r, Color c) {
+        for b in bodies {
+            if !b.enabled { continue }
+            Color k = if b.sensor { c.with_alpha(0.4) } else if b.type == 0 { c.lerp(Color(0.5, 0.5, 0.5, 1.0), 0.5) } else { c }
+            if b.shape == 0 {
+                r.circle_outline(b.position, b.radius, 1.5, k)
+                r.line(b.position, b.position + Vec2(cos(b.angle), sin(b.angle)) * b.radius, 1.0, k)
+            } else {
+                b.update_cache()
+                int n = len(b.wverts)
+                for i in 0..n { r.line(b.wverts[i], b.wverts[(i + 1) % n], 1.5, k) }
+            }
+        }
+    }
+}
+
+// Clip segment a..b against the half plane n.x <= off: returns (t0, t1) or x < -1e29 if clipped away.
+Vec2 __clip_seg(Vec2 a, Vec2 b, Vec2 n, float off) {
+    float da = n.dot(a) - off
+    float db = n.dot(b) - off
+    if da > 0.0 && db > 0.0 { return Vec2(-1.0e30, 0.0) }
+    if da <= 0.0 && db <= 0.0 { return Vec2(0.0, 1.0) }
+    float t = da / (da - db)
+    if da > 0.0 { return Vec2(t, 1.0) }
+    return Vec2(0.0, t)
+}

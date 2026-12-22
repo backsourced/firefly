@@ -1,0 +1,162 @@
+// The whole site: pages, router and form types, shared by the server (server-side rendering)
+// and the browser (hydration, client-side navigation).
+
+struct Post { string slug, string title, string date, string summary, string body }
+struct ContactForm { string name, string email, string message }
+struct ContactReply { bool ok, Map<string, string> errors, string message }
+
+List<Post> posts() {
+    return [
+        Post("one-language", "One language for the whole app", "2026-11-02", "Client, server and the types between them — all Firefly.", "The browser runs Firefly compiled to WebAssembly; the server runs the same language natively. Shared types are encoded as JSON automatically.\n\nThis page was rendered on the server and then hydrated in the browser."),
+        Post("components", "Components with state", "2026-11-20", "A retained, reactive component UI for desktop and web.", "Components are classes with State fields. When state changes, the component re-renders and only the differences reach the DOM.\n\nOn the desktop the same components are laid out with flexbox and painted on the GPU."),
+        Post("fast", "Fast by default", "2026-12-08", "Compiled code, virtual lists and minimal DOM patches.", "A list of 10,000 rows renders only what is visible. Re-rendering diffs the view tree and sends only changed properties.")
+    ]
+}
+
+Option<Post> find_post(string slug) {
+    for p in posts() { if p.slug == slug { return Some(p) } }
+    return None
+}
+
+/// Server-side validation, also run in the browser before posting.
+Map<string, string> validate(ContactForm f) {
+    Map<string, string> e = new Map<string, string>()
+    if f.name.trim().len() < 2 { e["name"] = "Please enter your name." }
+    if !f.email.contains("@") || !f.email.contains(".") { e["email"] = "That doesn't look like an email address." }
+    if f.message.trim().len() < 10 { e["message"] = "Tell us a bit more (at least 10 characters)." }
+    return e
+}
+
+View nav_bar() {
+    Theme t = theme()
+    View brand = link("Firefly", "/").bold().font_size(18).color(t.text)
+    return row([
+        brand,
+        spacer(),
+        link("Blog", "/blog"),
+        link("Contact", "/contact"),
+        link("About", "/about")
+    ]).gap(18).padding(14, 24).background(t.surface).border_bottom(1, t.border).attr("role", "navigation")
+}
+
+View page(List<View> body) {
+    View main = column(body).gap(14).padding(28, 24).max_width(760).fill_width().attr("role", "main")
+    main.st.css("margin", "0 auto")
+    View footer = caption("Built with Firefly — server-rendered, hydrated, routed in the browser.").padding(24).text_align("center")
+    return column([nav_bar(), main.grow(1.0), footer])
+}
+
+class HomePage extends Component {
+    View render() {
+        Theme t = theme()
+        List<View> cards = new List<View>()
+        for p in posts() {
+            cards.push(card([link(p.title, "/blog/" + p.slug).bold().font_size(17), caption(p.date), text(p.summary)]).key(p.slug))
+        }
+        return page([
+            heading("Apps and websites in one language", 1),
+            paragraph("Firefly compiles to native code and WebAssembly. This site is a Firefly program: the server renders every page to HTML for fast first paint and search engines, then the browser takes over."),
+            row([primary_button("Read the blog", () -> navigate("/blog")), button("Contact us", () -> navigate("/contact"))]).gap(10),
+            heading("Latest posts", 2),
+            column(cards).gap(10)
+        ])
+    }
+}
+
+class BlogPage extends Component {
+    View render() {
+        List<View> items = new List<View>()
+        for p in posts() {
+            items.push(column([link(p.title, "/blog/" + p.slug).font_size(18).bold(), caption(p.date), text(p.summary)]).gap(4).key(p.slug))
+        }
+        return page([heading("Blog", 1), column(items).gap(18)])
+    }
+}
+
+class PostPage extends Component {
+    string slug
+    PostPage(string slug) {
+        super()
+        this.slug = slug
+    }
+    View render() {
+        return match find_post(slug) {
+            Some(p) => page([link("← All posts", "/blog"), heading(p.title, 1), caption(p.date), paragraph(p.body)]),
+            None => page([heading("Not found", 1), text("There is no post called '{slug}'.")])
+        }
+    }
+}
+
+class ContactPage extends Component {
+    State<string> name = state("")
+    State<string> email = state("")
+    State<string> message = state("")
+    State<Map<string, string>> errors = state(new Map<string, string>())
+    State<string> status = state("")
+    State<bool> sending = state(false)
+
+    View field(string label, View control, string key) {
+        Map<string, string> e = errors.get()
+        List<View> parts = [caption(label), control]
+        if e.has(key) { parts.push(text(e.get(key)).color(theme().danger).font_size(13).attr("role", "alert")) }
+        return column(parts).gap(4)
+    }
+    void submit() {
+        ContactForm f = ContactForm(name.peek(), email.peek(), message.peek())
+        Map<string, string> e = validate(f)
+        errors.set(e)
+        if e.len() > 0 {
+            status.set("")
+            return
+        }
+        sending.set(true)
+        post_json("/api/contact", to_json(f), resp -> {
+            sending.set(false)
+            Result<ContactReply, string> r = from_json(resp.body)
+            match r {
+                Ok(reply) => {
+                    errors.set(reply.errors)
+                    status.set(reply.message)
+                    if reply.ok {
+                        name.set("")
+                        email.set("")
+                        message.set("")
+                    }
+                },
+                Err(err) => status.set("Could not send: " + (if resp.error != "" { resp.error } else { err }))
+            }
+        })
+    }
+    View render() {
+        List<View> body = [
+            heading("Contact", 1),
+            text("We read every message."),
+            form([
+                field("Name", text_input(name).fill_width().id("name"), "name"),
+                field("Email", text_input(email).attr("type", "email").fill_width().id("email"), "email"),
+                field("Message", text_area(message).fill_width().id("message"), "message"),
+                row([primary_button(if sending.get() { "Sending…" } else { "Send" }, () -> submit()).attr("type", "submit").disabled(sending.get())])
+            ], () -> submit()).gap(12)
+        ]
+        if status.get() != "" { body.push(text(status.get()).color(theme().success).bold().id("status").attr("role", "status")) }
+        return page(body)
+    }
+}
+
+class AboutPage extends Component {
+    View render() {
+        return page([heading("About", 1), paragraph("Firefly is a statically typed, object-oriented language for games, websites and applications.")])
+    }
+}
+
+/// The site's routes (used by the server for SSR and by the browser).
+Router site() {
+    return new Router()
+        .route("/", p -> new HomePage())
+        .route("/blog", p -> new BlogPage())
+        .route("/blog/:slug", p -> new PostPage(p.get("slug")))
+        .route("/contact", p -> new ContactPage())
+        .route("/about", p -> new AboutPage())
+}
+
+List<string> site_paths() { return ["/", "/blog", "/blog/:slug", "/contact", "/about"] }

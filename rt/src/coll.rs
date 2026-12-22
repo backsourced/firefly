@@ -8,7 +8,7 @@
 //! `flags` bit 0 = elements may contain heap pointers (so the GC scans them); for arrays bits 8..15
 //! hold the element size in bytes (0 = 8). List elements always occupy 8-byte slots.
 
-use crate::gc::alloc;
+use crate::gc::{alloc, store_ptr, wb};
 use crate::sys::rt_error;
 use crate::text::bytes;
 
@@ -116,7 +116,7 @@ struct MapObj {
     vals: i64,
     live: i64,
     idx: i64,
-    kind: i64, // 0 = compare keys as 64-bit values, 1 = strings by content
+    kind: i64, // 0 = compare keys as 64-bit values, 1 = strings by content, 2 | (n << 8) = n-byte boxed values bytewise
     kptr: i64,
     vptr: i64,
 }
@@ -128,7 +128,20 @@ fn splitmix(mut x: u64) -> u64 {
     x ^ (x >> 31)
 }
 
+/// The bytes of a boxed value-type key (map kind 2, see the compiler's vlayout.rs).
+fn value_key(kind: i64, k: i64) -> &'static [u8] {
+    unsafe { std::slice::from_raw_parts(k as *const u8, (kind >> 8) as usize) }
+}
+
 fn hash_key(kind: i64, k: i64) -> u64 {
+    if kind & 0xff == 2 {
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for &b in value_key(kind, k) {
+            h ^= b as u64;
+            h = h.wrapping_mul(0x100_0000_01b3);
+        }
+        return splitmix(h);
+    }
     if kind == 1 {
         let mut h: u64 = 0xcbf2_9ce4_8422_2325;
         for &b in bytes(k) {
@@ -142,6 +155,9 @@ fn hash_key(kind: i64, k: i64) -> u64 {
 }
 
 fn keys_eq(kind: i64, a: i64, b: i64) -> bool {
+    if kind & 0xff == 2 {
+        return value_key(kind, a) == value_key(kind, b);
+    }
     if kind == 1 {
         bytes(a) == bytes(b)
     } else {
@@ -156,10 +172,15 @@ unsafe fn m(p: i64) -> &'static mut MapObj {
 unsafe fn map_alloc_tables(mo: &mut MapObj, cap_e: i64) {
     mo.cap_e = cap_e;
     mo.cap_i = ((cap_e * 2) as u64).next_power_of_two() as i64;
-    mo.keys = alloc(cap_e as usize * 8, mo.kptr != 0) as i64;
-    mo.vals = alloc(cap_e as usize * 8, mo.vptr != 0) as i64;
-    mo.live = alloc(cap_e as usize, false) as i64;
-    mo.idx = alloc(mo.cap_i as usize * 8, false) as i64;
+    let keys = alloc(cap_e as usize * 8, mo.kptr != 0) as i64;
+    let vals = alloc(cap_e as usize * 8, mo.vptr != 0) as i64;
+    let live = alloc(cap_e as usize, false) as i64;
+    let idx = alloc(mo.cap_i as usize * 8, false) as i64;
+    // the old tables (map_clear) may only be reachable from here: the barrier logs them
+    store_ptr(&mut mo.keys, keys);
+    store_ptr(&mut mo.vals, vals);
+    store_ptr(&mut mo.live, live);
+    store_ptr(&mut mo.idx, idx);
     mo.used = 0;
 }
 
@@ -210,6 +231,12 @@ unsafe fn map_rebuild(mp: i64, new_cap: i64) {
     for e in 0..n {
         map_index_entry(&mut tmp, e);
     }
+    // the old tables were copied into new (unscanned) ones: log them for the marker
+    let mo = m(mp);
+    wb(&mo.keys);
+    wb(&mo.vals);
+    wb(&mo.live);
+    wb(&mo.idx);
     std::ptr::write(m(mp), tmp);
     std::hint::black_box((old_keys, old_vals, old_live));
 }
@@ -365,7 +392,7 @@ crate::rt_functions! { table_coll;
                 if len > 0 {
                     std::ptr::copy_nonoverlapping(od as *const i64, nd as *mut i64, len as usize);
                 }
-                wr(l, 2, nd);
+                store_ptr((l as *mut i64).add(2), nd);
                 wr(l, 1, ncap);
             }
             let d = rd(l, 2);
@@ -381,7 +408,7 @@ crate::rt_functions! { table_coll;
             }
             let d = rd(l, 2);
             let v = *(d as *const i64).add(len as usize - 1);
-            *(d as *mut i64).add(len as usize - 1) = 0;
+            store_ptr((d as *mut i64).add(len as usize - 1), 0);
             wr(l, 0, len - 1);
             v
         }
@@ -396,6 +423,7 @@ crate::rt_functions! { table_coll;
             let d = rd(l, 2) as *mut i64;
             let mut k = len;
             while k > i {
+                // every value overwritten here is still in the list one slot further on
                 *d.add(k as usize) = *d.add(k as usize - 1);
                 k -= 1;
             }
@@ -410,6 +438,7 @@ crate::rt_functions! { table_coll;
             }
             let d = rd(l, 2) as *mut i64;
             let v = *d.add(i as usize);
+            wb(d.add(i as usize));
             for k in i as usize..len as usize - 1 {
                 *d.add(k) = *d.add(k + 1);
             }
@@ -422,7 +451,7 @@ crate::rt_functions! { table_coll;
         unsafe {
             wr(l, 0, 0);
             wr(l, 1, 0);
-            wr(l, 2, 0);
+            store_ptr((l as *mut i64).add(2), 0);
         }
     }
 
@@ -456,7 +485,7 @@ crate::rt_functions! { table_coll;
     fn firefly_map_set(mp: i64, key: i64, val: i64) {
         unsafe {
             if let Some(e) = map_find(m(mp), key) {
-                *(m(mp).vals as *mut i64).add(e) = val;
+                store_ptr((m(mp).vals as *mut i64).add(e), val);
                 return;
             }
             if m(mp).used == m(mp).cap_e {
@@ -480,7 +509,7 @@ crate::rt_functions! { table_coll;
                 Some(e) => {
                     let mo = m(mp);
                     *(mo.live as *mut u8).add(e) = 0;
-                    *(mo.vals as *mut i64).add(e) = 0;
+                    store_ptr((mo.vals as *mut i64).add(e), 0);
                     mo.len -= 1;
                     1
                 }

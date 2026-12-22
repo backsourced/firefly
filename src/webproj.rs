@@ -9,7 +9,7 @@
 //! port = 8080                      # passed to the server as the PORT environment variable
 //! ```
 //!
-//! Code in `shared/` is imported by both sides (`import "shared/model"`): the project root is
+//! Code in `shared/` is imported by both sides (`import shared.model.*`): the project root is
 //! on the import path.
 
 use crate::{driver, project, wasm};
@@ -240,7 +240,7 @@ struct NewTodo { string title }
 "#;
 
 const SERVER: &str = r#"// The back end: a JSON API plus the built client (public/).
-import "shared/model"
+import shared.model.*
 
 List<Todo> todos = [Todo(1, "Try Firefly on both ends", false)]
 int next_id = 2
@@ -281,7 +281,7 @@ app.listen(port)
 "#;
 
 const CLIENT: &str = r#"// The front end: runs in the browser (WebAssembly) and talks to the server.
-import "shared/model"
+import shared.model.*
 
 List<Todo> todos = []
 string draft = ""
@@ -365,7 +365,7 @@ pub fn scaffold(dir: &Path, name: &str) -> Result<(), String> {
     w("public/index.html", INDEX.replace("{name}", name))?;
     w(
         "tests/model.ffx",
-        "import \"../shared/model\"\n\nvoid test_round_trip() {\n    Todo t = Todo(1, \"x\", true)\n    assert(Todo::from_json(to_json(t)).unwrap() == t, \"JSON round trip\")\n}\n".to_string(),
+        "import shared.model.{Todo}\n\nvoid test_round_trip() {\n    Todo t = Todo(1, \"x\", true)\n    assert(Todo::from_json(to_json(t)).unwrap() == t, \"JSON round trip\")\n}\n".to_string(),
     )?;
     w(".gitignore", ".firefly/\nbuild/\ndist/\npublic/app.js\npublic/app.wasm\n*.db\n".to_string())?;
     Ok(())

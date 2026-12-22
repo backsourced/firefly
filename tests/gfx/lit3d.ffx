@@ -1,0 +1,56 @@
+// Golden image: a lit 3D scene — directional light with shadows, point light, ambient, sky,
+// PBR materials, textures, instancing, a scene graph, transparency, wireframe, debug lines,
+// a custom WGSL shader, and a 2D HUD on top.
+class Scene extends Game {
+    Mesh cube = Mesh.cube()
+    Mesh sphere = Mesh.sphere(24)
+    Mesh plane = Mesh.plane(1)
+    Mesh cyl = Mesh.cylinder(20)
+    Material floor = new Material(Color::white()).roughness(0.95)
+    Material red = new Material(Color::hex(0xD03030)).roughness(0.5)
+    Material gold = new Material(Color::hex(0xFFC060)).metallic(1.0).roughness(0.3)
+    Material white = new Material(Color::hex(0xF0F0F0))
+    Material wire = new Material(Color::hex(0x00FF80)).wireframe(true)
+    Material glass = new Material(Color::hex(0x80C0FF)).alpha(0.4)
+    Material stripes = new Material(Color::hex(0x40A0FF))
+    Camera3D cam = new Camera3D(Vec3(6.0, 5.0, 8.0)).look_at(Vec3(0.0, 0.5, 0.0))
+    SceneNode root = new SceneNode()
+    Scene() { width = 480; height = 320; title = "lit" }
+    void start() {
+        Color[] px = new Color[64]
+        for y in 0..8 { for x in 0..8 { px[y * 8 + x] = if (x + y) % 2 == 0 { Color::hex(0xC0C0C0) } else { Color::hex(0x808080) } } }
+        Texture t = Texture.from_colors(8, 8, px)
+        t.smooth(false)
+        floor.texture(t).uv_scale(Vec2(4.0, 4.0))
+        stripes.shader(new Shader("fn shade(s: Surface) -> vec4<f32> \{ let c = lit(s); let k = step(0.5, fract(s.world.y * 4.0)); return vec4<f32>(c.rgb * (0.4 + 0.6 * k), 1.0); \}"))
+        SceneNode base = root.add(new SceneNode(cyl, white))
+        base.position = Vec3(-2.5, 0.25, -1.0)
+        base.scale = Vec3(1.0, 0.5, 1.0)
+        SceneNode top = base.add(new SceneNode(sphere, gold))
+        top.position = Vec3(0.0, 1.5, 0.0)
+        top.scale = Vec3(1.0, 2.0, 1.0)
+    }
+    void draw(Renderer r) {
+        r.begin3d(cam)
+        r.sky(Color::hex(0x3070C0), Color::hex(0xC0D8F0), Color::hex(0x404850))
+        r.ambient(Color::white(), 0.25)
+        r.directional_light(Vec3(0.7, -1.0, 0.1), Color::white(), 1.1, true)
+        r.point_light(Vec3(1.5, 1.0, 2.0), Color::hex(0xFF8020), 8.0, 5.0)
+        r.shadow_area(8.0)
+        r.mesh(plane, floor, Transform::identity().scaled3(Vec3(12.0, 1.0, 12.0)))
+        r.mesh(cube, red, Transform::at(Vec3(0.0, 0.75, 0.0)).scaled(1.5).rotated_y(0.6))
+        r.mesh_at(sphere, gold, Vec3(2.0, 0.6, -1.5), 1.2)
+        r.mesh(cyl, stripes, Transform::at(Vec3(2.5, 1.0, 1.5)).scaled3(Vec3(0.8, 2.0, 0.8)))
+        r.node(root)
+        Mat4[] ms = new Mat4[5]
+        for i in 0..5 { ms[i] = Transform::at(Vec3(-3.0 + float(i) * 1.2, 0.2, 3.0)).scaled(0.4).matrix() }
+        r.instances(sphere, white, ms)
+        r.mesh(sphere, wire, Transform::at(Vec3(0.0, 2.6, 0.0)).scaled(1.2))
+        r.mesh(cube, glass, Transform::at(Vec3(-0.5, 0.6, 2.2)))
+        r.axes(1.5)
+        r.screen()
+        r.rect(Vec2(8.0, 8.0), Vec2(150.0, 28.0), Color::rgba(0, 0, 0, 160))
+        r.text("lit 3D scene", Vec2(16.0, 12.0), 16.0, Color::white())
+    }
+}
+run_game(new Scene())

@@ -35,7 +35,7 @@ public = "public"
 port = 8080                      # given to the server as the PORT environment variable
 ```
 
-Both sides `import "shared/model"`: the project root is on the import path. A `[web]` section is
+Both sides `import shared.model.*` (module `shared.model`, see [modules.md](modules.md)): the project root is on the import path. A `[web]` section is
 what makes `dev` and argument-less `build` treat the project as a web project.
 
 * **`firefly dev [--port N] [--once]`** builds the client into `public/` (the first build
@@ -131,6 +131,72 @@ UI backend (`web/ui.js`) to redraw. Results are copied into the Firefly heap onl
 program takes them, after a GC poll. Natively, `rt/src/fetch.rs` runs requests on plain threads
 that never touch Firefly values; results wait in a queue for the program's thread.
 
+## WebSockets
+
+One API on the server, in native programs and in the browser. Handlers are objects (override
+what you need) or closures:
+
+```firefly
+// server/main.ffx
+class Room extends WebSocketHandler {
+    override void on_open(WebSocket ws) { ws.join("lobby") }
+    override void on_message(WebSocket ws, string msg) {
+        match Say::from_json(msg) {                       // shared/model.ffx types
+            Ok(s) => app.broadcast("lobby", to_json(Line(s.name, s.text)).to_string()),
+            Err(e) => ws.close(4000, "bad message: " + e)
+        }
+    }
+    override void on_close(WebSocket ws, int code, string reason) { ... }
+}
+app.ws("/ws", new Room())
+app.ws("/echo", ws -> { ws.on_message(m -> ws.send(m)) })   // closure style
+
+// client/main.ffx (browser): callbacks run from the event loop and redraw the ui_app
+WebSocket conn = ws_connect("/ws", new ChatClient())     // relative to the page (ws:/wss:)
+conn.send(to_json(Say(name, draft)).to_string())
+```
+
+* `WebSocket`: `send`, `send_binary`, `send_json`, `close(code, reason)`, `is_open()`, `id()`,
+  `data` (per-connection map), `request` (the upgrade request: path params, cookies,
+  `session`); server side also `join(room)`, `leave(room)`, `broadcast(room, msg)` (everyone
+  else in the room), `ping()`. `app.broadcast(room, msg)`, `app.room_size(room)`,
+  `app.websockets()`.
+* Messages of one connection are handled in order, one at a time; different connections in
+  parallel on the server's workers. Text and binary messages, fragmentation, ping/pong
+  (idle sockets are pinged every `ws_ping_ms`, dead ones closed), close codes (1000, 1001 on
+  server shutdown, 1006 lost, 1009 too big, your own 4000-4999), `ws_max_message`.
+  Middleware (`before`, sessions, rate limiting) runs for the upgrade request.
+* Native client: `ws_connect(url, handler)` (ws:// or wss://); callbacks run in each
+  `ui_app` frame, or while the program calls `ws_pump(timeout_ms)` /
+  `ws_run_until(() -> done, timeout_ms)`. Relative URLs use `fetch_base`.
+* Browser client: the browser's `WebSocket` (web/glue.js, rt-c/net.c), exactly like `fetch`:
+  events are queued in JavaScript, the program's pinned deliver closure drains them, then the
+  mounted `ui_app` redraws.
+* `examples/chat/`: shared message types, a server that broadcasts to a room and keeps recent
+  history, and a browser client; `tests/fullstack.sh` builds it and has two headless Chrome
+  pages chat with each other (`tests/fullstack/chat.mjs`).
+
+## Sessions, CSRF, rate limits, CORS
+
+```firefly
+app.use_sessions(env("SESSION_SECRET"))        // HMAC-SHA256-signed, expiring cookie
+app.use_csrf()                                 // POST/PUT/PATCH/DELETE need the token
+app.use_rate_limit(100, 60000)                 // per client IP; 429 + Retry-After
+app.use_cors(["https://app.example.com"])      // preflight + headers; ["*"] for any origin
+app.post("/login", req -> {
+    Row u = db.query_one("SELECT * FROM users WHERE name = ?", [name])?...
+    if !verify_password(password, u.get_str("hash")) { return Response.error(401, "no") }
+    req.session.set("user", name)              // req.session.get/has/remove/clear
+    return Response.redirect("/")
+})
+// forms: csrf_field(req) inside <form method="post">; fetch: header X-CSRF-Token: csrf_token(req)
+```
+
+The session lives in the cookie itself (base64url JSON + expiry, signed), so it needs no
+server storage and works across server processes; keep it small (about 4 KB). Cookies are
+`HttpOnly; SameSite=Lax`, plus `Secure` over HTTPS or with `app.cookie_secure = true` (behind
+a TLS proxy). Store only password hashes from `hash_password` (argon2id).
+
 ## Testing
 
 `tests/fullstack.sh` scaffolds and builds a `--web` project, builds `examples/fullstack-todo`
@@ -138,12 +204,17 @@ for deployment, checks its JSON API with curl, drives the page in headless Chrom
 and playwright-core are available (add two to-dos, toggle one, delete one, reload, check that
 the state persisted in SQLite; `tests/fullstack/browser.mjs`) and checks `firefly dev --once`.
 `tests/programs/json_derive.ffx` (all backends, wasm included) and
-`tests/programs/fetch_native.ffx` (native) are golden tests.
+`tests/programs/fetch_native.ffx` (native) are golden tests. It also builds `examples/chat`
+and has two headless Chrome pages chat over WebSockets. `tests/programs/websocket.ffx`
+(server + native clients in one program), `sessions.ffx` and `auth.ffx` are golden tests;
+`tests/server.sh` covers many connections, limits, timeouts, graceful shutdown, HTTPS/wss and
+PostgreSQL (with `FIREFLY_PG_URL`).
 
 ## Limitations
 
-* No WebSocket API yet (request/response only), no streaming bodies, no request cancellation
-  or timeouts in the browser (native requests time out after 60 s).
+* No streaming bodies, no request cancellation or timeouts in the browser (native requests
+  time out after 60 s). WebSockets: no subprotocols or extensions (no permessage-deflate);
+  browsers cannot set handshake headers (use cookies or a token in the URL).
 * `firefly dev` restarts the server on any change (state in server memory is lost; the
   example keeps its data in SQLite) and does not reload the browser for you.
 * Derived JSON uses the static type of class values (subclass fields are not included) and

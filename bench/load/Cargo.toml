@@ -1,0 +1,14 @@
+[package]
+name = "ff-load"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# A small HTTP/WebSocket load generator for the Firefly server (bench/server_bench.sh).
+[dependencies]
+mio = { version = "1", features = ["net", "os-poll"] }
+
+[profile.release]
+opt-level = 3
+
+[workspace]

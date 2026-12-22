@@ -1,0 +1,38 @@
+// Write-barrier cost: a tight loop of pointer stores into old objects (field, list and array
+// element stores; no allocation). Compare builds with FIREFLY_NO_WB=1 (barriers removed).
+class Item {
+    int v
+    Item(int v) { this.v = v }
+}
+class Holder {
+    Item a
+    Item b
+    Holder(Item a, Item b) {
+        this.a = a
+        this.b = b
+    }
+}
+int n = 1024
+List<Holder> hs = new List<Holder>()
+List<Item> items = new List<Item>()
+for i in 0..n {
+    hs.push(new Holder(new Item(i), new Item(-i)))
+    items.push(new Item(i * 7))
+}
+Item[] arr = items.to_array()
+int sum = 0
+for r in 0..60000 {
+    for i in 0..n {
+        int j = (i * 7 + r) & (n - 1)
+        Holder h = hs[i]
+        Item t = h.a
+        h.a = h.b
+        h.b = t
+        Item x = items[j]
+        items[j] = items[i]
+        items[i] = x
+        arr[i] = x
+        sum += t.v
+    }
+}
+print(sum)

@@ -1,0 +1,52 @@
+// A game driven headlessly by a script (no window, no GPU): checks the fixed-step loop,
+// keyboard edges, mouse, wheel, typed text, gamepads and the 2D batching statistics.
+class Probe extends Game {
+    Vec2 pos = Vec2(0.0, 0.0)
+    int jumps = 0
+    int updates = 0
+    int frames = 0
+    int clicks = 0
+    float wheel = 0.0
+    string typed = ""
+    int pad_a = 0
+    float pad_x = 0.0
+    Vec2 click_at = Vec2(0.0, 0.0)
+    List<string> log = []
+    Probe() {
+        title = "probe"
+        width = 320
+        height = 200
+    }
+    void start() { log.push("start {screen_size().x}x{screen_size().y}") }
+    void update(float dt) {
+        updates += 1
+        pos.x += keys.axis("Left", "Right") * 60.0 * dt
+        if keys.down("W") { pos.y -= 60.0 * dt }
+        if keys.pressed("Space") { jumps += 1; log.push("jump@{updates}") }
+        if keys.released("Space") { log.push("release@{updates}") }
+        if mouse.pressed(0) { clicks += 1; click_at = mouse.position() }
+        wheel += mouse.wheel()
+        typed += keys.text()
+        Gamepad p = gamepad(0)
+        if p.pressed("A") { pad_a += 1 }
+        if p.left_stick().x != 0.0 { pad_x = p.left_stick().x }
+        if keys.pressed("Escape") { quit() }
+    }
+    void draw(Renderer r) {
+        frames += 1
+        r.clear(Color::hex(0x101010))
+        for i in 0..100 { r.rect(Vec2(float(i), 0.0), Vec2(1.0, 1.0), Color::white()) }
+        r.text("hello", Vec2(1.0, 1.0), 12.0, Color::white())
+    }
+    void stop() { log.push("stop") }
+}
+
+gfx_script("frames:5; hold:Right=30; key:Space; hold:W=60; mouse:100,50; click; wheel:2; wheel:1; type:hi!; pad:A; axis:LeftX=0.5; frames:3; key:Escape; frames:100")
+Probe p = new Probe()
+run_game(p)
+print("x = {p.pos.x:.2}, y = {p.pos.y:.2}")
+print("jumps = {p.jumps}, clicks = {p.clicks} at {p.click_at.x},{p.click_at.y}, wheel = {p.wheel}")
+print("typed = '{p.typed}', pad A = {p.pad_a}, pad x = {p.pad_x}")
+print("updates = {p.updates}, frames = {p.frames}")
+print(p.log)
+print("draw calls = {p.stat("draw_calls")}, sprites = {p.stat("sprites")}, gpu = {p.stat("gpu")}")

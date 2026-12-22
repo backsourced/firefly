@@ -8,6 +8,7 @@
 #      driven in headless Chrome: add two to-dos, toggle one, delete one, reload, check that
 #      the state persisted (tests/fullstack/browser.mjs). Skipped otherwise.
 #   4. `firefly dev --once` builds the client and serves the project.
+#   5. examples/chat (WebSockets) is built; two headless Chrome pages chat (tests/fullstack/chat.mjs).
 cd "$(dirname "$0")/.." || exit 1
 ROOT=$(pwd)
 FIREFLY=$ROOT/target/release/firefly
@@ -86,6 +87,26 @@ else
   bad "firefly dev"; cat $OUT/dev.log
 fi
 pkill -f "$OUT/todo/server/main.ffx" 2>/dev/null
+
+# ---- 5. examples/chat: WebSockets between the wasm client and the server
+cp -r examples/chat $OUT/chat
+rm -rf $OUT/chat/dist $OUT/chat/public/app.*
+if (cd $OUT/chat && $FIREFLY test >$OUT/chat-test.log 2>&1 && $FIREFLY build >$OUT/chat-build.log 2>&1); then
+  ok "chat: tests + firefly build"
+  PORT=$(free_port)
+  (cd $OUT/chat/dist && PORT=$PORT exec ./chat >$OUT/chat-server.log 2>&1) & PIDS+=($!)
+  if wait_http "http://127.0.0.1:$PORT/api/health"; then
+    if [ -n "$PW" ] && [ -x "$CHROME" ] && command -v node >/dev/null; then
+      if PLAYWRIGHT_CORE=$PW CHROME=$CHROME timeout 180 node tests/fullstack/chat.mjs "http://127.0.0.1:$PORT" "${SHOTS:-$OUT}"; then :; else fail=1; fi
+    else
+      echo "skip chat (browser): Chrome or playwright-core not found"
+    fi
+  else
+    bad "chat: server did not start"; cat $OUT/chat-server.log
+  fi
+else
+  bad "chat: build"; cat $OUT/chat-test.log $OUT/chat-build.log
+fi
 
 if [ $fail = 0 ]; then echo "fullstack: all passed"; else echo "fullstack: FAILED"; fi
 exit $fail

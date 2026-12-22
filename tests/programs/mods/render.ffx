@@ -1,0 +1,19 @@
+import mods.physics
+
+// another Vec2, unrelated to geometry's
+struct Vec2 { int x, int y }
+
+struct Sprite { string name, int x }
+
+enum Shape { Circle(float), Square(float) }
+
+void update() { print("render.update") }
+
+string draw(physics.Body b) { return "body at {b.pos.x:.1}" }
+
+float area(Shape s) {
+    return match s {
+        Shape::Circle(r) => 3.0 * r * r,
+        Square(w) => w * w
+    }
+}

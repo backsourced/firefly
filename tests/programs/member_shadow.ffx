@@ -1,0 +1,24 @@
+// a global named like a method or field must not hide it inside the class
+class Box {
+    int v = 1
+    int twice() { return v * 2 }
+    int four() { return twice() * 2 }
+    void bump() { v = v + 10 }
+}
+int twice = 99
+int v = 7
+Box b = new Box()
+print(b.four())
+b.bump()
+print(b.four())
+print(twice + v)
+int ws = 5
+Server app = new Server()
+print(ws)
+// a field holding a function can be called by its bare name inside the class
+class Btn {
+    fn(int) -> int on_click
+    Btn(fn(int) -> int f) { on_click = f }
+    int press(int x) { return on_click(x) + 1 }
+}
+print(new Btn(x -> x * 10).press(4))

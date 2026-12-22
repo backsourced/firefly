@@ -37,7 +37,7 @@ impl Checker {
     /// Evaluate `f(value as C)` for the dynamic class C of a class/interface value; other values
     /// get `f(value)` with their static type.
     fn by_class(&mut self, v: TExpr, rty: Ty, line: u32, f: &mut dyn FnMut(&mut Self, TExpr) -> Result<TExpr>) -> Result<TExpr> {
-        let st = self.deep(&v.ty);
+        let st = self.deep_nn(&v.ty);
         let Ty::Adt(n, _) = &st else { return f(self, v) };
         if !self.is_class_ty(&st) {
             return f(self, v);
@@ -84,7 +84,7 @@ impl Checker {
     }
 
     fn static_type_name(&self, t: &Ty) -> String {
-        self.deep(t).display()
+        self.deep_nn(t).shown()
     }
 
     /// Names of the methods (with `self`) a type has, sorted.
@@ -125,14 +125,14 @@ impl Checker {
 
     /// `Name { field: value, ... }` for a concrete struct/class type (values via repr).
     fn fields_text(&mut self, v: TExpr, line: u32) -> Result<TExpr> {
-        let t = self.deep(&v.ty);
+        let t = self.deep_nn(&v.ty);
         let Ty::Adt(n, _) = &t else {
             return Ok(mk(TK::Intr(Intr::ToStr(true), vec![v]), Ty::Str, line));
         };
         let name = n.clone();
         let fs = self.reflect_fields(&t)?;
         let tmp = self.new_var(t.clone());
-        let mut acc = s(&format!("{name} {{"), line);
+        let mut acc = s(&format!("{} {{", crate::hir::shown_name(&name)), line);
         for (k, (i, fname, fty)) in fs.iter().enumerate() {
             acc = concat(acc, s(&format!("{} {fname}: ", if k > 0 { "," } else { "" }), line), line);
             let fv = mk(TK::Field(bx(mk(TK::Var(tmp), t.clone(), line)), *i), fty.clone(), line);
@@ -144,7 +144,7 @@ impl Checker {
 
     /// repr of a field value; unset (null) references print as `null`.
     fn guarded_repr(&mut self, fv: TExpr, line: u32) -> TExpr {
-        let ft = self.deep(&fv.ty);
+        let ft = self.deep_nn(&fv.ty);
         let heap = matches!(ft, Ty::Str | Ty::List(_) | Ty::Map(..) | Ty::Array(_) | Ty::Adt(..));
         if !heap {
             return mk(TK::Intr(Intr::ToStr(true), vec![fv]), Ty::Str, line);
@@ -178,7 +178,7 @@ impl Checker {
     }
 
     fn debug_of(&mut self, v: TExpr, line: u32, col: u32) -> Result<TExpr> {
-        let t = self.deep(&v.ty);
+        let t = self.deep_nn(&v.ty);
         if super::zonk::has_var(&t) {
             return err(line, col, "the type of this value is not known yet; add a type annotation");
         }
@@ -195,7 +195,7 @@ impl Checker {
 
     /// `x.to_map()`: field name -> formatted value.
     pub fn reflect_to_map(&mut self, v: TExpr, line: u32, col: u32) -> Result<TExpr> {
-        let t = self.deep(&v.ty);
+        let t = self.deep_nn(&v.ty);
         if !matches!(&t, Ty::Adt(n, _) if self.is_struct_like(n) || self.is_iface(n)) {
             return err(line, col, format!("to_map() needs a struct or class value, found {}", self.show(&t)));
         }
@@ -272,7 +272,9 @@ impl Checker {
                     return err(args[1].value.line, args[1].value.col, "is_instance needs the class name as a string literal");
                 };
                 let v = self.check_expr(&args[0].value, None)?;
-                let t = self.deep(&v.ty);
+                let t = self.deep_nn(&v.ty);
+                let main_cn = format!("{}{cn}", crate::hir::MAIN_PREFIX);
+                let cn = if self.class_ids.contains_key(&main_cn) { &main_cn } else { cn };
                 if self.is_class_ty(&t) && self.class_ids.contains_key(cn) {
                     let id = self.class_ids[cn];
                     let mut v = v;
@@ -283,7 +285,7 @@ impl Checker {
                         Ty::Adt(n, _) => n.clone(),
                         _ => t.display(),
                     };
-                    let yes = head == *cn || t.display() == *cn;
+                    let yes = head == *cn || t.display() == *cn || crate::hir::shown_name(&head) == *cn || t.shown() == *cn;
                     mk(TK::Block(vec![TStmt::Expr(v)], bx(mk(TK::Bool(yes), Ty::Bool, line))), Ty::Bool, line)
                 }
             }
@@ -293,7 +295,7 @@ impl Checker {
                 let key = self.check_to(&args[1].value, &Ty::Str)?;
                 let typed = name == "get_field";
                 let rty = if typed {
-                    match hint.map(|h| self.deep(h)) {
+                    match hint.map(|h| self.deep_nn(h)) {
                         Some(h) if !super::zonk::has_var(&h) => h,
                         _ => return err(line, col, "get_field needs a known result type, e.g. `float v = get_field(p, \"x\")`"),
                     }
@@ -331,7 +333,7 @@ impl Checker {
                 let v = self.check_expr(&args[0].value, None)?;
                 let key = self.check_to(&args[1].value, &Ty::Str)?;
                 let val = self.check_expr(&args[2].value, None)?;
-                let vt = self.deep(&val.ty);
+                let vt = self.deep_nn(&val.ty);
                 let kt = self.new_var(Ty::Str);
                 let vv = self.new_var(vt.clone());
                 let r = self.by_class(v, Ty::Void, line, &mut |s, v| {

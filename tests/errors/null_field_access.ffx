@@ -1,0 +1,4 @@
+// expect: may be null
+class P { int hp; P() { hp = 1 } }
+P? p = new P()
+print(p.hp)

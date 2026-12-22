@@ -1,0 +1,3 @@
+// expect: at mods.boom.explode (boom.ffx:1)
+import mods.boom
+print(boom.explode([1, 2]))

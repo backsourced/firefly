@@ -1,0 +1,143 @@
+// Game-like GC workload: a large long-lived scene graph plus lots of per-frame garbage.
+//
+//   firefly run bench/gc_pause.ffx            (or build it: firefly build bench/gc_pause.ffx)
+//   environment: LIVE_MB=100   size of the long-lived heap (scene nodes, positions, names, index map)
+//                FRAMES=600    number of simulated frames
+//                FPS=0         0: frames back to back (worst case: the collector only gets
+//                              allocation-driven slices); 60/120: sleep until the next frame and
+//                              hand the idle time to the collector with gc_step()
+//                GC_MODE=      "stw" or "incremental" (default: the runtime's default)
+//
+// Each frame: spawns 1000 particles (an object, two vectors and a label each) that live 2-20
+// frames, moves every live particle (a new position vector stored into an old object),
+// re-positions 2000 random scene nodes (pointer stores into the old heap), and builds HUD
+// strings and temporary lists. Prints frame-time and GC-pause percentiles.
+
+class Vec3 {
+    float x
+    float y
+    float z
+    Vec3(float x, float y, float z) {
+        this.x = x
+        this.y = y
+        this.z = z
+    }
+}
+
+class Node {
+    string name
+    Vec3 pos
+    List<Node> children
+    int[] data
+    Node(string name, Vec3 pos) {
+        this.name = name
+        this.pos = pos
+        this.children = new List<Node>()
+        this.data = new int[4]
+    }
+}
+
+class Particle {
+    Vec3 pos
+    Vec3 vel
+    int life
+    string label
+    Particle(Vec3 pos, Vec3 vel, int life, string label) {
+        this.pos = pos
+        this.vel = vel
+        this.life = life
+        this.label = label
+    }
+}
+
+int env_int(string name, int dflt) {
+    string v = env(name)
+    if v.is_int() { return v.__to_int() }
+    return dflt
+}
+
+float pct(float[] sorted, float p) {
+    int n = sorted.len()
+    if n == 0 { return 0.0 }
+    int i = int(p * float(n - 1) + 0.5)
+    return sorted[i]
+}
+
+int live_mb = env_int("LIVE_MB", 100)
+int frames = env_int("FRAMES", 600)
+int fps = env_int("FPS", 0)
+string mode = env("GC_MODE")
+if mode != "" { gc_set_mode(mode) }
+seed(42)
+
+// ---- the long-lived heap: ~280 bytes per node (node, vector, name, child list, data array, index)
+int nnodes = live_mb * 1024 * 1024 / 280
+float t_build = clock()
+List<Node> all = new List<Node>()
+Map<int, Node> index = new Map<int, Node>()
+Node root = new Node("root", new Vec3(0.0, 0.0, 0.0))
+all.push(root)
+index[0] = root
+for i in 1..nnodes {
+    Node n = new Node("node{i}", new Vec3(rand(), rand(), rand()))
+    Node parent = all[(i - 1) / 8]
+    parent.children.push(n)
+    all.push(n)
+    index[i] = n
+}
+gc_collect()
+gc_reset_stats()
+print("built scene: {nnodes} nodes, heap {heap_bytes() / 1048576} MB in {(clock() - t_build) * 1000.0:.0} ms")
+
+// ---- the frame loop
+List<Particle> particles = new List<Particle>()
+float[] frame_ms = new float[frames]
+float budget = if fps > 0 { 1.0 / float(fps) } else { 0.0 }
+int hud_total = 0
+float t_start = clock()
+for f in 0..frames {
+    float t0 = clock()
+    // spawn
+    for k in 0..1000 {
+        Vec3 p = new Vec3(rand() * 100.0, rand() * 100.0, 0.0)
+        Vec3 v = new Vec3(rand() - 0.5, rand() - 0.5, 1.0)
+        particles.push(new Particle(p, v, 2 + int(rand() * 18.0), "p{f}_{k}"))
+    }
+    // update and cull
+    List<Particle> alive = new List<Particle>()
+    for p in particles {
+        p.pos = new Vec3(p.pos.x + p.vel.x, p.pos.y + p.vel.y, p.pos.z + p.vel.z)
+        p.life -= 1
+        if p.life > 0 { alive.push(p) }
+    }
+    particles = alive
+    // mutate the old heap
+    for k in 0..2000 {
+        Node n = index[int(rand() * float(nnodes - 1))]
+        n.pos = new Vec3(n.pos.x + 0.01, n.pos.y, n.pos.z)
+        n.data[k % 4] += 1
+    }
+    // HUD text and temporary lists
+    List<string> hud = new List<string>()
+    for k in 0..50 { hud.push("particles {particles.len()} frame {f} item {k}") }
+    hud_total += hud.join("|").len()
+    float t1 = clock()
+    frame_ms[f] = (t1 - t0) * 1000.0
+    if budget > 0.0 {
+        float left = budget - (t1 - t0)
+        if left > 0.001 { gc_step(int((left - 0.0005) * 1000000.0)) }
+        float rest = budget - (clock() - t0)
+        if rest > 0.0 { sleep_ms(int(rest * 1000.0)) }
+    }
+}
+float total_s = clock() - t_start
+
+// ---- checksum (detects corruption) and report
+float sum = 0.0
+for n in all { sum += n.pos.x + float(n.data[0] + n.data[1] + n.data[2] + n.data[3]) }
+float[] sorted = frame_ms.copy()
+sorted.sort()
+GcStats st = gc_stats()
+print("frames: {frames} in {total_s * 1000.0:.0} ms; frame time ms p50 {pct(sorted, 0.5):.2} p99 {pct(sorted, 0.99):.2} max {sorted[frames - 1]:.2}")
+print("gc: mode {st.mode}, {st.collections} cycles, {st.pauses} pauses, pause ms p50 {st.p50_ms():.3} p99 {st.p99_ms():.3} max {st.max_ms():.3}, total {st.total_ms():.0} ms (+ {st.step_ms():.0} ms in gc_step), cpu-time p99 {float(st.cpu_p99_ns) / 1000000.0:.3} max {float(st.cpu_max_ns) / 1000000.0:.3}, heap {st.heap_bytes / 1048576} MB")
+print("checksum {sum:.3} hud {hud_total} particles {particles.len()}")

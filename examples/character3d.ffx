@@ -1,0 +1,115 @@
+// A glTF viewer with an animated character: a skinned robot arm (examples/assets/robot.glb,
+// made by examples/assets/make_assets.py) playing and cross-fading animation clips, three
+// more instances with their own poses, OBJ crates falling with 3D physics, and sparks drawn
+// as billboards.
+//   firefly run examples/character3d.ffx            (1/2/3 or Space: switch clip, drag: orbit, C: drop crates)
+//   FIREFLY_GFX_SNAPSHOT=char.png firefly run examples/character3d.ffx
+//   firefly build --target wasm examples/character3d.ffx -o web/char   (then serve web/)
+
+class Viewer extends Game {
+    Model robot = new Model(new ModelData())
+    List<Model> crowd = []
+    Model crate = new Model(new ModelData())
+    OrbitCamera orbit = new OrbitCamera(7.0)
+    Mesh ground = Mesh.plane(1)
+    Material floor = new Material(Color::hex(0x55606E)).roughness(0.85)
+    World3D world = new World3D()
+    List<Body3D> crates = []
+    ParticleEmitter sparks = new ParticleEmitter(200)
+    int clip = 0
+    float t = 0.0
+
+    Viewer() {
+        title = "Firefly - glTF viewer"
+        width = 1024
+        height = 600
+    }
+
+    void start() {
+        robot = assets.model("assets/robot.glb")
+        robot.play("Bend")
+        string[] clips = ["Twist", "Idle", "Bend"]
+        for i in 0..3 {
+            Model m = robot.instance()
+            m.play(clips[i])
+            m.speed = 0.7 + 0.2 * float(i)
+            crowd.push(m)
+        }
+        crate = assets.model("assets/crate.obj")
+        orbit.center = Vec3(0.0, 1.0, 0.0)
+        orbit.pitch = 0.32
+        orbit.yaw = 0.5
+        orbit.apply()
+        world.add_box(Vec3(0.0, -0.5, 0.0), Vec3(30.0, 1.0, 30.0), Body3D.STATIC)
+        world.add_box(Vec3(0.0, 0.1, 0.0), Vec3(1.2, 0.2, 1.2), Body3D.STATIC)      // the robot's base
+        seed(11)
+        drop_crates(6)
+        sparks.rate = 40.0
+        sparks.lifetime = 0.8
+        sparks.speed = 2.0
+        sparks.speed_var = 1.0
+        sparks.spread = 1.2
+        sparks.gravity = Vec2(0.0, 4.0)
+        sparks.start_size = 0.12
+        sparks.end_size = 0.03
+        sparks.start_color = Color::hex(0xFFE08A)
+        sparks.end_color = Color::hex(0xFF5020).with_alpha(0.0)
+    }
+
+    void drop_crates(int n) {
+        for i in 0..n {
+            Body3D b = world.add_box(Vec3(-2.6 + rand() * 1.4, 2.0 + float(i) * 1.1, -1.4 + rand() * 1.2), Vec3(0.6, 0.6, 0.6), Body3D.DYNAMIC)
+            b.rotation = Quat::from_euler(rand() * 3.0, rand(), rand())
+            b.restitution = 0.25
+            crates.push(b)
+        }
+    }
+
+    void update(float dt) {
+        t += dt
+        orbit.update(keys, mouse, dt)
+        string[] names = ["Bend", "Twist", "Idle"]
+        int want = clip
+        if keys.pressed("1") { want = 0 }
+        if keys.pressed("2") { want = 1 }
+        if keys.pressed("3") { want = 2 }
+        if keys.pressed("Space") { want = (clip + 1) % 3 }
+        if want != clip {
+            clip = want
+            robot.play(names[clip], true, 0.35)          // cross-fade
+        }
+        if keys.pressed("C") { drop_crates(3) }
+        robot.update(dt)
+        for m in crowd { m.update(dt) }
+        world.step(dt)
+        // sparks fly from the tip of the arm (a point in the upper bone's space, in model space)
+        Vec3 tip = robot.node_point("Bone1", Vec3(0.0, 1.0, 0.0))
+        sparks.position = Vec2(tip.x, -tip.y)
+        sparks.update(dt)
+    }
+
+    void draw(Renderer r) {
+        r.clear(Color::black())
+        r.begin3d(orbit.camera)
+        r.sky(Color::hex(0x1E3A5F), Color::hex(0x8DB3D9), Color::hex(0x2A2F36))
+        r.ambient(Color::hex(0xC8D8FF), 0.35)
+        r.directional_light(Vec3(-0.6, -1.0, -0.4), Color::hex(0xFFF2E0), 1.5, true)
+        r.shadow_area(8.0)
+        r.point_light(Vec3(-2.0, 2.5, 2.0), Color::hex(0x60A0FF), 5.0, 8.0)
+        r.mesh(ground, floor, Transform::identity().scaled3(Vec3(30.0, 1.0, 30.0)))
+        r.model(robot, Transform::at(Vec3(0.0, 0.2, 0.0)))
+        for i in 0..crowd.len() {
+            float a = float(i) * 2.1 + 2.4
+            r.model(crowd[i], Transform::at(Vec3(cos(a) * 3.2, 0.2, sin(a) * 3.2)).scaled(0.7))
+        }
+        for b in crates { r.model(crate, Transform(b.position, b.rotation, Vec3::splat(0.6))) }
+        sparks.draw_billboards(r, Vec3(0.0, 0.2, 0.0), Vec3(1.0, 0.0, 0.0), Vec3(0.0, 1.0, 0.0), 1.0)
+        r.screen()
+        r.rect(Vec2(10.0, 10.0), Vec2(330.0, 74.0), Color::rgba(0, 0, 0, 150))
+        r.text("{robot.playing_name()}  ·  {robot.triangle_count()} triangles  ·  {fps():.0} fps", Vec2(20.0, 16.0), 16.0, Color::white())
+        r.text("1/2/3 or Space: switch clip (cross-fade)", Vec2(20.0, 40.0), 14.0, Color::hex(0xC8D8FF))
+        r.text("drag: orbit  ·  wheel: zoom  ·  C: crates ({crates.len()})", Vec2(20.0, 58.0), 14.0, Color::hex(0xC8D8FF))
+    }
+}
+
+run_game(new Viewer())

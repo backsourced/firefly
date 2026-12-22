@@ -224,7 +224,10 @@ pub fn make(entry: &Path) -> Result<Bundle, String> {
     for (k, s) in sources.iter().skip(2) {
         files.push((k.clone(), s.clone()));
     }
-    let search = project::search_dirs(entry).iter().map(|p| driver::display_path(p)).collect();
+    let dirs = project::search_dirs(entry);
+    let mut search: Vec<String> = dirs.iter().map(|p| driver::display_path(p)).collect();
+    // packages (`import mathx`) travel as `name=dir` entries
+    search.extend(project::packages_in(&dirs).into_iter().map(|(n, d)| format!("{n}={d}")));
     Ok(Bundle { entry: key, search, files })
 }
 
@@ -264,6 +267,13 @@ pub fn is_bundle(mut data: &[u8]) -> bool {
 }
 
 pub fn parse(mut data: &[u8]) -> Result<Bundle, String> {
+    // an asset pack appended by `bundle` (crate::webassets) is not part of the bundle
+    if data.len() >= 24 && &data[data.len() - 8..] == b"FFASSET1" {
+        let start = u64::from_le_bytes(data[data.len() - 24..data.len() - 16].try_into().unwrap()) as usize;
+        if start <= data.len() {
+            data = &data[..start];
+        }
+    }
     if data.starts_with(b"#!") {
         let nl = data.iter().position(|&c| c == b'\n').ok_or("corrupt bundle")?;
         data = &data[nl + 1..];

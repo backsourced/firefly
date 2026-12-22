@@ -99,6 +99,26 @@ pub fn search_dirs(path: &Path) -> Vec<PathBuf> {
     v
 }
 
+/// Dependencies importable by name (`import mathx`): for every project root among `search`
+/// (the importing project and its dependencies), its `[dependencies]` as (name, directory).
+pub fn packages_in(search: &[PathBuf]) -> Vec<(String, String)> {
+    let mut v: Vec<(String, String)> = Vec::new();
+    for s in search {
+        let Ok(text) = std::fs::read_to_string(s.join("firefly.toml")) else { continue };
+        let Ok(m) = parse_manifest(&text) else { continue };
+        for (name, spec) in &m.deps {
+            let d = dep_dir(s, name, spec);
+            if v.iter().any(|x| &x.0 == name) {
+                continue;
+            }
+            if let Ok(c) = d.canonicalize() {
+                v.push((name.clone(), driver::display_path(&c)));
+            }
+        }
+    }
+    v
+}
+
 pub fn project_main(dir: &Path) -> Result<PathBuf, String> {
     let (root, m) = find_project(dir).ok_or("no firefly.toml found here; pass a file, or create a project with `firefly new <name>`")?;
     Ok(root.join(m.main))
@@ -112,7 +132,7 @@ string greet(string who) {
 print(greet("world"))
 "#;
 
-const TEST_TEMPLATE: &str = r#"import "../src/lib"
+const TEST_TEMPLATE: &str = r#"import lib.{greet}
 
 void test_greet() {
     assert(greet("Firefly") == "Hello, Firefly!", "greeting text")
@@ -138,13 +158,109 @@ pub fn scaffold(dir: &Path, name: &str) -> Result<(), String> {
     }
     let w = |p: &str, c: String| std::fs::write(dir.join(p), c).map_err(|e| e.to_string());
     w("firefly.toml", format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nmain = \"src/main.ffx\"\n\n[dependencies]\n# mylib = \"../mylib\"\n# other = \"git:https://example.com/other.git\"\n"))?;
-    w("src/main.ffx", "import \"lib\"\n\nprint(greet(\"world\"))\n".to_string())?;
+    w("src/main.ffx", "import lib\n\nprint(lib.greet(\"world\"))\n".to_string())?;
     w("src/lib.ffx", LIB_TEMPLATE.to_string())?;
     w("tests/basic.ffx", TEST_TEMPLATE.to_string())?;
     w(".gitignore", ".firefly/\nbuild/\n".to_string())?;
     let _ = MAIN_TEMPLATE;
     Ok(())
 }
+
+/// `firefly new --app <name>`: a component UI app (desktop window, or a web page with
+/// `firefly build --target wasm`).
+pub fn scaffold_app(dir: &Path, name: &str) -> Result<(), String> {
+    scaffold(dir, name)?;
+    let title = name.replace('"', "");
+    std::fs::write(dir.join("src/main.ffx"), APP_TEMPLATE.replace("{{TITLE}}", &title)).map_err(|e| e.to_string())
+}
+
+/// `firefly new --game <name>`: a 2D game on the GPU engine.
+pub fn scaffold_game(dir: &Path, name: &str) -> Result<(), String> {
+    scaffold(dir, name)?;
+    let title = name.replace('"', "");
+    std::fs::create_dir_all(dir.join("src/assets")).map_err(|e| e.to_string())?;
+    std::fs::write(dir.join("src/main.ffx"), GAME_TEMPLATE.replace("{{TITLE}}", &title)).map_err(|e| e.to_string())
+}
+
+const APP_TEMPLATE: &str = r#"// A component UI app: `firefly run` opens a window; `firefly build --target wasm src/main.ffx`
+// makes a web page from the same code. Guide: docs/ui.md
+import lib
+
+class Todo {
+    string text
+    bool done
+    Todo(string text) {
+        this.text = text
+        this.done = false
+    }
+}
+
+class App extends Component {
+    State<List<Todo>> items = state(new List<Todo>())
+    State<string> draft = state("")
+
+    void add_item() {
+        if draft.peek().trim() == "" { return }
+        List<Todo> l = items.peek()
+        l.push(new Todo(draft.peek().trim()))
+        items.set(l)
+        draft.set("")
+    }
+
+    View render() {
+        List<View> rows = new List<View>()
+        for i, t in items.get() {
+            Todo item = t
+            rows.push(row([
+                button(if item.done { "Undo" } else { "Done" }, () -> { item.done = !item.done; items.set(items.peek()) }),
+                text(if item.done { "✓ " + item.text } else { item.text }).grow()
+            ]).gap(8).key(i))
+        }
+        return column([
+            heading("{{TITLE}}", 1),
+            text(lib.greet("world")),
+            row([text_input(draft).placeholder("Something to do").grow(), primary_button("Add", () -> add_item())]).gap(8),
+            column(rows).gap(6),
+            caption("{items.get().len()} items")
+        ]).gap(12).padding(24)
+    }
+}
+
+run_app(new App(), title: "{{TITLE}}", width: 480, height: 560)
+"#;
+
+const GAME_TEMPLATE: &str = r#"// A 2D game on the GPU engine: `firefly run` plays it; `firefly build` makes an executable;
+// `firefly build --target wasm src/main.ffx` makes a web page. Guide: docs/gfx.md, docs/games.md
+class MyGame extends Game {
+    Vec2 pos = Vec2(480.0, 270.0)
+    Vec2 coin = Vec2(200.0, 150.0)
+    int score = 0
+
+    MyGame() {
+        title = "{{TITLE}}"
+        width = 960
+        height = 540
+    }
+
+    void update(float dt) {
+        pos = pos + keys.vector("A", "D", "W", "S") * (260.0 * dt)
+        pos = Vec2(clamp(pos.x, 20.0, 940.0), clamp(pos.y, 20.0, 520.0))
+        if (pos - coin).length() < 36.0 {
+            score += 1
+            coin = Vec2(40.0 + rand() * 880.0, 40.0 + rand() * 460.0)
+        }
+    }
+
+    void draw(Renderer r) {
+        r.clear(Color::hex(0x1E2233))
+        r.circle(coin, 12.0, Color::hex(0xFFCC33))
+        r.rect(pos - Vec2(16.0, 16.0), Vec2(32.0, 32.0), Color::hex(0x55AAFF))
+        r.text("Score {score}   (WASD / arrows)", Vec2(16.0, 12.0), 20.0, Color::white())
+    }
+}
+
+run_game(new MyGame())
+"#;
 
 /// `git:<url>` or `git:<url>#<rev>` (rev = tag, branch or commit).
 fn git_spec(spec: &str) -> Option<(String, Option<String>)> {
@@ -336,6 +452,7 @@ pub fn run_tests(files: &[PathBuf]) -> bool {
     let (mut pass, mut fail) = (0, 0);
     let tmp = std::env::temp_dir().join(format!("firefly-test-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&tmp);
+    let mut cleanup: Vec<PathBuf> = Vec::new();
     for f in files {
         let src = std::fs::read_to_string(f).unwrap_or_default();
         let fns = test_fns(&src);
@@ -357,8 +474,17 @@ pub fn run_tests(files: &[PathBuf]) -> bool {
             results.push((f.display().to_string(), r));
         } else {
             let abs = f.canonicalize().unwrap_or_else(|_| f.clone());
+            // inside the project (so the runner sees its source directories and dependencies)
+            let dir = match find_project(&abs) {
+                Some((root, _)) => root.join(".firefly").join(format!("test-{}", std::process::id())),
+                None => tmp.clone(),
+            };
+            let _ = std::fs::create_dir_all(&dir);
+            if dir != tmp {
+                cleanup.push(dir.clone());
+            }
             for t in fns {
-                let runner = tmp.join(format!("{t}.ffx"));
+                let runner = dir.join(format!("{t}.ffx"));
                 let _ = std::fs::write(&runner, format!("import \"{}\"\n{t}()\n", driver::display_path(&abs)));
                 let r = match run_child(&runner) {
                     Ok((0, _, _)) => Outcome { ok: true, detail: String::new() },
@@ -382,6 +508,9 @@ pub fn run_tests(files: &[PathBuf]) -> bool {
         }
     }
     let _ = std::fs::remove_dir_all(&tmp);
+    for d in cleanup {
+        let _ = std::fs::remove_dir_all(d);
+    }
     println!("\n{pass} passed, {fail} failed");
     fail == 0
 }

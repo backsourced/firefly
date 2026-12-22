@@ -1,0 +1,4 @@
+// expect: add a default
+class P { int hp; P() { hp = 1 } }
+P? p = null
+int h = p?.hp

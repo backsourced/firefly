@@ -10,7 +10,9 @@
 
 pub mod paint;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-mod desktop;
+pub mod platform;
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+pub(crate) mod desktop;
 
 use crate::sys::rt_error;
 use crate::text::{mk_string, text};

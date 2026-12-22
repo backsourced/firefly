@@ -17,6 +17,9 @@ use std::collections::HashMap;
 
 const TRUSTED: MemFlagsData = MemFlagsData::trusted();
 
+#[path = "codegen_values.rs"]
+mod values;
+
 fn cl_ty(t: &Ty) -> Option<Type> {
     match t {
         Ty::Void | Ty::Never => None,
@@ -48,13 +51,18 @@ fn is_ptr(t: &Ty) -> bool {
     !matches!(t, Ty::Int | Ty::Float | Ty::Char | Ty::Sized(_) | Ty::F32 | Ty::Bool | Ty::Void | Ty::Never)
 }
 
-fn make_sig<M: Module>(m: &M, params: &[Ty], ret: &Ty) -> Signature {
+/// Value types (see `vlayout.rs`) are passed and returned as one parameter / result per leaf.
+fn make_sig<M: Module>(m: &M, vl: &crate::vlayout::Layout, params: &[Ty], ret: &Ty) -> Signature {
     let mut sig = m.make_signature();
     for p in params {
-        sig.params.push(AbiParam::new(cl_ty(p).unwrap_or(types::I64)));
+        for l in vl.flat(p) {
+            sig.params.push(AbiParam::new(cl_ty(&l).unwrap_or(types::I64)));
+        }
     }
-    if let Some(r) = cl_ty(ret) {
-        sig.returns.push(AbiParam::new(r));
+    for l in vl.flat(ret) {
+        if let Some(r) = cl_ty(&l) {
+            sig.returns.push(AbiParam::new(r));
+        }
     }
     sig
 }
@@ -85,6 +93,10 @@ struct Shared {
     sp_flag: (usize, Option<DataId>),
     /// register-preserving slow path of a poll (x86-64), else `firefly_safepoint` is called
     sp_stub: Option<FuncId>,
+    /// GC write-barrier flag (`firefly_gc_marking`): its address (JIT) or an imported symbol
+    wb_flag: (usize, Option<DataId>),
+    /// register-preserving barrier slow path (x86-64), else `firefly_gc_wb` is called
+    wb_stub: Option<FuncId>,
     /// object files: the stack-trace table the entry point registers (see `define_trace_table`)
     trace_tab: Option<DataId>,
     /// first global to register as a collector root (REPL: earlier ones already are)
@@ -102,7 +114,11 @@ fn compile_all_repl<M: Module>(module: &mut M, prog: &Program, table: &[RtFn], j
         Some(a) => (a, None),
         None => (0, Some(module.declare_data("firefly_safepoint_flag", Linkage::Import, true, false).map_err(|e| e.to_string())?)),
     };
-    let mut sh = Shared { rt: HashMap::new(), fids: Vec::new(), strs: HashMap::new(), classes: HashMap::new(), globals: Vec::new(), devirt: prog.slot_single.clone(), externs: Vec::new(), sp_flag, sp_stub: None, trace_tab: None, roots_from: repl.unwrap_or(0) };
+    let wb_flag = match jit_flag {
+        Some(_) => (firefly_rt::gc::marking_flag_addr(), None),
+        None => (0, Some(module.declare_data("firefly_gc_marking", Linkage::Import, true, false).map_err(|e| e.to_string())?)),
+    };
+    let mut sh = Shared { rt: HashMap::new(), fids: Vec::new(), strs: HashMap::new(), classes: HashMap::new(), globals: Vec::new(), devirt: prog.slot_single.clone(), externs: Vec::new(), sp_flag, sp_stub: None, wb_flag, wb_stub: None, trace_tab: None, roots_from: repl.unwrap_or(0) };
     TRACE_LINES.with(|t| t.borrow_mut().clear());
     if jit_flag.is_none() && crate::debuginfo::trace_on() {
         sh.trace_tab = Some(module.declare_data("firefly_trace_tab", Linkage::Local, false, false).map_err(|e| e.to_string())?);
@@ -111,6 +127,12 @@ fn compile_all_repl<M: Module>(module: &mut M, prog: &Program, table: &[RtFn], j
         let mut sig = module.make_signature();
         sig.call_conv = cranelift_codegen::isa::CallConv::PreserveAll;
         sh.sp_stub = Some(module.declare_function(name, Linkage::Import, &sig).map_err(|e| e.to_string())?);
+    }
+    if let Some((name, _)) = firefly_rt::gc::wb_stub() {
+        let mut sig = module.make_signature();
+        sig.call_conv = cranelift_codegen::isa::CallConv::PreserveAll;
+        sig.params.push(AbiParam::new(types::I64));
+        sh.wb_stub = Some(module.declare_function(name, Linkage::Import, &sig).map_err(|e| e.to_string())?);
     }
     for f in table {
         let mut sig = module.make_signature();
@@ -143,7 +165,7 @@ fn compile_all_repl<M: Module>(module: &mut M, prog: &Program, table: &[RtFn], j
     let symbols = crate::debuginfo::symbol_names(prog);
     for (i, f) in prog.funcs.iter().enumerate() {
         let ptys: Vec<Ty> = f.params.iter().map(|&p| f.var_tys[p].clone()).collect();
-        let sig = make_sig(module, &ptys, &f.ret);
+        let sig = make_sig(module, &prog.vl, &ptys, &f.ret);
         let (name, linkage) = if i == prog.main {
             ("firefly_user_main".to_string(), Linkage::Export)
         } else {
@@ -160,7 +182,7 @@ fn compile_all_repl<M: Module>(module: &mut M, prog: &Program, table: &[RtFn], j
         }
         let id = module.declare_data(&format!("ffglobal_{k}"), Linkage::Local, true, false).map_err(|e| e.to_string())?;
         let mut d = DataDescription::new();
-        d.define(vec![0u8; 8].into_boxed_slice());
+        d.define(vec![0u8; 8 * prog.vl.n(&prog.globals[k])].into_boxed_slice());
         d.set_align(8);
         module.define_data(id, &d).map_err(|e| e.to_string())?;
         sh.globals.push(id);
@@ -190,7 +212,7 @@ fn compile_all_repl<M: Module>(module: &mut M, prog: &Program, table: &[RtFn], j
         }
         module.define_data(vt_id, &d).map_err(|e| e.to_string())?;
         let nf = match prog.adts.get(&vt.ty) {
-            Some(AdtInfo::Struct { fields, .. }) => fields.len(),
+            Some(AdtInfo::Struct { fields, .. }) => prog.vl.nslots(&vt.ty, fields.len()),
             _ => 1,
         };
         sh.classes.insert(vt.ty.clone(), (vt_id, nf));
@@ -200,7 +222,7 @@ fn compile_all_repl<M: Module>(module: &mut M, prog: &Program, table: &[RtFn], j
     for (i, f) in prog.funcs.iter().enumerate() {
         module.clear_context(&mut ctx);
         let ptys: Vec<Ty> = f.params.iter().map(|&p| f.var_tys[p].clone()).collect();
-        ctx.func.signature = make_sig(module, &ptys, &f.ret);
+        ctx.func.signature = make_sig(module, &prog.vl, &ptys, &f.ret);
         ctx.func.name = UserFuncName::user(0, sh.fids[i].as_u32());
         {
             let b = FunctionBuilder::new(&mut ctx.func, &mut fctx);
@@ -217,6 +239,9 @@ fn compile_all_repl<M: Module>(module: &mut M, prog: &Program, table: &[RtFn], j
                 nstr: 0,
                 called: false,
                 cur_line: 0,
+                vl: &prog.vl,
+                gtys: &prog.globals,
+                vvars: HashMap::new(),
             };
             g.gen_function(f, i == prog.main);
             let cfg = g.module.target_config();
@@ -252,6 +277,9 @@ pub fn jit_run(prog: &Program, args: Vec<String>) -> Result<i32, String> {
     if let Some((name, addr)) = firefly_rt::thread::safepoint_stub() {
         builder.symbol(name, addr as *const u8);
     }
+    if let Some((name, addr)) = firefly_rt::gc::wb_stub() {
+        builder.symbol(name, addr as *const u8);
+    }
     let mut module = JITModule::new(builder);
     let fids = compile_all(&mut module, prog, &table, Some(firefly_rt::thread::safepoint_flag_addr()))?;
     module.finalize_definitions().map_err(|e| e.to_string())?;
@@ -277,12 +305,15 @@ pub fn jit_run_repl(prog: &Program, cells: &[usize], new_from: usize) -> Result<
         return Err(format!("cannot load a linked library in the REPL: {e}"));
     }
     let table = firefly_rt::table();
-    let mut builder = JITBuilder::with_flags(&[("opt_level", "speed")], default_libcall_names())
+    let mut builder = JITBuilder::with_flags(&[("opt_level", "speed"), ("enable_multi_ret_implicit_sret", "true")], default_libcall_names())
         .map_err(|e| format!("cannot configure the JIT: {e}"))?;
     for f in &table {
         builder.symbol(f.name, f.addr as *const u8);
     }
     if let Some((name, addr)) = firefly_rt::thread::safepoint_stub() {
+        builder.symbol(name, addr as *const u8);
+    }
+    if let Some((name, addr)) = firefly_rt::gc::wb_stub() {
         builder.symbol(name, addr as *const u8);
     }
     for (k, &c) in cells.iter().enumerate() {
@@ -333,6 +364,8 @@ pub fn no_asm(prog: &Program) -> Result<(), String> {
 fn target_isa(native: bool, extra: &[(&str, &str)]) -> Result<cranelift_codegen::isa::OwnedTargetIsa, String> {
     let mut flags = settings::builder();
     flags.set("opt_level", "speed").map_err(|e| e.to_string())?;
+    // value types return one result per leaf: more than fit in registers go through memory
+    flags.set("enable_multi_ret_implicit_sret", "true").map_err(|e| e.to_string())?;
     // the IR is generated, not hand-written: skip the verifier pass (compile time only)
     flags.set("enable_verifier", "false").map_err(|e| e.to_string())?;
     // 32-byte function alignment: run times no longer depend on where a function happens to land
@@ -379,6 +412,11 @@ struct FnGen<'a, 'm, M: Module> {
     called: bool,
     /// source line of the code being generated (instruction source locations, for traces)
     cur_line: u32,
+    /// value-type layouts, global variable types
+    vl: &'m crate::vlayout::Layout,
+    gtys: &'m [Ty],
+    /// one variable per leaf of each value-typed local (see codegen_values.rs)
+    vvars: HashMap<usize, Vec<Variable>>,
 }
 
 thread_local! {
@@ -480,13 +518,29 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
         let entry = self.b.create_block();
         self.b.append_block_params_for_function_params(entry);
         self.b.switch_to_block(entry);
-        for t in &f.var_tys {
+        for (id, t) in f.var_tys.iter().enumerate() {
             let v = self.b.declare_var(cl_ty(t).unwrap_or(types::I64));
             self.vars.push(v);
+            if self.vl.is_value(t) {
+                let vs: Vec<Variable> = self.vl.flat(t).iter().map(|l| self.b.declare_var(cl_ty(l).unwrap_or(types::I64))).collect();
+                self.vvars.insert(id, vs);
+            }
         }
         let params: Vec<Value> = self.b.block_params(entry).to_vec();
-        for (i, &p) in f.params.iter().enumerate() {
-            self.b.def_var(self.vars[p], params[i]);
+        let mut k = 0;
+        for &p in f.params.iter() {
+            match self.vvars.get(&p).cloned() {
+                Some(vs) => {
+                    for v in vs {
+                        self.b.def_var(v, params[k]);
+                        k += 1;
+                    }
+                }
+                None => {
+                    self.b.def_var(self.vars[p], params[k]);
+                    k += 1;
+                }
+            }
         }
         if let (true, Some(tab)) = (is_main, self.sh.trace_tab) {
             let a = self.global_addr(tab);
@@ -498,6 +552,10 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
                 let id = self.sh.globals[k];
                 let a = self.global_addr(id);
                 self.call_rt("firefly_gc_add_root", &[a]);
+                for j in 1..self.vl.n(&self.gtys[k]) {
+                    let aj = self.b.ins().iadd_imm_s(a, 8 * j as i64);
+                    self.call_rt("firefly_gc_add_root", &[aj]);
+                }
             }
         }
         self.stmts(&f.body);
@@ -575,6 +633,48 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
         }
         self.b.ins().jump(cont, &[]);
         self.b.switch_to_block(cont);
+    }
+
+    /// GC write barrier before overwriting the pointer slot at `slot` (a heap object field or
+    /// element, or a global): one load of `firefly_gc_marking` and a branch; while incremental
+    /// marking runs, a cold call logs the old value (see rt/src/gc.rs).
+    fn write_barrier(&mut self, slot: Value) {
+        if std::env::var_os("FIREFLY_NO_WB").is_some_and(|v| v == "1") {
+            return; // measuring the cost of barriers only: incremental collection is then unsafe
+        }
+        let a = match self.sh.wb_flag {
+            (_, Some(id)) => {
+                let gv = self.module.declare_data_in_func(id, self.b.func);
+                if let cranelift_codegen::ir::GlobalValueData::Symbol { colocated, .. } = &mut self.b.func.global_values[gv] {
+                    *colocated = true;
+                }
+                self.b.ins().symbol_value(types::I64, gv)
+            }
+            (addr, None) => self.iconst(addr as i64),
+        };
+        let f = self.b.ins().atomic_load(types::I64, TRUSTED, a);
+        let slow = self.b.create_block();
+        let cont = self.b.create_block();
+        self.b.ins().brif(f, slow, &[], cont, &[]);
+        self.b.set_cold_block(slow);
+        self.b.switch_to_block(slow);
+        match self.sh.wb_stub {
+            Some(id) => {
+                let r = self.module.declare_func_in_func(id, self.b.func);
+                self.b.ins().call(r, &[slot]);
+            }
+            None => {
+                self.call_rt("firefly_gc_wb", &[slot]);
+            }
+        }
+        self.b.ins().jump(cont, &[]);
+        self.b.switch_to_block(cont);
+    }
+
+    /// `write_barrier` for the slot at `base + off`.
+    fn barrier_at(&mut self, base: Value, off: i32) {
+        let slot = if off == 0 { base } else { self.b.ins().iadd_imm_s(base, off as i64) };
+        self.write_barrier(slot);
     }
 
     fn fref(&mut self, id: FuncId) -> FuncRef {
@@ -974,6 +1074,9 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
 
     fn stmt_at(&mut self, s: &TStmt) {
         self.open();
+        if self.value_stmt(s) {
+            return;
+        }
         match s {
             TStmt::Let(id, init) => {
                 let v = match init {
@@ -992,6 +1095,9 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
             TStmt::SetGlobal(g, e) => {
                 let v = self.val(e);
                 let a = self.global_addr(self.sh.globals[*g]);
+                if is_ptr(&e.ty) {
+                    self.write_barrier(a);
+                }
                 self.store_slot(v, &e.ty, a, 0);
             }
             TStmt::SetIndex { arr, idx, op, val, line } => {
@@ -1011,11 +1117,17 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
                         self.binop(*bop, &el, old, v, *line)
                     }
                 };
+                if is_ptr(&el) {
+                    self.barrier_at(addr, 8);
+                }
                 self.store_elem(nv, &el, addr, 8);
             }
             TStmt::SetField { obj, idx, val } => {
                 let o = self.val(obj);
                 let v = self.val(val);
+                if is_ptr(&val.ty) {
+                    self.barrier_at(o, 8 * *idx as i32);
+                }
                 self.store_slot(v, &val.ty, o, 8 * *idx as i32);
             }
             TStmt::Expr(e) => {
@@ -1125,6 +1237,7 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
     fn pat(&mut self, p: &TPatN, v: Value, fail: Block) {
         match &p.pat {
             TPat::Wild => {}
+            TPat::Bind(id) if self.vvars.contains_key(id) => self.unbox_into(*id, v),
             TPat::Bind(id) => self.b.def_var(self.vars[*id], v),
             TPat::Int(n) => {
                 let c = self.b.ins().icmp_imm_s(IntCC::Equal, v, *n);
@@ -1183,6 +1296,18 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
     }
 
     fn expr_at(&mut self, e: &TExpr) -> Option<Value> {
+        self.open();
+        if self.vl.is_value(&e.ty) {
+            // a value type wanted as one word: a fresh heap copy (see vlayout.rs)
+            let n = self.vl.n(&e.ty);
+            let vs = self.vread(e, 0, n);
+            return Some(self.boxv(&e.ty, &vs));
+        }
+        self.expr_word(e)
+    }
+
+    /// An expression as one word (value types only reach here from `vread`'s fallback).
+    fn expr_word(&mut self, e: &TExpr) -> Option<Value> {
         self.open();
         let line = e.line;
         match &e.kind {
@@ -1248,44 +1373,8 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
                 self.b.switch_to_block(end);
                 Some(self.b.block_params(end)[0])
             }
-            TK::Call(FnRef::Done(idx), args) => {
-                let vals: Vec<Value> = args.iter().map(|a| self.val(a)).collect();
-                let r = self.fref(self.sh.fids[*idx]);
-                let call = self.b.ins().call(r, &vals);
-                self.b.inst_results(call).first().copied()
-            }
+            TK::Call(FnRef::Done(_), _) | TK::CallClosure(..) | TK::CallVirtual { .. } => self.call_vals(e).first().copied(),
             TK::Call(FnRef::Pending(..), _) | TK::FuncValue(_) => unreachable!("resolved by the checker"),
-            TK::CallClosure(f, args) => {
-                let fv = self.val(f);
-                let mut vals = vec![fv];
-                let mut ptys = vec![Ty::Int];
-                for a in args {
-                    vals.push(self.val(a));
-                    ptys.push(a.ty.clone());
-                }
-                let sig = make_sig(&*self.module, &ptys, &e.ty);
-                let sigref = self.b.import_signature(sig);
-                let fptr = self.b.ins().load(types::I64, TRUSTED, fv, 0);
-                self.called = true;
-                let call = self.b.ins().call_indirect(sigref, fptr, &vals);
-                self.b.inst_results(call).first().copied()
-            }
-            TK::CallVirtual { slot, args } => {
-                let vals: Vec<Value> = args.iter().map(|a| self.val(a)).collect();
-                if let Some(f) = self.sh.devirt[*slot] {
-                    let r = self.fref(self.sh.fids[f]);
-                    let call = self.b.ins().call(r, &vals);
-                    return self.b.inst_results(call).first().copied();
-                }
-                let ptys: Vec<Ty> = args.iter().map(|a| a.ty.clone()).collect();
-                let sig = make_sig(&*self.module, &ptys, &e.ty);
-                let sigref = self.b.import_signature(sig);
-                let vt = self.b.ins().load(types::I64, TRUSTED, vals[0], 0);
-                let fptr = self.b.ins().load(types::I64, TRUSTED, vt, 8 * (1 + *slot as i32));
-                self.called = true;
-                let call = self.b.ins().call_indirect(sigref, fptr, &vals);
-                self.b.inst_results(call).first().copied()
-            }
             TK::Global(g) => {
                 let a = self.global_addr(self.sh.globals[*g]);
                 Some(self.load_slot(&e.ty, a, 0))
@@ -1317,6 +1406,8 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
                 let addr = self.arr_addr(av, iv, line, &e.ty, checked);
                 Some(self.load_elem(&e.ty, addr, 8))
             }
+            TK::ArrLit(xs) if matches!(&e.ty, Ty::Array(t) if self.vl.is_value(t)) => Some(self.value_arr_lit(e, xs)),
+            TK::StructNew(fs) if self.vl.has_inline(&e.ty) => Some(self.value_struct_new(e, fs)),
             TK::InBounds(x) => self.expr(x),
             TK::ArrLit(xs) => {
                 let n = self.iconst(xs.len() as i64);
@@ -1353,8 +1444,13 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
                 Some(p)
             }
             TK::Field(o, idx) => {
+                if self.vl.is_value(&o.ty) {
+                    let (s, _) = self.vl.field(&o.ty, *idx);
+                    return self.vread(o, s, 1).first().copied();
+                }
                 let ov = self.val(o);
-                Some(self.load_slot(&e.ty, ov, 8 * *idx as i32))
+                let slot = self.vl.slot(&o.ty, *idx);
+                Some(self.load_slot(&e.ty, ov, 8 * slot as i32))
             }
             TK::Match { scrut, arms } => {
                 let sv = self.val(scrut);
@@ -1609,13 +1705,16 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
                 let ix = self.val(i);
                 let v = self.val(&args[2]);
                 let addr = self.list_addr(l, ix, line, checked);
+                if is_ptr(&args[2].ty) {
+                    self.write_barrier(addr);
+                }
                 self.store_slot(v, &args[2].ty, addr, 0);
                 None
             }
             Intr::ArrNew => {
                 let n = self.val(&args[0]);
                 let flags = self.iconst(match &e.ty {
-                    Ty::Array(t) => arr_flags(t),
+                    Ty::Array(t) => self.vl.arr_flags(t),
                     _ => 0,
                 });
                 let l = self.iconst(line as i64);
@@ -1630,7 +1729,7 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
                     Ty::Map(k, v) => ((**k).clone(), (**v).clone()),
                     t => unreachable!("MapNew of {t:?}"),
                 };
-                let kind = self.iconst((k == Ty::Str) as i64);
+                let kind = self.iconst(self.vl.map_kind(&k));
                 let kp = self.iconst(is_ptr(&k) as i64);
                 let vp = self.iconst(is_ptr(&v) as i64);
                 self.call_rt("firefly_map_new", &[kind, kp, vp])

@@ -1,0 +1,11 @@
+// Shared by the browser client and the server: the messages that travel over the WebSocket,
+// as JSON derived by the compiler (`to_json(x)`, `T::from_json(text)`).
+
+// client -> server
+struct Say { string name, string text }
+
+// server -> client: a chat line, or a presence update ("ada joined", online count)
+struct Line { int id, string name, string text }
+struct Event { string kind, List<Line> lines, int online }
+
+string chat_path() { return "/ws" }

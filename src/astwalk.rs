@@ -184,7 +184,12 @@ pub fn analyse(items: &Items, main: &[Stmt]) -> (HashSet<String>, HashSet<String
     for im in &items.impls {
         fns.extend(im.methods.iter());
     }
-    for c in &items.classes {
+    // the standard library (file 1) never refers to the program's top-level variables: its
+    // methods' bare field names (`a`, `b`, `pos`...) must not make same-named user variables
+    // globals (globals are slower: reloaded in loops, no bounds-check elimination)
+    let user = |line: u32| (line >> 20) != 1;
+    fns.retain(|f| user(f.line));
+    for c in items.classes.iter().filter(|c| user(c.line)) {
         fns.extend(c.methods.iter());
         fns.extend(c.ctors.iter());
         for f in &c.fields {
@@ -201,7 +206,7 @@ pub fn analyse(items: &Items, main: &[Stmt]) -> (HashSet<String>, HashSet<String
     for t in &items.traits {
         fns.extend(t.methods.iter());
     }
-    for f in fns {
+    for f in fns.into_iter().filter(|f| user(f.line)) {
         let mut sc = Scan::default();
         sc.func(f);
         for u in &sc.used {

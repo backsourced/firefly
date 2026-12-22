@@ -1,0 +1,33 @@
+Vec2 { x: 1.0, y: 2.0 } Vec2 { x: 10.0, y: 2.5 }
+Vec2 { x: 2.0, y: 1.0 }
+inside 99.0
+after 1.0
+Vec2 { x: 11.0, y: 4.5 } Vec2 { x: -9.0, y: -0.5 } Vec2 { x: 2.0, y: 4.0 } Vec2 { x: -1.0, y: -2.0 } 15.0 true true Vec2 { x: 0.0, y: 0.0 }
+Vec2 { x: 5.0, y: 2.0 } Vec2 { x: 1.0, y: 2.0 }
+2.0 7.0 -1.0 0.0
+Vec2 { x: 10.5, y: 1.0 } Vec2 { x: 1.0, y: 2.0 } 1.5 Vec2 { x: 10.5, y: -5.0 }
+3 Vec2 { x: 4.0, y: 0.0 } Vec2 { x: 1.0, y: 3.0 } Vec2 { x: 5.0, y: 3.0 }
+1.0 100.0
+[Vec2 { x: 2.0, y: 4.0 }, Vec2 { x: 6.0, y: 8.0 }]
+Vec2 { x: 1.0, y: 1.0 } Vec2 { x: 9.0, y: 1.0 } 2
+[Vec2 { x: 9.0, y: 1.0 }, Vec2 { x: 2.0, y: 2.0 }] [10.0, 4.0]
+Vec2 { x: 3.0, y: 4.0 } false
+2 big tree true false
+Some(Vec2 { x: 5.0, y: 6.0 }) None
+found 5.0
+Vec2 { x: 1.0, y: 0.0 } 3
+0.0 6.0
+Vec2 { x: 2.0, y: 3.0 }
+Vec2 { x: 3.0, y: 4.0 }
+Vec2 { x: 1.0, y: 2.0 } Vec2 { x: 0.0, y: 2.5 }
+Vec2 { x: 1.0, y: 2.0 }
+item7 item199 199
+Vec2 { x: 0.0, y: 1.5 }
+Vec2 { x: 2.0, y: 4.0 }
+Vec2 { x: 0.5, y: 1.0 }
+Vec2 { x: 2.0, y: 2.0 }
+caught negative
+{"x":1.0,"y":2.0} {"lo":{"x":0.0,"y":0.0},"hi":{"x":2.0,"y":3.0}}
+Ok(Vec2 { x: 1.5, y: -2.0 })
+Vec2 ["x", "y"]
+10.44 m/s

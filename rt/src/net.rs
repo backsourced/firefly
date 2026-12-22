@@ -73,6 +73,14 @@ fn new_conn(s: TcpStream) -> i64 {
     insert(Sock::Stream(Arc::new(Conn { stream: s, buf: Mutex::new(Vec::new()) })))
 }
 
+/// A duplicate of a listening socket (for the event-driven server core, server.rs).
+pub(crate) fn take_listener(h: i64) -> Option<TcpListener> {
+    match get(h) {
+        Some(Sock::Listener(l)) => l.try_clone().ok(),
+        _ => None,
+    }
+}
+
 fn find(h: &[u8], n: &[u8]) -> Option<usize> {
     h.windows(n.len()).position(|w| w == n)
 }
@@ -474,6 +482,20 @@ fn fetch(method: &str, url: &str, headers: &[Vec<u8>], body: &[u8], timeout: Opt
         let mut s = tcp;
         exchange(&mut s, &req, head_only, max)
     }
+}
+
+/// (host, port, path) of an http(s) URL, for the WebSocket client.
+pub(crate) fn parse_url_pub(u: &str) -> Result<(String, u16, String), String> {
+    parse_url(u).map(|u| (u.host, u.port, u.path))
+}
+pub(crate) fn connect_pub(host: &str, port: u16, timeout: Option<Duration>) -> Result<TcpStream, String> {
+    connect(host, port, timeout)
+}
+pub(crate) fn tls_config_pub() -> Result<Arc<rustls::ClientConfig>, String> {
+    tls_config()
+}
+pub(crate) fn list_strings_pub(l: i64) -> Vec<Vec<u8>> {
+    list_strings(l)
 }
 
 // ------------------------------------------------------------------ dates
