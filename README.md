@@ -1093,7 +1093,7 @@ in exactly the pattern that loses objects without a barrier. It crashes with
 | Platform | Status |
 |----------|--------|
 | Linux x86-64 | fully tested — all suites and benchmarks run here (also in a real X11 window and headless Chrome) |
-| macOS, Windows, ARM64 (full runtime) | **not working yet.** On real machines, 0.7.0 did not build on Windows, and on an ARM64 Mac it built but `firefly build` could not link programs. See [compatibility.md](docs/compatibility.md#platforms). |
+| macOS, Windows, ARM64 (full runtime) | **not supported yet**, but tried on real machines: see [compatibility.md](docs/compatibility.md#platforms). |
 | Linux arm64, Windows, macOS (cross-compiled) | `firefly build --target <os-arch>` from any host, with the C runtime — see "Cross-compiling" below. |
 
 If you build on macOS or Windows and hit a problem, it is almost certainly in the linker flags

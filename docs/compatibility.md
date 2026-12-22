@@ -34,11 +34,11 @@ program, or code in `unsafe` and `asm` blocks that depends on those.
 
 A platform is **supported** only after the full test suite has run on a real machine of that kind.
 
-| Platform | Status in 0.7 |
+| Platform | Status in 0.8 |
 | --- | --- |
 | Linux, x86-64 | **Supported.** The full test suite was run for this release. The ready-to-run download needs glibc 2.28 or newer. |
 | Web browsers and Node (WebAssembly) | **Tested in Chrome and Node** on Linux. Firefox and Safari are untested. |
-| Linux, ARM64 | Untested in 0.7. Earlier versions were run only in an emulator. |
-| Windows, x86-64 | **Does not work yet.** Building 0.7.0 with the Microsoft toolchain failed on a real machine. |
-| macOS, ARM64 | **Not supported yet.** 0.7.0 was built on a real Mac and its runtime tests passed, but `firefly build` failed to link programs. |
+| Linux, ARM64 | Untested in 0.8. Earlier versions were run only in an emulator. |
+| Windows, x86-64 | **Not supported yet.** On a real machine Firefly builds and `firefly run` works, but `firefly build` failed to link programs. |
+| macOS, ARM64 | **Not supported yet.** On a real Mac `firefly run` and `firefly build` work, but the full test suite has not passed. |
 | macOS, Intel | Untested. |
