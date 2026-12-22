@@ -537,6 +537,7 @@ static void end_marking(void) {
     nlarges = 0;
     live = marked;
     phase = SWEEPING;
+    ff_text_forget();
     since = 0;
     st_cycles++;
     size_t mt = min_threshold();

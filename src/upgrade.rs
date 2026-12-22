@@ -9,6 +9,11 @@
 //!   (`extern struct`, the C layout, stays)
 //! * `impl P { ... }` blocks for a class defined in the same file move into the class body:
 //!   `T f(self, int a)` -> `T f(int a)`, a method without `self` -> `static T f(...)`
+//!
+//! Rewrites (0.7, text is counted in characters):
+//! * `"Content-Length: {body.len()}"` and `x["Content-Length"] = str(body.len())` ->
+//!   `body.byte_len()`: that header counts bytes
+//! * `load_int(addr_of(s), 0)`, the old way to read a string's length -> `s.byte_len()`
 
 use crate::lexer::{lex, Tok};
 use std::path::{Path, PathBuf};
@@ -25,7 +30,41 @@ struct Edit {
 pub fn upgrade_source(src: &str) -> Result<(String, usize), String> {
     let (a, n1) = token_rewrites(src)?;
     let (b, n2) = merge_impls(&a)?;
-    Ok((b, n1 + n2))
+    let (c, n3) = byte_lengths(&b);
+    Ok((c, n1 + n2 + n3))
+}
+
+/// Lengths that mean bytes (0.7). These are inside strings too (`"...{body.len()}"`), so this
+/// works on the text of code lines, not on tokens.
+fn byte_lengths(src: &str) -> (String, usize) {
+    let mut n = 0;
+    let mut out: Vec<String> = Vec::new();
+    for line in src.split('\n') {
+        let mut l = line.to_string();
+        if !l.trim_start().starts_with("//") {
+            if let Some(at) = l.to_ascii_lowercase().find("content-length") {
+                let (head, tail) = l.split_at(at);
+                let k = tail.matches(".len()").count();
+                if k > 0 {
+                    n += k;
+                    l = format!("{head}{}", tail.replace(".len()", ".byte_len()"));
+                }
+            }
+            const OLD: &str = "load_int(addr_of(";
+            while let Some(a) = l.find(OLD) {
+                let rest = &l[a + OLD.len()..];
+                let Some(e) = rest.find(')') else { break };
+                let name = rest[..e].trim().to_string();
+                let simple = !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '.');
+                let after = rest[e + 1..].replacen(' ', "", 1);
+                let Some(end) = after.strip_prefix(",0)").filter(|_| simple) else { break };
+                n += 1;
+                l = format!("{}{name}.byte_len(){end}", &l[..a]);
+            }
+        }
+        out.push(l);
+    }
+    (out.join("\n"), n)
 }
 
 /// Char offset of every line start.
@@ -398,6 +437,15 @@ pub fn run(args: &[String]) -> Result<bool, String> {
 #[cfg(test)]
 mod tests {
     use super::upgrade_source;
+
+    #[test]
+    fn byte_lengths() {
+        let src = "h[\"Content-Length\"] = str(body.len())\nwrite(\"Content-Length: {body.len()}\\r\\n\")\nunsafe { print(load_int(addr_of(s), 0), load_int(addr_of(s), 8)) }\nint n = body.len()\n";
+        let want = "h[\"Content-Length\"] = str(body.byte_len())\nwrite(\"Content-Length: {body.byte_len()}\\r\\n\")\nunsafe { print(s.byte_len(), load_int(addr_of(s), 8)) }\nint n = body.len()\n";
+        let (out, n) = upgrade_source(src).unwrap();
+        assert_eq!((out.as_str(), n), (want, 3));
+        assert_eq!(upgrade_source(&out).unwrap().1, 0);
+    }
 
     #[test]
     fn removes_new_but_not_in_strings_or_comments() {

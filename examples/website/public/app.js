@@ -507,6 +507,9 @@ const fireflyGfx = null; // the program does not use the game engine
 
 const isNode = typeof process !== "undefined" && !!(process.versions && process.versions.node);
 
+/** A runtime error on its way to the `try` that catches it. */
+const FAULT = new Error("runtime error");
+
 export class FireflyExit extends Error {
   constructor(code) {
     super(`program exited with code ${code}`);
@@ -746,7 +749,24 @@ export async function load(options = {}) {
     const codes = { ENOENT: "No such file or directory (os error 2)", EACCES: "Permission denied (os error 13)", EISDIR: "Is a directory (os error 21)", ENOTDIR: "Not a directory (os error 20)", EEXIST: "File exists (os error 17)" };
     lastError = codes[e.code] || e.message;
   };
+  let catching = 0;
   const firefly = {
+    // run a closure; 1 when it ended with a runtime error (rt-c/sys.c keeps the message)
+    catch(closure) {
+      const depth = catching++;
+      try {
+        x.ff_call_closure0(closure);
+        return 0;
+      } catch (e) {
+        if (e === FAULT) return 1;
+        throw e;
+      } finally {
+        catching = depth;
+      }
+    },
+    fault() {
+      if (catching > 0) throw FAULT;
+    },
     file_read(p, n) {
       const path = str(p, n);
       try {
@@ -882,7 +902,7 @@ export async function load(options = {}) {
       const sock = net.ws.get(Number(id));
       if (!sock || sock.readyState !== 1) return 0;
       const p = Number(data);
-      const n = p ? Number(dv().getBigInt64(p, true)) : 0;
+      const n = p ? dv().getUint32(p, true) : 0;
       const bytes = p ? u8().slice(p + 8, p + 8 + n) : new Uint8Array(0);
       sock.send(binary ? bytes : new TextDecoder().decode(bytes));
       return 1;
@@ -986,7 +1006,7 @@ export async function load(options = {}) {
   const readString = (ptr) => {
     ptr = Number(ptr);
     if (!ptr) return "";
-    const n = Number(dv().getBigInt64(ptr, true));
+    const n = dv().getUint32(ptr, true) /* low word: length without the flags */;
     return new TextDecoder().decode(u8().slice(ptr + 8, ptr + 8 + n));
   };
   const newString = (s) => {

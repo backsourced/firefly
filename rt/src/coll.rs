@@ -11,6 +11,8 @@
 use crate::gc::{alloc, store_ptr, wb};
 use crate::sys::rt_error;
 use crate::text::bytes;
+use crate::thread::MULTI;
+use std::sync::atomic::{AtomicU32, Ordering::*};
 
 #[inline]
 unsafe fn rd(p: i64, word: usize) -> i64 {
@@ -119,6 +121,55 @@ struct MapObj {
     kind: i64, // 0 = compare keys as 64-bit values, 1 = strings by content, 2 | (n << 8) = n-byte boxed values bytewise
     kptr: i64,
     vptr: i64,
+    busy: AtomicU32, // see `Writing`
+}
+
+// ------------------------------------------------- misuse from several threads
+
+/// Marks a list or map as being changed. Collections are not synchronized; without this, two
+/// threads changing one at the same time would corrupt memory. Changes exclude each other, and
+/// the thread that comes second gets an error that names the problem. Reading during a change is
+/// detected for maps when it is seen to overlap. Programs with a single thread skip all of it.
+struct Writing(Option<&'static AtomicU32>);
+
+const SHARED: &str = "changed by two threads at the same time; protect it with a Mutex, or give each thread its own";
+
+impl Writing {
+    #[inline(always)]
+    fn begin(busy: &'static AtomicU32, what: &str, line: i64) -> Writing {
+        if !MULTI.load(Relaxed) {
+            return Writing(None);
+        }
+        if busy.swap(1, Acquire) != 0 {
+            rt_error(line, &format!("this {what} was {SHARED}"));
+        }
+        Writing(Some(busy))
+    }
+    /// The flag of a list: the upper half of its `flags` word.
+    #[inline(always)]
+    unsafe fn list(l: i64, line: i64) -> Writing {
+        Writing::begin(&*((l as *const AtomicU32).add(7)), "list", line)
+    }
+    #[inline(always)]
+    unsafe fn map(mp: i64) -> Writing {
+        Writing::begin(&*std::ptr::addr_of!((*(mp as *const MapObj)).busy), "map", 0)
+    }
+}
+
+impl Drop for Writing {
+    #[inline(always)]
+    fn drop(&mut self) {
+        if let Some(b) = self.0 {
+            b.store(0, Release);
+        }
+    }
+}
+
+#[inline(always)]
+unsafe fn check_map_read(mp: i64) {
+    if MULTI.load(Relaxed) && m(mp).busy.load(Acquire) != 0 {
+        rt_error(0, "this map was read by one thread while another was changing it; protect it with a Mutex");
+    }
 }
 
 fn splitmix(mut x: u64) -> u64 {
@@ -239,6 +290,24 @@ unsafe fn map_rebuild(mp: i64, new_cap: i64) {
     wb(&mo.idx);
     std::ptr::write(m(mp), tmp);
     std::hint::black_box((old_keys, old_vals, old_live));
+}
+
+#[inline(always)]
+unsafe fn list_push(l: i64, v: i64) {
+    let (len, cap) = (rd(l, 0), rd(l, 1));
+    if len == cap {
+        let ncap = if cap == 0 { 4 } else { cap * 2 };
+        let nd = alloc(ncap as usize * 8, rd(l, 3) & 1 != 0) as i64;
+        let od = rd(l, 2);
+        if len > 0 {
+            std::ptr::copy_nonoverlapping(od as *const i64, nd as *mut i64, len as usize);
+        }
+        store_ptr((l as *mut i64).add(2), nd);
+        wr(l, 1, ncap);
+    }
+    let d = rd(l, 2);
+    *(d as *mut i64).add(len as usize) = v;
+    wr(l, 0, len + 1);
 }
 
 crate::rt_functions! { table_coll;
@@ -384,26 +453,16 @@ crate::rt_functions! { table_coll;
     }
     fn firefly_list_push(l: i64, v: i64) {
         unsafe {
-            let (len, cap) = (rd(l, 0), rd(l, 1));
-            if len == cap {
-                let ncap = if cap == 0 { 4 } else { cap * 2 };
-                let nd = alloc(ncap as usize * 8, rd(l, 3) & 1 != 0) as i64;
-                let od = rd(l, 2);
-                if len > 0 {
-                    std::ptr::copy_nonoverlapping(od as *const i64, nd as *mut i64, len as usize);
-                }
-                store_ptr((l as *mut i64).add(2), nd);
-                wr(l, 1, ncap);
-            }
-            let d = rd(l, 2);
-            *(d as *mut i64).add(len as usize) = v;
-            wr(l, 0, len + 1);
+            let _w = Writing::list(l, 0);
+            list_push(l, v);
         }
     }
     fn firefly_list_pop(l: i64, line: i64) -> i64 {
         unsafe {
+            let w = Writing::list(l, line);
             let len = rd(l, 0);
             if len == 0 {
+                drop(w);
                 rt_error(line, "pop from an empty list");
             }
             let d = rd(l, 2);
@@ -415,11 +474,13 @@ crate::rt_functions! { table_coll;
     }
     fn firefly_list_insert(l: i64, i: i64, v: i64, line: i64) {
         unsafe {
+            let w = Writing::list(l, line);
             let len = rd(l, 0);
             if i < 0 || i > len {
+                drop(w);
                 rt_error(line, &format!("insert index {i} is out of bounds for list of length {len}"));
             }
-            firefly_list_push(l, 0);
+            list_push(l, 0);
             let d = rd(l, 2) as *mut i64;
             let mut k = len;
             while k > i {
@@ -432,8 +493,10 @@ crate::rt_functions! { table_coll;
     }
     fn firefly_list_remove(l: i64, i: i64, line: i64) -> i64 {
         unsafe {
+            let w = Writing::list(l, line);
             let len = rd(l, 0);
             if i < 0 || i >= len {
+                drop(w);
                 rt_error(line, &format!("remove index {i} is out of bounds for list of length {len}"));
             }
             let d = rd(l, 2) as *mut i64;
@@ -449,6 +512,7 @@ crate::rt_functions! { table_coll;
     }
     fn firefly_list_clear(l: i64) {
         unsafe {
+            let _w = Writing::list(l, 0);
             wr(l, 0, 0);
             wr(l, 1, 0);
             store_ptr((l as *mut i64).add(2), 0);
@@ -472,10 +536,14 @@ crate::rt_functions! { table_coll;
         unsafe { m(mp).len }
     }
     fn firefly_map_has(mp: i64, key: i64) -> i64 {
-        unsafe { map_find(m(mp), key).is_some() as i64 }
+        unsafe {
+            check_map_read(mp);
+            map_find(m(mp), key).is_some() as i64
+        }
     }
     fn firefly_map_get(mp: i64, key: i64, line: i64) -> i64 {
         unsafe {
+            check_map_read(mp);
             match map_find(m(mp), key) {
                 Some(e) => *(m(mp).vals as *const i64).add(e),
                 None => rt_error(line, "key not found in map"),
@@ -484,6 +552,7 @@ crate::rt_functions! { table_coll;
     }
     fn firefly_map_set(mp: i64, key: i64, val: i64) {
         unsafe {
+            let _w = Writing::map(mp);
             if let Some(e) = map_find(m(mp), key) {
                 store_ptr((m(mp).vals as *mut i64).add(e), val);
                 return;
@@ -505,6 +574,7 @@ crate::rt_functions! { table_coll;
     }
     fn firefly_map_remove(mp: i64, key: i64) -> i64 {
         unsafe {
+            let _w = Writing::map(mp);
             match map_find(m(mp), key) {
                 Some(e) => {
                     let mo = m(mp);
@@ -519,6 +589,7 @@ crate::rt_functions! { table_coll;
     }
     fn firefly_map_clear(mp: i64) {
         unsafe {
+            let _w = Writing::map(mp);
             let mo = m(mp);
             mo.len = 0;
             map_alloc_tables(mo, 8);

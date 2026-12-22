@@ -15,6 +15,6 @@ unsafe {
 string s = "hello"
 unsafe {
     int a = addr_of(s)
-    int n = load_int(a, 0)
-    print("string length word:", n)
+    // the first word holds the length and flags; the text follows
+    print("string bytes:", s.byte_len(), load_byte(a, 8), load_byte(a, 12))
 }

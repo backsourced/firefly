@@ -50,7 +50,11 @@ impl Checker {
             let id = self.class_ids[&c];
             let ct = Ty::Adt(c.clone(), vec![]);
             let test = mk(TK::Intr(Intr::Rt("firefly_is_instance", false), vec![var(Ty::Int), mk(TK::Int(id), Ty::Int, line)]), Ty::Bool, line);
-            let then = f(self, var(ct))?;
+            let val = match self.unbox_ty(&ct) {
+                Some(_) => self.unbox_value(var(ct.clone()), &ct, line),
+                None => var(ct),
+            };
+            let then = f(self, val)?;
             acc = mk(TK::If(bx(test), bx(then), bx(acc)), rty.clone(), line);
         }
         Ok(mk(TK::Block(vec![TStmt::Let(tmp, Some(v))], bx(acc)), rty, line))
@@ -178,6 +182,15 @@ impl Checker {
     }
 
     fn debug_of(&mut self, v: TExpr, line: u32, col: u32) -> Result<TExpr> {
+        if self.nullable_inner(&v.ty).is_some() {
+            let nt = v.ty.clone();
+            let tmp = self.new_var(nt.clone());
+            let isnull = mk(TK::Intr(Intr::IsNull, vec![mk(TK::Var(tmp), nt.clone(), line)]), Ty::Bool, line);
+            let x = self.unwrap(mk(TK::Var(tmp), nt, line));
+            let text = self.debug_of(x, line, col)?;
+            let r = mk(TK::If(bx(isnull), bx(s("null", line)), bx(text)), Ty::Str, line);
+            return Ok(mk(TK::Block(vec![TStmt::Let(tmp, Some(v))], bx(r)), Ty::Str, line));
+        }
         let t = self.deep_nn(&v.ty);
         if super::zonk::has_var(&t) {
             return err(line, col, "the type of this value is not known yet; add a type annotation");

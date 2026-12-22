@@ -1497,7 +1497,7 @@ void main() { vec4 c = texture(u_tex, vec2(v_uv.x, 1.0 - v_uv.y)); o = vec4(to_s
       // not decoded ahead (Node): sizes from the header
       const p = Number(data) >>> 0;
       if (p) {
-        const n = Number(new DataView(u8().buffer).getBigInt64(p, true));
+        const n = new DataView(u8().buffer).getUint32(p, true);
         const dims = imageDims(u8().slice(p + 8, p + 8 + n));
         if (dims) { R.textures.push({ w: dims[0], h: dims[1], nearest: G.pixelArt, pixels: null, version: 1 }); return R.textures.length - 1; }
       }

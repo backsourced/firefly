@@ -13,6 +13,8 @@ use std::rc::Rc;
 
 mod asm;
 mod bounds;
+mod boxes;
+use nulls::{cell_ty, uncell};
 mod builtins;
 pub(crate) use builtins::builtin_names;
 mod class;
@@ -156,11 +158,13 @@ pub struct State {
     pub lambdas: Vec<usize>,
     pub const_depth: u32,
     pub zline: u32,
+    /// types handled as references before they were known: `T?` with `T` still open (nulls.rs)
+    pub must_ref: Vec<(Ty, u32)>,
 }
 
 impl State {
     pub fn new(env: HashMap<String, Ty>) -> Self {
-        State { vars: Vec::new(), ctxs: Vec::new(), env, lambdas: Vec::new(), const_depth: 0, zline: 0 }
+        State { vars: Vec::new(), ctxs: Vec::new(), env, lambdas: Vec::new(), const_depth: 0, zline: 0, must_ref: Vec::new() }
     }
 }
 
@@ -306,6 +310,7 @@ impl Checker {
         let (_free_ovl, meth_ovl) = overload::overloaded_names(&items);
         ck.method_ovl = meth_ovl;
 
+        let boxes = boxes::object_classes(&items);
         for s in items.structs {
             if let Err(e) = ck.check_type_name_free(&s.name, s.line, s.col) {
                 diag::report(e);
@@ -359,6 +364,11 @@ impl Checker {
         }
         let class_items = items.classes.clone();
         for c in items.classes {
+            if let Err(e) = ck.add_class(c) {
+                diag::report(e);
+            }
+        }
+        for c in boxes {
             if let Err(e) = ck.add_class(c) {
                 diag::report(e);
             }
@@ -607,6 +617,13 @@ impl Checker {
                 None => break,
             }
         }
+        // `int?`: a reference to a cell (see nulls.rs)
+        if let Ty::Nullable(x) = &t {
+            let x = self.shallow(x);
+            if self.is_scalar(&x) {
+                return Ty::Nullable(Box::new(cell_ty(x)));
+            }
+        }
         t
     }
 
@@ -651,7 +668,8 @@ impl Checker {
                 true
             }
             (Ty::Never, _) | (_, Ty::Never) => true,
-            (Ty::Array(x), Ty::Array(y)) | (Ty::List(x), Ty::List(y)) | (Ty::Nullable(x), Ty::Nullable(y)) => self.unify(&x, &y),
+            (Ty::Array(x), Ty::Array(y)) | (Ty::List(x), Ty::List(y)) => self.unify(&x, &y),
+            (Ty::Nullable(x), Ty::Nullable(y)) => self.unify(&uncell(*x), &uncell(*y)),
             (Ty::Map(k1, v1), Ty::Map(k2, v2)) => self.unify(&k1, &k2) && self.unify(&v1, &v2),
             (Ty::Tuple(a), Ty::Tuple(b)) => {
                 a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| self.unify(x, y))
@@ -1083,8 +1101,10 @@ impl Checker {
     pub fn pop_scope(&mut self) {
         let c = self.ctx();
         c.scopes.pop();
+        // what the block found out ends with it; what it assigned null to stays unknown
         if let Some(n) = c.narrow_saved.pop() {
-            c.narrowed = n;
+            let after = std::mem::replace(&mut c.narrowed, n);
+            c.narrowed.retain(|id| after.contains(id));
         }
     }
 
@@ -1124,6 +1144,7 @@ impl Checker {
         let ty = self.st.ctxs[l].var_tys[id].clone();
         let ty = self.narrowed_ty(l, id, ty);
         let boxed = self.st.ctxs[l].boxed.contains(&id);
+        let narrowed = self.st.ctxs[l].narrowed.contains(&id);
         for j in l + 1..=top {
             let c = &mut self.st.ctxs[j];
             let new_id = c.var_tys.len();
@@ -1133,6 +1154,9 @@ impl Checker {
             c.captured_ids.insert(new_id);
             if boxed {
                 c.boxed.insert(new_id);
+            }
+            if narrowed {
+                c.narrowed.insert(new_id);
             }
             id = new_id;
         }
@@ -1406,6 +1430,7 @@ fn check_program_with(mut prog: Program_, prior: Option<&[(String, Ty)]>, rs: Op
     }
     let mut prog = crate::hir::Program { funcs, main: main_idx, adts: ck.adt_cache, vtables, n_slots, slot_single, globals, externs: ck.extern_sigs, links: ck.links, uses_asm: ck.uses_asm, dbg, vl: Default::default() };
     prog.vl = crate::vlayout::Layout::new(&prog.adts, &ck.values);
+    crate::faults::outline(&mut prog);
     crate::gpromote::promote(&mut prog);
     crate::bce::optimize(&mut prog);
     Ok((prog, names))

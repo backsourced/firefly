@@ -1,0 +1,9 @@
+// expect: stack overflow: the program called functions too deeply
+// expect: at count (rt_stack_overflow.ffx:7)
+// Runaway recursion ends with a message and a trace, not a bare crash.
+
+int count(int n) {
+    // the result is used after the call, so this cannot become a loop
+    return 1 + count(n + 1) % 7
+}
+print(count(0))

@@ -84,14 +84,14 @@ crate::rt_functions! { table_stdx;
     fn firefly_re_is_match(id: i64, s: i64) -> i64 {
         re(id).is_match(bytes(s)) as i64
     }
-    // [start, end] of the first match at or after byte `from`, or an empty list
+    // [start, end] (in characters) of the first match at or after character `from`, or an empty list
     fn firefly_re_find(id: i64, s: i64, from: i64) -> i64 {
         let h = bytes(s);
-        let from = (from.max(0) as usize).min(h.len());
+        let from = crate::text::byte_offset(s, from.max(0) as usize).unwrap_or(h.len());
         let l = firefly_list_new(1);
         if let Some(m) = re(id).find_at(h, from) {
-            firefly_list_push(l, m.start() as i64);
-            firefly_list_push(l, m.end() as i64);
+            firefly_list_push(l, crate::text::char_index(s, m.start()) as i64);
+            firefly_list_push(l, crate::text::char_index(s, m.end()) as i64);
         }
         l
     }

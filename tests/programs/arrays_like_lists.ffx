@@ -1,0 +1,25 @@
+// Arrays and lists share their methods; `.to_list()` and `.to_array()` convert.
+int[] a = [5, 3, 9, 1]
+List<int> l = a.to_list()
+print(a.sorted(), l.sorted(), a.reversed(), a)
+print(a.sum(), l.sum(), a.first(), a.last(), a.get(9), a.is_empty())
+print(a.filter(x -> x > 2), l.filter(x -> x > 2), a.any(x -> x == 9), a.all(x -> x > 1))
+print(a.find(x -> x > 5), a.contains(3), a.index_of(9), a.enumerate(), a.zip(["a", "b"]))
+a.sort_by((x, y) -> y - x)
+a.swap(0, 3)
+print(a, a.copy() == a, l.to_array().len(), l.to_list() == l)
+string[] w = ["x", "y"]
+print(w.join("-"), w.to_list().join("+"))
+float[] f = [0.5, 1.5]
+print(f.sum(), f.map(x -> x * 2.0))
+u8[] bytes = [1, 2, 255]
+print(bytes.reversed(), bytes.filter(x -> x > 1), bytes.last())
+value class V { int x, int y }
+V[] vs = [V(1, 2), V(3, 4)]
+print(vs.reversed(), vs.first(), vs.filter(v -> v.x > 1))
+try { print(a.at(7)) } catch (IndexError e) { print(e.message) }
+int[] none = []
+print(none.is_empty(), none.first(), none.sorted())
+var xs = [1, 2]
+xs.push(3)
+print(xs)

@@ -1,4 +1,4 @@
-/* Strings (layout: word 0 = byte length, bytes follow; 0 = ""), number formatting that
+/* Strings (layout: word 0 = byte length and flags, bytes follow; 0 = ""), number formatting that
  * matches Rust's `{:?}` / `{:.N}` output byte for byte, and lossy UTF-8 handling. */
 #include "firefly_rt.h"
 #include <stdio.h>
@@ -97,6 +97,105 @@ size_t ff_utf8_put(u32 c, char *o) {
 }
 
 static int valid_scalar(i64 v) { return v >= 0 && v <= 0x10FFFF && !(v >= 0xD800 && v <= 0xDFFF); }
+
+/* ------------------------------------------------------ character positions */
+
+/* Same rules as rt/src/text.rs: positions count code points, a byte that is not part of valid
+ * UTF-8 counts as one, and the last positions used are remembered so loops stay linear. */
+
+static int is_ascii(i64 s) {
+    if (s == 0) return 1;
+    i64 *h = (i64 *)P(s);
+    if ((*h & (FF_ASCII | FF_WIDE)) == 0) {
+        size_t n;
+        const u8 *p = ff_bytes(s, &n);
+        int wide = 0;
+        for (size_t i = 0; i < n && !wide; i++) wide = p[i] >= 0x80;
+        *h |= wide ? FF_WIDE : FF_ASCII;
+    }
+    return (*h & FF_ASCII) != 0;
+}
+
+static size_t char_width(const u8 *p, size_t n) {
+    size_t i = 0;
+    if (p[0] < 0x80) return 1;
+    if (ff_utf8_next(p, n, &i) == 0xFFFD && !(n >= 3 && p[0] == 0xEF && p[1] == 0xBF && p[2] == 0xBD)) return 1;
+    return i;
+}
+
+/* the character that ends at p + n */
+static size_t width_before(const u8 *p, size_t n) {
+    for (size_t k = 2; k <= 4 && k <= n; k++)
+        if (char_width(p + n - k, k) == k) return k;
+    return 1;
+}
+
+typedef struct {
+    i64 s;
+    size_t idx, off, total;
+} Mark;
+static Mark marks[4];
+static int next_mark;
+
+/* Called when a sweep starts: addresses may be given to other strings from now on. */
+void ff_text_forget(void) { memset(marks, 0, sizeof marks); }
+
+static Mark *mark_of(i64 s) {
+    for (int i = 0; i < 4; i++)
+        if (marks[i].s == s) return &marks[i];
+    Mark *m = &marks[next_mark];
+    next_mark = (next_mark + 1) % 4;
+    m->s = s;
+    m->idx = m->off = 0;
+    m->total = (size_t)-1;
+    return m;
+}
+
+static size_t char_len(i64 s) {
+    size_t n;
+    const u8 *p = ff_bytes(s, &n);
+    if (is_ascii(s)) return n;
+    Mark *m = mark_of(s);
+    if (m->total == (size_t)-1) {
+        size_t i = m->idx, o = m->off;
+        while (o < n) o += char_width(p + o, n - o), i++;
+        m->total = i;
+    }
+    return m->total;
+}
+
+/* byte offset of character i; 0 when it is past the end (the end itself is a position) */
+static int byte_offset(i64 s, size_t i, size_t *off) {
+    size_t n;
+    const u8 *p = ff_bytes(s, &n);
+    if (is_ascii(s)) {
+        *off = i;
+        return i <= n;
+    }
+    Mark *m = mark_of(s);
+    if (i < m->idx / 2) m->idx = m->off = 0;
+    while (m->idx > i) m->off -= width_before(p, m->off), m->idx--;
+    while (m->idx < i) {
+        if (m->off >= n) {
+            m->total = m->idx;
+            return 0;
+        }
+        m->off += char_width(p + m->off, n - m->off), m->idx++;
+    }
+    *off = m->off;
+    return 1;
+}
+
+static size_t char_index(i64 s, size_t off) {
+    size_t n;
+    const u8 *p = ff_bytes(s, &n);
+    if (is_ascii(s)) return off;
+    Mark *m = mark_of(s);
+    if (off < m->off / 2) m->idx = m->off = 0;
+    while (m->off > off) m->off -= width_before(p, m->off), m->idx--;
+    while (m->off < off) m->off += char_width(p + m->off, n - m->off), m->idx++;
+    return m->idx;
+}
 
 /* ------------------------------------------------------- float formatting */
 
@@ -386,30 +485,62 @@ i64 firefly_str_cmp(i64 a, i64 b) {
     if (c) return c < 0 ? -1 : 1;
     return x < y ? -1 : x > y ? 1 : 0;
 }
-i64 firefly_str_len(i64 a) {
+i64 firefly_str_len(i64 a) { return (i64)char_len(a); }
+i64 firefly_str_byte_len(i64 a) {
     size_t n;
     ff_bytes(a, &n);
     return (i64)n;
 }
-i64 firefly_str_substr(i64 s, i64 a, i64 b, i64 line) {
+i64 firefly_str_byte_at(i64 s, i64 i, i64 line) {
+    size_t n;
+    const u8 *p = ff_bytes(s, &n);
+    if (i < 0 || (u64)i >= n) {
+        char m[128];
+        snprintf(m, sizeof m, "byte index %lld is out of bounds for a string of %zu bytes", (long long)i, n);
+        ff_rt_error(line, m);
+    }
+    return p[i];
+}
+i64 firefly_str_byte_slice(i64 s, i64 a, i64 b, i64 line) {
     size_t n;
     const u8 *p = ff_bytes(s, &n);
     if (a < 0 || b < a || (u64)b > n) {
         char m[160];
-        snprintf(m, sizeof m, "substring range %lld..%lld is out of bounds for a string of length %zu", (long long)a,
-                 (long long)b, n);
+        snprintf(m, sizeof m, "byte range %lld..%lld is out of bounds for a string of %zu bytes", (long long)a, (long long)b, n);
         ff_rt_error(line, m);
     }
     ff_gc_poll();
-    p = ff_bytes(s, &n);
     return ff_mk_str(p + a, (size_t)(b - a));
 }
+i64 firefly_str_starts_with(i64 s, i64 p) {
+    size_t n, k;
+    const u8 *x = ff_bytes(s, &n), *y = ff_bytes(p, &k);
+    return k <= n && memcmp(x, y, k) == 0;
+}
+i64 firefly_str_ends_with(i64 s, i64 p) {
+    size_t n, k;
+    const u8 *x = ff_bytes(s, &n), *y = ff_bytes(p, &k);
+    return k <= n && memcmp(x + n - k, y, k) == 0;
+}
+i64 firefly_str_substr(i64 s, i64 a, i64 b, i64 line) {
+    size_t x, y;
+    if (a < 0 || b < a || !byte_offset(s, (size_t)a, &x) || !byte_offset(s, (size_t)b, &y)) {
+        char m[160];
+        snprintf(m, sizeof m, "substring range %lld..%lld is out of bounds for a string of length %zu", (long long)a,
+                 (long long)b, char_len(s));
+        ff_rt_error(line, m);
+    }
+    ff_gc_poll();
+    size_t n;
+    return ff_mk_str(ff_bytes(s, &n) + x, y - x);
+}
 i64 firefly_str_find(i64 s, i64 sub, i64 from) {
-    size_t hn, nn;
+    size_t hn, nn, at;
     const u8 *h = ff_bytes(s, &hn), *nd = ff_bytes(sub, &nn);
+    if (!byte_offset(s, from < 0 ? 0 : (size_t)from, &at)) return -1;
     int found;
-    size_t r = find_sub(h, hn, nd, nn, from < 0 ? 0 : (size_t)from, &found);
-    return found ? (i64)r : -1;
+    size_t r = find_sub(h, hn, nd, nn, at, &found);
+    return found ? (i64)char_index(s, r) : -1;
 }
 static i64 map_case(i64 s, int upper) {
     ff_gc_poll();
@@ -489,10 +620,10 @@ i64 firefly_str_split(i64 s, i64 sep) {
     const u8 *h = ff_bytes(s, &hn), *p = ff_bytes(sep, &pn);
     if (pn == 0) {
         size_t i = 0;
-        char tmp[8];
         while (i < hn) {
-            u32 c = (u32)ff_utf8_next(h, hn, &i);
-            ff_list_push(list, ff_mk_str(tmp, ff_utf8_put(c, tmp)));
+            size_t w = char_width(h + i, hn - i);
+            ff_list_push(list, ff_mk_str(h + i, w));
+            i += w;
         }
         return list;
     }
@@ -588,24 +719,28 @@ i64 firefly_str_quote(i64 s) {
     buf_put(&b, "\"", 1);
     return mk_buf(&b);
 }
-static void str_index_check(i64 s, i64 i, i64 line, size_t *n) {
-    ff_bytes(s, n);
-    if (i < 0 || (u64)i >= *n) {
+/* the bytes of character i, or a runtime error */
+static const u8 *char_range(i64 s, i64 i, i64 line, size_t *w) {
+    size_t n, o;
+    const u8 *p = ff_bytes(s, &n);
+    if (i < 0 || !byte_offset(s, (size_t)i, &o) || o >= n) {
         char m[128];
-        snprintf(m, sizeof m, "string index %lld is out of bounds for length %zu", (long long)i, *n);
+        snprintf(m, sizeof m, "string index %lld is out of bounds for length %zu", (long long)i, char_len(s));
         ff_rt_error(line, m);
     }
+    *w = char_width(p + o, n - o);
+    return p + o;
 }
 i64 firefly_str_char_at(i64 s, i64 i, i64 line) {
-    size_t n;
-    str_index_check(s, i, line, &n);
+    size_t w;
     ff_gc_poll();
-    return ff_mk_str(ff_bytes(s, &n) + i, 1);
+    const u8 *p = char_range(s, i, line, &w);
+    return ff_mk_str(p, w);
 }
 i64 firefly_str_code(i64 s, i64 i, i64 line) {
-    size_t n;
-    str_index_check(s, i, line, &n);
-    return ff_bytes(s, &n)[i];
+    size_t w, k = 0;
+    const u8 *p = char_range(s, i, line, &w);
+    return ff_utf8_next(p, w, &k);
 }
 i64 firefly_str_from_code(i64 c) {
     ff_gc_poll();

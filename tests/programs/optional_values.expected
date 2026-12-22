@@ -1,0 +1,41 @@
+12 null a is 12, b is null
+12 -1
+false true true
+true false false false true true true
+13
+big
+none or positive
+42 -1 24 -1
+7 0
+70
+null
+7
+12.0 3.0 null 12.0
+null nobody 7
+Ann true 3 ANN
+false x true
+null null 9
+P { x: 1, y: 2 } 1 true
+2
+2 null Bo null null 18
+40 User { name: "Bo", age: 40, email: "bo@x" }
+[1, null, 3] true 3
+4 4 1
+null v
+5 s null 5
+12 1 Ann 2.5
+got 13
+nothing
+5 0
+12
+Opt { n: 1, s: null, next: Opt { n: null, s: "t", next: null } } true false
+{"n":1,"s":null,"next":{"n":null,"s":"t","next":null}}
+Ok(Opt { n: 4, s: null, next: Opt { n: null, s: "q", next: null } })
+Ok([1, null, 2])
+5 3 8
+5
+[1, null] true
+(null, "x") 1 true
+7 false true
+3 4
+3

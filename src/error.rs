@@ -13,7 +13,12 @@ pub type Result<T> = std::result::Result<T, FireflyError>;
 
 impl FireflyError {
     pub fn new(line: u32, col: u32, msg: impl Into<String>) -> Self {
-        FireflyError { line, col, msg: msg.into() }
+        let mut msg: String = msg.into();
+        // the hidden wrapper of a data class (check/boxes.rs)
+        if msg.contains("$obj") {
+            msg = msg.replace("$obj", "");
+        }
+        FireflyError { line, col, msg }
     }
 }
 

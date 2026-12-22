@@ -1,4 +1,4 @@
-// expect: add a default
+// expect: this value has type int? and may be null
 class P { int hp; P() { hp = 1 } }
 P? p = null
 int h = p?.hp

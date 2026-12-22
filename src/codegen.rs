@@ -729,7 +729,7 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
                 let name = format!("ffstr_{}_{}", self.sh.strs.len(), self.nstr);
                 self.nstr += 1;
                 let id = self.module.declare_data(&name, Linkage::Local, false, false).expect("declare string data");
-                let mut bytes = (s.len() as i64).to_le_bytes().to_vec();
+                let mut bytes = crate::hir::str_header(s).to_le_bytes().to_vec();
                 bytes.extend_from_slice(s.as_bytes());
                 let mut desc = DataDescription::new();
                 desc.define(bytes.into_boxed_slice());
@@ -1593,8 +1593,9 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
         let line = e.line;
         match i {
             Intr::Print { newline } => {
-                for (k, a) in args.iter().enumerate() {
-                    let v = self.val(a);
+                // everything is worked out first: a failing argument leaves no half-printed line
+                let vs: Vec<Value> = args.iter().map(|a| self.val(a)).collect();
+                for (k, (a, v)) in args.iter().zip(vs).enumerate() {
                     if k > 0 {
                         self.call_rt("firefly_print_sp", &[]);
                     }
@@ -1738,6 +1739,7 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
                 let env = self.val(&args[0]);
                 Some(self.load_slot(&e.ty, env, 8 * (1 + *k as i32)))
             }
+            Intr::TryMark => unreachable!("removed by faults::outline"),
             Intr::IsNull => {
                 let v = self.val(&args[0]);
                 Some(self.b.ins().icmp_imm_s(IntCC::Equal, v, 0))

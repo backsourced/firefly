@@ -1,6 +1,6 @@
-//! Value types (`value struct`): checks specific to value semantics.
+//! Value types (`value class`): checks specific to value semantics.
 //!
-//! A value struct is an ordinary struct to the type checker (construction, fields, methods,
+//! A value class is an ordinary struct to the type checker (construction, fields, methods,
 //! operators, equality, printing, JSON, reflection, generics all work unchanged); the back ends
 //! give it value semantics (see `vlayout.rs`). What the checker adds:
 //!   * a value cannot contain itself and has at most `MAX_LEAVES` scalar leaves;
@@ -41,7 +41,7 @@ impl Checker {
             return err(
                 self.st.zline,
                 1,
-                format!("value struct '{}' contains itself; a value cannot hold itself (use `struct` or a class for recursive data)", stack[0]),
+                format!("value class '{}' contains itself; a value cannot hold itself (use a `class` or `data class` for recursive data)", stack[0]),
             );
         }
         stack.push(n.clone());
@@ -49,7 +49,7 @@ impl Checker {
             for (_, ft) in fields {
                 self.leaves_into(&ft, stack, out)?;
                 if out.len() > MAX_LEAVES {
-                    return err(self.st.zline, 1, format!("value struct '{}' is too large: at most {MAX_LEAVES} number/reference fields (nested values counted)", stack[0]));
+                    return err(self.st.zline, 1, format!("value class '{}' is too large: at most {MAX_LEAVES} number/reference fields (nested values counted)", stack[0]));
                 }
             }
         }
@@ -73,7 +73,7 @@ impl Checker {
         }
         let leaves = self.value_leaves(k)?;
         if leaves.iter().any(crate::vlayout::is_ptr_leaf) {
-            return err(self.st.zline, 1, format!("a value struct used as a map key may only contain numbers, chars and bools ('{}' holds a reference)", k.display()));
+            return err(self.st.zline, 1, format!("a value class used as a map key may only contain numbers, chars and bools ('{}' holds a reference)", k.display()));
         }
         Ok(true)
     }
@@ -98,13 +98,13 @@ impl Checker {
                         line,
                         col,
                         format!(
-                            "cannot assign to a field of `self`: methods of value struct '{}' get a copy of the value; return a new value instead",
+                            "cannot assign to a field of `self`: methods of value class '{}' get a copy of the value; return a new value instead",
                             obj.ty.display()
                         ),
                     );
                 }
                 if c.captures.iter().any(|cap| cap.local_id == id) {
-                    return err(line, col, "cannot assign to a field of a captured value: closures capture value structs by copy");
+                    return err(line, col, "cannot assign to a field of a captured value: closures capture value classs by copy");
                 }
                 Ok(())
             }
@@ -121,7 +121,7 @@ impl Checker {
                 line,
                 col,
                 format!(
-                    "cannot assign to a field of a temporary {} value: value structs are copied, so this would change a copy; assign to a variable, field or array element (for a list: `var t = xs[i]; t.x = 1; xs[i] = t`)",
+                    "cannot assign to a field of a temporary {} value: value classs are copied, so this would change a copy; assign to a variable, field or array element (for a list: `var t = xs[i]; t.x = 1; xs[i] = t`)",
                     self.show(&obj.ty)
                 ),
             ),

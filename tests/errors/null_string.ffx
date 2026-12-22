@@ -1,2 +1,5 @@
-// expect: a string is never null
-string? s = null
+// expect: type string cannot be null
+// expect: cannot call '.len()': this value has type string? and may be null
+string s = null
+string? t = null
+print(t.len())

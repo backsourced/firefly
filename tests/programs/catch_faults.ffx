@@ -1,0 +1,113 @@
+// Runtime errors can be caught like exceptions, however deep they happen.
+List<int> xs = [1, 2, 3]
+try { print(xs[10]) } catch e { print("caught {e} at line {e.line}") }
+
+int deep(int n) {
+    if n == 0 { return 10 / n }
+    return deep(n - 1) + 1
+}
+try { print(deep(5)) } catch (RuntimeError e) { print(e.message) }
+
+Map<string, int> ages = Map<string, int>()
+try { print(ages["bob"]) } catch (KeyError e) { print("key:", e.message) }
+try { panic("on purpose") } catch e { print(type_name(e), e.message) }
+Option<int> none = None
+try { print(none.unwrap()) } catch e { print(e.message) }
+
+// variables changed in the body keep their value; every kind of variable
+value class Vec { float x, float y }
+int total = 0
+string log = ""
+Vec v = Vec(1.0, 2.0)
+bool flag = false
+u8 small = 250
+for i in 0..5 {
+    try {
+        total += 1
+        log += "a{i}"
+        v.x += 1.0
+        flag = !flag
+        small += 1
+        int bad = 6 / (i - 2)
+        log += "b"
+    } catch e { log += "!" }
+}
+print(total, log, v.x, v.y, flag, small)
+
+// return, break and continue out of the body; finally always runs
+int find(List<int> l, int want) {
+    for i in 0..100 {
+        try {
+            if l[i] == want { return i }
+            if l[i] > 50 { break }
+            if l[i] % 2 == 0 { continue }
+            log = "odd {l[i]}"
+        } catch (IndexError e) {
+            return -1
+        } finally {
+            total += 1
+        }
+    }
+    return -2
+}
+total = 0
+print(find([4, 7, 9], 9), total, log)
+print(find([4, 7, 9], 5), total)
+print(find([4, 77, 9], 9), total)
+
+// nested: the inner try takes what it names, the outer one gets the rest
+void step(int k) {
+    try {
+        if k == 0 { print(xs[7]) }
+        if k == 1 { print(1 % (k - 1)) }
+        print("fine")
+    } catch (IndexError e) {
+        print("inner", e.message)
+    } finally {
+        print("cleanup", k)
+    }
+}
+for k in 0..3 {
+    try { step(k) } catch e { print("outer", e.message) }
+}
+
+// exceptions and runtime errors in one try
+int parse(string s) throws { return parse_int_or_throw(s) }
+for s in ["12", "x", ""] {
+    try { print(100 / (parse(s) - 12)) }
+    catch (ParseError e) { print("parse", e.message) }
+    catch (RuntimeError e) { print("run", e.message) }
+}
+
+// a parameter, a loop variable and a pattern variable changed inside
+int shrink(int n) {
+    try { n -= 5; n = n / (n - 5) } catch e { n = -n }
+    return n
+}
+print(shrink(10), shrink(12))
+for i in 0..6 { try { i += 1; print(i) } catch e { } }
+match Some(3) {
+    Some(q) => { try { q += 1; print(q, xs[q]) } catch e { print("q", q) } },
+    None => print("none")
+}
+
+// closures and objects
+class Counter { int n = 0
+    void bump(int by) { try { n += by; n = n / by } catch e { n = -1 } }
+}
+Counter c = Counter()
+c.bump(2); print(c.n)
+c.bump(0); print(c.n)
+fn(int) -> int safe = x -> { try { return xs[x] } catch e { return 0 } }
+print(safe(1), safe(9))
+print(try_result(() -> xs[2]).is_ok(), try_result(() -> xs[3]).is_ok())
+
+// many of them, with garbage in between
+int n = 0
+for i in 0..20000 {
+    try {
+        List<string> junk = ["{i}", "x"]
+        n += junk[i % 3].len()
+    } catch e { n += 1 }
+}
+print(n > 20000)

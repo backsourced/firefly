@@ -1,0 +1,9 @@
+// expect: class 'Circle' must implement the abstract method 'name'
+// expect: expected Shape, found Square
+interface Shape { float area(); string name() }
+data class Circle implements Shape {
+    float r
+    float area() { return r }
+}
+data class Square { float w }
+Shape s = Square(1.0)

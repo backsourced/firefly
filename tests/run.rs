@@ -76,7 +76,7 @@ fn stack_traces_in_executables() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/errors");
     let tmp = std::env::temp_dir().join(format!("firefly-trace-test-{}", std::process::id()));
     fs::create_dir_all(&tmp).unwrap();
-    for name in ["rt_trace", "rt_trace_exception", "rt_trace_module"] {
+    for name in ["rt_trace", "rt_trace_exception", "rt_trace_module", "rt_stack_overflow"] {
         let src = dir.join(format!("{name}.ffx"));
         let text = fs::read_to_string(&src).unwrap();
         let wants: Vec<&str> = text.lines().take_while(|l| l.starts_with("// expect:")).map(|l| l.trim_start_matches("// expect:").trim()).collect();
@@ -121,4 +121,27 @@ fn debugger_maps_to_firefly_sources() {
     assert!(text.contains(&format!("fn_fib (n=2) at {}", tmp.display())), "breakpoint not hit at a Firefly line:\n{text}");
     assert!(text.contains(&format!("{file}:5")) && text.contains("a = 1") && text.contains("b = 0"), "locals/lines missing:\n{text}");
     assert!(text.contains("in firefly_user_main () at"), "backtrace lacks Firefly frames:\n{text}");
+}
+
+/// Every ```firefly block of the language definition runs, and prints what it says after
+/// `// prints:`.
+#[test]
+fn language_definition_examples() {
+    let doc = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/language.md")).unwrap();
+    let tmp = std::env::temp_dir().join(format!("firefly-doc-test-{}", std::process::id()));
+    fs::create_dir_all(&tmp).unwrap();
+    let mut n = 0;
+    for block in doc.split("\n```firefly\n").skip(1) {
+        let code = &block[..block.find("\n```").expect("closed code block")];
+        let (_, want) = code.split_once("// prints:\n").unwrap_or_else(|| panic!("an example without `// prints:`:\n{code}"));
+        let want: String = want.lines().map(|l| l.trim_start_matches("//").strip_prefix(' ').unwrap_or("").to_string() + "\n").collect();
+        let file = tmp.join(format!("example{n}.ffx"));
+        fs::write(&file, code).unwrap();
+        let out = firefly(&file);
+        assert!(out.status.success(), "{code}\nfailed: {}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(String::from_utf8_lossy(&out.stdout), want, "output of:\n{code}");
+        n += 1;
+    }
+    let _ = fs::remove_dir_all(&tmp);
+    assert!(n >= 10, "expected at least 10 examples, found {n}");
 }

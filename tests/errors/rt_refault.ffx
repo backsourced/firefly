@@ -1,0 +1,9 @@
+// expect: runtime error (line 6): integer division by zero
+// expect: at half (rt_refault.ffx:6)
+// expect: at main (rt_refault.ffx:9)
+// A clause for another kind of error does not hide this one: message and place stay the same.
+int half(int n) {
+    try { return 1 / n } catch (IndexError e) { return 0 }
+}
+print("before")
+print(half(0))

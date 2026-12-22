@@ -90,7 +90,7 @@ pub fn promote(prog: &mut Program) {
     }
 }
 
-fn first_line(s: &TStmt) -> u32 {
+pub fn first_line(s: &TStmt) -> u32 {
     match s {
         TStmt::Let(_, Some(e)) | TStmt::Set(_, e) | TStmt::SetGlobal(_, e) | TStmt::Expr(e) | TStmt::Return(Some(e)) | TStmt::While(e, _) => e.line,
         TStmt::SetIndex { line, .. } => *line,
@@ -100,7 +100,7 @@ fn first_line(s: &TStmt) -> u32 {
 }
 
 /// Visit every statement (recursively, including statements inside expression blocks).
-fn stmts(ss: &[TStmt], f: &mut dyn FnMut(&TStmt)) {
+pub fn stmts(ss: &[TStmt], f: &mut dyn FnMut(&TStmt)) {
     for s in ss {
         f(s);
         match s {
@@ -170,8 +170,42 @@ fn kids(e: &TExpr) -> Vec<&TExpr> {
     v
 }
 
+/// Direct subexpressions (for a block: only its value, not its statements).
+pub fn kids_mut(e: &mut TExpr) -> Vec<&mut TExpr> {
+    let mut v: Vec<&mut TExpr> = Vec::new();
+    match &mut e.kind {
+        TK::Neg(a) | TK::Not(a) | TK::Conv(a) | TK::Wrap(a) | TK::IntToFloat(a) | TK::FloatToInt(a) | TK::Field(a, _) | TK::InBounds(a) => v.push(a),
+        TK::Bin(_, a, b) | TK::ArrBin(_, _, a, b) | TK::And(a, b) | TK::Or(a, b) | TK::Index(a, b) => {
+            v.push(a);
+            v.push(b);
+        }
+        TK::Call(_, xs) | TK::CallVirtual { args: xs, .. } | TK::Intr(_, xs) | TK::ArrLit(xs) | TK::StructNew(xs) | TK::TupleNew(xs) | TK::EnumNew { fields: xs, .. } | TK::MakeClosure { captures: xs, .. } => v.extend(xs.iter_mut()),
+        TK::CallClosure(g, xs) => {
+            v.push(g);
+            v.extend(xs.iter_mut());
+        }
+        TK::Match { scrut, arms } => {
+            v.push(scrut);
+            for a in arms {
+                if let Some(g) = &mut a.guard {
+                    v.push(g);
+                }
+                v.push(&mut a.body);
+            }
+        }
+        TK::If(a, b, c) => {
+            v.push(a);
+            v.push(b);
+            v.push(c);
+        }
+        TK::Block(_, r) => v.push(r),
+        _ => {}
+    }
+    v
+}
+
 /// Visit every expression (recursively, also inside nested statements), mutably.
-fn stmts_mut(ss: &mut [TStmt], f: &mut dyn FnMut(&mut TExpr)) {
+pub fn stmts_mut(ss: &mut [TStmt], f: &mut dyn FnMut(&mut TExpr)) {
     for s in ss.iter_mut() {
         match s {
             TStmt::Let(_, Some(e)) | TStmt::Set(_, e) | TStmt::SetGlobal(_, e) | TStmt::Expr(e) | TStmt::Return(Some(e)) => expr_mut(e, f),

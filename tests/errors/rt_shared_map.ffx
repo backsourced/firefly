@@ -1,0 +1,6 @@
+// expect: protect it with a Mutex
+Map<int, int> m = Map<int, int>()
+for round in 0..200 {
+    parallel_for(0, 100000, i -> { m[i] = i })
+    m.clear()
+}

@@ -77,6 +77,7 @@ pub mod thread;
 pub mod json;
 pub mod recover;
 pub mod trace;
+pub(crate) mod fault;
 pub mod prof;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod net;
@@ -142,12 +143,15 @@ extern "C" fn user_main_shim() {
     unsafe { firefly_user_main() }
 }
 
+/// Stack size of the main program thread.
+pub(crate) const MAIN_STACK: usize = 1 << 30;
+
 /// Run on a thread with a large stack so deeply recursive programs do not overflow.
 /// The calling (main) thread meanwhile serves window-system work (gui/platform.rs: macOS
 /// needs windows on the main thread; every platform uses the same structure).
 pub fn run_big_stack(entry: extern "C" fn()) {
     let h = std::thread::Builder::new()
-        .stack_size(1 << 30)
+        .stack_size(MAIN_STACK)
         .spawn(move || {
             #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
             struct Done;

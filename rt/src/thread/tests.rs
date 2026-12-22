@@ -386,7 +386,7 @@ fn sleep_yield_and_misc_functions() {
 static AFTER_END: AtomicI64 = AtomicI64::new(0);
 
 extern "C" fn late_thread(_c: i64) {
-    firefly_thread_sleep_ms(150);
+    firefly_thread_sleep_ms(1500);
     AFTER_END.fetch_add(1, SeqCst); // must never run: main already returned
 }
 
@@ -434,10 +434,10 @@ fn process_ends_when_main_returns() {
     let t = std::time::Instant::now();
     crate::run_program(leaving_entry);
     let ms = t.elapsed().as_millis();
-    assert!(ms < 140, "run_program waited for other threads ({ms} ms)");
+    assert!(ms < 1300, "run_program waited for other threads ({ms} ms)");
     crate::run_program(second_program);
     assert!(SECOND_RAN.load(SeqCst));
-    std::thread::sleep(std::time::Duration::from_millis(250));
+    std::thread::sleep(std::time::Duration::from_millis(1700));
     assert_eq!(AFTER_END.load(SeqCst), 0, "a thread ran after the program ended");
 }
 

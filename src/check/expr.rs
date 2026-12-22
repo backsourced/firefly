@@ -1,5 +1,6 @@
 //! Expression checking.
 
+use super::nulls::uncell;
 use super::*;
 
 pub fn mk(kind: TK, ty: Ty, line: u32) -> TExpr {
@@ -106,21 +107,59 @@ impl Checker {
         if self.try_unify(&e.ty, to) {
             return Ok(e);
         }
-        // `T` -> `T?` (and `Sub?` -> `Base?`)
-        if let Ty::Nullable(inner) = &t {
-            let src = match &from {
-                Ty::Nullable(x) => (**x).clone(),
-                _ => from.clone(),
-            };
-            let mut probe = e.clone();
-            probe.ty = src;
-            if let Ok(mut c) = self.coerce(probe, inner, line, col) {
-                c.ty = t.clone();
-                return Ok(c);
+        // a data class value as one of its interfaces (see boxes.rs)
+        if self.boxes_to(&from, &t) {
+            let mut e = self.box_value(e, line)?;
+            e.ty = t;
+            return Ok(e);
+        }
+        // `Option<T>` -> `T?`
+        if let (Ty::Adt(o, a), Some(ti)) = (&from, self.nullable_inner(&t)) {
+            if o == "Option" && !matches!(self.shallow(&ti), Ty::Adt(n, _) if n == "Option") && self.try_unify(&a[0], &ti) {
+                return self.option_to_null(e, line);
             }
         }
-        if let Ty::Nullable(inner) = &from {
-            if self.try_unify(inner, &t) || matches!(**inner, Ty::Adt(..)) && matches!(t, Ty::Adt(..)) && self.is_subtype(inner, &t) {
+        // `T` -> `T?`, `Sub?` -> `Base?`, `int?` -> `float?`
+        if let Some(ti) = self.nullable_inner(&t) {
+            let Some(fi) = self.nullable_inner(&from) else {
+                return match self.coerce(e.clone(), &ti, line, col) {
+                    Ok(c) => Ok(self.wrap(c, &t)),
+                    Err(_) => err(line, col, format!("expected {}, found {}", self.show(to), self.show(&e.ty))),
+                };
+            };
+            if self.is_scalar(&fi) || self.boxes_to(&fi, &ti) {
+                let l = e.line;
+                let tmp = self.new_var(from.clone());
+                let v = self.unwrap(mk(TK::Var(tmp), from.clone(), l));
+                if let Ok(c) = self.coerce(v, &ti, line, col) {
+                    let c = self.wrap(c, &t);
+                    let isnull = mk(TK::Intr(Intr::IsNull, vec![mk(TK::Var(tmp), from.clone(), l)]), Ty::Bool, l);
+                    let null = mk(TK::Int(0), t.clone(), l);
+                    let r = mk(TK::If(bx(isnull), bx(null), bx(c)), t.clone(), l);
+                    return Ok(mk(TK::Block(vec![TStmt::Let(tmp, Some(e))], bx(r)), t, l));
+                }
+            } else {
+                let mut probe = e.clone();
+                probe.ty = fi;
+                if let Ok(mut c) = self.coerce(probe, &ti, line, col) {
+                    c.ty = t.clone();
+                    return Ok(c);
+                }
+            }
+        }
+        if matches!(from, Ty::Nullable(_)) && matches!(e.kind, TK::Int(0)) && !matches!(t, Ty::Nullable(_) | Ty::Var(_)) {
+            let ts = self.show(&t);
+            return err(
+                line,
+                col,
+                match &t {
+                    Ty::Adt(n, _) if n == "Option" => format!("type {ts} cannot be null: an empty Option is written `None`"),
+                    _ => format!("type {ts} cannot be null: write the type as `{ts}?` if there may be no value"),
+                },
+            );
+        }
+        if let Some(inner) = self.nullable_inner(&from) {
+            if self.try_unify(&inner, &t) || matches!(inner, Ty::Adt(..)) && matches!(t, Ty::Adt(..)) && self.is_subtype(&inner, &t) || inner.is_num() && t.is_num() {
                 return self.null_use_err(&from, &format!("expected {}", self.show(&t)), line, col);
             }
         }
@@ -129,7 +168,13 @@ impl Checker {
             e.ty = t;
             return Ok(e);
         }
-        err(line, col, format!("expected {}, found {}", self.show(to), self.show(&e.ty)))
+        // the two sequence types: name the conversion
+        let hint = match (&t, &from) {
+            (Ty::List(a), Ty::Array(b)) if self.try_unify(a, b) => " (an array has a fixed size; `.to_list()` makes a List from it)",
+            (Ty::Array(a), Ty::List(b)) if self.try_unify(a, b) => " (`.to_array()` makes an array from a List)",
+            _ => "",
+        };
+        err(line, col, format!("expected {}, found {}{hint}", self.show(to), self.show(&e.ty)))
     }
 
     fn is_literal(e: &TExpr) -> bool {
@@ -191,7 +236,7 @@ impl Checker {
         };
         // an expected `T?` guides the expression like `T` (the value converts afterwards)
         let hint = match hint.as_ref().map(|h| self.shallow(h)) {
-            Some(Ty::Nullable(x)) if !matches!(&e.kind, ExprKind::Ident(n) if n == "null") => Some(*x),
+            Some(Ty::Nullable(x)) if !matches!(&e.kind, ExprKind::Ident(n) if n == "null") => Some(uncell(*x)),
             _ => hint,
         };
         let hint = hint.as_ref();
@@ -257,7 +302,7 @@ impl Checker {
                     let h = hs.as_ref().map(|v| v[i].clone());
                     let mut t = self.check_expr(x, h.as_ref())?;
                     if let Some(h) = &h {
-                        if self.shallow(h).is_num() {
+                        if self.shallow(h).is_num() || self.nullable_inner(h).is_some() || matches!(self.shallow(h), Ty::Adt(ref n, _) if self.is_iface(n)) {
                             self.coerce_in_place(&mut t, h, x.line, x.col)?;
                         }
                     }
@@ -292,8 +337,8 @@ impl Checker {
 
     fn class_id_of(&self, t: &Ty) -> Option<i64> {
         match t {
-            Ty::Adt(n, _) => self.class_ids.get(n).copied(),
-            _ => None,
+            Ty::Adt(n, _) if self.class_ids.contains_key(n) => self.class_ids.get(n).copied(),
+            t => self.box_ty(t).and_then(|b| self.class_id_of(&b)),
         }
     }
 
@@ -356,7 +401,14 @@ impl Checker {
             };
             let mut v = v;
             v.ty = Ty::Int;
-            return Ok(mk(TK::Intr(Intr::Rt("firefly_class_cast", true), vec![v, mk(TK::Int(id), Ty::Int, e.line)]), target, e.line));
+            let cast = |v, t| mk(TK::Intr(Intr::Rt("firefly_class_cast", true), vec![v, mk(TK::Int(id), Ty::Int, e.line)]), t, e.line);
+            return Ok(match self.box_ty(&target) {
+                Some(b) => {
+                    let c = cast(v, b.clone());
+                    self.unbox_value(c, &b, e.line)
+                }
+                None => cast(v, target),
+            });
         }
         err(e.line, e.col, format!("cannot convert {} to {} with `as`", self.show(&vt), self.show(&target)))
     }
@@ -412,7 +464,9 @@ impl Checker {
             return Ok(self.null_lit(hint, line));
         }
         if let Some((id, ty)) = self.lookup_var(name) {
-            return Ok(self.var_expr(id, ty, line));
+            let v = self.var_expr(id, ty, line);
+            // a narrowed `int?`: read its cell
+            return Ok(if self.ctx().narrowed.contains(&id) { self.unwrap(v) } else { v });
         }
         if let Some(fe) = self.implicit_field(name, e) {
             return self.check_expr(&fe, hint);
@@ -734,7 +788,7 @@ impl Checker {
                 if let Some(r) = self.check_builtin_call(name, args, e.line, e.col, hint)? {
                     return Ok(r);
                 }
-                err(callee.line, callee.col, format!("undefined function '{name}'{}", self.hint_name(name)))
+                err(callee.line, callee.col, format!("undefined function '{name}'{}", self.hint_called(name)))
             }
             ExprKind::Super => self.call_super(None, args, e),
             ExprKind::Path(p) if p.len() == 2 => {
@@ -993,17 +1047,16 @@ impl Checker {
         if let ExprKind::Try(inner) = &recv.kind {
             let scalar_ok = std::mem::take(&mut self.null_scalar_ok);
             let discard = std::mem::take(&mut self.null_discard);
-            let x = self.check_expr(inner, None)?;
+            let x = self.check_maybe_null(inner)?;
             if self.nullable_inner(&x.ty).is_some() {
                 self.null_scalar_ok = scalar_ok;
                 if discard {
                     // a statement: run the call when non-null, nothing otherwise
                     let line = e.line;
-                    let inner_t = self.nullable_inner(&x.ty).unwrap();
+                    let inner_t = x.ty.clone();
                     let tmp = self.new_var(inner_t.clone());
-                    let mut x = x;
-                    x.ty = inner_t.clone();
-                    let call = self.method_on(mk(TK::Var(tmp), inner_t.clone(), line), recv, name, args, e)?;
+                    let nn = self.unwrap(mk(TK::Var(tmp), inner_t.clone(), line));
+                    let call = self.method_on(nn, recv, name, args, e)?;
                     let isnull = mk(TK::Intr(Intr::IsNull, vec![mk(TK::Var(tmp), inner_t, line)]), Ty::Bool, line);
                     let run = mk(TK::Block(vec![TStmt::Expr(call)], bx(mk(TK::Unit, Ty::Void, line))), Ty::Void, line);
                     let body = mk(TK::If(bx(isnull), bx(mk(TK::Unit, Ty::Void, line)), bx(run)), Ty::Void, line);
@@ -1060,6 +1113,13 @@ impl Checker {
             let call = self.maybe_virtual(decl, call);
             return self.after_call(call);
         }
+        // a default method of an interface the data class implements
+        if let Some(b) = self.box_ty(&rt) {
+            if self.find_method(&b, name).is_some() {
+                let o = self.box_value(r, e.line)?;
+                return self.method_on(o, recv, name, args, e);
+            }
+        }
         if let Some((i, ps, ret)) = self.builtin_method(&rt, name) {
             if args.len() + 1 != ps.len() {
                 return err(e.line, e.col, format!("'.{name}()' expects {} argument(s), but {} were given", ps.len() - 1, args.len()));
@@ -1109,7 +1169,7 @@ impl Checker {
         }
         if let ExprKind::Try(inner) = &obj.kind {
             let scalar_ok = std::mem::take(&mut self.null_scalar_ok);
-            let x = self.check_expr(inner, None)?;
+            let x = self.check_maybe_null(inner)?;
             if self.nullable_inner(&x.ty).is_some() {
                 self.null_scalar_ok = scalar_ok;
                 return self.safe_nav(x, e, |s, nn| s.field_on(nn, obj, name, e));
@@ -1222,7 +1282,7 @@ impl Checker {
         let (is_list, elem_hint) = match hs {
             Some(Ty::List(t)) => (true, Some(*t)),
             Some(Ty::Array(t)) => (false, Some(*t)),
-            None => (true, None),
+            None | Some(Ty::Var(_)) => (true, None),
             _ => (false, None),
         };
         let mut items = Vec::new();
@@ -1342,7 +1402,7 @@ impl Checker {
         // an unknown operand takes the type of the known one
         match (&lt, &rt) {
             (Ty::Var(_), Ty::Var(_)) => {
-                return err(line, col, "cannot infer the types of this operator's operands; add a type annotation")
+                return err(line, col, "the types of this operator's operands are not known: write them, for example `(int a, int b) -> a + b`")
             }
             (Ty::Var(_), t) | (t, Ty::Var(_)) => {
                 let t = t.clone();
@@ -1356,6 +1416,11 @@ impl Checker {
         let is_cmp = matches!(op, Lt | Le | Gt | Ge | Eq | Ne);
         let (blt, brt) = (lt.clone(), rt.clone());
         let bad = move |s: &Self| -> Result<TExpr> {
+            for t in [&blt, &brt] {
+                if matches!(s.shallow(t), Ty::Nullable(_)) {
+                    return s.null_use_err(t, "this operator needs a value", line, col);
+                }
+            }
             err(line, col, format!("operator cannot be applied to {} and {}", s.show(&blt), s.show(&brt)))
         };
 
@@ -1493,6 +1558,18 @@ impl Checker {
             }
             (Ty::Bool, Ty::Bool) if matches!(op, Eq | Ne) => Ok(mk(TK::Bin(op, bx(l), bx(r)), Ty::Bool, line)),
             _ if matches!(op, Eq | Ne) => {
+                // `maybe == 3`; a class value and a value of its base class or interface
+                let (mut l, mut r) = (l, r);
+                let (ln, rn) = (self.nullable_inner(&lt).is_some(), self.nullable_inner(&rt).is_some());
+                if ln && !rn {
+                    r = self.coerce(r, &lt, line, col)?;
+                } else if rn && !ln {
+                    l = self.coerce(l, &rt, line, col)?;
+                } else if self.is_subtype(&lt, &rt) || self.boxes_to(&lt, &rt) {
+                    l = self.coerce(l, &rt, line, col)?;
+                } else if self.is_subtype(&rt, &lt) || self.boxes_to(&rt, &lt) {
+                    r = self.coerce(r, &lt, line, col)?;
+                }
                 if !self.try_unify(&l.ty, &r.ty) {
                     return err(line, col, format!("cannot compare {} with {}", self.show(&lt), self.show(&rt)));
                 }

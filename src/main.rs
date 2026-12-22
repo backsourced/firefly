@@ -24,6 +24,7 @@ mod tools;
 mod wasm;
 mod webassets;
 mod upgrade;
+mod faults;
 mod gpromote;
 mod explain;
 mod lint;
@@ -40,7 +41,7 @@ use std::process::ExitCode;
 
 fn usage() -> ExitCode {
     eprintln!(
-        "Firefly {VERSION} — a fast, object-oriented language for math, physics and processing
+        "Firefly {VERSION} — a fast, object-oriented language for games, websites and applications
 
 usage: firefly <command> [options]
 

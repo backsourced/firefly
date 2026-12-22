@@ -1,0 +1,22 @@
+// Collections shared between threads under a Mutex, or one per thread, work without errors.
+List<int> xs = []
+Map<int, int> m = Map<int, int>()
+Mutex lock = Mutex()
+parallel_for(0, 20000, i -> {
+    lock.lock()
+    xs.push(i)
+    m[i % 100] = i
+    lock.unlock()
+})
+print(xs.len())
+print(m.len())
+int total = 0
+for x in xs { total += x }
+print(total)
+
+List<int> squares = parallel_map([1, 2, 3, 4], x -> x * x)
+print(squares)
+while xs.len() > 3 { xs.pop() }
+xs.insert(1, 7)
+xs.remove(0)
+print(xs.len())

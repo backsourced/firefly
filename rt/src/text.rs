@@ -1,13 +1,176 @@
 //! Strings: immutable byte sequences (UTF-8 by convention).
-//! Layout: word 0 = byte length, bytes follow. A 0 pointer is treated as "".
+//! Layout: word 0 = byte length and flags, bytes follow. A 0 pointer is treated as "".
+//!
+//! Positions and lengths in the language count characters (Unicode code points), not bytes;
+//! `byte_len`, `byte_at` and `byte_slice` give access to the bytes. A byte that is not part of
+//! valid UTF-8 counts as one character, so strings that carry binary data keep their contents.
+//!
+//! In a string of plain ASCII characters and bytes are the same thing, so the header records
+//! whether that is the case (`ASCII` / `WIDE`; neither = not looked at yet). For the others a
+//! small per-thread table remembers the last position used, which makes a loop over the
+//! characters linear instead of quadratic.
 
 use crate::gc::alloc;
+use std::cell::Cell;
+use std::sync::atomic::{AtomicI64, Ordering::Relaxed};
+
+/// Header flags; the byte length is in the low 48 bits. The same values are in `rt-c/firefly_rt.h`
+/// and in `str_header` of the compiler.
+pub const ASCII: i64 = 1 << 62;
+pub const WIDE: i64 = 1 << 61;
+const LEN: i64 = (1 << 48) - 1;
+
+fn is_ascii(s: i64) -> bool {
+    if s == 0 {
+        return true;
+    }
+    // SAFETY: a string's first word; only ever changed by adding the flag that is right for it
+    let h = unsafe { &*(s as *const AtomicI64) };
+    let v = h.load(Relaxed);
+    if v & (ASCII | WIDE) == 0 {
+        let a = bytes(s).is_ascii();
+        h.store(v | if a { ASCII } else { WIDE }, Relaxed);
+        return a;
+    }
+    v & ASCII != 0
+}
+
+/// Length in bytes of the character at the start of `b` (not empty).
+pub fn char_width(b: &[u8]) -> usize {
+    let n = match b[0] {
+        0xC2..=0xDF => 2,
+        0xE0..=0xEF => 3,
+        0xF0..=0xF4 => 4,
+        _ => return 1,
+    };
+    if b.len() >= n && std::str::from_utf8(&b[..n]).is_ok() {
+        n
+    } else {
+        1
+    }
+}
+
+/// Length in bytes of the character that ends at the end of `b` (not empty).
+fn width_before(b: &[u8]) -> usize {
+    (2..=4.min(b.len())).find(|&k| char_width(&b[b.len() - k..]) == k).unwrap_or(1)
+}
+
+/// A known position in a string that is not ASCII: character `idx` starts at byte `off`.
+#[derive(Clone, Copy)]
+struct Mark {
+    s: i64,
+    /// `gc::SWEEPS` when stored: the address may since belong to another string
+    sweeps: u64,
+    idx: usize,
+    off: usize,
+    /// number of characters, once known
+    total: usize,
+}
+const NONE: Mark = Mark { s: 0, sweeps: 0, idx: 0, off: 0, total: usize::MAX };
+
+thread_local! {
+    static MARKS: Cell<[Mark; 4]> = const { Cell::new([NONE; 4]) };
+    static NEXT: Cell<usize> = const { Cell::new(0) };
+}
+
+fn with_mark<R>(s: i64, f: impl FnOnce(&mut Mark, &[u8]) -> R) -> R {
+    let sweeps = crate::gc::SWEEPS.load(Relaxed);
+    let mut ms = MARKS.with(|m| m.get());
+    let i = match ms.iter().position(|m| m.s == s && m.sweeps == sweeps) {
+        Some(i) => i,
+        None => {
+            let i = NEXT.with(|n| n.replace((n.get() + 1) % 4));
+            ms[i] = Mark { s, sweeps, ..NONE };
+            i
+        }
+    };
+    let r = f(&mut ms[i], bytes(s));
+    MARKS.with(|m| m.set(ms));
+    r
+}
+
+/// Number of characters.
+pub fn char_len(s: i64) -> usize {
+    if is_ascii(s) {
+        return bytes(s).len();
+    }
+    with_mark(s, |m, b| {
+        if m.total == usize::MAX {
+            let (mut i, mut o) = (m.idx, m.off);
+            while o < b.len() {
+                o += char_width(&b[o..]);
+                i += 1;
+            }
+            m.total = i;
+        }
+        m.total
+    })
+}
+
+/// Byte offset of character `i`, or None past the end. The end itself is a position.
+pub fn byte_offset(s: i64, i: usize) -> Option<usize> {
+    if is_ascii(s) {
+        return if i <= bytes(s).len() { Some(i) } else { None };
+    }
+    with_mark(s, |m, b| {
+        if i < m.idx / 2 {
+            (m.idx, m.off) = (0, 0);
+        }
+        while m.idx > i {
+            m.off -= width_before(&b[..m.off]);
+            m.idx -= 1;
+        }
+        while m.idx < i {
+            if m.off >= b.len() {
+                m.total = m.idx;
+                return None;
+            }
+            m.off += char_width(&b[m.off..]);
+            m.idx += 1;
+        }
+        Some(m.off)
+    })
+}
+
+/// The character position of byte offset `off` (which is at the start of a character).
+pub fn char_index(s: i64, off: usize) -> usize {
+    if is_ascii(s) {
+        return off;
+    }
+    with_mark(s, |m, b| {
+        if off < m.off / 2 {
+            (m.idx, m.off) = (0, 0);
+        }
+        while m.off > off {
+            m.off -= width_before(&b[..m.off]);
+            m.idx -= 1;
+        }
+        while m.off < off {
+            m.off += char_width(&b[m.off..]);
+            m.idx += 1;
+        }
+        m.idx
+    })
+}
+
+/// The byte range of character `i`, or a runtime error.
+fn char_range(s: i64, i: i64, line: i64) -> (usize, usize) {
+    if i >= 0 {
+        if let Some(o) = byte_offset(s, i as usize) {
+            let b = bytes(s);
+            if o < b.len() {
+                return (o, o + if is_ascii(s) { 1 } else { char_width(&b[o..]) });
+            }
+        }
+    }
+    rt_error(line, &format!("string index {i} is out of bounds for length {}", char_len(s)))
+}
 use crate::sys::rt_error;
 
 pub fn mk_str(b: &[u8]) -> i64 {
     let p = alloc(8 + b.len(), false) as *mut u8;
     unsafe {
-        *(p as *mut i64) = b.len() as i64;
+        *(p as *mut i64) = b.len() as i64 | if b.is_ascii() { ASCII } else { WIDE };
         std::ptr::copy_nonoverlapping(b.as_ptr(), p.add(8), b.len());
     }
     p as i64
@@ -23,7 +186,7 @@ pub fn bytes<'a>(s: i64) -> &'a [u8] {
     }
     unsafe {
         let p = s as *const u8;
-        let len = *(p as *const i64) as usize;
+        let len = (*(p as *const i64) & LEN) as usize;
         std::slice::from_raw_parts(p.add(8), len)
     }
 }
@@ -61,19 +224,43 @@ crate::rt_functions! { table_text;
         }
     }
     fn firefly_str_len(a: i64) -> i64 {
+        char_len(a) as i64
+    }
+    fn firefly_str_byte_len(a: i64) -> i64 {
         bytes(a).len() as i64
     }
-    fn firefly_str_substr(s: i64, a: i64, b: i64, line: i64) -> i64 {
+    fn firefly_str_byte_at(s: i64, i: i64, line: i64) -> i64 {
+        let x = bytes(s);
+        if i < 0 || i as usize >= x.len() {
+            rt_error(line, &format!("byte index {i} is out of bounds for a string of {} bytes", x.len()));
+        }
+        x[i as usize] as i64
+    }
+    fn firefly_str_byte_slice(s: i64, a: i64, b: i64, line: i64) -> i64 {
         let x = bytes(s);
         if a < 0 || b < a || b as usize > x.len() {
-            rt_error(line, &format!("substring range {a}..{b} is out of bounds for a string of length {}", x.len()));
+            rt_error(line, &format!("byte range {a}..{b} is out of bounds for a string of {} bytes", x.len()));
         }
         mk_str(&x[a as usize..b as usize])
     }
+    fn firefly_str_starts_with(s: i64, p: i64) -> i64 {
+        bytes(s).starts_with(bytes(p)) as i64
+    }
+    fn firefly_str_ends_with(s: i64, p: i64) -> i64 {
+        bytes(s).ends_with(bytes(p)) as i64
+    }
+    fn firefly_str_substr(s: i64, a: i64, b: i64, line: i64) -> i64 {
+        if a >= 0 && b >= a {
+            if let (Some(x), Some(y)) = (byte_offset(s, a as usize), byte_offset(s, b as usize)) {
+                return mk_str(&bytes(s)[x..y]);
+            }
+        }
+        rt_error(line, &format!("substring range {a}..{b} is out of bounds for a string of length {}", char_len(s)))
+    }
     fn firefly_str_find(s: i64, sub: i64, from: i64) -> i64 {
-        let from = from.max(0) as usize;
+        let Some(from) = byte_offset(s, from.max(0) as usize) else { return -1 };
         match find_sub(bytes(s), bytes(sub), from) {
-            Some(i) => i as i64,
+            Some(i) => char_index(s, i) as i64,
             None => -1,
         }
     }
@@ -105,11 +292,11 @@ crate::rt_functions! { table_text;
         let list = crate::coll::firefly_list_new(1);
         let (h, p) = (bytes(s), bytes(sep));
         if p.is_empty() {
-            let t = text(s).into_owned();
-            for ch in t.chars() {
-                let mut buf = [0u8; 4];
-                let piece = mk_string(ch.encode_utf8(&mut buf));
-                crate::coll::firefly_list_push(list, piece);
+            let mut i = 0;
+            while i < h.len() {
+                let n = char_width(&h[i..]);
+                crate::coll::firefly_list_push(list, mk_str(&h[i..i + n]));
+                i += n;
             }
             return list;
         }
@@ -181,18 +368,13 @@ crate::rt_functions! { table_text;
         mk_string(&out)
     }
     fn firefly_str_char_at(s: i64, i: i64, line: i64) -> i64 {
-        let x = bytes(s);
-        if i < 0 || i as usize >= x.len() {
-            rt_error(line, &format!("string index {i} is out of bounds for length {}", x.len()));
-        }
-        mk_str(&x[i as usize..i as usize + 1])
+        let (a, b) = char_range(s, i, line);
+        mk_str(&bytes(s)[a..b])
     }
+    // the code point (U+FFFD for a byte that is not valid UTF-8)
     fn firefly_str_code(s: i64, i: i64, line: i64) -> i64 {
-        let x = bytes(s);
-        if i < 0 || i as usize >= x.len() {
-            rt_error(line, &format!("string index {i} is out of bounds for length {}", x.len()));
-        }
-        x[i as usize] as i64
+        let (a, b) = char_range(s, i, line);
+        std::str::from_utf8(&bytes(s)[a..b]).ok().and_then(|c| c.chars().next()).unwrap_or('\u{FFFD}') as i64
     }
     fn firefly_str_from_code(c: i64) -> i64 {
         match char::from_u32(c as u32) {

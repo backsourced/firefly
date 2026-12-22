@@ -437,7 +437,7 @@ class __Gltf {
                 if ct == 5126 {
                     v = __f32(bytes, p)
                 } else if ct == 5121 {
-                    v = float(bytes.code(p))
+                    v = float(bytes.byte_at(p))
                     if norm { v = v / 255.0 }
                 } else if ct == 5123 {
                     v = float(__u16(bytes, p))
@@ -445,7 +445,7 @@ class __Gltf {
                 } else if ct == 5125 {
                     v = float(__u32(bytes, p))
                 } else if ct == 5120 {
-                    int x = bytes.code(p)
+                    int x = bytes.byte_at(p)
                     if x > 127 { x -= 256 }
                     v = float(x)
                     if norm { v = max(v / 127.0, -1.0) }
@@ -485,7 +485,7 @@ class __Gltf {
                 Json bv = doc["bufferViews"][img["bufferView"].int_or(0)]
                 string b = buffer(bv["buffer"].int_or(0))
                 int o = bv["byteOffset"].int_or(0)
-                bytes = b.substr(o, o + bv["byteLength"].int_or(0))
+                bytes = b.byte_slice(o, o + bv["byteLength"].int_or(0))
             }
             int h = __gfx_texture_bytes(bytes, "{path}#image{si}")
             if h == 0 { panic("cannot decode image {si} of '{path}': {last_error()}") }
@@ -549,15 +549,15 @@ ModelData __gltf_load(string path) {
     string raw = asset_bytes(path)
     __Gltf g = __Gltf(path)
     string json_text = raw
-    if raw.len() >= 12 && __u32(raw, 0) == 0x46546C67 {
+    if raw.byte_len() >= 12 && __u32(raw, 0) == 0x46546C67 {
         // GLB: header, JSON chunk, BIN chunk
         int o = 12
         json_text = ""
-        while o + 8 <= raw.len() {
+        while o + 8 <= raw.byte_len() {
             int clen = __u32(raw, o)
             int ctype = __u32(raw, o + 4)
-            if ctype == 0x4E4F534A { json_text = raw.substr(o + 8, o + 8 + clen) }
-            if ctype == 0x004E4942 { g.buffers = [raw.substr(o + 8, o + 8 + clen)] }
+            if ctype == 0x4E4F534A { json_text = raw.byte_slice(o + 8, o + 8 + clen) }
+            if ctype == 0x004E4942 { g.buffers = [raw.byte_slice(o + 8, o + 8 + clen)] }
             o += 8 + clen
         }
     }

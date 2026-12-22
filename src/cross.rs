@@ -165,8 +165,6 @@ fn unsupported_reason(name: &str, t: &Target) -> String {
         format!("the component UI (run_app) is not available when cross-compiling for {tn} (build on the target OS, or use --target wasm for the web)")
     } else if f.starts_with("gfx_") {
         format!("the game engine (run_game, textures, meshes) is not available when cross-compiling for {tn} (build on the target OS)")
-    } else if f == "catch" || f == "panic_message" {
-        format!("recovering from panics (__catch) is not available when cross-compiling for {tn}")
     } else {
         format!("the runtime function `{name}` is not available when cross-compiling for {tn}")
     }

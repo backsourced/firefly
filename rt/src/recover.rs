@@ -1,6 +1,7 @@
 //! Recoverable panics: `__catch(f)` runs a closure and returns true if it panicked (a
 //! `panic(...)`, a failed bounds check, division by zero, ...) instead of ending the process.
-//! The HTTP server uses it to turn a failing handler into a 500 response.
+//! The HTTP server uses it to turn a failing handler into a 500 response, and a `try` that can
+//! catch runtime errors runs its body this way (see src/faults.rs in the compiler).
 //!
 //! Mechanism: a tiny assembly routine saves the callee-saved registers on its own stack frame,
 //! records the stack pointer, and calls the closure. A panic inside jumps straight back to that
@@ -18,7 +19,8 @@ use std::cell::RefCell;
 thread_local! {
     /// Stack pointers of the active catch frames on this thread (innermost last).
     static FRAMES: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
-    static MESSAGE: RefCell<String> = const { RefCell::new(String::new()) };
+    /// the last caught error: message and encoded source line (0 = unknown)
+    static MESSAGE: RefCell<(String, i64)> = const { RefCell::new((String::new(), 0)) };
 }
 
 #[cfg(all(target_arch = "x86_64", not(windows), not(target_os = "macos")))]
@@ -182,12 +184,13 @@ extern "C" fn trampoline(arg: usize) {
 
 /// Called by the runtime's error paths: if a catch frame is active on this thread, record the
 /// message and jump back to it (never returns). Otherwise returns and the caller exits.
-pub fn unwind(msg: &str) {
+pub fn unwind(msg: &str, line: i64) {
     if !imp::SUPPORTED || msg.starts_with("deadlock") || msg == "out of memory" {
         return;
     }
     let Some(sp) = FRAMES.with(|f| f.borrow_mut().pop()) else { return };
-    MESSAGE.with(|m| *m.borrow_mut() = msg.to_string());
+    MESSAGE.with(|m| *m.borrow_mut() = (msg.to_string(), line));
+    crate::trace::remember();
     // threads run in parallel: never jump away while marked as being in a safe region
     crate::thread::before_unwind();
     unsafe { imp::firefly_catch_resume(sp) }
@@ -200,17 +203,32 @@ crate::rt_functions! { table_recover;
             return 0;
         }
         let depth = FRAMES.with(|f| f.borrow().len());
-        let call = Box::into_raw(Box::new(Call { closure, sp: 0 }));
-        // SAFETY: both pointers derive from the same allocation, freed below.
-        let r = unsafe { imp::firefly_catch_enter(trampoline, call as usize, std::ptr::addr_of_mut!((*call).sp)) };
+        let mut call = Call { closure, sp: 0 };
+        let p = std::ptr::addr_of_mut!(call);
+        // SAFETY: `call` outlives the call below, also when it is left by a jump.
+        let r = unsafe { imp::firefly_catch_enter(trampoline, p as usize, std::ptr::addr_of_mut!((*p).sp)) };
         // keep the closure visible to the collector until here
         std::hint::black_box(closure);
-        drop(unsafe { Box::from_raw(call) });
         FRAMES.with(|f| f.borrow_mut().truncate(depth));
         r
     }
     fn firefly_panic_message() -> i64 {
-        MESSAGE.with(|m| mk_string(&m.borrow()))
+        MESSAGE.with(|m| {
+            let m = m.borrow();
+            mk_string(&if m.1 > 0 && (m.1 >> 20) != 1 { format!("{} (line {})", m.0, m.1 & 0xFFFFF) } else { m.0.clone() })
+        })
+    }
+    fn firefly_fault_message() -> i64 {
+        MESSAGE.with(|m| mk_string(&m.borrow().0))
+    }
+    // 0 for an error in the standard library: its line numbers would not help
+    fn firefly_fault_line() -> i64 {
+        MESSAGE.with(|m| if m.borrow().1 >> 20 == 1 { 0 } else { m.borrow().1 })
+    }
+    // Raise a caught error again.
+    fn firefly_refault(msg: i64, line: i64) {
+        let msg = crate::text::text(msg).into_owned();
+        crate::sys::raise(line, &msg, true);
     }
 }
 
@@ -242,7 +260,7 @@ mod tests {
         }
         assert_eq!(run(fine), 0);
         assert_eq!(run(fails), 1);
-        assert_eq!(MESSAGE.with(|m| m.borrow().clone()), "boom");
+        assert_eq!(MESSAGE.with(|m| m.borrow().0.clone()), "boom");
         assert_eq!(run(nested), 0);
         assert_eq!(run(fails), 1);
         // all frames are gone again: an error now would end the process

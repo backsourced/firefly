@@ -2,7 +2,7 @@
   "name": "firefly-lang",
   "displayName": "Firefly",
   "description": "Firefly language support: syntax highlighting, diagnostics, completion, hover, go to definition, formatting.",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "publisher": "firefly",
   "license": "MIT",
   "engines": {

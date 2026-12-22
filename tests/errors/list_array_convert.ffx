@@ -1,0 +1,7 @@
+// expect: expected List<int>, found int[] (an array has a fixed size; `.to_list()` makes a List from it)
+// expect: expected int[], found List<int> (`.to_array()` makes an array from a List)
+// expect: type 'int[]' has no method 'push' (an array has a fixed size
+int[] a = [1, 2]
+List<int> l = a
+int[] b = List<int>()
+a.push(3)

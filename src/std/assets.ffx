@@ -143,9 +143,9 @@ string __path_ext(string p) {
 }
 
 // ---- binary data (little endian) in byte strings
-int __u8(string b, int o) { return b.code(o) }
-int __u16(string b, int o) { return b.code(o) | (b.code(o + 1) << 8) }
-int __u32(string b, int o) { return b.code(o) | (b.code(o + 1) << 8) | (b.code(o + 2) << 16) | (b.code(o + 3) << 24) }
+int __u8(string b, int o) { return b.byte_at(o) }
+int __u16(string b, int o) { return b.byte_at(o) | (b.byte_at(o + 1) << 8) }
+int __u32(string b, int o) { return b.byte_at(o) | (b.byte_at(o + 1) << 8) | (b.byte_at(o + 2) << 16) | (b.byte_at(o + 3) << 24) }
 float __f32(string b, int o) { return __f32_from_bits(__u32(b, o)) }
 float __f32_from_bits(int bits) {
     int sign = (bits >> 31) & 1

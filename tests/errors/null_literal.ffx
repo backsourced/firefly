@@ -1,3 +1,3 @@
-// expect: may be null
+// expect: type P cannot be null: write the type as `P?`
 class P { int hp; P() { hp = 1 } }
 P p = null

@@ -1,5 +1,5 @@
-// expect: expected an expression, found star
-// expect: expected ')', found kwint
+// expect: expected an expression, found '*'
+// expect: expected ')', found 'int'
 // expect: expected an expression, found ')'
 // expect: 3 errors found
 int f(int x) {

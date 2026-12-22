@@ -39,7 +39,7 @@ pub const CODES: &[Explain] = &[
     },
     Explain {
         code: "E0005",
-        matches: &["expects&argument"],
+        matches: &["expects&argument|expects&value(s)|takes&argument(s)"],
         title: "a call has the wrong number of arguments",
         text: "The function takes a different number of arguments than the call passes.\n\n  int add(int a, int b) { return a + b }\n  add(1)               // wrong\n  add(1, 2)            // right\n\nParameters with a default value (`int b = 0`) may be left out.",
     },
@@ -87,7 +87,7 @@ pub const CODES: &[Explain] = &[
     },
     Explain {
         code: "E0013",
-        matches: &["cannot be instantiated|abstract"],
+        matches: &["cannot be instantiated|is abstract"],
         title: "an interface or abstract class is created directly",
         text: "Interfaces and abstract classes describe what objects can do; create one of the classes\nthat implement them instead.\n\n  Shape s = Shape()            // wrong\n  Shape s = Circle(2.0)        // right: Circle implements Shape",
     },
@@ -135,7 +135,7 @@ pub const CODES: &[Explain] = &[
     },
     Explain {
         code: "E0021",
-        matches: &["unit"],
+        matches: &["unit|cannot express"],
         title: "units of measure do not match",
         text: "Quantities with units can only be added or compared when the units agree.\n\n  float<m> d = 3.0 m + 2.0 s      // wrong: metres + seconds\n  float<m> d = 3.0 m + 200.0 cm   // right: converted automatically\n\nUse `.to(unit)` to convert explicitly.",
     },
@@ -144,6 +144,168 @@ pub const CODES: &[Explain] = &[
         matches: &["expected an expression|expected a type|expected '|unexpected end of file|expected `"],
         title: "the code cannot be read (syntax)",
         text: "The parser found something it did not expect here. Common causes: a missing `}` or `)`\nearlier, a missing operator, or a keyword used as a name. The caret shows where reading\nfailed; the real mistake is often just before it.",
+    },
+    Explain {
+        code: "E0023",
+        matches: &["not exhaustive"],
+        title: "a match does not cover every case",
+        text: "Every possible value must have an arm, so a new enum variant cannot be forgotten.\n\n  enum Light { Red, Green }\n  match light {\n      Light::Red => print(\"stop\")\n  }                    // wrong: Green is missing\n\n  match light {\n      Light::Red => print(\"stop\")\n      _ => print(\"go\")  // right: everything else\n  }",
+    },
+    Explain {
+        code: "E0024",
+        matches: &["cannot infer a type"],
+        title: "the compiler cannot work out a type",
+        text: "Nothing here says what the type is. Write it out.\n\n  var xs = []          // wrong: a list of what?\n  List<int> xs = []    // right",
+    },
+    Explain {
+        code: "E0025",
+        matches: &["already declared in this scope"],
+        title: "a variable is declared twice",
+        text: "The same block already has a variable of this name.\n\n  int total = 1\n  int total = 2        // wrong\n  total = 2            // right: assign to the existing variable\n\nUse another name if you need both values.",
+    },
+    Explain {
+        code: "E0026",
+        matches: &["needs an initial value"],
+        title: "a variable has no starting value",
+        text: "Only `int`, `float`, `bool` and `string` have an automatic starting value (0, 0.0, false, \"\").\n\n  Player p             // wrong\n  Player p = Player()  // right\n  Player? p = null     // right: may be empty until later",
+    },
+    Explain {
+        code: "E0027",
+        matches: &["cannot be null:"],
+        title: "null is given to a type that is never null",
+        text: "Only types written with `?` can hold `null`. That works for every type: `int?`, `string?`,\n`Player?`.\n\n  int age = null              // wrong\n  int? age = null             // right\n  print(age ?? 0)             // a default when it is null\n  if age != null { print(age + 1) }\n\nAn `Option` has its own empty value: `Option<int> x = None`.",
+    },
+    Explain {
+        code: "E0028",
+        matches: &["cannot mix"],
+        title: "two number types are mixed",
+        text: "Sized numbers are not converted silently, because that could lose digits.\n\n  i32 a = 5\n  int b = 7\n  print(a + b)          // wrong\n  print(a as int + b)   // right",
+    },
+    Explain {
+        code: "E0029",
+        matches: &["does not fit in"],
+        title: "a number is too large for its type",
+        text: "The literal is outside the range of the type: `u8` holds 0 to 255, `i8` -128 to 127,\n`i32` about -2.1 to 2.1 billion.\n\n  u8 level = 300       // wrong\n  int level = 300      // right",
+    },
+    Explain {
+        code: "E0030",
+        matches: &["can only be used inside a loop"],
+        title: "`break` or `continue` outside a loop",
+        text: "`break` leaves a loop and `continue` starts its next round, so they only make sense inside\n`for` or `while`. To leave a function use `return`.",
+    },
+    Explain {
+        code: "E0031",
+        matches: &["cannot index"],
+        title: "`[ ]` is used on something that has no elements",
+        text: "Lists, arrays, strings and maps can be indexed with `[ ]`; other types cannot.\n\n  int n = 5\n  print(n[0])          // wrong\n  List<int> xs = [5]\n  print(xs[0])         // right",
+    },
+    Explain {
+        code: "E0032",
+        matches: &["void value"],
+        title: "the result of a function that returns nothing is used",
+        text: "A `void` function does its work and gives nothing back, so there is no value to store.\n\n  int n = print(\"hi\")  // wrong\n  print(\"hi\")          // right\n\nIf the function should give a result, change its return type from `void`.",
+    },
+    Explain {
+        code: "E0033",
+        matches: &["has no constructor"],
+        title: "no constructor takes these arguments",
+        text: "The class can be created, but not with this number of arguments.\n\n  class Player {\n      string name\n      Player(string name) { this.name = name }\n  }\n  Player p = Player()        // wrong\n  Player p = Player(\"Ada\")   // right",
+    },
+    Explain {
+        code: "E0034",
+        matches: &["is final"],
+        title: "something marked `final` is extended or replaced",
+        text: "`final` on a class means no other class may extend it; on a method, that subclasses may not\nreplace it. Remove `final` if that was not intended, or hold the object in a field instead\nof extending its class.",
+    },
+    Explain {
+        code: "E0035",
+        matches: &["is protected"],
+        title: "a protected member is used from outside",
+        text: "`protected` members can be used by the class itself and by classes that extend it, not by\nother code. Call a public method of the class instead.",
+    },
+    Explain {
+        code: "E0036",
+        matches: &["there is nothing to override"],
+        title: "`override` has no matching parent method",
+        text: "No parent class has a method of this name, so nothing is replaced. Check the spelling and the\n`extends` part of the class, or remove `override`.",
+    },
+    Explain {
+        code: "E0037",
+        matches: &["is missing method|does not implement|must implement"],
+        title: "a required method is missing",
+        text: "A class that says `implements Shape` must have every method `Shape` lists.\n\n  interface Shape { float area() }\n  class Dot implements Shape { }            // wrong\n  class Dot implements Shape {\n      float area() { return 0.0 }           // right\n  }",
+    },
+    Explain {
+        code: "E0038",
+        matches: &["is not an interface"],
+        title: "`implements` names something that is not an interface",
+        text: "Use `extends` for a class and `implements` for interfaces.\n\n  class Dog implements Animal { }   // wrong if Animal is a class\n  class Dog extends Animal { }      // right",
+    },
+    Explain {
+        code: "E0039",
+        matches: &["only exception objects can be thrown|is not an exception class"],
+        title: "something other than an exception is thrown or caught",
+        text: "`throw` and `catch` work with `Exception` and classes that extend it.\n\n  throw \"no file\"                // wrong\n  throw Exception(\"no file\")     // right",
+    },
+    Explain {
+        code: "E0040",
+        matches: &["ambiguous call"],
+        title: "several overloads fit equally well",
+        text: "No version of the function is a better match than the others. Convert an argument so that one\nfits exactly.\n\n  void f(int a, float b) { }\n  void f(float a, int b) { }\n  f(1, 2)              // wrong: both fit\n  f(1, 2.0)            // right",
+    },
+    Explain {
+        code: "E0041",
+        matches: &["is overloaded; give"],
+        title: "an overloaded function is used as a value",
+        text: "The name stands for several functions. Say which one by giving the variable a type:\n\n  fn(int) -> int g = f",
+    },
+    Explain {
+        code: "E0042",
+        matches: &["unknown bound"],
+        title: "a generic constraint names something unknown",
+        text: "After `T extends` write a class, an interface, a trait, or one of the built-in groups\n`Number`, `Integer` and `Ordered`.",
+    },
+    Explain {
+        code: "E0043",
+        matches: &["has no item named"],
+        title: "a module does not contain that name",
+        text: "The module was found, but nothing in it has this name. Check the spelling, and that the item\nis not `private` in its file.",
+    },
+    Explain {
+        code: "E0044",
+        matches: &["unsafe { }"],
+        title: "a raw-memory operation outside `unsafe`",
+        text: "Raw memory is not checked by Firefly, so it must be marked. Put the code in an\n`unsafe { }` block, or use an array or list, which are checked.",
+    },
+    Explain {
+        code: "E0045",
+        matches: &["`?` on"],
+        title: "`?` is used in a function that cannot pass the failure on",
+        text: "`?` returns early with the `None` or `Err`, so the function itself must return an `Option` or\n`Result`. Otherwise handle it here, for example with `.unwrap_or(default)` or `match`.",
+    },
+    Explain {
+        code: "E0046",
+        matches: &["`?.` gives"],
+        title: "`?.` needs a default here",
+        text: "With `?.` the result may be missing, and this type has no null. Give a value to use then.\n\n  int score = p?.score          // wrong\n  int score = p?.score ?? 0     // right",
+    },
+    Explain {
+        code: "E0047",
+        matches: &["map keys must be"],
+        title: "this type cannot be a map key",
+        text: "Keys can be `int`, `bool`, `string` or a value class of numbers. `float` is not allowed because\nrounding makes equal-looking numbers differ; use the number as text or rounded to an int.",
+    },
+    Explain {
+        code: "E0048",
+        matches: &["contains itself"],
+        title: "a value class contains itself",
+        text: "A value class is stored in place, so one inside itself would need endless room. Use a `class`\nor `data class`, which are stored by reference:\n\n  class Node {\n      int value\n      Node? next = null\n  }",
+    },
+    Explain {
+        code: "E0049",
+        matches: &["a for loop has no parentheses", "there is no `a ? b : c`", "there are no map literals"],
+        title: "syntax from another language",
+        text: "A few forms from Java, C# or JavaScript are written differently.\n\n  for (x in items) { }          // wrong\n  for x in items { }            // right\n  int m = a > b ? a : b         // wrong\n  int m = if a > b { a } else { b }   // right\n  var ages = {\"Ann\": 31}        // wrong\n  Map<string, int> ages = Map<string, int>()\n  ages[\"Ann\"] = 31              // right",
     },
 ];
 
@@ -212,15 +374,45 @@ pub fn distance(a: &str, b: &str) -> usize {
     d[n][m]
 }
 
+/// What other languages call something that has a different name in Firefly.
+const OTHER_NAMES: &[(&str, &str)] = &[
+    ("size", "len"),
+    ("length", "len"),
+    ("count", "len"),
+    ("append", "push"),
+    ("add", "push"),
+    ("push_back", "push"),
+    ("substring", "substr"),
+    ("reverse", "reversed"),
+    ("toUpperCase", "upper"),
+    ("toLowerCase", "lower"),
+    ("to_upper", "upper"),
+    ("to_lower", "lower"),
+    ("startsWith", "starts_with"),
+    ("endsWith", "ends_with"),
+    ("containsKey", "has"),
+    ("println", "print"),
+    ("printf", "print"),
+    ("String", "string"),
+    ("str", "string"),
+    ("boolean", "bool"),
+    ("double", "float"),
+    ("long", "int"),
+];
+
 /// The closest of `candidates` to `name`, if close enough to be a likely typo.
 pub fn suggest<'a>(name: &str, candidates: impl Iterator<Item = &'a str>) -> Option<String> {
     let limit = match name.chars().count() {
-        0..=2 => 1,
-        3..=5 => 2,
+        0..=4 => 1,
+        5..=7 => 2,
         _ => 3,
     };
+    let other = OTHER_NAMES.iter().find(|(n, _)| *n == name).map(|x| x.1).unwrap_or("");
     let mut best: Option<(usize, &str)> = None;
     for c in candidates {
+        if c == other {
+            return Some(c.to_string());
+        }
         if c == name || c.starts_with("__") || c.contains('.') || c.contains('<') {
             continue;
         }
@@ -246,6 +438,11 @@ mod tests {
         assert_eq!(code_for("expected a type, found ')'"), Some("E0022"));
         assert_eq!(suggest("totl", ["total", "tot", "x"].into_iter()), Some("tot".into()));
         assert_eq!(suggest("pritn", ["print", "println"].into_iter()), Some("print".into()));
+        assert_eq!(suggest("zed", ["el", "red2"].into_iter()), None);
+        assert_eq!(suggest("size", ["side", "len"].into_iter()), Some("len".into()));
+        for (i, e) in CODES.iter().enumerate() {
+            assert_eq!(e.code, format!("E{:04}", i + 1), "codes are numbered in order");
+        }
         assert_eq!(suggest("zzzz", ["print"].into_iter()), None);
     }
 }

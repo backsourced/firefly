@@ -11,12 +11,19 @@
 //!   chain. With `finally`, `return`/`break`/`continue` leaving the try or catch blocks record
 //!   a pending jump, leave through the pseudo-loop, run the finally code and then re-issue the
 //!   jump (which may pass through further `finally` blocks).
+//! * A `try` that can catch runtime errors (`catch e`, `catch (IndexError e)`, ... or any
+//!   `finally`) has its body run by the runtime, which reports whether it was cut short; the
+//!   error then becomes an exception object. Every way out of such a body goes through its
+//!   pseudo-loop, as with `finally`, so `faults.rs` can move the body into its own function.
 
 use super::expr::{bx, mk};
 use super::*;
 
 /// label used in `FnCtx::labels` for the pseudo-loops of try blocks
 pub const TRY_LABEL: &str = "\u{0}try";
+
+/// exception classes that runtime errors turn into (see `__caught_fault` in std/exceptions.ffx)
+const FAULT_CLASSES: &[&str] = &["RuntimeError", "IndexError", "KeyError"];
 
 pub struct Fin {
     /// int: 0 = fall through, 1 = return, 2+k = jump k
@@ -321,17 +328,23 @@ impl Checker {
                 }
             }
         }
+        // does a clause (or `finally`) have to see runtime errors?
+        let faults = finally.is_some()
+            || catches.iter().zip(&ctys).any(|(c, t)| match (t, &c.ty) {
+                (None, _) => true,
+                (Some((t, _)), _) => matches!(t, Ty::Adt(n, _) if FAULT_CLASSES.contains(&n.as_str())),
+            });
         let flag = self.new_var(Ty::Int);
         let exc = self.new_var(et.clone());
         out.push(TStmt::Let(flag, Some(int(0, line))));
         out.push(TStmt::Let(exc, None));
-        let fin = match finally {
-            Some(_) => {
+        let fin = match faults {
+            true => {
                 let exit = self.new_var(Ty::Int);
                 out.push(TStmt::Let(exit, Some(int(0, line))));
                 Some(Fin { exit, retv: None, has_ret: false, jumps: vec![] })
             }
-            None => None,
+            false => None,
         };
         let has_fin = fin.is_some();
         // the try body, as a one-shot loop
@@ -343,7 +356,18 @@ impl Checker {
         self.ctx().labels.pop();
         let mut b = r?;
         b.push(TStmt::Break);
-        out.push(TStmt::While(mk(TK::Bool(true), Ty::Bool, line), b));
+        let fault = if faults {
+            let fv = self.new_var(Ty::Bool);
+            out.push(TStmt::Let(fv, Some(mk(TK::Bool(false), Ty::Bool, line))));
+            let var = || mk(TK::Var(fv), Ty::Bool, line);
+            out.push(TStmt::While(mk(TK::Intr(Intr::TryMark, vec![var()]), Ty::Bool, line), b));
+            let made = self.std_call("__caught_fault", vec![], et.clone(), line)?;
+            out.push(when(var(), vec![TStmt::Set(exc, made), TStmt::Set(flag, int(1, line))], line));
+            Some(fv)
+        } else {
+            out.push(TStmt::While(mk(TK::Bool(true), Ty::Bool, line), b));
+            None
+        };
 
         // catch clauses (inside another one-shot loop when there is a finally block)
         if has_fin {
@@ -409,10 +433,15 @@ impl Checker {
             let ts = self.throw_stmts(mk(TK::Var(exc), et.clone(), line), line, s.col, "a rethrow")?;
             out.push(when(eq_int(flag, 1, line), ts, line));
         } else {
-            // nothing can propagate: an unmatched exception is fatal
-            let ex = mk(TK::Var(exc), et.clone(), line);
-            let msg_call = self.uncaught_panic(ex, line)?;
-            out.push(when(eq_int(flag, 1, line), vec![TStmt::Expr(msg_call)], line));
+            // a runtime error goes on to the callers; an unmatched exception is fatal
+            let ex = || mk(TK::Var(exc), et.clone(), line);
+            let mut end = Vec::new();
+            if let Some(fv) = fault {
+                let again = self.std_call("__fault_again", vec![ex()], Ty::Void, line)?;
+                end.push(when(mk(TK::Var(fv), Ty::Bool, line), vec![TStmt::Expr(again)], line));
+            }
+            end.push(TStmt::Expr(self.uncaught_panic(ex(), line)?));
+            out.push(when(eq_int(flag, 1, line), end, line));
         }
         if let Some(fin) = frame.fin {
             if fin.has_ret {
@@ -438,9 +467,14 @@ impl Checker {
 
     /// `__uncaught(e, line)`: print `uncaught Type: message` and exit with status 1.
     fn uncaught_panic(&mut self, e: TExpr, line: u32) -> Result<TExpr> {
-        let decl = *self.free_fns.get("__uncaught").expect("std __uncaught");
+        self.std_call("__uncaught", vec![e, int(line as i64, line)], Ty::Void, line)
+    }
+
+    /// Call a (not generic) function of the standard library.
+    fn std_call(&mut self, name: &str, args: Vec<TExpr>, ret: Ty, line: u32) -> Result<TExpr> {
+        let decl = *self.free_fns.get(name).unwrap_or_else(|| panic!("std {name}"));
         let (targs, _, _) = self.decl_sig(decl, vec![])?;
-        Ok(mk(TK::Call(FnRef::Pending(decl, targs), vec![e, int(line as i64, line)]), Ty::Void, line))
+        Ok(mk(TK::Call(FnRef::Pending(decl, targs), args), ret, line))
     }
 
     /// `__to_exception(x)`: an Exception as is, anything else wrapped in a ValueError.

@@ -38,7 +38,7 @@ class FetchResponse {
     string header(string name) { return headers.get_or(name.lower(), "") }
     string to_string() {
         if error != "" { return "FetchResponse(error: {error})" }
-        return "FetchResponse({status}, {body.len()} bytes)"
+        return "FetchResponse({status}, {body.byte_len()} bytes)"
     }
 }
 

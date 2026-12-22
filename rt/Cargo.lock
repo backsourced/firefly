@@ -691,6 +691,7 @@ dependencies = [
  "flate2",
  "fontdue",
  "image",
+ "libc",
  "libloading",
  "mio",
  "regex",

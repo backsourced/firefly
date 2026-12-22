@@ -461,6 +461,9 @@ impl<'a> Rw<'a> {
             for (_, t) in s.fields.iter_mut() {
                 self.ty(t);
             }
+            for t in s.interfaces.iter_mut() {
+                self.ty(t);
+            }
             self.tparams.pop();
         }
         for e in it.enums.iter_mut() {

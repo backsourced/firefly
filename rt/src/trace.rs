@@ -153,6 +153,46 @@ mod walk {
         0
     }
 
+    /// End the stack `depth` frames up by clearing a return address, so that a full unwind stops
+    /// there. Only for a process that will not return through these frames. False if the frame
+    /// layout is not the expected one (nothing is changed then).
+    pub fn cut_stack(depth: usize) -> bool {
+        #[cfg(target_arch = "x86_64")]
+        {
+            extern "C" {
+                fn _Unwind_GetCFA(ctx: *mut UnwindContext) -> usize;
+            }
+            struct Cut {
+                left: usize,
+                ok: bool,
+            }
+            extern "C" fn cut(ctx: *mut UnwindContext, arg: *mut c_void) -> i32 {
+                let c = unsafe { &mut *(arg as *mut Cut) };
+                if c.left > 0 {
+                    c.left -= 1;
+                    return 0;
+                }
+                unsafe {
+                    let (ip, slot) = (_Unwind_GetIP(ctx), (_Unwind_GetCFA(ctx) - 8) as *mut usize);
+                    if ip != 0 && *slot == ip {
+                        *slot = 0;
+                        c.ok = true;
+                    }
+                }
+                5
+            }
+            let mut c = Cut { left: depth, ok: false };
+            unsafe { _Unwind_Backtrace(cut, &mut c as *mut Cut as *mut c_void) };
+            // the end was reached first: the stack is short enough as it is
+            c.ok || c.left > 0
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        {
+            let _ = depth;
+            false
+        }
+    }
+
     /// Return addresses of the Firefly (Cranelift) frames on this thread's stack, innermost
     /// first: unwind through the runtime's frames to the first Firefly frame, then follow the
     /// frame-pointer chain.
@@ -191,6 +231,10 @@ mod walk {
 mod walk {
     pub fn frames(_is_code: &dyn Fn(usize) -> bool, _stack_hi: usize) -> Vec<usize> {
         vec![]
+    }
+    #[allow(dead_code)]
+    pub fn cut_stack(_depth: usize) -> bool {
+        false
     }
 }
 
@@ -265,7 +309,7 @@ pub fn current() -> Vec<Frame> {
     frames_of(&capture())
 }
 
-fn print_frames(fs: &[Frame]) {
+fn print_frames(fs: &[Frame], cut: bool) {
     let show = |f: &Frame| {
         if f.line > 0 {
             eprintln!("  at {} ({}:{})", f.name, f.file, f.line);
@@ -289,7 +333,11 @@ fn print_frames(fs: &[Frame]) {
         lines += 1;
         if j - i > 2 {
             show(&fs[i]);
-            eprintln!("  ... the same frame {} more times", j - i - 2);
+            if cut && j == fs.len() {
+                eprintln!("  ... the same frame many more times");
+            } else {
+                eprintln!("  ... the same frame {} more times", j - i - 2);
+            }
             lines += 2;
         } else if j - i == 2 {
             show(&fs[i]);
@@ -302,7 +350,21 @@ fn print_frames(fs: &[Frame]) {
 /// Print the current call stack to stderr (after a fatal error's message).
 pub fn print_current() {
     if enabled() {
-        print_frames(&current());
+        print_frames(&current(), false);
+    }
+}
+
+/// Print the innermost frames after a memory fault (`fault.rs`). The process is about to end.
+/// After runaway recursion the stack holds millions of frames, too many for the standard
+/// library's backtrace, so the stack is first cut off a little way up.
+#[cfg(unix)]
+pub(crate) fn print_after_fault() {
+    if !enabled() {
+        return;
+    }
+    let jit = !TABLES.read().unwrap_or_else(|e| e.into_inner()).code.is_empty();
+    if jit || walk::cut_stack(64) {
+        print_frames(&current(), true);
     }
 }
 
@@ -312,23 +374,28 @@ pub fn print_uncaught() {
         return;
     }
     match LAST_THROW.with(|t| t.borrow_mut().take()) {
-        Some(c) => print_frames(&frames_of(&c)),
+        Some(c) => print_frames(&frames_of(&c), false),
         None => print_current(),
+    }
+}
+
+/// Remember the current stack as the place an error came from.
+pub(crate) fn remember() {
+    if enabled() {
+        let c = capture();
+        LAST_THROW.with(|t| *t.borrow_mut() = Some(c));
     }
 }
 
 crate::rt_functions! { table_trace;
     // Called once per exception object, where it is first thrown in user code.
     fn firefly_trace_throw() {
-        if enabled() {
-            let c = capture();
-            LAST_THROW.with(|t| *t.borrow_mut() = Some(c));
-        }
+        remember();
     }
     // Print `uncaught Type: message` with the trace of its throw point, and exit (status 1).
     fn firefly_panic_uncaught(msg: i64, line: i64) {
         let text = crate::text::text(msg);
-        crate::recover::unwind(&format!("{} (line {})", text, line & 0xFFFFF));
+        crate::recover::unwind(&text, line);
         crate::sys::flush();
         eprintln!("panic (line {}): {}", line & 0xFFFFF, text);
         print_uncaught();

@@ -2,6 +2,7 @@
 //! deferred nodes (string conversion, structural equality, function values, print).
 
 use super::expr::{bx, mk};
+use super::nulls::{cell_value, is_cell};
 use super::*;
 
 pub fn has_var(t: &Ty) -> bool {
@@ -18,6 +19,7 @@ pub fn has_var(t: &Ty) -> bool {
 
 impl Checker {
     pub fn zonk_func(&mut self, f: &mut TFunc) -> Result<()> {
+        self.check_must_ref()?;
         for s in f.body.iter_mut() {
             self.zonk_stmt(s)?;
         }
@@ -41,13 +43,12 @@ impl Checker {
     fn validate(&mut self, t: &Ty) -> Result<()> {
         match t {
             Ty::Nullable(x) => {
-                self.check_nullable_inner(x)?;
                 self.validate(x)
             }
             Ty::Array(x) | Ty::List(x) => self.validate(x),
             Ty::Map(k, v) => {
                 if !matches!(**k, Ty::Int | Ty::Bool | Ty::Str) && !self.value_key_ok(k)? {
-                    return err(self.st.zline, 1, format!("map keys must be int, bool, string or a value struct, not {}", k.display()));
+                    return err(self.st.zline, 1, format!("map keys must be int, bool, string or a value class, not {}", k.display()));
                 }
                 self.validate(v)
             }
@@ -164,6 +165,8 @@ impl Checker {
                 .collect(),
             _ => vec![],
         };
+        // so is the `?` of the operands of == and !=
+        let nullable = matches!(&e.kind, TK::Intr(Intr::EqOp(_), args) if args.iter().any(|a| matches!(self.shallow(&a.ty), Ty::Nullable(_))));
         e.ty = self.zonk_ty(&e.ty.clone())?;
         let line = e.line;
         match &mut e.kind {
@@ -268,7 +271,7 @@ impl Checker {
             TK::Intr(Intr::EqOp(neg), mut args) => {
                 let b = args.pop().unwrap();
                 let a = args.pop().unwrap();
-                *e = self.lower_eq(a, b, neg, line)?;
+                *e = if nullable { self.null_eq(a, b, neg, line)? } else { self.lower_eq(a, b, neg, line)? };
             }
             TK::Intr(Intr::Print { newline }, args) => {
                 let mut out = Vec::new();
@@ -370,6 +373,7 @@ impl Checker {
             }
             Ty::Void | Ty::Never => return err(line, 1, "cannot convert a void value to a string"),
             Ty::Fn(..) => mk(TK::Str("<function>".into()), Ty::Str, line),
+            _ if is_cell(&t) => self.lower_to_str(cell_value(x, &t), quote, line)?,
             _ if self.is_class_ty(&t) => {
                 match self.class_method_target(&t, "to_string", Ty::Str) {
                     Some(target) => self.build_class_call(target, vec![x], Ty::Str, line),
@@ -404,11 +408,18 @@ impl Checker {
             Ty::Str => mk(TK::Intr(Intr::Rt("firefly_str_eq", false), vec![a, b]), Ty::Bool, line),
             Ty::Fn(..) => return err(line, 1, "functions cannot be compared"),
             Ty::Map(..) => return err(line, 1, "maps cannot be compared with == (compare their keys and values instead)"),
+            _ if is_cell(&t) => self.lower_eq(cell_value(a, &t), cell_value(b, &t), false, line)?,
             _ if self.is_class_ty(&t) => {
                 // `equals(other)` if the class defines it, otherwise reference identity
                 match self.class_method_target(&t, "equals", Ty::Bool) {
                     Some(target) => self.build_class_call(target, vec![a, b], Ty::Bool, line),
                     None => {
+                        if let Some(f) = self.iface_eq_fn(&t, line)? {
+                            return Ok({
+                                let eq = mk(TK::Call(FnRef::Done(f), vec![a, b]), Ty::Bool, line);
+                                if neg { mk(TK::Not(bx(eq)), Ty::Bool, line) } else { eq }
+                            });
+                        }
                         let (mut a, mut b) = (a, b);
                         a.ty = Ty::Int;
                         b.ty = Ty::Int;

@@ -48,7 +48,94 @@ NORETURN static void die(int code) {
     _Exit(code);
 }
 
+/* ---------------------------------------------------------------- recovery
+ * `__catch(f)` runs a closure and returns 1 if it ended with a runtime error or panic. A `try`
+ * that can catch runtime errors runs its body this way (src/faults.rs). Native targets use
+ * setjmp/longjmp; on wasm the host does it with a JavaScript exception (web/glue.js), and the
+ * shadow stack pointer is put back here. The abandoned frames hold nothing that needs cleanup. */
+static char *fault_msg;
+static size_t fault_len;
+static i64 fault_line;
+
+#ifdef __wasm__
+IMPORT("firefly", "catch") int32_t ffjs_catch(int32_t closure);
+/* returns only when no catch is active */
+IMPORT("firefly", "fault") void ffjs_fault(void);
+i64 firefly_catch(i64 closure) {
+    if (closure == 0) return 0;
+    void *sp;
+    __asm__ volatile("global.get __stack_pointer\nlocal.set %0" : "=r"(sp));
+    int32_t r = ffjs_catch((int32_t)closure);
+    __asm__ volatile("local.get %0\nglobal.set __stack_pointer" : : "r"(sp));
+    return r;
+}
+#else
+#include <setjmp.h>
+typedef struct Catch {
+    jmp_buf env;
+    struct Catch *up;
+} Catch;
+static Catch *catching;
+i64 firefly_catch(i64 closure) {
+    volatile i64 keep = closure; /* visible to the collector until the end */
+    if (closure == 0) return 0;
+    Catch c;
+    c.up = catching;
+    if (setjmp(c.env)) {
+        catching = catching->up;
+        return 1;
+    }
+    catching = &c;
+    ((void (*)(i64))(uintptr_t)(*(i64 *)P(keep)))(keep);
+    catching = c.up;
+    return 0;
+}
+#endif
+
+/* Jump to the innermost active catch; returns when there is none. */
+static void unwind(const char *msg, size_t n, i64 line) {
+    static const char dead[] = "deadlock";
+    if (n >= sizeof dead - 1 && memcmp(msg, dead, sizeof dead - 1) == 0) return;
+    if (n == 13 && memcmp(msg, "out of memory", 13) == 0) return;
+#ifndef __wasm__
+    if (!catching) return;
+#endif
+    char *m = malloc(n + 1);
+    if (!m) return;
+    memcpy(m, msg, n);
+    free(fault_msg);
+    fault_msg = m;
+    fault_len = n;
+    fault_line = line;
+#ifdef __wasm__
+    ffjs_fault();
+#else
+    longjmp(catching->env, 1);
+#endif
+}
+i64 firefly_fault_message(void) { return ff_mk_str(fault_msg ? fault_msg : "", fault_len); }
+i64 firefly_fault_line(void) { return (fault_line >> 20) == 1 ? 0 : fault_line; }
+i64 firefly_panic_message(void) {
+    if (fault_line <= 0 || (fault_line >> 20) == 1) return firefly_fault_message();
+    char *t = malloc(fault_len + 40);
+    memcpy(t, fault_msg, fault_len);
+    int k = snprintf(t + fault_len, 40, " (line %lld)", (long long)(fault_line & 0xFFFFF));
+    i64 s = ff_mk_str(t, fault_len + (size_t)k);
+    free(t);
+    return s;
+}
+/* raise a caught error again */
+void firefly_refault(i64 msg, i64 line) {
+    size_t n;
+    const u8 *p = ff_bytes(msg, &n);
+    char *m = malloc(n + 1);
+    memcpy(m, p, n);
+    m[n] = 0;
+    ff_rt_error(line, m);
+}
+
 NORETURN void ff_rt_error(i64 line, const char *msg) {
+    unwind(msg, strlen(msg), line);
     ff_flush();
     char b[96];
     if (line > 0 && (line >> 20) != 1) snprintf(b, sizeof b, "runtime error (line %lld): ", (long long)(line & 0xFFFFF));
@@ -107,6 +194,11 @@ void firefly_print_sp(void) { ff_out(" ", 1); }
 void firefly_print_nl(void) { ff_out("\n", 1); }
 void firefly_flush(void) { ff_flush(); }
 void firefly_panic(i64 msg, i64 line) {
+    {
+        size_t n;
+        const u8 *p = ff_bytes(msg, &n);
+        unwind((const char *)p, n, line);
+    }
     ff_flush();
     char b[64];
     snprintf(b, sizeof b, "panic (line %lld): ", (long long)(line & 0xFFFFF));

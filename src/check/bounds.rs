@@ -43,7 +43,7 @@ impl Checker {
         };
         let t = self.deep(t);
         let t = match t {
-            Ty::Nullable(x) => *x,
+            Ty::Nullable(x) => super::nulls::uncell(*x),
             t => t,
         };
         if args.is_empty() && BUILTIN_BOUNDS.contains(&name.as_str()) && !self.adts.contains_key(name) {
@@ -63,7 +63,7 @@ impl Checker {
         }
         if self.adts.contains_key(name) {
             let bt = self.with_env(env.clone(), |s| s.resolve_ty(bte))?;
-            let ok = self.try_unify(&t, &bt) || self.is_subtype(&t, &bt);
+            let ok = self.try_unify(&t, &bt) || self.is_subtype(&t, &bt) || self.boxes_to(&t, &bt);
             let rel = if self.is_iface(name) { "implement" } else { "extend" };
             return Ok((!ok).then(|| format!("it does not {rel} {}", self.show(&bt))));
         }

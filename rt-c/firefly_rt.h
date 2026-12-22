@@ -48,12 +48,18 @@ static inline void ff_wb(const void *slot) {
 
 /* text.c */
 i64 ff_mk_str(const void *b, size_t n);
+void ff_text_forget(void);
+/* String header: byte length in the low 48 bits, and whether the text is plain ASCII (see
+ * rt/src/text.rs). A string made without either flag is looked at when it is first needed. */
+#define FF_ASCII ((i64)1 << 62)
+#define FF_WIDE ((i64)1 << 61)
+#define FF_LEN (((i64)1 << 48) - 1)
 static inline const u8 *ff_bytes(i64 s, size_t *n) {
     if (s == 0) {
         *n = 0;
         return (const u8 *)"";
     }
-    *n = (size_t) * (i64 *)P(s);
+    *n = (size_t)(*(i64 *)P(s) & FF_LEN);
     return (const u8 *)P(s) + 8;
 }
 size_t ff_fmt_debug(double v, int is_f32, char *out); /* Rust `{:?}` of f64 / f32 */

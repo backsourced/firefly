@@ -7,7 +7,7 @@
 // An invalid pattern written in the program stops it with an error; for patterns typed by a
 // user, use Regex.parse(p), which returns an Err with the reason instead.
 
-/// One match: its text and its byte range in the searched string.
+/// One match: its text and its character range in the searched string.
 data class Match {
     string text, int start, int end
 }
@@ -31,7 +31,7 @@ class Regex {
     bool matches_all(string s) {
         return match find(s) { Some(m) => m.start == 0 && m.end == s.len(), None => false }
     }
-    /// The first match, if any (searching from byte `from`).
+    /// The first match, if any (searching from character `from`).
     Option<Match> find(string s, int from = 0) {
         List<int> r = __re_find(id, s, from)
         if r.len() == 0 { return None }

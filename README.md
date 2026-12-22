@@ -1,4 +1,4 @@
-# Firefly 0.6
+# Firefly 0.7
 
 A statically typed, compiled, object-oriented language written in Rust. It is meant to cover
 every layer of an application in one language, primarily **games, websites and applications**:
@@ -29,6 +29,21 @@ firefly new --app notes                 desktop + web app       firefly new --ga
 firefly build --target windows-x64 app.ffx          cross-compile (also linux-arm64, macos-arm64, ...)
 firefly lsp                             language server (VS Code extension in editors/vscode)
 ```
+
+## New in 0.7
+
+0.7 is about reliability. The [changelog](CHANGELOG.md) has the full list and the upgrade steps.
+
+* **Errors in the program can be caught:** `catch (IndexError e)` takes a bad list index, and
+  `RuntimeError` division by zero, a failed cast and similar faults.
+* **Text is counted in characters**, so `"é".len()` is 1. `byte_len`, `byte_at` and `byte_slice` work
+  on bytes.
+* **`int?`, `string?`** and every other type can be null when you say so.
+* **Data classes implement interfaces**, and arrays have the methods of lists.
+* **No silent crashes:** threads that change the same list or map without a lock, and endless
+  recursion, stop with a message that says what happened and where.
+* **A [language definition](docs/language.md)** with tested examples, and a
+  [compatibility promise](docs/compatibility.md) that says what may change between versions.
 
 ## New in 0.6
 
@@ -91,7 +106,7 @@ From a release (Linux and macOS; Windows uses the PowerShell installer):
 ```
 curl -fsSL https://raw.githubusercontent.com/OWNER/firefly/main/packaging/install.sh | sh
 irm https://raw.githubusercontent.com/OWNER/firefly/main/packaging/install.ps1 | iex
-sudo apt install ./firefly_0.6.0_amd64.deb          # the .deb from a release
+sudo apt install ./firefly_0.7.0_amd64.deb          # the .deb from a release
 ```
 
 (Replace OWNER with the GitHub account that hosts the repository; releases are built by the CI
@@ -104,9 +119,9 @@ sh packaging/install.sh --from-source   # or: build and copy into ~/.firefly/bin
 cargo test --release           # programs, error messages, native executables, GC, runtime
 ```
 
-Runs on Linux, macOS and Windows (x86-64 or ARM64). `firefly build` produces a binary for the
-machine it runs on; the portable `.ffb` bundle runs anywhere Firefly is installed. See
-[Platforms](#platforms) for what is tested.
+Supported on Linux x86-64. There is code for macOS, Windows and ARM64, but this version was not
+tested on them: see [Platforms](#platforms). `firefly build` produces a binary for the machine it
+runs on; the portable `.ffb` bundle runs anywhere Firefly is installed.
 
 ## The language in one page
 
@@ -190,7 +205,7 @@ u8 b = 0xFF        i32 x = -5       print(b & 0x0F, x << 2, ~x, b >> 1)
 char ch = 'A'      f32 f = 1.5      print(ch.to_lower(), ch.code(), u8::MAX)
 
 // closures, labelled loops, destructuring, if/while-let, or/range patterns
-var add = (a, b) -> a + b
+var add = (int a, int b) -> a + b
 outer: for i in 0..n { for j in 0..n { if done { break outer } } }
 for (key, val) in pairs { ... }
 if let Some(v) = lookup(k) { use(v) }
@@ -309,16 +324,15 @@ if let r = p { print(r.name) }       // binds only a non-null value
   `x != null && ...` / `x == null || ...`, and in `while x != null` bodies. Assigning to `x` ends
   it; variables assigned anywhere in a loop are not narrowed across iterations. Fields are not
   narrowed (copy them into a local, or use `if let`).
-* `a?.f`, `a?.m()` give null when `a` is null. When the result type cannot be null (a number,
-  bool, string or value struct), follow it with `??` (`p?.score ?? 0`); as a statement
+* `a?.f`, `a?.m()` give null when `a` is null, so `p?.score` is an `int?`. As a statement
   (`target?.hit(5)`) any result type is fine. `x?` on `Option`/`Result` keeps its meaning.
-* Only reference types can be nullable (classes, interfaces, structs, enums, lists, maps,
-  arrays, functions). `string?` is rejected — an unset string is `""`, never null; use
-  `Option<T>` for optional strings, numbers and value structs.
+* Every type can be nullable. `string?` tells "no text" from the empty text `""`. An `Option<T>`
+  converts to a `T?`, and `??` takes one: `parse_int(text) ?? 0`.
 * **Migration rule**: a class field of a non-nullable reference type without an initializer
   must be assigned at the top level of every constructor (or by `this(...)`), else declare it
   `T?`. A null reference prints as `null`; derived JSON maps it to/from JSON `null`.
-* Zero cost: `T?` is erased before code generation (same pointer, null = 0).
+* For classes, data classes, lists and other references `T?` costs nothing (null is address 0). An
+  `int?`, `string?` or nullable value class is stored in a small heap object when it is not null.
 
 ### Generic constraints
 
@@ -375,8 +389,10 @@ fn(int) -> int throws f = x throws -> { if x < 0 { throw ValueError("neg") } ret
   `throws` function returns an internal `__Throws<T>` (value or exception) that each call site
   unwraps; `try` blocks are one-shot loops left by `break`, and `finally` re-issues pending
   `return`/`break`/`continue` after running. Zero cost for code that does not throw.
-* Runtime faults (index out of bounds, division by zero, failed `as` casts, `unwrap` of `None`)
-  are **not** exceptions: they stay fatal errors.
+* Runtime errors (index out of bounds, division by zero, failed `as` casts, `unwrap` of `None`,
+  `panic`) need no `throws`. A `catch` that fits takes them: a bad index is an `IndexError`, a
+  missing map key a `KeyError`, the others are a `RuntimeError`. A stack overflow, running out of
+  memory and a deadlock always end the program.
 
 ### Reflection
 
@@ -745,7 +761,7 @@ or `registry = "<url>"` in `~/.firefly/config`. There is no central hosted regis
 first —, hover with signatures and `///` docs, completion, go to definition including into the
 standard library, document outline, formatting). `editors/vscode` is a VS Code extension using
 it (syntax highlighting, commands to run/build the current file); install the packaged
-`firefly-lang-0.6.0.vsix` with `code --install-extension`. `firefly fmt` fixes indentation,
+`firefly-lang-0.7.0.vsix` with `code --install-extension`. `firefly fmt` fixes indentation,
 blank lines and spacing inside lines (strings, chars and comments are left as written).
 
 ### Modules
@@ -793,7 +809,7 @@ dependency and `$FIREFLY_HOME/lib`.
 | `firefly fmt`, `firefly doc`, `firefly repl`, `firefly lsp` | formatter, API docs, interactive session, language server |
 | `firefly debug file.ffx` | a debug build in gdb/lldb; in VS Code, press F5 on a `.ffx` file (type "Firefly") |
 
-The VS Code extension (`editors/vscode`, `firefly-lang-0.6.0.vsix`) provides:
+The VS Code extension (`editors/vscode`, `firefly-lang-0.7.0.vsix`) provides:
 
 * highlighting, completion, hover, go-to-definition, find references, rename;
 * quick fixes, parameter hints, formatting;
@@ -1053,7 +1069,7 @@ in exactly the pattern that loses objects without a barrier. It crashes with
 If you build on macOS or Windows and hit a problem, it is almost certainly in the linker flags
 in `src/driver.rs` (`link_libs`) rather than the language itself. The GitHub Actions workflow
 `.github/workflows/ci.yml` builds and tests on real Linux, Windows and macOS runners. Push the
-repository to GitHub to get those results. It has not run yet.
+repository to GitHub to get those results. It has not run yet, so these systems are untested, not supported.
 
 ## WebAssembly
 
@@ -1102,13 +1118,13 @@ Details: [docs/cross.md](docs/cross.md).
 
 ## Not included (honest list)
 
-* **Syntax (0.6)**:
-  * `trait` still exists for generic constraints on data classes; data classes cannot
-    `implement` interfaces yet (plain classes can).
-  * Arrays (`int[]`) and `List` are still two types: arrays are fixed-size and compact, lists
-    grow. An untyped `[...]` is now a `List`.
+* **Syntax**:
+  * `trait` still exists for generic constraints; interfaces do the same job in new code.
+  * Arrays (`int[]`) and `List` are two types with the same methods: arrays are fixed-size and
+    compact, lists grow. An untyped `[...]` is a `List`; `.to_list()` and `.to_array()` convert.
+  * There are no map literals, no `do ... while` and no `a ? b : c`.
   * `new` is still accepted; `firefly lint` flags it and `firefly upgrade` removes it.
-* **Tools (0.6)**:
+* **Tools**:
   * Rename and find-references in the editor match names, not meanings: two different things
     with the same name in one project are renamed together.
   * `firefly profile` instruments every call, so tiny, very frequent functions look slower than
@@ -1117,7 +1133,7 @@ Details: [docs/cross.md](docs/cross.md).
   * `firefly package` cross-builds only programs that need no GPU, threads or networking; build
     those on each OS (the CI workflow does).
   * The VS Code debugger needs gdb 14+ (Linux/Windows) or lldb-dap (macOS).
-* **Standard library (0.6)**:
+* **Standard library**:
   * Regular expressions and gzip are native only (not in WebAssembly or cross-compiled
     builds).
   * `DateTime.now()` knows the local time zone on Linux and macOS; Windows and the browser use
@@ -1125,7 +1141,7 @@ Details: [docs/cross.md](docs/cross.md).
 * **No borrow checker / compile-time memory safety** — intentional; the GC handles memory.
   `unsafe { }` raw-memory access is genuinely unsafe.
 * **Collections are not thread-safe** (`List`/`Map`/objects need a `Mutex` when shared and
-  mutated). `async`/`await` is one OS thread per task (no green threads / event loop).
+  mutated; most missing locks on a `List` or `Map` are reported). `async`/`await` is one OS thread per task (no green threads / event loop).
 * **GC**: marking is incremental but runs on one thread at a time: there is no concurrent
   (background-thread) or parallel marking, and no generational collection. A program that
   allocates faster than its idle time can absorb pays for marking in its own frames, about 1 ms
@@ -1142,12 +1158,13 @@ Details: [docs/cross.md](docs/cross.md).
 * **Macros are token macros** (hygienic for names they declare, but not AST macros; parameters
   are not substituted inside string interpolations).
 * **Exceptions are checked by the compiler, not unwound**: a throwing call inside a non-throwing
-  lambda is a compile error (mark the lambda `x throws -> ...`); runtime faults are not catchable.
+  lambda is a compile error (mark the lambda `x throws -> ...`). Runtime errors can be caught, except a stack overflow,
+  running out of memory and a deadlock.
 * **Inline assembly** needs the C backend and a GCC-compatible compiler (gcc/clang).
 * **Value types**: `self` is a copy (no mutating methods), at most 31 scalar fields, list/map
   elements and option/tuple/enum payloads hold boxed copies, and a value class is not passed
   by value to C (`extern struct` is still the FFI layout). **Null safety** narrows locals and
-  parameters, not fields; `string?` and nullable numbers do not exist (use `Option`).
+  parameters, not fields.
   **Generic bounds** are checked per instantiation (templates), not as separate type-checking
   of the generic body.
 * **Lists use 8 bytes per element** whatever the element type (arrays are compact: `u8`/`i8`/`bool`
@@ -1192,7 +1209,7 @@ Details: [docs/cross.md](docs/cross.md).
   level are not kept between inputs; inline assembly and variadic externs are not available.
 * **Units**: printing shows base units (`5 km` prints `5000.0 m`; use `.to(km)` / `.show(km)`);
   offset units such as `degC` cannot be combined with other units in one expression.
-* **Diagnostics**: a stack overflow (very deep recursion) crashes without a trace; stack traces
+* **Diagnostics**: stack traces
   need Unix on x86-64/AArch64 (not Windows or the wasm target); a debugger shows top-level
   variables as `ffglobal_N`, compiler temporaries as `tN`, and strings/objects as addresses;
   `--debug` and source-level stepping are C-backend only.

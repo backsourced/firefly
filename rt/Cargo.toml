@@ -38,6 +38,10 @@ libloading = "0.8"
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 cpal = "0.15"
 
+# == fault: stack overflow and memory fault reports ==
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [features]
 # Build the `main` entry point (used for the staticlib that executables link against).
 entry = []

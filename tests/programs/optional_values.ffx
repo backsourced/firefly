@@ -1,0 +1,128 @@
+// int?, float?, bool?, char?, string? and optional value classes.
+int? parse(string s) {
+    if s == "" { return null }
+    return parse_int(s)
+}
+int? a = parse("12")
+int? b = parse("x")
+print(a, b, "a is {a}, b is {b}")
+print(a ?? 0, b ?? -1)
+print(a == null, b == null, a != null)
+print(a == 12, a == 13, b == 12, a == b, b == parse("y"), a == parse("12"), 12 == a)
+
+// narrowing
+if a != null { print(a + 1) }
+if a != null && a > 10 { print("big") }
+if b == null || b > 0 { print("none or positive") }
+int twice(int? x) {
+    if x == null { return -1 }
+    return x * 2
+}
+print(twice(21), twice(null), twice(a), twice(b))
+int count(int? start) {
+    var n = 0
+    int? cur = start
+    while cur != null {
+        n += 1
+        cur = if cur > 1 { cur / 2 } else { null }
+    }
+    return n
+}
+print(count(100), count(null))
+int? c = 5
+if c != null {
+    c += 2
+    c = c * 10
+    print(c)
+}
+c = null
+print(c)
+print(parse("7")!!)
+
+// conversions
+float? f = a
+float? g = 3
+float? h = null
+print(f, g, h, f ?? 0.5)
+i32? small = 7
+string? name = null
+print(name, name ?? "nobody", small)
+name = "Ann"
+print(name, name == "Ann", name?.len(), name?.upper() ?? "")
+bool? flag = false
+char? ch = 'x'
+print(flag, ch, flag == false)
+value class P { int x, int y }
+P? p = null
+print(p, p?.x, p?.x ?? 9)
+p = P(1, 2)
+print(p, p?.x, p == P(1, 2))
+if p != null { print(p.y) }
+
+// ?. on a class with a number or string
+class User {
+    string name
+    int? age
+    string? email
+    User(string name) { this.name = name }
+    int size() { return name.len() }
+}
+User? u = User("Bo")
+User? nobody = null
+int? len = u?.size()
+print(len, nobody?.size(), u?.name, nobody?.name, u?.age, u?.age ?? 18)
+u!!.age = 40
+u!!.email = "bo@x"
+print(u?.age, u)
+
+// collections, generics, patterns
+List<int?> xs = [1, null, 3]
+print(xs, xs[1] == null, xs[2])
+var sum = 0
+for x in xs { sum += x ?? 0 }
+xs.push(null)
+print(sum, xs.len(), xs[0] ?? 0)
+var m = Map<string, string?>()
+m["k"] = null
+m["l"] = "v"
+print(m["k"], m["l"])
+T? first<T>(List<T> l) { return if l.len() > 0 { l[0] } else { null } }
+print(first([5, 6]), first(["s"]), first(List<int>()), first([5, 6]) ?? 0)
+T or_else<T>(T? v, T d) { return v ?? d }
+print(or_else(a, 1), or_else(b, 1), or_else(name, "z"), or_else(null, 2.5))
+if let n = a { print("got", n + 1) }
+if let n = b { print("wrong", n) } else { print("nothing") }
+var add = (int? x) -> if x == null { 0 } else { x + 1 }
+print(add(4), add(null))
+var picked = if a != null { a } else { null }
+print(picked)
+
+// data classes: equality, printing and JSON
+data class Opt { int? n, string? s, Opt? next }
+Opt o1 = Opt(1, null, Opt(null, "t", null))
+Opt o2 = Opt(1, null, Opt(null, "t", null))
+print(o1, o1 == o2, o1 == Opt(1, "", null))
+print(o1.to_json())
+Result<Opt, string> back = from_json("\{\"n\":4,\"s\":null,\"next\":\{\"n\":null,\"s\":\"q\",\"next\":null\}\}")
+print(back)
+Result<List<int?>, string> ns = from_json("[1,null,2]")
+print(ns)
+
+// an Option converts to a nullable value, and `??` takes one
+int? fromopt = parse_int("5")
+print(fromopt, parse_int("z") ?? 3, parse_int("8") ?? 3)
+
+// an assignment tells whether a variable can be null; arrays of nullable values; tuples
+int? known = null
+known = 4
+print(known + 1)
+int?[] holes = [1, null]
+print(holes, holes[1] == null)
+(int?, string?) both = (null, "x")
+print(both, both.0 ?? 1, both.1 == "x")
+known = 7
+print(known ?? 0, known == null, known != null)
+P? spot = null
+spot = P(3, 4)
+print(spot?.x, spot.y)
+if spot != null { print(spot?.x ?? 0) }

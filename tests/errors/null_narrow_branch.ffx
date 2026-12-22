@@ -1,0 +1,15 @@
+// expect: cannot read field 'v': this value has type P? and may be null
+class P { int v; P(int v) { this.v = v } }
+void f(bool c) {
+    P? x = P(1)
+    if x == null { return }
+    if c { x = null }
+    print(x.v)
+}
+void g(bool c) {
+    P? x = null
+    if c { x = P(2) }
+    print(x.v)
+}
+f(true)
+g(false)

@@ -147,6 +147,8 @@ impl Ty {
                 format!("fn({}) -> {}", ps.iter().map(|t| t.display()).collect::<Vec<_>>().join(", "), r.display())
             }
             Ty::Adt(n, args) if args.is_empty() => n.clone(),
+            // the cell of an `int?` (check/nulls.rs)
+            Ty::Adt(n, args) if n == "__Value" => args[0].display(),
             Ty::Adt(n, args) => format!("{n}<{}>", args.iter().map(|t| t.display()).collect::<Vec<_>>().join(", ")),
             Ty::Var(_) => "_".into(),
             Ty::Nullable(t) => format!("{}?", t.display()),
@@ -245,6 +247,9 @@ pub enum Intr {
     /// load capture `n` from a closure environment (arg 0)
     EnvLoad(usize),
     IsNull,
+    /// condition of the loop around a `try` body that can catch runtime errors; the arg is the
+    /// variable that tells whether one happened. Gone after `faults::outline`.
+    TryMark,
     Panic,
     /// string conversion of any value (`true`: quote strings); lowered after type inference
     ToStr(bool),
@@ -438,4 +443,10 @@ pub fn unit_label(d: &[(String, i32)]) -> String {
 pub const MAIN_PREFIX: &str = "__main.";
 pub fn shown_name(n: &str) -> String {
     n.replace(MAIN_PREFIX, "")
+}
+
+/// The header word of a string literal: byte length plus the ASCII / not-ASCII flag of the
+/// runtime (rt/src/text.rs, rt-c/firefly_rt.h).
+pub fn str_header(s: &str) -> i64 {
+    s.len() as i64 | if s.is_ascii() { 1 << 62 } else { 1 << 61 }
 }

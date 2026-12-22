@@ -298,17 +298,27 @@ impl Checker {
                 // a narrowed `T?` local takes nullable values again (and loses its narrowing)
                 let declared = self.ctx().var_tys.get(id).cloned().unwrap_or(ty.clone());
                 let ty = if self.ctx().narrowed.contains(&id) && op.is_none() { declared } else { ty };
+                // `x = 5` for an `int? x`: known not to be null from here on
+                let mut known = false;
                 let v = match op {
-                    None => self.check_to(value, &ty)?,
+                    None => {
+                        let v = self.check_expr(value, Some(&ty))?;
+                        known = matches!(self.shallow(&ty), Ty::Nullable(_)) && !matches!(self.shallow(&v.ty), Ty::Nullable(_) | Ty::Var(_) | Ty::Never) && !matches!(self.shallow(&v.ty), Ty::Adt(n, _) if n == "Option");
+                        self.coerce(v, &ty, value.line, value.col)?
+                    }
                     Some(op) => {
                         let rhs = self.check_expr(value, Some(&ty))?;
                         let cur = mk(TK::Var(id), ty.clone(), line);
+                        let cur = if self.ctx().narrowed.contains(&id) { self.unwrap(cur) } else { cur };
                         let r = self.bin_typed(op, cur, rhs, value.line, value.col)?;
                         self.coerce(r, &ty, value.line, value.col)?
                     }
                 };
                 if op.is_none() {
                     self.ctx().narrowed.remove(&id);
+                }
+                if known {
+                    self.narrow(&[id]);
                 }
                 out.push(TStmt::Set(id, v));
             }
@@ -622,6 +632,13 @@ impl Checker {
             if tys.is_empty() {
                 return Ok(Ty::Never);
             }
+            // `if ok { 1 } else { null }`
+            if let (true, Some(t)) = (tys.iter().any(|t| matches!(t, Ty::Nullable(_))), tys.iter().find(|t| !matches!(t, Ty::Nullable(_) | Ty::Void))) {
+                target = Some(self.nullable_of(t.clone(), line, col)?);
+            }
+        }
+        if target.is_none() {
+            let tys: Vec<Ty> = items.iter().map(|i| self.shallow(&i.ty)).filter(|t| *t != Ty::Never).collect();
             target = Some(if tys.contains(&Ty::Float) && tys.iter().all(|t| t.is_num()) { Ty::Float } else { tys[0].clone() });
         }
         let target = target.unwrap();
@@ -693,17 +710,29 @@ impl Checker {
     }
 
     fn check_arm(&mut self, arm: &Arm, sty: &Ty, want: &Want, line: u32) -> Result<TArm> {
-        let pat = self.check_pattern(&arm.pat, sty)?;
+        let mut pat = self.check_pattern(&arm.pat, sty)?;
+        let mut bind = None;
         // a binding of a `T?` value (`if let p = maybe { }`) matches only non-null values
         let mut nn_guard = None;
         if let (TPat::Bind(id), Some(inner)) = (&pat.pat, self.nullable_inner(sty)) {
             let id = *id;
-            self.ctx().var_tys[id] = inner.clone();
-            let isnull = mk(TK::Intr(Intr::IsNull, vec![mk(TK::Var(id), inner, line)]), Ty::Bool, line);
+            self.ctx().var_tys[id] = inner;
+            let raw = self.new_var(sty.clone());
+            let isnull = mk(TK::Intr(Intr::IsNull, vec![mk(TK::Var(raw), sty.clone(), line)]), Ty::Bool, line);
             nn_guard = Some(mk(TK::Not(bx(isnull)), Ty::Bool, line));
+            let v = self.unwrap(mk(TK::Var(raw), sty.clone(), line));
+            pat.pat = TPat::Bind(raw);
+            bind = Some(TStmt::Let(id, Some(v)));
         }
+        let with_bind = |e: TExpr| match &bind {
+            Some(b) => {
+                let (t, l) = (e.ty.clone(), e.line);
+                mk(TK::Block(vec![b.clone()], bx(e)), t, l)
+            }
+            None => e,
+        };
         let guard = match &arm.guard {
-            Some(g) => Some(self.check_to(g, &Ty::Bool)?),
+            Some(g) => Some(with_bind(self.check_to(g, &Ty::Bool)?)),
             None => None,
         };
         let guard = match (nn_guard, guard) {
@@ -711,7 +740,7 @@ impl Checker {
             (Some(n), None) => Some(n),
             (None, g) => g,
         };
-        let body = self.check_block_value(&arm.body, want, line)?;
+        let body = with_bind(self.check_block_value(&arm.body, want, line)?);
         Ok(TArm { pat, guard, body })
     }
 

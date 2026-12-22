@@ -654,7 +654,7 @@ impl<'s, 'a> FnGen<'s, 'a> {
                     self.sh.str_defs,
                     "static const struct {{ i64 n; char b[{}]; }} ffs_{i} = {{ {}, \"{}\" }};",
                     s.len() + 1,
-                    s.len(),
+                    crate::hir::str_header(s),
                     c_escape(s)
                 );
                 self.sh.strs.insert(s.to_string(), i);
@@ -1309,8 +1309,10 @@ impl<'s, 'a> FnGen<'s, 'a> {
         let line = e.line;
         match i {
             Intr::Print { newline } => {
-                for (k, a) in args.iter().enumerate() {
-                    let v = self.val(a);
+                // everything is worked out first: a failing argument leaves no half-printed line
+                let refs: Vec<&TExpr> = args.iter().collect();
+                let vs = self.vals(&refs);
+                for (k, (a, v)) in args.iter().zip(vs).enumerate() {
                     if k > 0 {
                         self.line("firefly_print_sp();");
                     }
@@ -1497,6 +1499,7 @@ impl<'s, 'a> FnGen<'s, 'a> {
                 let ld = self.load_slot(&e.ty, &env, 8 * (1 + *k as i64));
                 Some(self.tmp(ctype(&e.ty), ld))
             }
+            Intr::TryMark => unreachable!("removed by faults::outline"),
             Intr::IsNull => {
                 let v = self.val(&args[0]);
                 Some(self.tmp("i64", format!("(i64)({v} == 0)")))

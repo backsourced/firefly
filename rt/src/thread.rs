@@ -27,6 +27,10 @@ use std::sync::atomic::{AtomicI64, Ordering::*};
 use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
+/// Set once the program has started a second thread. Until then collections skip their
+/// misuse checks (see `coll.rs`).
+pub(crate) static MULTI: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 const THREAD_STACK: usize = 256 << 20;
 
 /// Non-zero while a collection (or the end of the program) wants every thread to stop.
@@ -426,6 +430,7 @@ pub(crate) fn run_main(entry: extern "C" fn()) {
     crate::gc::set_stack_base(base);
     crate::sys::init_clock();
     let _end = ProgramEnd;
+    let _fault = crate::fault::protect(base, crate::MAIN_STACK);
     entry();
     crate::sys::flush();
     crate::prof::report();
@@ -440,6 +445,7 @@ fn thread_main(id: i64, closure: usize, epoch: u64) {
     let marker = 0usize;
     let hi = std::hint::black_box(&marker) as *const usize as usize + 64;
     crate::gc::set_stack_base_local(hi);
+    let _fault = crate::fault::protect(hi, THREAD_STACK);
     {
         let mut g = check_epoch(lock());
         let buf = crate::gc::local_buf_enable();
@@ -517,6 +523,7 @@ crate::rt_functions! { table_thread;
         if closure == 0 {
             rt_error(0, "cannot start a thread from a null closure");
         }
+        MULTI.store(true, SeqCst);
         let (id, epoch) = {
             let mut g = lock();
             let id = g.next_tid;

@@ -329,9 +329,6 @@ impl Parser {
                 if c.parent.is_some() || c.is_abstract {
                     return Err(FireflyError::new(c.line, c.col, format!("a {what} cannot extend another class or be abstract (use a plain `class`)")));
                 }
-                if !c.interfaces.is_empty() {
-                    return Err(FireflyError::new(c.line, c.col, format!("a {what} cannot implement interfaces yet (use a plain `class`)")));
-                }
                 if let Some(k) = c.ctors.first() {
                     return Err(FireflyError::new(k.line, k.col, format!("a {what} gets its constructor automatically: `{}(field1, field2, ...)` in field order; for other ways to create one, write a static method", c.name)));
                 }
@@ -359,7 +356,7 @@ impl Parser {
                 if !methods.is_empty() {
                     items.impls.push(ImplItem { generics: c.generics.clone(), self_ty: TypeExpr { kind: TyKind::Named(c.name.clone(), targs), line: c.line, col: c.col }, trait_name: None, methods, line: c.line, col: c.col });
                 }
-                items.structs.push(StructItem { name: c.name, generics: c.generics, fields, is_value, line: c.line, col: c.col });
+                items.structs.push(StructItem { name: c.name, generics: c.generics, fields, interfaces: c.interfaces, is_value, line: c.line, col: c.col });
                 return Ok(());
             }
             if matches!(&self.peek().tok, Tok::Ident(w) if w == "value") && matches!(self.peek_at(1), Tok::KwStruct) {
@@ -702,15 +699,20 @@ impl Parser {
             }
             other => return Err(FireflyError::new(line, col, format!("expected a type, found {}", describe(&other)))),
         };
-        while self.at(&Tok::LBracket) && matches!(self.peek_at(1), Tok::RBracket) {
-            self.next();
-            self.next();
-            ty = TypeExpr { kind: TyKind::Array(Box::new(ty)), line, col };
-        }
-        // `Player?`: may be null (see check/nulls.rs); written as the pseudo type `?<Player>`
-        if self.at(&Tok::Question) && !self.peek().nl_before && !matches!(self.peek_at(1), Tok::Question | Tok::Dot) {
-            self.next();
-            ty = TypeExpr { kind: TyKind::Named("?".into(), vec![ty]), line, col };
+        loop {
+            if self.at(&Tok::LBracket) && matches!(self.peek_at(1), Tok::RBracket) {
+                self.next();
+                self.next();
+                ty = TypeExpr { kind: TyKind::Array(Box::new(ty)), line, col };
+                continue;
+            }
+            // `Player?`: may be null (see check/nulls.rs); written as the pseudo type `?<Player>`
+            if self.at(&Tok::Question) && !self.peek().nl_before && !matches!(self.peek_at(1), Tok::Question | Tok::Dot) {
+                self.next();
+                ty = TypeExpr { kind: TyKind::Named("?".into(), vec![ty]), line, col };
+                continue;
+            }
+            break;
         }
         Ok(ty)
     }
@@ -859,7 +861,7 @@ impl Parser {
             }
         }
         self.expect(Tok::RBrace, "'}'")?;
-        Ok(StructItem { name, generics, fields, is_value: false, line: t.line, col: t.col })
+        Ok(StructItem { name, generics, fields, interfaces: vec![], is_value: false, line: t.line, col: t.col })
     }
 
     fn parse_enum(&mut self) -> Result<EnumItem> {
@@ -1328,6 +1330,26 @@ impl Parser {
         }
     }
 
+    /// At a `?`: is this `cond ? a : b` from another language?
+    fn is_ternary(&self) -> bool {
+        if !matches!(self.peek_at(1), Tok::Ident(_) | Tok::Int(_) | Tok::Float(_) | Tok::Str(_) | Tok::Char(_) | Tok::KwTrue | Tok::KwFalse) {
+            return false;
+        }
+        let mut depth = 0;
+        for t in self.toks[self.pos + 1..].iter().take(60) {
+            match &t.tok {
+                _ if t.nl_before => return false,
+                Tok::LParen | Tok::LBracket => depth += 1,
+                Tok::RParen | Tok::RBracket if depth == 0 => return false,
+                Tok::RParen | Tok::RBracket => depth -= 1,
+                Tok::Colon if depth == 0 => return true,
+                Tok::LBrace | Tok::RBrace | Tok::Semi | Tok::Eof => return false,
+                _ => {}
+            }
+        }
+        false
+    }
+
     fn parse_for(&mut self) -> Result<Stmt> {
         let (line, col) = (self.peek().line, self.peek().col);
         self.next();
@@ -1335,6 +1357,9 @@ impl Parser {
         let mut destructure: Vec<(String, Pattern)> = Vec::new();
         loop {
             if self.at(&Tok::LParen) {
+                if vars.is_empty() && matches!(self.peek_at(1), Tok::Ident(_)) && matches!(self.peek_at(2), Tok::KwIn) {
+                    return self.err("a for loop has no parentheses: write `for x in items { ... }`");
+                }
                 let pat = self.parse_pattern()?;
                 let tmp = format!("__for_pat{}", destructure.len());
                 vars.push(tmp.clone());
@@ -1658,6 +1683,9 @@ impl Parser {
                     }
                 }
                 Tok::Question if !t.nl_before && matches!(self.peek_at(1), Tok::Question) => break,
+                Tok::Question if !t.nl_before && self.is_ternary() => {
+                    return self.err("there is no `a ? b : c`: write `if a { b } else { c }`, which is also an expression");
+                }
                 Tok::Question if !t.nl_before => {
                     self.next();
                     e = Expr { kind: ExprKind::Try(Box::new(e)), line: t.line, col: t.col };
@@ -2024,6 +2052,9 @@ impl Parser {
                 self.expect(Tok::RBracket, "']'")?;
                 Ok(mk(ExprKind::ArrayLit(items)))
             }
+            Tok::LBrace if matches!(self.peek_at(1), Tok::Str(_) | Tok::Int(_) | Tok::Ident(_)) && matches!(self.peek_at(2), Tok::Colon) => {
+                self.err("there are no map literals: create the map first, `Map<string, int> m = Map<string, int>()`, then set `m[key] = value`")
+            }
             other => self.err(format!("expected an expression, found {}", describe(&other))),
         }
     }
@@ -2057,7 +2088,41 @@ pub fn describe(t: &Tok) -> String {
         Tok::FatArrow => "'=>'".into(),
         Tok::Colon => "':'".into(),
         Tok::Dot => "'.'".into(),
-        other => format!("{:?}", other).to_lowercase(),
+        Tok::ColonColon => "'::'".into(),
+        Tok::DotDot => "'..'".into(),
+        Tok::DotDotEq => "'..='".into(),
+        Tok::Question => "'?'".into(),
+        Tok::Plus => "'+'".into(),
+        Tok::Minus => "'-'".into(),
+        Tok::Star => "'*'".into(),
+        Tok::Slash => "'/'".into(),
+        Tok::Percent => "'%'".into(),
+        Tok::StarStar => "'**'".into(),
+        Tok::PlusEq => "'+='".into(),
+        Tok::MinusEq => "'-='".into(),
+        Tok::StarEq => "'*='".into(),
+        Tok::SlashEq => "'/='".into(),
+        Tok::PercentEq => "'%='".into(),
+        Tok::EqEq => "'=='".into(),
+        Tok::NotEq => "'!='".into(),
+        Tok::Lt => "'<'".into(),
+        Tok::Le => "'<='".into(),
+        Tok::Gt => "'>'".into(),
+        Tok::Ge => "'>='".into(),
+        Tok::AndAnd => "'&&'".into(),
+        Tok::OrOr => "'||'".into(),
+        Tok::Bang => "'!'".into(),
+        Tok::Amp => "'&'".into(),
+        Tok::Pipe => "'|'".into(),
+        Tok::Caret => "'^'".into(),
+        Tok::Tilde => "'~'".into(),
+        Tok::Shl => "'<<'".into(),
+        Tok::AmpEq => "'&='".into(),
+        Tok::PipeEq => "'|='".into(),
+        Tok::CaretEq => "'^='".into(),
+        Tok::ShlEq => "'<<='".into(),
+        // keywords: KwIn -> 'in'
+        other => format!("'{}'", format!("{other:?}").trim_start_matches("Kw").to_lowercase()),
     }
 }
 

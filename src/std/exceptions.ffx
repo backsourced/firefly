@@ -15,6 +15,22 @@ class IndexError extends Exception { IndexError(string message) { super(message)
 class KeyError extends Exception { KeyError(string message) { super(message) } }
 class StateError extends Exception { StateError(string message) { super(message) } }
 
+/// A mistake found while running that is not one of the above: division by zero, a failed `as`,
+/// `!!` on null, `unwrap()` of None, `panic(...)`. A bad index is an IndexError and a missing map
+/// key a KeyError. These need no `throws`: any `try` that names them (or catches everything) sees
+/// them, however deep the call was.
+class RuntimeError extends Exception { RuntimeError(string message) { super(message) } }
+
+// the runtime error that just ended a `try` body, as an exception
+Exception __caught_fault() {
+    string m = __fault_message()
+    Exception e = if m.contains("out of bounds") { IndexError(m) } else if m.starts_with("key not found") { KeyError(m) } else { RuntimeError(m) }
+    e.line = __fault_line()
+    return e
+}
+// no clause wanted it: carry on to the next `try` up the call chain, or end the program
+void __fault_again(Exception e) { __refault(e.message, e.line) }
+
 // the outcome of a throwing function
 enum __Throws<T> { __Val(T), __Exc(Exception) }
 
@@ -73,6 +89,13 @@ void write_file_or_throw(string path, string content) throws {
 }
 
 impl<T> List<T> {
+    T at(self, int i) throws {
+        if i < 0 || i >= self.len() { throw IndexError("index {i} is out of bounds for length {self.len()}") }
+        return self[i]
+    }
+}
+
+impl<T> T[] {
     T at(self, int i) throws {
         if i < 0 || i >= self.len() { throw IndexError("index {i} is out of bounds for length {self.len()}") }
         return self[i]

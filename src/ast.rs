@@ -259,6 +259,8 @@ pub struct StructItem {
     pub name: String,
     pub generics: Vec<GenericParam>,
     pub fields: Vec<(String, TypeExpr)>,
+    /// `data class X implements ...` (see check/boxes.rs)
+    pub interfaces: Vec<TypeExpr>,
     /// `value struct`: copied on assignment, stored inline
     pub is_value: bool,
     pub line: u32,

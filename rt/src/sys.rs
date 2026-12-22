@@ -59,19 +59,43 @@ fn out(b: &[u8]) {
     });
 }
 
+/// Called by a thread about to report a fatal error. When several threads fail at once, the first
+/// one reports and ends the process; the others wait here for that.
+pub(crate) fn only_reporter() {
+    static TAKEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    thread_local!(static MINE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+    if MINE.with(|m| m.replace(true)) {
+        return;
+    }
+    if TAKEN.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+    }
+}
+
 /// Report a runtime error (file id is stripped from the encoded line) and exit.
 pub fn rt_error(line: i64, msg: &str) -> ! {
-    crate::recover::unwind(&if line > 0 && (line >> 20) != 1 { format!("{msg} (line {})", line & 0xFFFFF) } else { msg.to_string() });
+    raise(line, msg, false)
+}
+
+/// `rt_error`; `again`: it was caught before, so show where it first happened.
+pub(crate) fn raise(line: i64, msg: &str, again: bool) -> ! {
+    crate::recover::unwind(msg, line);
+    only_reporter();
     flush();
     if line > 0 && (line >> 20) != 1 {
         eprintln!("runtime error (line {}): {msg}", line & 0xFFFFF);
     } else {
         eprintln!("runtime error: {msg}");
     }
-    crate::trace::print_current();
+    if again {
+        crate::trace::print_uncaught();
+    } else {
+        crate::trace::print_current();
+    }
     std::process::exit(1);
 }
-
 
 pub(crate) fn set_err(s: String) {
     LAST_ERR.with(|e| *e.borrow_mut() = s);
@@ -145,7 +169,8 @@ crate::rt_functions! { table_sys;
         flush();
     }
     fn firefly_panic(msg: i64, line: i64) {
-        crate::recover::unwind(&format!("{} (line {})", text(msg), line & 0xFFFFF));
+        crate::recover::unwind(&text(msg), line);
+        only_reporter();
         flush();
         eprintln!("panic (line {}): {}", line & 0xFFFFF, text(msg));
         crate::trace::print_current();

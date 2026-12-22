@@ -1,0 +1,88 @@
+# Changelog
+
+All notable changes to Firefly. Versions follow the rules in
+[docs/compatibility.md](docs/compatibility.md).
+
+## 0.7.0 (2026-12-22): reliability
+
+### Upgrading from 0.6
+
+Run `firefly upgrade` in your project, then check these four points by hand:
+
+1. **Text is counted in characters, not bytes.** `"é".len()` is 1; it was 2. Programs that use only
+   ASCII text behave as before. If you need bytes (a file format, a network header), use
+   `byte_len()`, `byte_at(i)` and `byte_slice(from, to)`.
+2. **`catch e` now also catches runtime errors** such as a bad index or division by zero. If it
+   should not, name the class you mean: `catch (IOError e)`.
+3. **`var xs = [1, 2]` is a list**, as documented. In 0.6 it was an array in some places. Write
+   `int[] xs = [1, 2]` for an array.
+4. **Threads that change the same list or map without a `Mutex`** now stop with an error. In 0.6
+   they could crash, or lose data without a word.
+
+### New
+
+* **Runtime errors can be caught.** `try { xs[9] } catch (IndexError e) { }` works, also in the
+  browser and in cross-compiled programs. A bad index is an `IndexError`, a missing map key a
+  `KeyError`, and everything else (division by zero, a failed `as`, `!!` on null, `panic`) the new
+  class `RuntimeError`.
+* **`int?`, `float?`, `bool?`, `char?`, `string?` and `?` on value classes.** All of `?.`, `??`, `!!`,
+  `if x != null` and `if let` work on them. `p?.age` is an `int?` and no longer needs a `??`.
+* **An `Option` works where a `T?` is expected, and with `??`**: `parse_int(text) ?? 0`.
+* **Data classes and value classes can implement interfaces.**
+* **`==` between a class value and a value of its base class or interface**, and between a `T?` and a
+  `T`.
+* **Arrays have the methods of lists**: `is_empty get first last copy sorted reversed sort_by swap
+  filter any all find enumerate zip at`, `sum` for numbers and `join` for text. Lists have `to_list`,
+  so the same call works on both.
+* **Bytes of a string**: `byte_len`, `byte_at`, `byte_slice`.
+* **Error codes E0023 to E0049**, with explanations in `firefly explain`. Every common error now has
+  one.
+* **Documents**: a [language definition](docs/language.md) whose examples are part of the test suite, a
+  [compatibility promise](docs/compatibility.md), and this changelog.
+
+### Changed
+
+* `len`, `s[i]`, slices, `find`, `substr`, `for c in s`, `reversed`, `pad_left`, `pad_right` and the
+  positions given by `Regex` count characters.
+* `s.code(i)` gives the code point of a character; it gave a byte.
+* `print` and `write` evaluate all their arguments before printing any of them.
+* Error messages say "value class" and "data class" instead of "value struct" and "struct".
+* The syntax error for a keyword or an operator shows it as written: `found 'in'`.
+
+### Fixed
+
+* Several threads changing one `List` or `Map` could crash the program without a message.
+* Very deep recursion under `firefly run` ended without an explanation. It now says "stack overflow"
+  and shows the calls that led to it.
+* `reversed()`, `for c in s` and `s[i]` broke letters such as `é` into invalid pieces.
+* `==` and `to_json` on a data class with a null field of a data class type crashed.
+* `from_json` with `null` for such a field kept going until memory was full.
+* After `if x == null { return }`, setting `x` to null in a nested block and then using it compiled
+  and crashed. It is now a compile error.
+* "Did you mean" suggestions no longer propose unrelated names, and know the names other languages
+  use: `size` suggests `len`, `append` suggests `push`, `println` suggests `print`.
+* A mistyped `for (x in xs)`, `a ? b : c` or `{"key": value}` gets a message that shows the Firefly
+  form.
+
+### Known limits
+
+* A stack overflow, running out of memory and a deadlock end the program and cannot be caught.
+* Windows, macOS and ARM64 are untested in this version; see
+  [the platform table](docs/compatibility.md#platforms).
+
+## 0.6.0
+
+* No `new`; `data class` and `value class` replace `struct` and `impl`; `[1, 2, 3]` is a list; raw
+  strings.
+* `firefly upgrade`, `lint`, `watch`, `profile`, `package`, `docs-site` and `playground`.
+* Error codes with `firefly explain`, and "did you mean" suggestions.
+* A build cache; a debugger, rename and quick fixes in VS Code.
+* `Regex`, gzip, `DateTime`, CSV, `ArgParser` and `Log`.
+
+## 0.5.0
+
+* A GPU game engine for 2D and 3D with sound, physics, models and browser export.
+* A component UI for desktop windows, web pages and server-rendered HTML.
+* An event-driven server core with WebSockets, sessions, password hashing and PostgreSQL.
+* Modules, value types, null safety for classes and generic bounds.
+* An incremental garbage collector.

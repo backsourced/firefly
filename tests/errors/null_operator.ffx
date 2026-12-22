@@ -1,0 +1,5 @@
+// expect: this operator needs a value: this value has type int? and may be null
+// expect: an empty Option is written `None`
+int? a = 3
+print(a + 1)
+Option<int> x = null

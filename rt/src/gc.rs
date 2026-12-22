@@ -165,6 +165,10 @@ pub fn marking_flag_addr() -> usize {
     &firefly_gc_marking as *const AtomicI64 as usize
 }
 
+/// Counts the sweeps started. An address remembered under the same count still belongs to the
+/// same object, if that object was reachable when it was remembered.
+pub(crate) static SWEEPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// Mark epoch of the current (or last) cycle; new objects are born with it.
 static EPOCH: AtomicU8 = AtomicU8::new(1);
 static INCREMENTAL: AtomicBool = AtomicBool::new(true);
@@ -908,6 +912,7 @@ impl Heap {
         }
         self.large_unswept.extend(std::mem::take(&mut self.larges));
         self.sweep_epoch = EPOCH.load(Relaxed);
+        SWEEPS.fetch_add(1, Relaxed);
         self.phase = Phase::Sweeping;
         self.live = self.marked + (self.alloc_total - self.mark_alloc0);
         self.cycle_alloc0 = self.alloc_total;

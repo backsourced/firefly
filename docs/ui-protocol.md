@@ -6,7 +6,7 @@ this list. The desktop backend lives in `rt/src/gui/` (core: `mod.rs`, window: `
 rasteriser: `paint.rs`). A browser backend implements the same list against the DOM.
 
 All signatures use Firefly types. At the runtime boundary (`rt_functions!`, C ABI) every
-value is an `i64` or `f64`: `bool` is `i64` 0/1, `string` is a pointer to `[len: i64][utf-8 bytes]`,
+value is an `i64` or `f64`: `bool` is `i64` 0/1, `string` is a pointer to `[len: i64][utf-8 bytes]` (the length is the low 48 bits; the top bits are flags),
 `List<string>` is a pointer to `[len][cap][data*][flags]` whose `data` holds string pointers,
 `float[]` is a pointer to `[len][f64 x len]`, and a `fn() -> void` closure is a pointer to
 `[fnptr, captures...]`, called as `fnptr(closure)`. Colours are `int` `0xRRGGBB`

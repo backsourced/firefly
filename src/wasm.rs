@@ -125,8 +125,6 @@ fn unsupported_reason(name: &str) -> String {
         "the crypto/auth helpers (hashing, passwords, random tokens) are not available on the wasm target".into()
     } else if f.starts_with("db_") {
         "SQLite databases are not available on the wasm target".into()
-    } else if f == "catch" || f == "panic_message" {
-        "recovering from panics (__catch) is not available on the wasm target yet".into()
     } else {
         format!("the runtime function `{name}` is not available on the wasm target yet")
     }
@@ -172,7 +170,7 @@ fn is_ptr(t: &Ty) -> bool {
 
 /// Runtime functions whose `i64` result is never a heap pointer.
 const RT_NUMERIC: &[&str] = &[
-    "firefly_str_len", "firefly_str_eq", "firefly_str_cmp", "firefly_str_find", "firefly_str_code", "firefly_str_is_int",
+    "firefly_str_len", "firefly_str_byte_len", "firefly_str_byte_at", "firefly_str_starts_with", "firefly_str_ends_with", "firefly_str_eq", "firefly_str_cmp", "firefly_str_find", "firefly_str_code", "firefly_str_is_int",
     "firefly_str_to_int", "firefly_str_is_float", "firefly_map_len", "firefly_map_has", "firefly_map_remove",
     "firefly_is_instance", "firefly_ipow", "firefly_heap_bytes", "firefly_args_count", "firefly_now_ms",
     "firefly_unix_time_ms", "firefly_cpu_count", "firefly_thread_current", "firefly_write_file", "firefly_file_exists",
@@ -268,7 +266,7 @@ impl FnState<'_> {
 const NO_GC: &[&str] = &[
     "LDI", "LDF", "LDB", "STI", "STF", "ff_chk", "ff_r32", "ff_f_of_bits", "ff_bits_of_f", "ff_div", "ff_rem", "ff_udiv",
     "ff_urem", "ff_f2i", "ff_f2u", "ff_smin", "ff_smax", "ff_umin", "ff_umax", "ff_clamp", "ff_iabs", "ff_fmin", "ff_fmax",
-    "INT64_C", "UNLIKELY", "FF_POLL", "FF_WB", "fmod", "pow", "sqrt", "floor", "ceil", "firefly_str_len", "firefly_str_eq", "firefly_str_cmp",
+    "INT64_C", "UNLIKELY", "FF_POLL", "FF_WB", "fmod", "pow", "sqrt", "floor", "ceil", "firefly_str_len", "firefly_str_byte_len", "firefly_str_byte_at", "firefly_str_starts_with", "firefly_str_ends_with", "firefly_str_eq", "firefly_str_cmp",
     "firefly_str_find", "firefly_str_code", "firefly_str_is_int", "firefly_str_to_int", "firefly_str_is_float",
     "firefly_str_to_float", "firefly_map_len", "firefly_map_has", "firefly_map_get", "firefly_map_remove",
     "firefly_list_pop", "firefly_list_remove", "firefly_list_clear", "firefly_is_instance", "firefly_class_cast",

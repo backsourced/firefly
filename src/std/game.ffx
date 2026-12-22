@@ -967,8 +967,8 @@ void __tiled_layers(Tilemap m, Json layers, Vec2 base) {
             if data.is_str() {
                 if lj["compression"].str_or("") != "" { panic("compressed Tiled layers are not supported: save the map with CSV or uncompressed Base64 layer data") }
                 string raw = __asset_b64(data.as_str())
-                for i in 0..min(len(l.tiles), raw.len() / 4) {
-                    l.tiles[i] = raw.code(i * 4) | (raw.code(i * 4 + 1) << 8) | (raw.code(i * 4 + 2) << 16) | (raw.code(i * 4 + 3) << 24)
+                for i in 0..min(len(l.tiles), raw.byte_len() / 4) {
+                    l.tiles[i] = raw.byte_at(i * 4) | (raw.byte_at(i * 4 + 1) << 8) | (raw.byte_at(i * 4 + 2) << 16) | (raw.byte_at(i * 4 + 3) << 24)
                 }
             } else {
                 List<Json> xs = data.items()

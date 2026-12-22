@@ -26,6 +26,14 @@ impl Checker {
         s.map(|x| format!(" (did you mean `{x}`?)")).unwrap_or_default()
     }
 
+    /// Like `hint_name`, for a name that is called.
+    pub(super) fn hint_called(&self, name: &str) -> String {
+        if matches!(name, "i8" | "i16" | "i32" | "u8" | "u16" | "u32" | "u64" | "f32") {
+            return format!("; to convert a number write `x as {name}`");
+        }
+        self.hint_name(name)
+    }
+
     pub(super) fn hint_name(&self, name: &str) -> String {
         let names = self.visible_names();
         Self::mean(crate::explain::suggest(name, names.iter().map(|s| s.as_str())))
@@ -65,6 +73,9 @@ impl Checker {
     }
 
     pub(super) fn hint_method(&mut self, ty: &Ty, name: &str) -> String {
+        if matches!(ty, Ty::Array(_)) && matches!(name, "push" | "append" | "add" | "pop" | "insert" | "remove" | "clear" | "extend") {
+            return " (an array has a fixed size; use a List, or make one with `.to_list()`)".into();
+        }
         let mut names = self.method_names(ty);
         if matches!(ty, Ty::Str | Ty::List(_) | Ty::Map(..) | Ty::Array(_)) {
             // methods of the built-in types are compiler built-ins

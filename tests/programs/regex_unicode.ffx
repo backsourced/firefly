@@ -1,0 +1,6 @@
+// Regex positions are character positions, so they can be used with substr.
+string s = "naïve café 42"
+if let Some(m) = Regex(r"\d+").find(s) {
+    print(m.start, m.end, s.substr(m.start, m.end))
+}
+if let Some(m) = Regex("a").find(s, 2) { print(m.start) }

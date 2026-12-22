@@ -1,0 +1,22 @@
+10.5
+circle with area 3.0
+rect with area 6.0
+blob with area 1.5
+Circle { r: 2.0 }
+4 [Circle { r: 1.0 }, Rect { w: 2.0, h: 3.0 }, Blob {}, Circle { r: 2.0 }]
+2.0 12.0 circle with area 12.0
+true false true true
+5.0
+2.0
+true false true false true true false
+circle/circle with area 75.0 rect/rect with area 1.0
+dot 3,4 Dot { x: 3, y: 4 } Dot true
+circle
+true
+48.0
+8
+8
+7
+stopped: empty
+300.0 1.0
+rect

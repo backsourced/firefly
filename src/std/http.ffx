@@ -145,7 +145,7 @@ class Response {
     /// The body parsed as JSON (for client responses).
     Result<Json, string> json_body() { return json_parse(body) }
     bool ok() { return status >= 200 && status < 300 }
-    string to_string() { return "Response({status}, {body.len()} bytes)" }
+    string to_string() { return "Response({status}, {body.byte_len()} bytes)" }
 }
 
 /// Decodes `a=1&b=x%20y` into a map ("+" is a space).
@@ -317,7 +317,7 @@ string __http_serialize(Response r, bool head, bool keep_alive) {
     if !r.has_header("date") { out.push("Date: " + http_date() + "\r\n") }
     if !r.has_header("server") { out.push("Server: firefly\r\n") }
     bool bodiless = r.status == 204 || r.status == 304 || (r.status >= 100 && r.status < 200)
-    if !bodiless { out.push("Content-Length: {r.body.len()}\r\n") }
+    if !bodiless { out.push("Content-Length: {r.body.byte_len()}\r\n") }
     out.push(if keep_alive { "Connection: keep-alive\r\n\r\n" } else { "Connection: close\r\n\r\n" })
     if !head && !bodiless { out.push(r.body) }
     return concat_all(out)

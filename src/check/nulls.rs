@@ -9,18 +9,100 @@
 //!   `if x == null { return/throw/break/continue }`, in the right operand of `x != null && ...`,
 //!   in a `while x != null` body) a local variable or parameter `x` has type `T`.
 //!   An assignment of a nullable value ends the narrowing.
-//! * `x?.f` / `x?.m()`: null if `x` is null; on a non-nullable result type it must be followed by
-//!   `??` (`p?.score ?? 0`). `x?` on Option / Result keeps its old meaning.
+//! * `x?.f` / `x?.m()`: null if `x` is null (`p?.score` is an `int?`; `p?.score ?? 0` an `int`). `x?` on Option / Result keeps its old meaning.
 //! * `if let p = x { }` / match arms binding a `T?` value: match only non-null values.
-//! * Only reference types can be nullable: not numbers, bools, chars, strings (an unset string
-//!   is "", never null) or value structs — use Option<T> for those.
+//! * A number, bool, char, string or value class has no null of its own, so `int?` is a reference
+//!   to a cell holding the value (`data class __Value<T>` in std/core.ffx, null = no value). The
+//!   type is `Nullable(Adt("__Value", [int]))`; `wrap` and `unwrap` convert between the cell and
+//!   the value. Everything else sees and shows `int?`.
 //! * Migration: class fields of a non-nullable reference type with no initializer must be
 //!   assigned in every constructor (see class.rs), and such locals need an initializer.
 
 use super::expr::{bx, mk};
 use super::*;
 
+const CELL: &str = "__Value";
+
+pub fn cell_ty(t: Ty) -> Ty {
+    Ty::Adt(CELL.into(), vec![t])
+}
+
+/// The value type of a cell; other types unchanged.
+pub fn uncell(t: Ty) -> Ty {
+    match t {
+        Ty::Adt(n, mut a) if n == CELL => a.remove(0),
+        t => t,
+    }
+}
+
+pub fn is_cell(t: &Ty) -> bool {
+    matches!(t, Ty::Adt(n, _) if n == CELL)
+}
+
+/// The value inside the (non-null) cell `e` of type `ct`.
+pub fn cell_value(mut e: TExpr, ct: &Ty) -> TExpr {
+    let line = e.line;
+    e.ty = ct.clone();
+    mk(TK::Field(bx(e), 0), uncell(ct.clone()), line)
+}
+
 impl Checker {
+    /// Types without a null of their own.
+    pub fn is_scalar(&self, t: &Ty) -> bool {
+        match t {
+            Ty::Int | Ty::Float | Ty::Bool | Ty::Str | Ty::Char | Ty::Sized(_) | Ty::F32 | Ty::Unit(_) => true,
+            Ty::Adt(n, _) => self.values.contains(n),
+            _ => false,
+        }
+    }
+
+    /// `T` -> `T?` for the nullable type `nt`.
+    pub fn wrap(&mut self, mut e: TExpr, nt: &Ty) -> TExpr {
+        let nt = self.shallow(nt);
+        if let Ty::Nullable(x) = &nt {
+            if is_cell(x) {
+                let line = e.line;
+                let mut c = mk(TK::StructNew(vec![e]), (**x).clone(), line);
+                c.ty = nt.clone();
+                return c;
+            }
+            self.assume_ref(x, e.line);
+        }
+        e.ty = nt;
+        e
+    }
+
+    /// `T?` -> `T` for a value known not to be null.
+    pub fn unwrap(&mut self, mut e: TExpr) -> TExpr {
+        let Ty::Nullable(x) = self.shallow(&e.ty) else { return e };
+        if is_cell(&x) {
+            return cell_value(e, &x);
+        }
+        self.assume_ref(&x, e.line);
+        e.ty = *x;
+        e
+    }
+
+    fn assume_ref(&mut self, t: &Ty, line: u32) {
+        if matches!(self.shallow(t), Ty::Var(_)) {
+            self.st.must_ref.push((t.clone(), line));
+        }
+    }
+
+    /// Types that were open when a `T?` was used as a reference must not be numbers etc.
+    pub fn check_must_ref(&mut self) -> Result<()> {
+        for (t, line) in std::mem::take(&mut self.st.must_ref) {
+            match self.shallow(&t) {
+                Ty::Var(_) => self.st.must_ref.push((t, line)),
+                r if self.is_scalar(&r) => {
+                    return err(line, 1, format!("the type of a nullable value is not known yet here (it turns out to be {}?); add a type annotation", self.show(&r)));
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
     /// `deep` with every `T?` replaced by `T` (derived JSON and reflection treat a null
     /// reference as `null` whatever the static type says).
     pub fn deep_nn(&self, t: &Ty) -> Ty {
@@ -49,38 +131,20 @@ impl Checker {
         }
     }
 
-    fn not_nullable_msg(&self, t: &Ty) -> String {
-        let why = match self.shallow(t) {
-            Ty::Str => "a string is never null (an unset string is \"\")".to_string(),
-            Ty::Adt(n, _) if self.values.contains(&n) => format!("'{n}' is a value struct, which is never null"),
-            Ty::Nullable(_) => "it is already nullable".to_string(),
-            _ => format!("{} is not a reference type", self.show(t)),
-        };
-        format!("type '{}?' is not allowed: {why}; use Option<{}> for an optional value", self.show(t), self.show(t))
-    }
-
     /// `T?` from a type expression.
     pub fn nullable_of(&mut self, t: Ty, line: u32, col: u32) -> Result<Ty> {
         if let Ty::Nullable(_) = self.shallow(&t) {
             return Ok(self.shallow(&t));
         }
-        if self.ref_like(&t) == Some(false) {
-            return err(line, col, self.not_nullable_msg(&t));
+        if matches!(t, Ty::Void | Ty::Never) {
+            return err(line, col, format!("type '{}?' is not allowed", self.show(&t)));
         }
-        Ok(Ty::Nullable(Box::new(t)))
-    }
-
-    /// After inference (generic instances): `T?` with `T` bound to a non-reference type.
-    pub fn check_nullable_inner(&mut self, t: &Ty) -> Result<()> {
-        if self.ref_like(t) == Some(false) {
-            return err(self.st.zline, 1, self.not_nullable_msg(t));
-        }
-        Ok(())
+        Ok(self.shallow(&Ty::Nullable(Box::new(t))))
     }
 
     pub fn nullable_inner(&self, t: &Ty) -> Option<Ty> {
         match self.shallow(t) {
-            Ty::Nullable(x) => Some(*x),
+            Ty::Nullable(x) => Some(uncell(*x)),
             _ => None,
         }
     }
@@ -100,6 +164,20 @@ impl Checker {
         matches!(&e.kind, ExprKind::Ident(n) if n == "null") && self.lookup_var("null").is_none()
     }
 
+    /// The operand of `?.`, `??` or `== null`: a variable known not to be null here still has its
+    /// declared type, so a check that is not needed is not an error.
+    pub fn check_maybe_null(&mut self, e: &Expr) -> Result<TExpr> {
+        let known = match &e.kind {
+            ExprKind::Ident(n) => self.nullable_local(n).filter(|id| self.st.ctxs.last().is_some_and(|c| c.narrowed.contains(id))),
+            _ => None,
+        };
+        let Some(id) = known else { return self.check_expr(e, None) };
+        self.ctx().narrowed.remove(&id);
+        let r = self.check_expr(e, None);
+        self.ctx().narrowed.insert(id);
+        r
+    }
+
     /// `x == null` / `x != null` (either order); None if neither side is `null`.
     pub fn check_null_compare(&mut self, op: BinOp, a: &Expr, b: &Expr, e: &Expr) -> Result<Option<TExpr>> {
         if !matches!(op, BinOp::Eq | BinOp::Ne) {
@@ -112,7 +190,7 @@ impl Checker {
         } else {
             return Ok(None);
         };
-        let x = self.check_expr(other, None)?;
+        let x = self.check_maybe_null(other)?;
         if self.ref_like(&x.ty) == Some(false) {
             return err(e.line, e.col, format!("a {} value is never null", self.show(&x.ty)));
         }
@@ -136,13 +214,21 @@ impl Checker {
         let Some(inner) = self.nullable_inner(&x.ty) else {
             return Ok(x);
         };
-        let tmp = self.new_var(inner.clone());
+        let nt = x.ty.clone();
+        let tmp = self.new_var(nt.clone());
         let fail = mk(TK::Intr(Intr::Panic, vec![mk(TK::Str("null value (`!!` on a null reference)".into()), Ty::Str, line)]), Ty::Never, line);
-        let isnull = mk(TK::Intr(Intr::IsNull, vec![mk(TK::Var(tmp), inner.clone(), line)]), Ty::Bool, line);
-        let body = mk(TK::If(bx(isnull), bx(fail), bx(mk(TK::Var(tmp), inner.clone(), line))), inner.clone(), line);
-        let mut x = x;
-        x.ty = inner.clone();
+        let isnull = mk(TK::Intr(Intr::IsNull, vec![mk(TK::Var(tmp), nt.clone(), line)]), Ty::Bool, line);
+        let v = self.unwrap(mk(TK::Var(tmp), nt, line));
+        let body = mk(TK::If(bx(isnull), bx(fail), bx(v)), inner.clone(), line);
         Ok(mk(TK::Block(vec![TStmt::Let(tmp, Some(x))], bx(body)), inner, line))
+    }
+
+    /// `Some(v)` -> `v`, `None` -> `null`.
+    pub fn option_to_null(&mut self, e: TExpr, line: u32) -> Result<TExpr> {
+        let decl = self.free_fns["__or_null"];
+        let Ty::Adt(_, args) = self.shallow(&e.ty) else { unreachable!() };
+        let (targs, _, r) = self.decl_sig(decl, args)?;
+        Ok(mk(TK::Call(FnRef::Pending(decl, targs), vec![e]), r, line))
     }
 
     /// `a ?? b`
@@ -156,7 +242,7 @@ impl Checker {
         if safe {
             self.null_scalar_ok = true;
         }
-        let x = self.check_expr(a, None);
+        let x = self.check_maybe_null(a);
         self.null_scalar_ok = false;
         let x = x?;
         // `p?.score ?? 0`: the safe-navigation node's null branch becomes the default
@@ -170,22 +256,28 @@ impl Checker {
                 }
             }
         }
+        let x = match self.shallow(&x.ty) {
+            Ty::Var(_) => return err(a.line, a.col, "the type of the left side of `??` is not known: write it, for example `(int? x) -> x ?? 0`"),
+            Ty::Adt(n, _) if n == "Option" => self.option_to_null(x, line)?,
+            _ => x,
+        };
         let Some(inner) = self.nullable_inner(&x.ty) else {
             return err(a.line, a.col, format!("the left side of `??` has type {}, which is never null", self.show(&x.ty)));
         };
         // the result is `T` unless the default itself may be null
         let d = self.check_expr(b, Some(hint.cloned().as_ref().unwrap_or(&inner)))?;
         let (rty, d) = if self.nullable_inner(&d.ty).is_some() {
-            let t = Ty::Nullable(Box::new(inner.clone()));
+            let t = self.shallow(&x.ty);
             (t.clone(), self.coerce(d, &t, b.line, b.col)?)
         } else {
             (inner.clone(), self.coerce(d, &inner, b.line, b.col)?)
         };
-        let tmp = self.new_var(inner.clone());
-        let mut x = x;
-        x.ty = inner.clone();
-        let isnull = mk(TK::Intr(Intr::IsNull, vec![mk(TK::Var(tmp), inner.clone(), line)]), Ty::Bool, line);
-        let body = mk(TK::If(bx(isnull), bx(d), bx(mk(TK::Var(tmp), rty.clone(), line))), rty.clone(), line);
+        let nt = x.ty.clone();
+        let tmp = self.new_var(nt.clone());
+        let var = || mk(TK::Var(tmp), nt.clone(), line);
+        let isnull = mk(TK::Intr(Intr::IsNull, vec![var()]), Ty::Bool, line);
+        let v = if self.nullable_inner(&rty).is_some() { var() } else { self.unwrap(var()) };
+        let body = mk(TK::If(bx(isnull), bx(d), bx(v)), rty.clone(), line);
         Ok(mk(TK::Block(vec![TStmt::Let(tmp, Some(x))], bx(body)), rty, line))
     }
 
@@ -193,32 +285,23 @@ impl Checker {
     pub fn safe_nav(&mut self, recv: TExpr, e: &Expr, rest: impl FnOnce(&mut Self, TExpr) -> Result<TExpr>) -> Result<TExpr> {
         let line = e.line;
         let scalar_ok = std::mem::take(&mut self.null_scalar_ok);
-        let inner = self.nullable_inner(&recv.ty).expect("nullable receiver");
-        let tmp = self.new_var(inner.clone());
-        let mut recv = recv;
-        recv.ty = inner.clone();
-        let v = rest(self, mk(TK::Var(tmp), inner.clone(), line))?;
-        let isnull = mk(TK::Intr(Intr::IsNull, vec![mk(TK::Var(tmp), inner.clone(), line)]), Ty::Bool, line);
+        let nt = recv.ty.clone();
+        let tmp = self.new_var(nt.clone());
+        let nn = self.unwrap(mk(TK::Var(tmp), nt.clone(), line));
+        let v = rest(self, nn)?;
+        let isnull = mk(TK::Intr(Intr::IsNull, vec![mk(TK::Var(tmp), nt, line)]), Ty::Bool, line);
         let vty = self.shallow(&v.ty);
         let body = if matches!(vty, Ty::Void) {
             mk(TK::If(bx(isnull), bx(mk(TK::Unit, Ty::Void, line)), bx(v)), Ty::Void, line)
         } else {
             let (rty, v) = match self.ref_like(&vty) {
-                Some(false) if !scalar_ok => {
-                    return err(
-                        e.line,
-                        e.col,
-                        format!("`?.` gives {} here, which cannot be null; add a default: `... ?? value` (or use `!!.`)", self.show(&vty)),
-                    )
-                }
-                Some(false) => (vty.clone(), v),
+                Some(false) if scalar_ok => (vty.clone(), v),
                 _ => match vty {
                     Ty::Nullable(_) => (vty.clone(), v),
                     _ => {
                         let t = Ty::Nullable(Box::new(vty.clone()));
-                        let mut v = v;
-                        v.ty = t.clone();
-                        (t, v)
+                        let v = self.wrap(v, &t);
+                        (v.ty.clone(), v)
                     }
                 },
             };
@@ -289,7 +372,8 @@ impl Checker {
         let saved = self.ctx().narrowed.clone();
         self.narrow(ids);
         let r = f(self);
-        self.ctx().narrowed = saved;
+        let after = std::mem::replace(&mut self.ctx().narrowed, saved);
+        self.ctx().narrowed.retain(|id| after.contains(id) || ids.contains(id));
         r
     }
 
@@ -297,7 +381,10 @@ impl Checker {
     pub fn narrowed_ty(&self, level: usize, id: usize, ty: Ty) -> Ty {
         if self.st.ctxs[level].narrowed.contains(&id) {
             if let Ty::Nullable(x) = self.shallow(&ty) {
-                return *x;
+                // a cell is read where the variable is used (check_ident)
+                if !is_cell(&x) {
+                    return *x;
+                }
             }
         }
         ty
@@ -372,6 +459,32 @@ impl Checker {
                 self.ctx().narrowed.remove(&id);
             }
         }
+    }
+
+    /// `a == b` where either side has a nullable type: a cached function that handles null first.
+    pub fn null_eq(&mut self, a: TExpr, b: TExpr, neg: bool, line: u32) -> Result<TExpr> {
+        let ty = a.ty.clone();
+        let key = Ty::Nullable(Box::new(ty.clone()));
+        let idx = match self.eq_cache.get(&key) {
+            Some(&i) => i,
+            None => {
+                let idx = self.funcs.len();
+                self.funcs.push(None);
+                self.eq_cache.insert(key, idx);
+                let v = |i: usize| mk(TK::Var(i), ty.clone(), line);
+                let null = |i: usize| mk(TK::Intr(Intr::IsNull, vec![v(i)]), Ty::Bool, line);
+                let eq = self.lower_eq(v(0), v(1), false, line)?;
+                let any = mk(TK::Or(bx(null(0)), bx(null(1))), Ty::Bool, line);
+                let both = mk(TK::And(bx(null(0)), bx(null(1))), Ty::Bool, line);
+                let body = mk(TK::If(bx(any), bx(both), bx(eq)), Ty::Bool, line);
+                let mut f = TFunc { name: format!("eq?<{}>", ty.display()), params: vec![0, 1], ret: Ty::Bool, body: vec![TStmt::Return(Some(body))], var_tys: vec![ty.clone(), ty.clone()] };
+                self.zonk_func(&mut f)?;
+                self.funcs[idx] = Some(f);
+                idx
+            }
+        };
+        let eq = mk(TK::Call(FnRef::Done(idx), vec![a, b]), Ty::Bool, line);
+        Ok(if neg { mk(TK::Not(bx(eq)), Ty::Bool, line) } else { eq })
     }
 
     /// `str(x)` for a reference that may be null: a cached function `if x == null "null" else ...`.

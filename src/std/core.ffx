@@ -79,6 +79,8 @@ impl<T> List<T> {
         self[i] = self[j]
         self[j] = t
     }
+    // the same call works on arrays and lists
+    List<T> to_list(self) { return self.copy() }
     List<U> map<U>(self, fn(T) -> U f) {
         List<U> out = List<U>()
         for x in self { out.push(f(x)) }
@@ -266,6 +268,86 @@ impl<T> T[] {
         l.sort()
         for i, x in l { self[i] = x }
     }
+    void sort_by(self, fn(T, T) -> int cmp) {
+        List<T> l = self.to_list()
+        l.sort_by(cmp)
+        for i, x in l { self[i] = x }
+    }
+    bool is_empty(self) { return self.len() == 0 }
+    Option<T> get(self, int i) {
+        if i < 0 || i >= self.len() { return None }
+        return Some(self[i])
+    }
+    Option<T> first(self) { return self.get(0) }
+    Option<T> last(self) { return self.get(self.len() - 1) }
+    T[] copy(self) {
+        T[] out = __arr_alloc(self.len())
+        for i, x in self { out[i] = x }
+        return out
+    }
+    T[] reversed(self) {
+        T[] out = self.copy()
+        out.reverse()
+        return out
+    }
+    T[] sorted(self) {
+        T[] out = self.copy()
+        out.sort()
+        return out
+    }
+    void swap(self, int i, int j) {
+        T t = self[i]
+        self[i] = self[j]
+        self[j] = t
+    }
+    T[] filter(self, fn(T) -> bool f) {
+        List<T> out = List<T>()
+        for x in self { if f(x) { out.push(x) } }
+        return out.to_array()
+    }
+    bool any(self, fn(T) -> bool f) {
+        for x in self { if f(x) { return true } }
+        return false
+    }
+    bool all(self, fn(T) -> bool f) {
+        for x in self { if !f(x) { return false } }
+        return true
+    }
+    Option<T> find(self, fn(T) -> bool f) {
+        for x in self { if f(x) { return Some(x) } }
+        return None
+    }
+    (int, T)[] enumerate(self) {
+        (int, T)[] out = __arr_alloc(self.len())
+        for i, x in self { out[i] = (i, x) }
+        return out
+    }
+    (T, U)[] zip<U>(self, U[] other) {
+        int n = min(self.len(), other.len())
+        (T, U)[] out = __arr_alloc(n)
+        for i in 0..n { out[i] = (self[i], other[i]) }
+        return out
+    }
+}
+
+impl int[] {
+    int sum(self) {
+        int s = 0
+        for x in self { s += x }
+        return s
+    }
+}
+
+impl float[] {
+    float sum(self) {
+        float s = 0.0
+        for x in self { s += x }
+        return s
+    }
+}
+
+impl string[] {
+    string join(self, string sep) { return self.to_list().join(sep) }
 }
 
 // ----------------------------------------------------------------- maps
@@ -293,8 +375,6 @@ impl string {
     bool is_empty(self) { return self.len() == 0 }
     int find(self, string sub) { return self.find_from(sub, 0) }
     bool contains(self, string sub) { return self.find_from(sub, 0) >= 0 }
-    bool starts_with(self, string p) { return self.len() >= p.len() && self.substr(0, p.len()) == p }
-    bool ends_with(self, string p) { return self.len() >= p.len() && self.substr(self.len() - p.len(), self.len()) == p }
     List<string> chars(self) { return self.split("") }
     List<string> lines(self) { return self.split("\n") }
     string pad_left(self, int width, string fill) {
@@ -308,13 +388,9 @@ impl string {
         return s
     }
     string reversed(self) {
-        string out = ""
-        int i = self.len() - 1
-        while i >= 0 {
-            out += self.char_at(i)
-            i -= 1
-        }
-        return out
+        List<string> cs = self.chars()
+        cs.reverse()
+        return cs.join("")
     }
 }
 
@@ -416,6 +492,12 @@ float[][] matrix(int rows, int cols) {
 }
 
 // ------------------------------------------- compiler-generated helpers
+
+// what an `int?`, `string?` ... refers to when it is not null (compiler: check/nulls.rs)
+data class __Value<T> { T v }
+
+// an `Option<T>` where a `T?` is expected, or left of `??`
+T? __or_null<T>(Option<T> o) { return match o { Some(v) => v, None => null } }
 
 string __repr_list<T>(List<T> l) {
     string s = "["

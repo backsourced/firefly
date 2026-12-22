@@ -30,6 +30,7 @@ for i in 0..N { tmp.push(Item(i)) }
 Item[] slots = tmp.to_array()
 tmp.clear()
 Item empty = Item(-1)
+Mutex table_lock = Mutex()
 List<Holder> holders = List<Holder>()
 for i in 0..N { holders.push(Holder(Item(N + i))) }
 List<Item> pool = List<Item>()
@@ -67,9 +68,11 @@ int work(int k, int rounds) {
             pool[i] = pool[j]
             pool[j] = p
             // map values (overwrite existing keys)
+            table_lock.lock()
             Item ti = table[i]
             table[i] = table[j]
             table[j] = ti
+            table_lock.unlock()
             moved += 1
         }
         // garbage, so allocation keeps driving collector slices

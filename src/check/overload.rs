@@ -190,7 +190,7 @@ impl Checker {
             (Ty::F32, Ty::Float) => true,
             (Ty::Int, Ty::Sized(_) | Ty::F32) | (Ty::Float, Ty::F32) => lit,
             (Ty::Int | Ty::Float, Ty::Adt(n, x)) => n == "Dual" && x.is_empty(),
-            (Ty::Adt(..), Ty::Adt(..)) => self.is_subtype(a, &p),
+            (Ty::Adt(..), Ty::Adt(..)) => self.is_subtype(a, &p) || self.boxes_to(a, &p),
             _ => false,
         }
     }

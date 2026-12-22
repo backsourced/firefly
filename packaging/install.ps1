@@ -1,7 +1,7 @@
 # Firefly installer for Windows (PowerShell):
 #   irm https://raw.githubusercontent.com/OWNER/firefly/main/packaging/install.ps1 | iex
 # Downloads the latest release into %USERPROFILE%\.firefly (FIREFLY_HOME) and adds its bin
-# folder to the user PATH. FIREFLY_REPO=owner/name and FIREFLY_VERSION=v0.6.0 are optional.
+# folder to the user PATH. FIREFLY_REPO=owner/name and FIREFLY_VERSION=v0.7.0 are optional.
 $ErrorActionPreference = "Stop"
 $repo = if ($env:FIREFLY_REPO) { $env:FIREFLY_REPO } else { "firefly-lang/firefly" }
 $home_dir = if ($env:FIREFLY_HOME) { $env:FIREFLY_HOME } else { Join-Path $env:USERPROFILE ".firefly" }
