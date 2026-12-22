@@ -10,7 +10,7 @@
 //! memory (they never hold locks when they report a runtime error). The collector simply sees a
 //! shorter stack afterwards.
 //!
-//! Supported on x86-64 (System V: Linux, macOS, BSD) and AArch64 (Linux/macOS). Elsewhere
+//! Supported on x86-64 (Linux, macOS, BSD, Windows) and AArch64 (Linux/macOS). Elsewhere
 //! `__catch` runs the closure without protection (a panic still ends the process).
 
 use crate::text::mk_string;
@@ -54,6 +54,67 @@ std::arch::global_asm!(
     "pop r14",
     "pop r13",
     "pop r12",
+    "pop rbx",
+    "pop rbp",
+    "ret",
+);
+
+// Windows: rdi, rsi and xmm6-xmm15 are callee-saved too, and arguments come in rcx, rdx, r8.
+#[cfg(all(target_arch = "x86_64", windows))]
+std::arch::global_asm!(
+    ".text",
+    ".globl firefly_catch_enter",
+    ".p2align 4",
+    "firefly_catch_enter:",
+    "push rbp",
+    "push rbx",
+    "push rdi",
+    "push rsi",
+    "push r12",
+    "push r13",
+    "push r14",
+    "push r15",
+    "sub rsp, 168",
+    "movups [rsp + 0], xmm6",
+    "movups [rsp + 16], xmm7",
+    "movups [rsp + 32], xmm8",
+    "movups [rsp + 48], xmm9",
+    "movups [rsp + 64], xmm10",
+    "movups [rsp + 80], xmm11",
+    "movups [rsp + 96], xmm12",
+    "movups [rsp + 112], xmm13",
+    "movups [rsp + 128], xmm14",
+    "movups [rsp + 144], xmm15",
+    "mov [r8], rsp",
+    "mov rax, rcx",
+    "mov rcx, rdx",
+    "sub rsp, 32",
+    "call rax",
+    "add rsp, 32",
+    "xor eax, eax",
+    "jmp 2f",
+    ".globl firefly_catch_resume",
+    "firefly_catch_resume:",
+    "mov rsp, rcx",
+    "mov eax, 1",
+    "2:",
+    "movups xmm6, [rsp + 0]",
+    "movups xmm7, [rsp + 16]",
+    "movups xmm8, [rsp + 32]",
+    "movups xmm9, [rsp + 48]",
+    "movups xmm10, [rsp + 64]",
+    "movups xmm11, [rsp + 80]",
+    "movups xmm12, [rsp + 96]",
+    "movups xmm13, [rsp + 112]",
+    "movups xmm14, [rsp + 128]",
+    "movups xmm15, [rsp + 144]",
+    "add rsp, 168",
+    "pop r15",
+    "pop r14",
+    "pop r13",
+    "pop r12",
+    "pop rsi",
+    "pop rdi",
     "pop rbx",
     "pop rbp",
     "ret",
@@ -147,7 +208,7 @@ std::arch::global_asm!(
     "ret",
 );
 
-#[cfg(any(all(target_arch = "x86_64", not(windows)), all(target_arch = "aarch64", not(windows))))]
+#[cfg(any(target_arch = "x86_64", all(target_arch = "aarch64", not(windows))))]
 mod imp {
     extern "C" {
         pub fn firefly_catch_enter(tramp: extern "C" fn(usize), arg: usize, sp_out: *mut usize) -> i64;
@@ -156,7 +217,7 @@ mod imp {
     pub const SUPPORTED: bool = true;
 }
 
-#[cfg(not(any(all(target_arch = "x86_64", not(windows)), all(target_arch = "aarch64", not(windows)))))]
+#[cfg(not(any(target_arch = "x86_64", all(target_arch = "aarch64", not(windows)))))]
 mod imp {
     pub unsafe fn firefly_catch_enter(tramp: extern "C" fn(usize), arg: usize, _sp_out: *mut usize) -> i64 {
         tramp(arg);
@@ -166,6 +227,13 @@ mod imp {
         unreachable!()
     }
     pub const SUPPORTED: bool = false;
+}
+
+/// The active catch frames, outermost first: each has the registers saved by
+/// `firefly_catch_enter`, for the stack walk in trace.rs.
+#[cfg(windows)]
+pub(crate) fn catch_frames() -> Vec<usize> {
+    FRAMES.with(|f| f.borrow().clone())
 }
 
 struct Call {
@@ -188,9 +256,10 @@ pub fn unwind(msg: &str, line: i64) {
     if !imp::SUPPORTED || msg.starts_with("deadlock") || msg == "out of memory" {
         return;
     }
-    let Some(sp) = FRAMES.with(|f| f.borrow_mut().pop()) else { return };
+    let Some(sp) = FRAMES.with(|f| f.borrow().last().copied()) else { return };
     MESSAGE.with(|m| *m.borrow_mut() = (msg.to_string(), line));
-    crate::trace::remember();
+    crate::trace::remember(); // may walk the stack through this catch frame
+    FRAMES.with(|f| f.borrow_mut().pop());
     // threads run in parallel: never jump away while marked as being in a safe region
     crate::thread::before_unwind();
     unsafe { imp::firefly_catch_resume(sp) }

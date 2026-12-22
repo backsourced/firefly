@@ -3,6 +3,48 @@
 All notable changes to Firefly. Versions follow the rules in
 [docs/compatibility.md](docs/compatibility.md).
 
+## 0.8.0 (2026-12-22): updates itself
+
+No change to the language or the standard library. No code needs converting.
+
+### Upgrading
+
+0.7.1 and older cannot update themselves yet. Install 0.8.0 once by hand: unpack
+`firefly-v0.8.0-linux-x64.tar.gz` and run `./install.sh`. From then on, `firefly upgrade` is enough.
+
+### New
+
+* **`firefly upgrade` installs the newest Firefly** from
+  [its repository](https://github.com/backsourced/firefly/releases). It checks the download and that
+  the new program starts before it replaces the old one. `firefly upgrade --check` only tells you if
+  there is a newer version. In a project, it also says if your code needs converting, and does not
+  change it.
+
+### Changed
+
+* **Converting code now needs a path:** `firefly upgrade .` instead of `firefly upgrade`. The rest of
+  that command works as before.
+
+### Fixed
+
+* **`printf`-style C functions** (`extern ... (string fmt, ...)`) received wrong arguments on Macs with
+  Apple processors.
+* `firefly run` crashed with a Rust error when an `extern` C function did not exist. It now names the
+  function.
+* `firefly build -o folder/name` makes the folder if it is not there.
+
+### Windows and macOS: better, but not supported yet
+
+Tried on real machines, where 0.7.0 did not build on Windows and could not `firefly build` on a Mac:
+
+* **macOS (ARM64):** `firefly run` and `firefly build` work. All but two of the test programs passed;
+  those two and the source lines in error reports have fixes that have not been tried on a Mac yet.
+* **Windows:** Firefly builds with the Microsoft toolchain, and `firefly run` works, now with
+  catchable runtime errors and source lines in error reports. `firefly build` did not link programs in
+  the last test; a fix has not been tried yet. It will need clang (LLVM) and the Visual Studio build tools.
+
+There is no ready-to-run download for either yet.
+
 ## 0.7.1 (2026-12-22): easier to install
 
 No change to the language or the standard library. Nothing to convert.

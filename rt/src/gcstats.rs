@@ -179,6 +179,7 @@ pub(crate) fn print_summary(mode: &str, heap: usize) {
 }
 
 /// CPU time of the calling thread in ns (diagnostics: separates collector work from preemption).
+#[cfg(not(windows))]
 pub(crate) fn thread_cpu_ns() -> u64 {
     #[repr(C)]
     struct Ts {
@@ -193,4 +194,16 @@ pub(crate) fn thread_cpu_ns() -> u64 {
     let id = if cfg!(target_os = "macos") { 16 } else { 3 };
     unsafe { clock_gettime(id, &mut t) };
     t.s as u64 * 1_000_000_000 + t.ns as u64
+}
+
+#[cfg(windows)]
+pub(crate) fn thread_cpu_ns() -> u64 {
+    extern "system" {
+        fn GetCurrentThread() -> isize;
+        fn GetThreadTimes(thread: isize, created: *mut u64, exited: *mut u64, kernel: *mut u64, user: *mut u64) -> i32;
+    }
+    // FILETIMEs: two 32-bit halves, low first, in units of 100 ns
+    let (mut created, mut exited, mut kernel, mut user) = (0u64, 0u64, 0u64, 0u64);
+    unsafe { GetThreadTimes(GetCurrentThread(), &mut created, &mut exited, &mut kernel, &mut user) };
+    (kernel + user) * 100
 }

@@ -43,6 +43,10 @@ cpal = "0.15"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+# == trace: names for addresses found in a signal handler (macOS cannot unwind out of one) ==
+[target.'cfg(target_os = "macos")'.dependencies]
+backtrace = "0.3"
+
 [features]
 # Build the `main` entry point (used for the staticlib that executables link against).
 entry = []

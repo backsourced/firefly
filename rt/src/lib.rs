@@ -143,6 +143,23 @@ extern "C" fn user_main_shim() {
     unsafe { firefly_user_main() }
 }
 
+/// The call inside a register-preserving stub (thread.rs, gc.rs). Cranelift passes the argument in
+/// rdi there on every system; a C function on Windows wants it in rcx, and 32 bytes of scratch space.
+#[cfg(all(target_arch = "x86_64", windows))]
+macro_rules! ff_call_c {
+    () => {
+        "mov rcx, rdi\nsub rsp, 32\ncall {f}\nadd rsp, 32"
+    };
+}
+#[cfg(all(target_arch = "x86_64", not(windows)))]
+macro_rules! ff_call_c {
+    () => {
+        "call {f}"
+    };
+}
+#[cfg(target_arch = "x86_64")]
+pub(crate) use ff_call_c;
+
 /// Stack size of the main program thread.
 pub(crate) const MAIN_STACK: usize = 1 << 30;
 

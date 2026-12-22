@@ -437,7 +437,7 @@ pub fn compile_c_with(prog: &Program, opts: CgOpts) -> Result<String, String> {
     }
     let _ = writeln!(protos, "#define FF_XSTR2(x) #x\n#define FF_XSTR(x) FF_XSTR2(x)");
     for (k, x) in prog.externs.iter().enumerate() {
-        let mut ps: Vec<&str> = x.params.iter().map(c_abi_ctype).collect();
+        let mut ps: Vec<&str> = x.params[..x.named].iter().map(c_abi_ctype).collect();
         if x.variadic {
             ps.push("...");
         }
@@ -1531,6 +1531,7 @@ fn c_flags(native: bool) -> Vec<String> {
             v.push("-g1".into());
         }
     }
+    v.extend(crate::driver::cc_target_flags().iter().map(|f| f.to_string()));
     v.extend(["-fwrapv", "-fno-strict-aliasing", "-fno-math-errno", "-ffp-contract=off", "-w"].map(String::from));
     if native {
         v.push("-march=native".into());
@@ -1579,7 +1580,26 @@ fn prune_cache(dir: &Path, keep: usize) {
     }
     es.sort();
     for (_, p) in es.iter().take(es.len() - keep) {
-        let _ = std::fs::remove_file(p);
+        let _ = if p.is_dir() { std::fs::remove_dir_all(p) } else { std::fs::remove_file(p) };
+    }
+}
+
+/// Copy the debug information that macOS and Windows keep outside the program: `prog.dSYM` (a
+/// folder) or `prog.pdb`. Stack traces name source lines with it.
+fn copy_debug_info(from: &Path, to: &Path) {
+    if cfg!(target_env = "msvc") {
+        let _ = std::fs::copy(from.with_extension("pdb"), to.with_extension("pdb"));
+    } else if cfg!(target_os = "macos") {
+        let dwarf = |p: &Path| {
+            let mut d = p.as_os_str().to_os_string();
+            d.push(".dSYM");
+            Path::new(&d).join("Contents/Resources/DWARF").join(p.file_name().unwrap_or_default())
+        };
+        let (a, b) = (dwarf(from), dwarf(to));
+        if let (true, Some(d)) = (a.is_file(), b.parent()) {
+            let _ = std::fs::create_dir_all(d);
+            let _ = std::fs::copy(a, b);
+        }
     }
 }
 
@@ -1588,10 +1608,13 @@ pub fn build_c(prog: &Program, out: &Path, native: bool, emit_c: Option<&Path>) 
     if let Some(p) = emit_c {
         std::fs::write(p, &src).map_err(|e| e.to_string())?;
     }
-    let cc = crate::driver::find_cc().ok_or("no C compiler found (install gcc or clang, or set CC)")?;
+    let cc = crate::driver::find_cc().ok_or(crate::driver::NO_CC)?;
     let flags = c_flags(native);
     let mut links: Vec<String> = crate::driver::link_args(&prog.links);
-    links.extend(crate::driver::link_libs().into_iter().map(String::from));
+    links.extend(crate::driver::link_libs());
+    if cfg!(target_env = "msvc") && flags.iter().any(|f| f.starts_with("-g")) {
+        links.push("-Wl,/debug".into()); // keep the line tables, in a .pdb file next to the program
+    }
     // build cache: same C, flags, C compiler and Firefly (runtime) -> same executable
     let cached = build_cache_dir().map(|d| {
         let me = std::env::current_exe().ok().and_then(|p| std::fs::metadata(p).ok());
@@ -1603,6 +1626,7 @@ pub fn build_c(prog: &Program, out: &Path, native: bool, emit_c: Option<&Path>) 
     });
     if let Some((_, hit)) = &cached {
         if hit.is_file() && std::fs::copy(hit, out).is_ok() {
+            copy_debug_info(hit, out);
             let _ = filetime_touch(hit);
             return Ok(());
         }
@@ -1610,12 +1634,11 @@ pub fn build_c(prog: &Program, out: &Path, native: bool, emit_c: Option<&Path>) 
     let tmp = std::env::temp_dir().join(format!("firefly-build-c-{}", std::process::id()));
     std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
     let c_path = tmp.join("program.c");
-    let lib_path = tmp.join("libfirefly_rt.a");
     std::fs::write(&c_path, src).map_err(|e| e.to_string())?;
-    crate::driver::write_rt_lib(&lib_path)?;
+    let lib_path = crate::driver::write_rt_lib(&tmp)?;
     let mut cmd = Command::new(&cc);
     cmd.args(&flags);
-    cmd.arg(&c_path).arg(&lib_path).arg("-o").arg(out);
+    cmd.arg(&c_path).arg(&lib_path).arg(format!("-L{}", tmp.display())).arg("-o").arg(out);
     cmd.args(&links);
     let status = cmd.status();
     let keep = std::env::var("FIREFLY_KEEP_C").is_ok();
@@ -1628,6 +1651,7 @@ pub fn build_c(prog: &Program, out: &Path, native: bool, emit_c: Option<&Path>) 
                 if std::fs::create_dir_all(dir).is_ok() {
                     let t = slot.with_extension(format!("tmp{}", std::process::id()));
                     if std::fs::copy(out, &t).is_ok() {
+                        copy_debug_info(out, slot);
                         let _ = std::fs::rename(&t, slot);
                     }
                     prune_cache(dir, 30);

@@ -12,8 +12,8 @@ Firefly versions are `major.minor.patch`.
 
 ## When something does change
 
-1. **`firefly upgrade` converts your code** wherever the old meaning can be recognised in the text.
-   Running it twice does no harm, and `firefly upgrade --check` only reports.
+1. **`firefly upgrade <folder>` converts your code** wherever the old meaning can be recognised in the text.
+   Running it twice does no harm, and `firefly upgrade --check <folder>` only reports.
 2. What cannot be converted is listed in the changelog with an example of the old and new form.
 3. Where possible, the old form keeps working for at least one minor version, and `firefly lint`
    points it out.
@@ -34,11 +34,11 @@ program, or code in `unsafe` and `asm` blocks that depends on those.
 
 A platform is **supported** only after the full test suite has run on a real machine of that kind.
 
-| Platform | Status in 0.7 |
+| Platform | Status in 0.8 |
 | --- | --- |
 | Linux, x86-64 | **Supported.** The full test suite was run for this release. The ready-to-run download needs glibc 2.28 or newer. |
 | Web browsers and Node (WebAssembly) | **Tested in Chrome and Node** on Linux. Firefox and Safari are untested. |
-| Linux, ARM64 | Untested in 0.7. Earlier versions were run only in an emulator. |
-| Windows, x86-64 | **Does not work yet.** Building 0.7.0 with the Microsoft toolchain failed on a real machine. |
-| macOS, ARM64 | **Not supported yet.** 0.7.0 was built on a real Mac and its runtime tests passed, but `firefly build` failed to link programs. |
+| Linux, ARM64 | Untested in 0.8. Earlier versions were run only in an emulator. |
+| Windows, x86-64 | **Not supported yet.** On a real machine Firefly builds and `firefly run` works, but `firefly build` failed to link programs. |
+| macOS, ARM64 | **Not supported yet.** On a real Mac `firefly run` and `firefly build` work, but the full test suite has not passed. |
 | macOS, Intel | Untested. |

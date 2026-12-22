@@ -43,6 +43,8 @@ jobs:
         run: |
           cargo test --release
           (cd rt && cargo test --release)
+      - name: updating itself
+        run: bash tests/upgrade.sh
       - name: C backend
         run: bash tests/c_backend.sh
       - name: WebAssembly
@@ -76,16 +78,16 @@ jobs:
             rt -> rt/target
       - name: build
         shell: bash
-        run: |
-          (cd rt && cargo build --release)
-          cargo build --release
+        run: cargo build --release
       - name: runtime tests
         shell: bash
         run: cd rt && cargo test --release
       - name: golden tests (JIT and native executables)
+        if: ${{ !cancelled() }}
         shell: bash
         run: cargo test --release --test run
       - name: smoke test of the examples
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
           for f in examples/hello.ffx examples/oop_classes.ffx examples/fib.ffx examples/bank.ffx; do
@@ -112,14 +114,14 @@ jobs:
             . -> target
             rt -> rt/target
       - name: build
-        run: |
-          (cd rt && cargo build --release)
-          cargo build --release
+        run: cargo build --release
       - name: runtime tests
         run: cd rt && cargo test --release
       - name: golden tests (JIT and native executables)
+        if: ${{ !cancelled() }}
         run: cargo test --release --test run
       - name: smoke test of the examples
+        if: ${{ !cancelled() }}
         run: |
           for f in examples/hello.ffx examples/fib.ffx examples/bank.ffx; do
             ./target/release/firefly "$f" > /dev/null

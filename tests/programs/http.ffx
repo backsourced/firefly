@@ -71,7 +71,8 @@ show(http_get(base + "/static/../etc/passwd"))
 Response head = http_request("HEAD", base + "/", Map<string, string>(), "").unwrap()
 print(head.status, head.header("content-length"), head.body.len())
 show(http_post(base + "/echo", "x".repeat(5000), "text/plain"))
-show(http_get("http://127.0.0.1:1/"))
+// the rest of the message is the operating system's own
+http_get("http://127.0.0.1:1/").map_err(e -> { print("error:", e.split(": ")[0]); return e })
 show(http_get("ftp://example.com/"))
 
 // raw socket: two pipelined keep-alive requests on one connection, then a malformed one

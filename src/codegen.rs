@@ -271,6 +271,7 @@ pub fn jit_run(prog: &Program, args: Vec<String>) -> Result<i32, String> {
     let pic = if cfg!(target_arch = "x86_64") { "true" } else { "false" };
     let isa = target_isa(true, &[("is_pic", pic), ("use_colocated_libcalls", "false")]).map_err(|e| format!("cannot configure the JIT: {e}"))?;
     let mut builder = JITBuilder::with_isa(isa, default_libcall_names());
+    builder.symbol_lookup_fn(Box::new(crate::driver::find_c_function));
     for f in &table {
         builder.symbol(f.name, f.addr as *const u8);
     }
@@ -307,6 +308,7 @@ pub fn jit_run_repl(prog: &Program, cells: &[usize], new_from: usize) -> Result<
     let table = firefly_rt::table();
     let mut builder = JITBuilder::with_flags(&[("opt_level", "speed"), ("enable_multi_ret_implicit_sret", "true")], default_libcall_names())
         .map_err(|e| format!("cannot configure the JIT: {e}"))?;
+    builder.symbol_lookup_fn(Box::new(crate::driver::find_c_function));
     for f in &table {
         builder.symbol(f.name, f.addr as *const u8);
     }
@@ -373,6 +375,11 @@ fn target_isa(native: bool, extra: &[(&str, &str)]) -> Result<cranelift_codegen:
     if crate::debuginfo::trace_on() {
         // stack traces walk the frame-pointer chain
         flags.set("preserve_frame_pointers", "true").map_err(|e| e.to_string())?;
+    }
+    if cfg!(windows) {
+        // Windows grows the stack one guard page at a time, so a large frame must touch each page
+        flags.set("enable_probestack", "true").map_err(|e| e.to_string())?;
+        flags.set("probestack_strategy", "inline").map_err(|e| e.to_string())?;
     }
     for (k, v) in extra {
         flags.set(k, v).map_err(|e| e.to_string())?;

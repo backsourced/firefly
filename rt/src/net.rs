@@ -328,6 +328,56 @@ pub(crate) fn client_fetch(method: &str, url: &str, headers: &[Vec<u8>], body: &
     Ok((status, m.headers, m.body))
 }
 
+/// GET a file for `firefly upgrade`: follows redirects, and goes through the proxy named by
+/// `HTTPS_PROXY` / `ALL_PROXY` if there is one. Returns (status, body).
+pub fn download(url: &str) -> Result<(i64, Vec<u8>), String> {
+    let mut url = url.to_string();
+    for _ in 0..10 {
+        let m = fetch_via(true, "GET", &url, &[], &[], Some(Duration::from_secs(60)))?;
+        let status = std::str::from_utf8(&m.start[1]).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
+        if !matches!(status, 301 | 302 | 303 | 307 | 308) {
+            return Ok((status, m.body));
+        }
+        let to = header(&m.headers, "location").ok_or("a redirect without an address")?;
+        let to = String::from_utf8_lossy(to).into_owned();
+        let from = parse_url(&url)?;
+        let next = if to.starts_with('/') { format!("{}://{}:{}{to}", if from.tls { "https" } else { "http" }, from.host, from.port) } else { to };
+        if from.tls && !next.starts_with("https://") {
+            return Err(format!("{url} redirects to an address that is not secure"));
+        }
+        url = next;
+    }
+    Err(format!("too many redirects at {url}"))
+}
+
+/// Open a tunnel to `host:port` through the HTTP proxy at `proxy`.
+fn connect_through(proxy: &str, host: &str, port: u16, timeout: Option<Duration>) -> Result<TcpStream, String> {
+    let at = proxy.split("://").last().unwrap_or(proxy).trim_end_matches('/');
+    let (login, at) = at.rsplit_once('@').map_or((None, at), |(l, a)| (Some(l), a));
+    let p = parse_url(&format!("http://{at}")).map_err(|e| format!("bad proxy address: {e}"))?;
+    let mut s = connect(&p.host, p.port, timeout)?;
+    let _ = s.set_read_timeout(timeout);
+    let mut req = format!("CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\n");
+    if let Some(l) = login {
+        req += &format!("Proxy-Authorization: Basic {}\r\n", crate::backend::crypto::b64_encode(l.as_bytes(), false));
+    }
+    s.write_all((req + "\r\n").as_bytes()).map_err(|e| format!("proxy {at}: {e}"))?;
+    let mut head = Vec::new();
+    let mut b = [0u8; 1];
+    // byte by byte: what follows the answer belongs to the tunnel
+    while !head.ends_with(b"\r\n\r\n") {
+        if head.len() > 16 << 10 || s.read(&mut b).map_err(|e| format!("proxy {at}: {e}"))? == 0 {
+            return Err(format!("proxy {at} closed the connection"));
+        }
+        head.push(b[0]);
+    }
+    let line = String::from_utf8_lossy(&head).lines().next().unwrap_or("").to_string();
+    if line.split(' ').nth(1) != Some("200") {
+        return Err(format!("proxy {at} refused to connect to {host}: {line}"));
+    }
+    Ok(s)
+}
+
 struct Url {
     tls: bool,
     host: String,
@@ -433,6 +483,10 @@ fn exchange<S: Read + Write>(io: &mut S, req: &[u8], head_only: bool, max_body: 
 }
 
 fn fetch(method: &str, url: &str, headers: &[Vec<u8>], body: &[u8], timeout: Option<Duration>) -> Result<Message, String> {
+    fetch_via(false, method, url, headers, body, timeout)
+}
+
+fn fetch_via(proxies: bool, method: &str, url: &str, headers: &[Vec<u8>], body: &[u8], timeout: Option<Duration>) -> Result<Message, String> {
     let u = parse_url(url)?;
     let mut req = Vec::new();
     req.extend_from_slice(format!("{method} {} HTTP/1.1\r\n", u.path).as_bytes());
@@ -466,7 +520,13 @@ fn fetch(method: &str, url: &str, headers: &[Vec<u8>], body: &[u8], timeout: Opt
     }
     req.extend_from_slice(b"\r\n");
     req.extend_from_slice(body);
-    let tcp = connect(&u.host, u.port, timeout.or(Some(Duration::from_secs(30))))?;
+    let wait = timeout.or(Some(Duration::from_secs(30)));
+    let env = |n: &str| std::env::var(n).ok().filter(|v| !v.is_empty());
+    let proxy = if proxies && u.tls { ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"].iter().find_map(|n| env(n)) } else { None };
+    let tcp = match proxy {
+        Some(p) => connect_through(&p, &u.host, u.port, wait)?,
+        None => connect(&u.host, u.port, wait)?,
+    };
     let _ = tcp.set_read_timeout(timeout);
     let _ = tcp.set_write_timeout(timeout);
     let _ = tcp.set_nodelay(true);

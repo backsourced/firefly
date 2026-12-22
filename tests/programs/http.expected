@@ -23,7 +23,7 @@
 403 text/plain; charset=utf-8 Forbidden
 200 5 0
 413 text/plain; charset=utf-8 body too large
-error: cannot connect to 127.0.0.1:1: Connection refused (os error 111)
+error: cannot connect to 127.0.0.1:1
 error: unsupported URL 'ftp://example.com/' (expected http:// or https://)
 2 true true
 HTTP/1.1 400 Bad Request

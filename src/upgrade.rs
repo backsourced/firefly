@@ -397,12 +397,19 @@ fn collect(p: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// `firefly upgrade [--check] [paths...]` (default: the current folder).
+/// `firefly upgrade [--check] [paths...]`: with paths, convert the code there; without, update
+/// Firefly itself.
 pub fn run(args: &[String]) -> Result<bool, String> {
     let check = args.iter().any(|a| a == "--check");
-    let mut paths: Vec<PathBuf> = args.iter().filter(|a| !a.starts_with("--")).map(PathBuf::from).collect();
+    if let Some(a) = args.iter().find(|a| a.starts_with('-') && *a != "--check") {
+        return Err(format!("unknown option '{a}' (firefly upgrade [--check] [paths])"));
+    }
+    let paths: Vec<PathBuf> = args.iter().filter(|a| !a.starts_with("--")).map(PathBuf::from).collect();
     if paths.is_empty() {
-        paths.push(PathBuf::from("."));
+        return crate::selfupdate::run(check);
+    }
+    if let Some(p) = paths.iter().find(|p| !p.exists()) {
+        return Err(format!("{}: no such file or folder", p.display()));
     }
     let mut files = Vec::new();
     for p in &paths {

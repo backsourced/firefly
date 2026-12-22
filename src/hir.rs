@@ -399,6 +399,9 @@ pub struct ExternSig {
     pub ret: Ty,
     /// `extern int printf(string fmt, ...)`: C variadic (C backend only)
     pub variadic: bool,
+    /// how many of `params` come before the `...` (all of them without one). Some systems pass the
+    /// others differently, e.g. macOS on ARM64.
+    pub named: usize,
 }
 
 /// Bytes per element of an array of `t` (compact arrays): `u8`/`i8`/`bool` 1, `i16`/`u16` 2,

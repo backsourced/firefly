@@ -153,11 +153,13 @@ impl Checker {
         let mut post: Vec<TStmt> = Vec::new();
         let mut cargs: Vec<TExpr> = Vec::new();
         let mut ctys: Vec<Ty> = Vec::new();
+        let mut named = None; // C arguments before the `...`
         let rt = |n: &'static str, xs: Vec<TExpr>, t: Ty| mk(TK::Intr(Intr::Rt(n, false), xs), t, line);
         for (i, a) in args.iter().enumerate() {
             let kind = if i < kinds.len() {
                 std::mem::replace(&mut kinds[i], PassAs::Bool)
             } else {
+                named.get_or_insert(ctys.len());
                 // variadic extras: by their own type, after C's default promotions
                 let v = self.check_expr(&a.value, None)?;
                 let t = self.deep(&v.ty);
@@ -189,10 +191,11 @@ impl Checker {
             RetAs::Str | RetAs::OptStr(_) => PTR,
         };
         let variadic = item.variadic;
-        let idx = match self.extern_sigs.iter().position(|s| s.sym == item.symbol && s.params == ctys && s.ret == cret && s.variadic == variadic) {
+        let named = named.unwrap_or(ctys.len());
+        let idx = match self.extern_sigs.iter().position(|s| s.sym == item.symbol && s.params == ctys && s.ret == cret && s.variadic == variadic && s.named == named) {
             Some(i) => i,
             None => {
-                self.extern_sigs.push(crate::hir::ExternSig { sym: item.symbol.clone(), params: ctys, ret: cret.clone(), variadic });
+                self.extern_sigs.push(crate::hir::ExternSig { sym: item.symbol.clone(), params: ctys, ret: cret.clone(), variadic, named });
                 self.extern_sigs.len() - 1
             }
         };
