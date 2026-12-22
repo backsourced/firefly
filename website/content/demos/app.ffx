@@ -1,0 +1,35 @@
+class Shopping extends Component {
+    State<List<string>> items = state(["Bread", "Apples"])
+    State<string> entry = state("")
+
+    void save() {
+        if entry.get() == "" { return }
+        items.peek().push(entry.get())
+        items.touch()       // show the list again
+        entry.set("")
+    }
+    void take(int i) {
+        items.peek().remove(i)
+        items.touch()
+    }
+    View line(int i, string name) {
+        View done = button("Got it", () -> take(i))
+        return row([text(name).grow(), done]).gap(8)
+    }
+    View render() {
+        var rows = items.get().enumerate().map(p -> line(p.0, p.1))
+        View field = text_input(entry).placeholder("Something to buy")
+        return column([
+            heading("Shopping list"),
+            column(rows).gap(8),
+            row([field.grow(), primary_button("Add", () -> save())]).gap(8)
+        ]).gap(18).padding(24)
+    }
+}
+
+Theme night = Theme.dark_theme()
+night.bg = Color::hex(0x292521)
+night.accent = Color::hex(0xFCC440)
+night.on_accent = Color::hex(0x292521)
+set_theme(night)
+run_app(Shopping(), title: "Shopping")

@@ -5,12 +5,18 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Firefly programming language</title>
 <meta name="description" content="Documentation for Firefly, an all-in-one programming language for every use case that stays fast and easy to use. Covers installation, the whole language, guides for apps, websites, servers and games, the complete standard library, commands, error codes and a version timeline. Searchable, dark earth colours, like a language reference or wiki.">
+<meta name="theme-color" content="#2b2723">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23292521'/%3E%3Ccircle cx='16' cy='16' r='11' fill='%23fcc440' opacity='.25'/%3E%3Ccircle cx='16' cy='16' r='6' fill='%23fcc440'/%3E%3C/svg%3E">
 <style>
 /* Base2Tone Earth, dark */
-:root{color-scheme:dark;--bg:#322d29;--side:#2b2723;--deep:#292521;--line:#493f39;--soft:#6a5f58;--mut:#b5a598;--ink:#e6d8cc;--hi:#fff3eb;--gold:#fcc440;--ochre:#c9a85e;--serif:Georgia,"Times New Roman",serif;--mono:ui-monospace,Menlo,Consolas,"DejaVu Sans Mono",monospace}
+@font-face{font-family:Vollkorn;src:url(fonts/vollkorn-latin-wght-normal.woff2) format("woff2");font-weight:400 900;font-display:swap}
+@font-face{font-family:"Source Sans 3";src:url(fonts/source-sans-3-latin-wght-normal.woff2) format("woff2");font-weight:200 900;font-display:swap}
+@font-face{font-family:"Source Sans 3";font-style:italic;src:url(fonts/source-sans-3-latin-wght-italic.woff2) format("woff2");font-weight:200 900;font-display:swap}
+@font-face{font-family:"JetBrains Mono";src:url(fonts/jetbrains-mono-latin-400-normal.woff2) format("woff2");font-display:swap}
+:root{color-scheme:dark;--bg:#322d29;--side:#2b2723;--deep:#292521;--line:#493f39;--soft:#6a5f58;--mut:#b5a598;--ink:#e6d8cc;--hi:#fff3eb;--gold:#fcc440;--ochre:#c9a85e;--serif:Vollkorn,Georgia,serif;--sans:"Source Sans 3",system-ui,sans-serif;--mono:"JetBrains Mono",ui-monospace,Menlo,Consolas,"DejaVu Sans Mono",monospace}
 *{box-sizing:border-box;min-width:0}
 html{scroll-padding-top:24px}
-body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.65 var(--serif);overflow-x:clip}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 var(--sans);overflow-x:clip}
 a{color:var(--gold);text-decoration-color:var(--soft);text-underline-offset:3px}a:hover{text-decoration-color:currentColor}
 :focus-visible{outline:2px solid var(--gold);outline-offset:2px}
 aside{background:var(--side)}
@@ -20,7 +26,7 @@ aside{background:var(--side)}
 .ver{font-size:14px;color:var(--mut);margin-left:auto}
 #menu{font:inherit;font-size:15px;min-height:44px;padding:0 14px;background:none;border:1px solid var(--line);border-radius:4px;color:var(--ink);cursor:pointer}
 .find{padding:0 16px 14px;position:relative}
-#q{width:100%;height:44px;font:16px var(--serif);background:var(--deep);border:1px solid var(--line);border-radius:4px;color:var(--hi);padding:0 12px}
+#q{width:100%;height:44px;font:16px var(--sans);background:var(--deep);border:1px solid var(--line);border-radius:4px;color:var(--hi);padding:0 12px}
 #q::placeholder{color:var(--mut)}
 #hits{position:absolute;z-index:9;left:16px;right:16px;top:48px;max-height:60vh;overflow:auto;background:var(--deep);border:1px solid var(--soft);border-radius:4px;list-style:none;margin:0;padding:4px}
 #hits[hidden]{display:none}
@@ -35,9 +41,10 @@ nav.side summary{cursor:pointer;padding:6px 0;color:var(--hi);font-size:16px}
 nav.side summary::marker{color:var(--soft)}
 nav.side a{display:block;padding:5px 0 5px 14px;color:var(--mut);text-decoration:none;font-size:15.5px;line-height:1.4;border-left:1px solid var(--line)}
 nav.side a:hover{color:var(--hi)}
-nav.side a[aria-current]{color:var(--gold);border-left-color:var(--gold)}
+nav.side a[aria-current]{color:var(--gold)}
 main{padding:32px 16px 72px;max-width:900px}
-h1{font-weight:400;font-size:clamp(32px,5vw,44px);line-height:1.1;color:var(--hi);margin:0 0 10px}
+h1,h2,h3,.brand,.when strong{font-family:var(--serif);font-variant-numeric:lining-nums}
+h1{font-weight:400;text-wrap:balance;font-size:clamp(32px,5vw,44px);line-height:1.1;color:var(--hi);margin:0 0 10px}
 h2{font-weight:400;font-size:25px;line-height:1.25;color:var(--hi);margin:44px 0 12px;overflow-wrap:anywhere}
 h3{font-weight:400;font-size:20px;color:var(--hi);margin:28px 0 8px}
 h4{font-weight:400;font-size:15px;color:var(--mut);margin:18px 0 0}
@@ -45,13 +52,13 @@ h4{font-weight:400;font-size:15px;color:var(--mut);margin:18px 0 0}
 p,main li{max-width:72ch}p{margin:0 0 16px}
 main ul,main ol{padding-left:22px;margin:0 0 16px}main li{margin-bottom:6px}main li ul{margin:6px 0 0}
 strong{color:var(--hi);font-weight:700}
-code{font-family:var(--mono);font-size:.86em;overflow-wrap:anywhere}
+code{font-family:var(--mono);font-variant-ligatures:none;font-size:.84em;overflow-wrap:anywhere}
 p code,li code,td code{color:var(--hi);background:var(--deep);padding:1px 5px;border-radius:3px}
 .code{position:relative;margin:14px 0 20px}
-pre{margin:0;overflow-x:auto;background:var(--deep);border-radius:4px;padding:16px 18px;font:14px/1.6 var(--mono);color:var(--ink)}
+pre{margin:0;overflow-x:auto;background:var(--deep);border-radius:4px;padding:16px 18px;font:13.5px/1.65 var(--mono);font-variant-ligatures:none;color:var(--ink)}
 pre code{font-size:inherit;overflow-wrap:normal}
 code i{color:#a08f82;font-style:normal}code s{color:var(--gold);text-decoration:none}code b{color:#d9b154;font-weight:400}code em{color:#dcae8d;font-style:normal}code u{color:var(--hi);text-decoration:none}
-.copy{position:absolute;top:8px;right:8px;font:14px var(--serif);min-height:32px;padding:0 10px;background:var(--bg);border:1px solid var(--line);border-radius:3px;color:var(--mut);cursor:pointer;opacity:0}
+.copy{position:absolute;top:8px;right:8px;font:14px var(--sans);min-height:32px;padding:0 10px;background:var(--bg);border:1px solid var(--line);border-radius:3px;color:var(--mut);cursor:pointer;opacity:0}
 .code:hover .copy,.copy:focus{opacity:1}@media(hover:none){.copy{opacity:1}}
 .copy:hover{color:var(--gold)}
 .out{margin:-20px 0 20px;background:#3b3531;border-radius:0 0 4px 4px;padding:10px 18px 14px}
@@ -92,20 +99,88 @@ body{display:grid;grid-template-columns:280px minmax(0,1fr)}
 aside{position:sticky;top:0;height:100vh;overflow-y:auto}
 #menu{display:none}nav.side{display:block}.top{padding-top:28px}
 main{padding:52px 48px 96px;margin:0 auto;width:100%}}
-@media(prefers-reduced-motion:no-preference){.brand i{animation:f 3.2s ease-in-out infinite}@keyframes f{0%,100%{opacity:1}45%{opacity:.45}}}
+/* front page */
+#home{--w:1120px}
+.hero{max-width:46rem}
+.hero h1{font-size:clamp(36px,5.4vw,58px);line-height:1.05;margin-bottom:14px}
+.act{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:center;margin:0 0 36px}
+.act a{min-height:44px;display:inline-flex;align-items:center}
+.act a:first-child{background:var(--gold);color:#292521;text-decoration:none;font-weight:600;padding:0 22px;border-radius:4px;transition:background .15s}
+.act a:first-child:hover{background:#ffd77a}
+.stage{background:var(--deep);border-radius:6px;margin:0 0 44px;overflow:hidden;container-type:inline-size}
+.pick{display:flex;gap:4px;padding:0 10px;background:var(--side);position:relative}
+.pick button,.route button,.tabs>div:first-child button{font:16px var(--sans);min-height:46px;padding:0 14px;background:none;border:0;border-bottom:2px solid transparent;color:var(--mut);cursor:pointer;transition:color .15s,border-color .25s}
+.pick button:hover,.route button:hover,.tabs>div:first-child button:hover{color:var(--hi)}
+.pick [aria-selected=true],.route [aria-pressed=true],.tabs>div:first-child button[aria-pressed=true]{color:var(--gold);border-color:var(--gold)}
+.show{display:grid;grid-template-columns:minmax(0,1fr)}.show[hidden]{display:none}
+.src>p,.res>p{font-size:15px;color:var(--mut);margin:0;padding:12px 18px 4px;max-width:none}
+.src .code{margin:0}.src pre{max-height:380px;overflow:auto;padding-top:8px;border-radius:0}
+.res{order:-1;background:#211d1a;display:flex;flex-direction:column}
+.res>p{padding:10px 18px 14px;margin-top:auto}
+.live{aspect-ratio:6/5;max-height:440px;background:#211d1a}.live iframe{display:block;width:100%;height:100%;border:0}
+.live button{width:100%;height:100%;font:17px var(--sans);background:none;border:0;color:var(--gold);cursor:pointer}
+.term{background:none;padding:18px;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--mut)}.term b{font-weight:400;color:var(--hi)}
+#show-script .term{color:var(--hi)}
+@container(min-width:660px){.show{grid-template-columns:minmax(0,1.12fr) minmax(0,1fr)}.res{order:0}.live{flex:1;min-height:380px;height:auto;aspect-ratio:auto;position:relative}.live iframe{position:absolute;inset:0}.src pre{max-height:430px}}
+@media(min-width:960px){main.wide{max-width:calc(var(--w,1120px) + 96px)}}
+.go a::after{content:" →";display:inline-block;opacity:0;transform:translateX(-6px);transition:opacity .2s,transform .2s;white-space:pre}
+.go li:hover a::after,.go a:focus-visible::after{opacity:1;transform:none}
+.go li,.now li{transition:border-color .2s}.go li:hover,.now li:hover{border-color:var(--ochre)}
+/* install steps */
+.route{margin:0 0 30px;border-bottom:1px solid var(--line)}.route p{margin:10px 0 14px;color:var(--mut)}
+.tabs>div:first-child{border-bottom:1px solid var(--line);background:var(--side);border-radius:4px 4px 0 0}
+.tabs{margin:14px 0 20px}.tabs .code{margin:0}.tabs pre{border-radius:0 0 4px 4px}
+.tabs>div:first-child button{font-size:15px;min-height:42px}
+.sh pre{padding-right:84px}.sh pre{white-space:pre-wrap}.sh pre code{overflow-wrap:anywhere}
+.step{position:relative;margin:0;padding:0 0 34px 48px}
+.step::before{content:"";position:absolute;left:15px;top:36px;bottom:-4px;width:2px;background:var(--line)}
+.step::after{content:"";position:absolute;left:15px;top:36px;bottom:-4px;width:2px;background:var(--gold);transform:scaleY(0);transform-origin:top;transition:transform .6s ease-out}
+.step.ok::after{transform:none}
+.step h2{margin:0 0 12px;padding-top:1px}
+.tick{position:absolute;left:0;top:0;width:32px;height:32px;border-radius:50%;border:2px solid var(--soft);background:var(--bg);color:var(--ink);font:16px/1 var(--sans);font-variant-numeric:lining-nums;padding:0;z-index:1}
+.ok .tick{background:var(--gold);border-color:var(--gold);color:#292521;font-weight:600;box-shadow:0 0 18px rgb(252 196 64/.5)}
+.did{font:15px var(--sans);min-height:40px;padding:0 16px;background:none;border:1px solid var(--soft);border-radius:4px;color:var(--ink);cursor:pointer;transition:border-color .15s,color .15s}
+.did:hover{border-color:var(--gold);color:var(--gold)}
+[data-route][hidden]{display:none}
+/* timeline light */
+.tl{position:relative}
+.tl>li::before{transition:background .5s,box-shadow .5s}
+.motion .tl>li:not(.lit)::before{background:var(--soft)}
+.tl>.lit::before{box-shadow:0 0 16px rgb(252 196 64/.55)}
+.tl>li::after{content:"";position:absolute;left:-2px;top:0;bottom:0;width:2px;background:var(--gold);transform:scaleY(var(--f,0));transform-origin:top}
+/* the firefly in the menu: it flies to the page you open */
+nav.side{position:relative}
+#bug{position:absolute;left:13px;top:0;width:7px;height:7px;border-radius:50%;background:var(--gold);box-shadow:0 0 12px 2px rgb(252 196 64/.6);pointer-events:none;opacity:0;z-index:1}
+#bug.on{opacity:1}
+@media(prefers-reduced-motion:no-preference){
+#bug.on{transition:top .7s cubic-bezier(.5,-.2,.3,1.2),opacity .3s;animation:hover .7s ease-in-out}
+.brand i{animation:glow 3.2s ease-in-out infinite}
+.in>*{animation:rise .38s ease-out backwards}
+.in>:nth-child(2){animation-delay:.04s}.in>:nth-child(3){animation-delay:.08s}.in>:nth-child(n+4){animation-delay:.12s}
+.show:not([hidden]) .src pre code,.show:not([hidden]) .term{animation:rise .35s ease-out}
+.ok .tick{animation:pop .45s ease-out}
+.copy.did-copy{animation:pop .3s}
+}
+@keyframes glow{0%,100%{opacity:1}45%{opacity:.4}}
+@keyframes rise{from{opacity:0;transform:translateY(10px)}}
+@keyframes hover{50%{margin-left:14px}}
+@keyframes pop{40%{transform:scale(1.22)}}
 </style>
 </head>
 <body>
 <aside id="side">
   <div class="top"><a class="brand" href="#home"><i></i>Firefly</a><a class="ver" href="#timeline" style="text-decoration:none">v{{VERSION}}</a><button id="menu" aria-expanded="false" aria-controls="nav">Contents</button></div>
   <div class="find"><input id="q" type="search" placeholder="Search everything" aria-label="Search the documentation" autocomplete="off"><ul id="hits" hidden></ul></div>
-  <nav class="side" id="nav" aria-label="Contents">{{NAV}}</nav>
+  <nav class="side" id="nav" aria-label="Contents"><i id="bug"></i>{{NAV}}</nav>
 </aside>
-<main id="main" tabindex="-1" style="outline:none">
-<div id="home">
+<main id="main" class="wide" tabindex="-1" style="outline:none">
+<div id="home" class="in">
+  <div class="hero">
   <h1>One language for everything you build</h1>
   <p class="lede">Firefly is an all-in-one, object-oriented programming language for every use case. It is fast, and easy to learn and use.</p>
-  {{HERO}}
+  <p class="act"><a href="#install">Install Firefly</a><a href="#syntax">Learn the language</a><a href="https://github.com/backsourced/firefly">Source code</a></p>
+  </div>
+  {{STAGE}}
   <ul class="go">
     <li><a href="#first-program">Your first program</a><span>From an empty file to a finished executable</span></li>
     <li><a href="#syntax">The language</a><span>Types, functions, classes, loops, output</span></li>
@@ -124,24 +199,60 @@ main{padding:52px 48px 96px;margin:0 auto;width:100%}}
 {
 const $=s=>document.querySelector(s),home=$('#home'),box=$('#page'),q=$('#q'),hits=$('#hits'),side=$('#side'),btn=$('#menu');
 let P=[],by={},idx=[];
+const still=matchMedia('(prefers-reduced-motion:reduce)').matches,keep={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
+if(!still)document.documentElement.classList.add('motion');
 const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const menu=o=>{side.classList.toggle('open',o);btn.setAttribute('aria-expanded',o)};
+const menu=o=>{side.classList.toggle('open',o);btn.setAttribute('aria-expanded',o);fly()};
 btn.onclick=()=>menu(!side.classList.contains('open'));
-function copies(el){el.querySelectorAll('.code').forEach(d=>{if(d.querySelector('.copy'))return;const b=document.createElement('button');b.className='copy';b.textContent='Copy';b.onclick=async()=>{try{await navigator.clipboard.writeText(d.querySelector('pre').textContent);b.textContent='Copied'}catch(e){b.textContent='Select and copy'}setTimeout(()=>b.textContent='Copy',1500)};d.append(b)})}
+function copies(el){el.querySelectorAll('.code').forEach(d=>{if(d.querySelector('.copy'))return;const b=document.createElement('button');b.className='copy';b.textContent='Copy';b.onclick=async()=>{try{await navigator.clipboard.writeText(d.querySelector('pre').textContent);b.textContent='Copied';b.classList.add('did-copy')}catch(e){b.textContent='Select and copy'}setTimeout(()=>{b.textContent='Copy';b.classList.remove('did-copy')},1500)};d.append(b)})}
+// front page: pick a program; the game and the app run in a frame, only while they are shown
+const picks=[...document.querySelectorAll('.pick button')];
+function run(panel){const l=panel.querySelector('.live');if(!l||l.firstChild)return;
+  const go=()=>{const f=document.createElement('iframe');f.src=l.dataset.src;f.title=l.dataset.label;l.replaceChildren(f)};
+  if(still){const b=document.createElement('button');b.textContent='Start the program';b.onclick=go;l.replaceChildren(b)}else go()}
+const halt=()=>document.querySelectorAll('.live').forEach(l=>l.replaceChildren());
+function pick(b){halt();picks.forEach(x=>{const on=x===b,p=document.getElementById(x.getAttribute('aria-controls'));x.setAttribute('aria-selected',on);x.tabIndex=on?0:-1;p.hidden=!on;if(on)run(p)})}
+picks.forEach((b,i)=>{b.onclick=()=>pick(b);b.onkeydown=e=>{const d=e.key==='ArrowRight'?1:e.key==='ArrowLeft'?-1:0;if(d){const n=picks[(i+d+picks.length)%picks.length];n.focus();pick(n)}}});
+// install page: how to install, which system, and steps to tick off
+let online;                         // is the ready-made download on GitHub?
+const release=()=>online??=fetch('https://api.github.com/repos/backsourced/firefly/releases/latest').then(r=>r.status===404?false:r.ok?r.json().then(d=>d.assets.some(a=>a.name==='firefly-linux-x64.tar.gz')):true).catch(()=>true);
+function group(el,names,on){const bs=names.map(n=>{const b=document.createElement('button');b.type='button';b.textContent=n;b.onclick=()=>set(n);return b});
+  const set=n=>{bs.forEach(b=>b.setAttribute('aria-pressed',b.textContent===n));on(n)};el.append(...bs);set(names[0]);return set}
+function guide(){
+  box.querySelectorAll('.tabs').forEach(t=>{const d=document.createElement('div'),cs=[...t.children];t.prepend(d);group(d,cs.map(c=>c.dataset.tab),n=>cs.forEach(c=>c.hidden=c.dataset.tab!==n))});
+  const rt=box.querySelector('.route');
+  if(rt){const parts=[...box.querySelectorAll('[data-route]')],set=group(rt,['Download','Build it yourself'],n=>parts.forEach(p=>p.hidden=p.dataset.route!==n));
+    release().then(ok=>{if(ok||!rt.isConnected)return;set('Build it yourself');const p=document.createElement('p');p.textContent='The ready-made download is not online yet, so these steps build Firefly on your computer. That works today and gives the same result.';rt.append(p)})}
+  const st=[...box.querySelectorAll('.step')];if(!st.length)return;
+  const key='firefly-steps',done=new Set((keep.get(key)||'').split(',').filter(Boolean));
+  st.forEach((s,i)=>{const n=s.dataset.n,m=document.createElement('span'),b=document.createElement('button');
+    m.className='tick';m.style.cssText='display:grid;place-items:center';m.setAttribute('aria-hidden','true');b.className='did';b.type='button';
+    const draw=()=>{const ok=done.has(n);s.classList.toggle('ok',ok);m.textContent=ok?'✓':n;b.textContent=ok?'Undo':i===st.length-1?'Finished':'Done, next step';b.setAttribute('aria-label',(ok?'Undo step ':'Mark as done: step ')+n)};
+    b.onclick=()=>{const add=!done.has(n);add?done.add(n):done.delete(n);keep.set(key,[...done].join());draw();if(add&&st[i+1])st[i+1].scrollIntoView({behavior:still?'auto':'smooth',block:'start'})};
+    s.prepend(m);s.append(b);draw()})}
+// timeline: the line fills with light as you read down
+let tl=[];
+function light(){const mid=innerHeight*.62;tl.forEach(l=>{const r=l.getBoundingClientRect(),f=still?1:Math.min(1,Math.max(0,(mid-r.top)/r.height));l.style.setProperty('--f',f);l.classList.toggle('lit',still||r.top+8<mid)})}
+let due=0;addEventListener('scroll',()=>{if(tl.length&&!due)due=requestAnimationFrame(()=>{due=0;light()})},{passive:true});
+const nav=$('#nav'),bug=$('#bug');
+function fly(){const a=nav.querySelector('a[aria-current]'),on=!!a&&a.offsetParent!==null;bug.classList.toggle('on',on);if(on)bug.style.top=a.getBoundingClientRect().top-nav.getBoundingClientRect().top+a.offsetHeight/2-3.5+'px'}
+nav.addEventListener('toggle',fly,true);addEventListener('resize',()=>{fly();light()});document.fonts?.ready.then(fly);
 let shown='home';
 function route(){
   const h=decodeURIComponent(location.hash.slice(1))||'home',id=h.split('--')[0],p=by[id];
   if(!p&&id!=='home'){if(!P.length){home.hidden=true;box.hidden=false;box.innerHTML='<p>Loading…</p>'}else location.hash='home';return}
-  const same=shown===id;shown=id;home.hidden=!!p;box.hidden=!p;
+  const same=shown===id;shown=id;home.hidden=!!p;box.hidden=!p;$('#main').classList.toggle('wide',!p);
+  if(p)halt();else if(!same||!home.dataset.on){home.dataset.on=1;run(document.querySelector('.show:not([hidden])'))}
   if(p&&!(same&&box.dataset.id===id)){
     const i=P.indexOf(p),a=P[i-1],b=P[i+1];
     box.dataset.id=id;
     box.innerHTML='<h1>'+esc(p.t)+'</h1><p class="lede">'+esc(p.l).replace(/`([^`]+)`/g,'<code>$1</code>')+'</p>'+(p.toc.length>2&&id!=='timeline'?'<nav class="toc" aria-label="On this page">'+p.toc.map(t=>'<a href="#'+id+'--'+t[0]+'">'+esc(t[1])+'</a>').join('')+'</nav>':'')+p.h+'<nav class="pager" aria-label="Pages">'+(a?'<a href="#'+a.id+'">← '+esc(a.t)+'</a>':'<span></span>')+(b?'<a href="#'+b.id+'">'+esc(b.t)+' →</a>':'<span></span>')+'</nav>';
-    copies(box)}
+    copies(box);guide();tl=[...box.querySelectorAll('.tl>li')];
+    box.classList.remove('in');void box.offsetWidth;box.classList.add('in')}
   document.querySelectorAll('nav.side a').forEach(l=>{if(l.hash==='#'+id){l.setAttribute('aria-current','page');l.parentElement.open=true}else l.removeAttribute('aria-current')});
   const t=h.includes('--')&&document.getElementById(h);
   if(t)t.scrollIntoView();else scrollTo(0,0);
-  menu(false)}
+  menu(false);fly();light()}
 addEventListener('hashchange',route);
 let sel=-1,res=[];
 function search(){
@@ -159,7 +270,7 @@ q.onkeydown=e=>{const as=hits.querySelectorAll('a');
 hits.onclick=e=>{const a=e.target.closest('a');if(a){hits.hidden=true;q.value='';if(a.hash===location.hash)route()}};
 document.addEventListener('click',e=>{if(!e.target.closest('.find'))hits.hidden=true});
 document.addEventListener('keydown',e=>{if(e.key==='/'&&!/INPUT|TEXTAREA/.test(document.activeElement.tagName)){e.preventDefault();q.focus()}});
-copies(home);if(location.hash.length>1&&location.hash!=='#home')route();
+copies(home);route();
 fetch('pages.json').then(r=>{if(!r.ok)throw 0;return r.json()}).then(d=>{
   P=d.pages;P.forEach(p=>{by[p.id]=p;
     const add=(t,s,u,x,b)=>{const n=t.toLowerCase();idx.push({t,s,u,n,last:n.split('.').pop(),x:(n+' '+x).toLowerCase(),b})};

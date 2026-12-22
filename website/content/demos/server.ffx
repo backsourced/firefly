@@ -1,0 +1,20 @@
+data class Note { int id, string text }
+List<Note> notes = [Note(1, "Water the plants")]
+Mutex lock = Mutex()
+
+Server app = Server()
+app.get("/notes", req -> Response.json(to_json(notes)))
+app.get("/notes/:id", req -> {
+    int id = parse_int(req.param("id")) ?? 0
+    return match notes.find(n -> n.id == id) {
+        Some(note) => Response.json(to_json(note)),
+        None => Response.not_found()
+    }
+})
+app.post("/notes", req -> {
+    with_lock(lock, () -> {
+        notes.push(Note(notes.len() + 1, req.body))
+    })
+    return Response.text("saved").with_status(201)
+})
+app.listen(8080)

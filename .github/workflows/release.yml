@@ -1,0 +1,123 @@
+# Publishes a release when a new version reaches main. It runs after the ci workflow: if the Linux
+# tests passed and the version in Cargo.toml has no release yet, it builds the ready-to-run Linux
+# download and the VS Code extension, then makes the tag and the release. The installers and
+# `releases/latest` depend on these file names.
+name: release
+
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  SHA: ${{ github.event.workflow_run.head_sha }}
+
+jobs:
+  check:
+    # only for pushes to this repository, never for a pull request from a fork
+    if: github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      publish: ${{ steps.v.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SHA }}
+      - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.event.workflow_run.id }}
+        run: |
+          version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "bad version '$version'"; exit 1; }
+          linux=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/jobs?per_page=100" --jq '.jobs[] | select(.name == "linux") | .conclusion')
+          tags=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')
+          publish=true
+          if [ "$linux" != success ]; then echo "the Linux tests did not pass ($linux)"; publish=false; fi
+          if grep -qxF "v$version" <<< "$tags"; then echo "v$version is already released"; publish=false; fi
+          echo "version $version, publish: $publish"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: check
+    if: needs.check.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SHA }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-gnu
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Linux program
+        run: |
+          pip install cargo-zigbuild ziglang
+          bash packaging/linux-release.sh dist
+      - name: files under the names the installers use
+        run: |
+          mkdir release
+          mv "dist/firefly-v$VERSION-linux-x64.tar.gz" release/firefly-linux-x64.tar.gz
+          (cd release && sha256sum firefly-linux-x64.tar.gz > firefly-linux-x64.tar.gz.sha256)
+          echo "$VERSION" > release/version.txt
+      - name: try it on the oldest supported system (glibc 2.28)
+        run: |
+          mkdir try && tar xzf release/firefly-linux-x64.tar.gz -C try --strip-components=1
+          docker run --rm -v "$PWD/try:/firefly:ro" debian:10 sh -c '/firefly/bin/firefly --version && /firefly/bin/firefly run /firefly/examples/hello.ffx' | tee out.txt
+          grep -qF "firefly $VERSION" out.txt
+          grep -qF "Hello from Firefly!" out.txt
+          ./try/bin/firefly build try/examples/hello.ffx -o hello && ./hello
+      - name: VS Code extension
+        run: |
+          cd editors/vscode
+          npm ci
+          npx --yes @vscode/vsce package --allow-missing-repository -o "$GITHUB_WORKSPACE/release/firefly-lang-$VERSION.vsix"
+      - name: notes from the changelog
+        run: |
+          awk -v v="$VERSION" '/^## /{on = ($2 == v); next} on' CHANGELOG.md > notes.md
+          grep -q '[^[:space:]]' notes.md || { echo "CHANGELOG.md has no section for $VERSION"; exit 1; }
+          awk -v v="$VERSION" '/^## / && $2 == v {sub(/^## [^:]*:? */, ""); print; exit}' CHANGELOG.md > title.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release
+          path: |
+            release/
+            notes.md
+            title.txt
+          overwrite: true
+
+  publish:
+    needs: [check, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          title=$(cat title.txt)
+          case "$VERSION" in *-*) pre=--prerelease ;; *) pre= ;; esac
+          gh release create "v$VERSION" release/* --repo "$GITHUB_REPOSITORY" --target "$SHA" \
+            --title "Firefly $VERSION${title:+: $title}" --notes-file notes.md $pre

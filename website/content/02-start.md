@@ -1,22 +1,166 @@
-=== install | Start | Install | Get the `firefly` command on your computer.
-Firefly is built from its [source code on GitHub](https://github.com/backsourced/firefly). You need [Rust](https://rustup.rs) and a C compiler (gcc or clang).
+=== install | Start | Install | From nothing to a running program, one step at a time.
+This takes about five minutes on **Linux** with a normal 64-bit PC (x86-64). Windows and Mac [do not work yet](#install--windows-and-mac). You type every command below in a terminal.
 
-```text
-git clone https://github.com/backsourced/firefly
-cd firefly
-cargo build --release
-cargo install --path .
-firefly --version
+@@route@@
+
+## Step: Check your computer
+
+```sh
+uname -sm
+ldd --version | head -1
 ```
 
-The first build takes several minutes. `cargo install` puts `firefly` in `~/.cargo/bin`. If the shell says "command not found", add that folder to your `PATH`:
+```out
+Linux x86_64
+ldd (GNU libc) 2.39
+```
 
-```text
-echo 'export PATH="$HOME/.cargo/bin:$PATH"' >> ~/.bashrc
+The first line must say `Linux x86_64`. The number at the end of the second must be 2.28 or higher, which nearly every Linux from 2019 or later has.
+
+## Step: Install Firefly
+
+```sh route="Download"
+curl -fsSL https://raw.githubusercontent.com/backsourced/firefly/main/packaging/install.sh | sh
+```
+
+```out route="Download"
+Firefly installed in /home/you/.firefly/bin/firefly
+Add it to your PATH, e.g. in ~/.bashrc or ~/.zshrc:
+    export PATH="/home/you/.firefly/bin:$PATH"
+```
+
+<p data-route="Download">This downloads 35 MB. It needs no administrator rights, and everything goes into the folder <code>.firefly</code> in your home folder.</p>
+
+<p data-route="Build it yourself">Install git and a C compiler first. Choose your system:</p>
+
+```sh route="Build it yourself" tab="Ubuntu, Debian, Mint"
+sudo apt install git curl build-essential
+```
+
+```sh route="Build it yourself" tab="Fedora"
+sudo dnf install git curl gcc
+```
+
+```sh route="Build it yourself" tab="Arch, Manjaro"
+sudo pacman -S --needed git curl base-devel
+```
+
+<p data-route="Build it yourself">Then install Rust, the language Firefly is written in. Press Enter when it asks:</p>
+
+```sh route="Build it yourself"
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+. "$HOME/.cargo/env"
+```
+
+<p data-route="Build it yourself">Now get Firefly and build it. This takes 5 to 15 minutes and about 6 GB of memory and 3 GB of disk space:</p>
+
+```sh route="Build it yourself"
+git clone https://github.com/backsourced/firefly
+cd firefly
+./install.sh
+```
+
+```out route="Build it yourself"
+Installed firefly 0.7.1 in /home/you/.firefly/bin/firefly
+Add this line to ~/.bashrc (or ~/.zshrc), then open a new terminal:
+    export PATH="/home/you/.firefly/bin:$PATH"
+```
+
+## Step: Let your terminal find it
+
+```sh tab="bash (most systems)"
+echo 'export PATH="$HOME/.firefly/bin:$PATH"' >> ~/.bashrc
 source ~/.bashrc
 ```
 
-## What each part needs
+```sh tab="zsh"
+echo 'export PATH="$HOME/.firefly/bin:$PATH"' >> ~/.zshrc
+source ~/.zshrc
+```
+
+```sh tab="fish"
+fish_add_path ~/.firefly/bin
+```
+
+Not sure which one you have? `echo $SHELL` tells you. Then check that it works:
+
+```sh
+firefly --version
+```
+
+```out
+firefly 0.7.1
+```
+
+## Step: Run your first program
+
+```sh
+firefly new hello
+cd hello
+firefly run
+```
+
+```out
+created project 'hello'
+  cd hello && firefly run
+Hello, world!
+```
+
+The program is in `src/main.ffx`. Open it in any text editor, change something, and run it again.
+
+## Step: Make a program you can share
+
+This turns your project into one file that runs on other Linux computers without Firefly. It needs a C compiler. If you downloaded Firefly and have none, install one first (`sudo apt install gcc`, or the same with `dnf` or `pacman -S`).
+
+```sh
+firefly build -o hello
+./hello
+```
+
+```out
+built hello
+Hello, world!
+```
+
+## Step: Set up your editor
+
+In VS Code, open Extensions, choose "Install from VSIX" in the "…" menu, and pick the file `firefly-lang-0.7.1.vsix` from the [releases](https://github.com/backsourced/firefly/releases). You get colours, errors while you type, completion, rename, formatting and a debugger (F5).
+
+Any other editor that supports language servers can use `firefly lsp`.
+
+That is everything. Next: [your first program](#first-program), or [the language](#syntax).
+
+## When something goes wrong
+
+| You see | Do this |
+|---|---|
+| `firefly: command not found` | Do step 3 again, then open a new terminal. |
+| `download failed` | The download may not be online yet. Choose "Build it yourself" at the top. |
+| `does not start on this system` or `GLIBC_2.28 not found` | Your Linux is older than the download supports. Choose "Build it yourself". |
+| `cargo not found` | Run `. "$HOME/.cargo/env"`, or open a new terminal. |
+| `signal: 9, SIGKILL` while building | The computer ran out of memory. Get the newest version with `git pull`, since 0.7.0 needed over 13 GB. Close other programs, or build with fewer jobs: `CARGO_BUILD_JOBS=2 ./install.sh`. |
+| `firefly build` cannot find a C compiler | Install gcc or clang. |
+| the version is still the old one | `which -a firefly` shows every copy. Remove the one that is not in `.firefly`. |
+
+`firefly info` shows what Firefly found on your computer.
+
+## Update or remove
+
+Run the install command again to update. Your projects are not touched. To remove Firefly, delete its folders and the line you added in step 3:
+
+```sh
+rm -r ~/.firefly ~/.cache/firefly
+```
+
+## Windows and Mac
+
+- **Windows:** Firefly 0.7 does not build there yet.
+- **Mac with Apple silicon:** Firefly builds, but `firefly build` cannot make programs yet.
+- **Mac with Intel, and Linux on ARM:** nobody has tested them.
+
+Details are under [Platforms and limits](#platforms).
+
+## Extra tools for some jobs
 
 | To do this | You also need |
 |---|---|
@@ -24,17 +168,7 @@ source ~/.bashrc
 | make executables with `firefly build` | gcc or clang |
 | build for the browser or another system | zig: `pip install ziglang` |
 | run browser builds in the terminal | Node.js 18 or newer |
-| debug | gdb, or lldb on a Mac |
-
-`firefly info` shows what it found.
-
-## Editor
-
-Install the extension in VS Code: open Extensions, choose "Install from VSIX" in the "…" menu, and pick `firefly-lang-0.7.0.vsix` from the [releases](https://github.com/backsourced/firefly/releases). You get colours, errors while you type, completion, hover help, go to definition, find references, rename, quick fixes, formatting and a debugger (F5). `firefly lsp` is the language server behind it, for other editors.
-
-## Where it runs
-
-Firefly is tested on Linux x86-64. The code for Windows and macOS is written, but it has not been tested on a real Windows or Mac computer. See [Platforms and limits](#platforms).
+| debug | gdb |
 
 === first-program | Start | Your first program | From an empty file to a finished executable.
 Make a file called `hello.ffx`:
@@ -89,4 +223,4 @@ The code, the documentation and every earlier version are [on GitHub](https://gi
 - **Found a bug?** [Open an issue](https://github.com/backsourced/firefly/issues/new/choose) with the smallest program that shows it, and the output of `firefly info`.
 - **Have an idea?** Open an issue before you write code, and show how the new code would look.
 - **Want to fix something?** The [contributing guide](https://github.com/backsourced/firefly/blob/main/CONTRIBUTING.md) explains how to build and test Firefly and send your change.
-- **Have a Windows, Mac or ARM computer?** Firefly has not been tested on real ones yet. Tell us what works and what does not.
+- **Have a Windows, Mac or ARM computer?** Firefly does not fully work there yet. The [platform table](#platforms) says what fails, and fixes are welcome.

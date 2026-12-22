@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>game.ffx</title>
+<style>
+:root{color-scheme:dark}
+html,body{margin:0;height:100%;background:#211d1a;color:#e6d8cc;font:16px/1.5 sans-serif}
+#ui-root{height:100%}
+body.app{background:#292521}
+body.game{display:grid;place-items:end center;overflow:hidden}.game #ui-root{height:auto}
+#ui-root canvas{width:min(100vw,120vh)!important;height:min(100vh,83.34vw)!important;touch-action:pan-y!important;outline:none}
+p{padding:24px;margin:0}
+</style>
+</head>
+<body class="game">
+<div id="ui-root"></div>
+<script type="module">
+// the page around this frame keeps scrolling
+addEventListener('wheel',e=>e.stopImmediatePropagation(),{capture:true,passive:true});
+const fail=()=>{document.getElementById('ui-root').innerHTML='<p>This browser could not start the program. The game needs WebGL 2.</p>'};
+try{const {load}=await import('./game.js');(await load({args:[],stdout(){},stderr:t=>console.warn(t),stdin:''})).main()}catch(e){console.warn(e);fail()}
+</script>
+</body>
+</html>

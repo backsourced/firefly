@@ -26,9 +26,11 @@ def hl(code):
         elif k=='w' and (t in TY or t[0].isupper()): out.append(f'<u>{e}</u>')
         else: out.append(e)
     return ''.join(out)
-def codeblock(code,lang,out=None):
+def codeblock(code,lang,out=None,info=''):
+    at=''.join(f' data-{k}="{html.escape(v)}"' for k,v in re.findall(r'(route|tab)="([^"]*)"',info))
+    if lang=='out': return f'<div class="out"{at}><span>You should see</span><pre>{esc(code.rstrip())}</pre></div>'
     c=hl(code.rstrip('\n')) if lang=='firefly' else esc(code.rstrip('\n'))
-    h=f'<div class="code"><pre><code>{c}</code></pre></div>'
+    h=f'<div class="code{" sh" if lang=="sh" else ""}"{at}><pre><code>{c}</code></pre></div>'
     if out and out.strip(): h+=f'<div class="out"><span>Output</span><pre>{esc(out.rstrip())}</pre></div>'
     return h
 def md(txt):
@@ -41,7 +43,7 @@ def md(txt):
         if lang=='firefly' and 'norun' not in info:
             k=hashlib.sha1(code.encode()).hexdigest()[:12]
             if k in ex: o=ex[k]['out']
-        keep.append(codeblock(code,lang,o)); return f'\n\n{ind}@@K{len(keep)-1}@@\n\n'
+        keep.append(codeblock(code,lang,o,info)); return f'\n\n{ind}@@K{len(keep)-1}@@\n\n'
     txt=re.sub(r'(?ms)^( *)```([^\n]*)\n(.*?)^ *```[ \t]*$',fence,txt)
     # 2-space nested lists to 4
     txt=re.sub(r'(?m)^( +)(?=[*-] )',lambda m:' '*(len(m.group(1))*2),txt)
@@ -52,7 +54,16 @@ def md(txt):
     h=h.replace('@@P@@','|')
     h=re.sub(r'<p>\s*@@K(\d+)@@\s*</p>|@@K(\d+)@@',lambda m:keep[int(m.group(1) or m.group(2))],h)
     h=re.sub(r'<table>',r'<div class="scroll"><table>',h).replace('</table>','</table></div>')
+    # neighbouring blocks with a tab name become one block with a switch
+    h=re.sub(r'(?:<div class="code[^"]*"[^>]* data-tab="[^"]*"><pre>.*?</pre></div>\s*){2,}',lambda m:'<div class="tabs"'+(re.search(r' data-route="[^"]*"',m.group(0)) or [''])[0]+'>'+re.sub(r' data-route="[^"]*"','',m.group(0))+'</div>',h,flags=re.S)
     return h
+def steps(h):
+    '''every `## Step: ...` section becomes a step that can be ticked off'''
+    n=0;o=[]
+    for s in re.split(r'(?=<h2>)',h):
+        if s.startswith('<h2>Step: '): n+=1; s=f'<section class="step" data-n="{n}">'+s.replace('<h2>Step: ','<h2>',1)+'</section>'
+        o.append(s)
+    return ''.join(o)
 slug=lambda s:re.sub(r'-+','-',re.sub(r'[^a-z0-9]+','-',re.sub(r'<[^>]+>','',html.unescape(s)).lower())).strip('-') or 'x'
 
 pages=[]; ids=set()
@@ -65,11 +76,13 @@ def page(id,group,title,lede,body,entries=()):
         used.add(n)
         if m.group(1)=='2': toc.append([n,html.unescape(t)])
         return f'<h{m.group(1)} id="{id}--{n}">{m.group(2)}</h{m.group(1)}>'
+    body=steps(body)
     body=re.sub(r'<h([23])>(.*?)</h\1>',h,body,flags=re.S)
     pages.append(dict(id=id,g=group,t=title,l=lede,h=body,toc=toc,e=list(entries)))
 
 # ---------------------------------------------------------------- handwritten pages
 def fill(name):
+    if name=='route': return '<div class="route" role="group" aria-label="How to install"></div>'
     if name=='keywords':
         w=sorted(set(KW)-{'self'}|{'null','true','false'}); return ' '.join(f'`{x}`' for x in w)
     if name=='units':
@@ -96,7 +109,7 @@ def fill(name):
         return o
     if name=='limits':
         t=S('README.md'); t=t[t.index('## Not included'):]; t=t[t.index('\n')+1:t.index('\n## ')]
-        t=t.replace('runs on real Windows and macOS machines.','is meant to run on real Windows and macOS machines. It has not run yet.')
+        t=t.replace('runs on real Windows and macOS machines.','runs on real Windows and macOS machines: 0.7.0 did not build on Windows, and on a Mac `firefly build` could not make programs.').replace('nothing has been run on a Mac yet','no game has been run on a Mac yet')
         return '## What is missing or limited\n\nThis list comes from the '+VER+' release notes.\n'+cleanmd(t)
 def cleanmd(t):
     t=re.sub(r'(?<![\w`])new (?=[A-Z]\w*(?:<[\w, ]+>)?\()','',t); t=re.sub(r'`new (?=[A-Z]\w*(?:<[\w, ]+>)?\()','`',t)
@@ -130,8 +143,8 @@ def sections(t,drop):
         if not sk: out.append(l)
     t='\n'.join(out); t=re.sub(r'(?m)^## \d+\. ','## ',t); return re.sub(r'(?m)^###+ ','### ',t)
 # shown first on a guide whose test results or timings are older than this release: update or empty at each release
-OLDER={'cross-compiling':'The test results on this page are from earlier versions. In 0.7.0, programs built for Windows, macOS and Linux ARM64 are untested.',
- 'performance':'These times were measured with 0.6.0. They have not been measured again for 0.7.0.'}
+OLDER={'cross-compiling':'The test results on this page are from earlier versions. In 0.7, programs built for Windows, macOS and Linux ARM64 are untested.',
+ 'performance':'These times were measured with 0.6.0. They have not been measured again since.'}
 def guide(id,title,lede,f,drop=(),start=None,end=None):
     t=S(f)
     if start: i=t.index(start); t=t[i+len(start):]; t=t[t.index('\n'):]; 
@@ -318,12 +331,26 @@ navh=''.join(f'<details{" open" if g in("Start","Language","Versions") else ""}>
 json.dump({'version':VER,'pages':pages},open(here+'/dist/pages.json','w'),ensure_ascii=False,separators=(',',':'))
 last=[r for r in rel['releases'] if not r.get('next')]
 mini=''.join(f'<li><a href="#timeline"><strong>{r["v"]}</strong> {esc(r["title"])}</a><span>{r["date"]}</span></li>' for r in last)
-hero=re.search(r'```firefly home\n(.*?)```',R('content/00-home.md'),re.S).group(1)
-hx=ex[hashlib.sha1(hero.encode()).hexdigest()[:12]]
+# front page: four small programs; the game and the app run in the page (compiled by demos.sh)
+script=re.search(r'```firefly home\n(.*?)```',R('content/00-home.md'),re.S).group(1)
+sout=ex[hashlib.sha1(script.encode()).hexdigest()[:12]]['out']
+live=lambda n,label:f'<div class="live" data-src="demo/{n}.html" data-label="{label}"></div>'
+term=lambda s:'<pre class="term">'+s+'</pre>'
+curl=[('curl localhost:8080/notes','[{"id":1,"text":"Water the plants"}]'),('curl -d "Buy milk" localhost:8080/notes','saved'),('curl localhost:8080/notes/2','{"id":2,"text":"Buy milk"}'),('curl localhost:8080/notes/9','Not Found')]
+SHOW=[('Game','game.ffx',R('content/demos/game.ffx'),live('game','Fireflies, a small game'),'This is the program, running in your browser. Catch the fireflies with your pointer.'),
+ ('App','shopping.ffx',R('content/demos/app.ffx'),live('app','A shopping list app'),'This is the program, running in your browser. The same code opens a window on the desktop.'),
+ ('Server','notes.ffx',R('content/demos/server.ffx'),term(''.join(f'<b>$ {esc(c)}</b>\n{esc(o)}\n\n' for c,o in curl).rstrip()),'What the server answers.'),
+ ('Script','tasks.ffx',script,term(esc(sout.rstrip())),'What it prints.')]
+stage='<div class="stage"><div class="pick" role="tablist" aria-label="Kind of program">'+''.join(f'<button role="tab" id="tab-{k.lower()}" aria-controls="show-{k.lower()}" aria-selected="{"true" if i==0 else "false"}" tabindex="{0 if i==0 else -1}">{k}</button>' for i,(k,*_) in enumerate(SHOW))+'</div>'
+for i,(k,f,c,o,n) in enumerate(SHOW):
+    stage+=f'<div class="show" role="tabpanel" id="show-{k.lower()}" aria-labelledby="tab-{k.lower()}"{"" if i==0 else " hidden"}><div class="src"><p>{f}</p>{codeblock(c,"firefly")}</div><div class="res">{o}<p>{n}</p></div></div>'
+stage+='</div>'
+import shutil
+shutil.copytree(here+'/assets',here+'/dist',dirs_exist_ok=True)
 t=R('shell.html')
-for k,v in dict(NAV=navh,VERSION=VER,RELEASES=mini,HERO=codeblock(hero,'firefly',hx['out']),DATE=last[0]['date'],COUNT=f"{stats['entries']:,}").items(): t=t.replace('{{'+k+'}}',v)
+for k,v in dict(NAV=navh,VERSION=VER,RELEASES=mini,STAGE=stage,DATE=last[0]['date'],COUNT=f"{stats['entries']:,}").items(): t=t.replace('{{'+k+'}}',v)
 open(here+'/dist/index.html','w').write(t)
-print(len(pages),'pages',stats,{f:os.path.getsize(here+'/dist/'+f) for f in os.listdir(here+'/dist')})
+print(len(pages),'pages',stats,{f:os.path.getsize(here+'/dist/'+f) for f in os.listdir(here+'/dist') if os.path.isfile(here+'/dist/'+f)})
 
 from collections import defaultdict
 g=defaultdict(list)
