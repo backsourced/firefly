@@ -365,30 +365,31 @@ function ink(bar){                  // the line under the chosen button
   const put=()=>{const b=bar.querySelector('[aria-selected=true],[aria-pressed=true]');if(b&&b.offsetWidth)i.style.transform=`translate(${b.offsetLeft}px,${b.offsetTop+b.offsetHeight-2}px) scaleX(${b.offsetWidth})`};
   put();new ResizeObserver(()=>{i.classList.remove('go');put()}).observe(bar);return()=>{i.classList.add('go');put()}}
 const phone=matchMedia('(max-width:959px)');
-// ---- sounds: every one is made here from a few soft notes, nothing is downloaded
-const sb=$('#sound');let sound=keep.get('firefly-sound')!=='off',ac=null,room;
+// ---- sounds: a deep keyboard "thock", made here; nothing is downloaded
+const sb=$('#sound');let sound=keep.get('firefly-sound')!=='off',ac=null,out,hiss;
 function ready(){if(!ac){const C=window.AudioContext||window.webkitAudioContext;if(!C)return false;
-    ac=new C();room=ac.createBiquadFilter();room.type='lowpass';room.frequency.value=2600;
-    const out=ac.createDynamicsCompressor(),echo=ac.createDelay(1),back=ac.createGain(),wet=ac.createGain();
-    echo.delayTime.value=.13;back.gain.value=.28;wet.gain.value=.22;
-    room.connect(out);room.connect(echo);echo.connect(back);back.connect(echo);echo.connect(wet);wet.connect(out);out.connect(ac.destination)}
+    ac=new C();const soft=ac.createBiquadFilter();soft.type='lowpass';soft.frequency.value=1500;out=ac.createDynamicsCompressor();out.threshold.value=-14;
+    const level=ac.createGain();level.gain.value=.6;soft.connect(out);out.connect(level);level.connect(ac.destination);out=soft;
+    hiss=ac.createBuffer(1,ac.sampleRate*.06,ac.sampleRate);const d=hiss.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1}
   if(ac.state!=='running')ac.resume();return true}
-function note(f,at=0,len=.22,vol=.07,to=f,type='sine'){const t=ac.currentTime+.005+at,o=ac.createOscillator(),g=ac.createGain();
-  o.type=type;o.frequency.setValueAtTime(f,t);if(to!==f)o.frequency.exponentialRampToValueAtTime(to,t+len);
-  g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(vol,t+.012);g.gain.exponentialRampToValueAtTime(.0001,t+len);
-  o.connect(g).connect(room);o.start(t);o.stop(t+len+.02)}
-const scale=[392,440,523.3,587.3,659.3,784,880,1046.5];
+function thock(pitch=1,at=0,vol=1){
+  const t=ac.currentTime+.004+at,k=pitch*(.97+Math.random()*.06);      // no two presses are quite the same
+  const fade=(v,len)=>{const g=ac.createGain();g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(v*vol,t+.002);g.gain.exponentialRampToValueAtTime(.0001,t+len);g.connect(out);return g};
+  const tone=(from,to,len,v)=>{const o=ac.createOscillator();o.frequency.setValueAtTime(from*k,t);o.frequency.exponentialRampToValueAtTime(to*k,t+len*.4);o.connect(fade(v,len));o.start(t);o.stop(t+len+.01)};
+  tone(230,128,.13,.34);              // the key landing: low and round
+  tone(430,335,.055,.13);             // the hollow case around it, so small speakers carry it too
+  const n=ac.createBufferSource(),f=ac.createBiquadFilter();n.buffer=hiss;f.type='bandpass';f.frequency.value=620*k;f.Q.value=1.1;n.connect(f).connect(fade(.3,.028));n.start(t)}
 const plays={
-  open(){note(392,0,.16,.06,523.3)},
-  close(){note(440,0,.17,.06,293.7)},
-  tab(i){note(scale[2+i%5],0,.16,.06);note(scale[2+i%5]*2,0,.07,.02)},
-  copy(){note(784,0,.12,.05);note(1046.5,.07,.2,.05)},
-  step(i){note(scale[i%6],0,.2,.06);note(scale[i%6+2],.09,.34,.06)},
-  undo(){note(523.3,0,.14,.05);note(392,.08,.2,.05)},
-  all(){[523.3,659.3,784,1046.5].forEach((f,i)=>note(f,i*.09,.6,.055))},
-  press(){}};
+  press(){thock()},
+  open(){thock(1.12)},
+  close(){thock(.86)},
+  tab(i){thock(1+i%4*.06)},
+  copy(){thock(1.05);thock(1.2,.085,.7)},
+  step(){thock(.95);thock(1.15,.1,.8)},
+  undo(){thock(1.1);thock(.88,.1,.7)},
+  all(){thock(.9);thock(1.05,.1);thock(1.25,.2)}};
 let spoke=false;
-function play(name,x){spoke=true;if(sound&&ready()){note(620,0,.045,.07,240,'triangle');plays[name](x)}}
+function play(name,x){spoke=true;if(sound&&ready())plays[name](x)}
 // every button and link answers a press; the ones with a sound of their own have already played it
 addEventListener('click',()=>spoke=false,true);
 addEventListener('click',e=>{if(!spoke&&e.target.closest?.('a,button'))play('press')});
