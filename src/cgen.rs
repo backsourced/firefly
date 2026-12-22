@@ -437,7 +437,7 @@ pub fn compile_c_with(prog: &Program, opts: CgOpts) -> Result<String, String> {
     }
     let _ = writeln!(protos, "#define FF_XSTR2(x) #x\n#define FF_XSTR(x) FF_XSTR2(x)");
     for (k, x) in prog.externs.iter().enumerate() {
-        let mut ps: Vec<&str> = x.params.iter().map(c_abi_ctype).collect();
+        let mut ps: Vec<&str> = x.params[..x.named].iter().map(c_abi_ctype).collect();
         if x.variadic {
             ps.push("...");
         }

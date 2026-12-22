@@ -78,9 +78,7 @@ jobs:
             rt -> rt/target
       - name: build
         shell: bash
-        run: |
-          (cd rt && cargo build --release)
-          cargo build --release
+        run: cargo build --release
       - name: runtime tests
         shell: bash
         run: cd rt && cargo test --release
@@ -116,9 +114,7 @@ jobs:
             . -> target
             rt -> rt/target
       - name: build
-        run: |
-          (cd rt && cargo build --release)
-          cargo build --release
+        run: cargo build --release
       - name: runtime tests
         run: cd rt && cargo test --release
       - name: golden tests (JIT and native executables)

@@ -50,9 +50,13 @@ pub struct Frame {
     pub line: u32,
 }
 
+#[cfg_attr(target_os = "macos", allow(dead_code))] // `Std` there
 enum Captured {
     Frames(Vec<Frame>),
     Std(std::backtrace::Backtrace),
+    /// return addresses, named only if the trace is printed
+    #[cfg(target_os = "macos")]
+    Raw(Vec<usize>),
 }
 
 thread_local! {
@@ -148,6 +152,7 @@ fn chain(ip: usize, mut fp: usize, is_code: &dyn Fn(usize) -> bool, stack_hi: us
 }
 
 #[cfg(all(unix, any(target_arch = "x86_64", target_arch = "aarch64")))]
+#[cfg_attr(target_os = "macos", allow(dead_code))] // the system unwinder there
 mod walk {
     use std::ffi::c_void;
 
@@ -166,12 +171,14 @@ mod walk {
     #[cfg(target_arch = "aarch64")]
     const FP_REG: i32 = 29;
 
+    #[cfg(not(target_os = "macos"))]
     struct State<'a> {
         is_code: &'a dyn Fn(usize) -> bool,
         found: Option<(usize, usize)>,
         n: usize,
     }
 
+    #[cfg(not(target_os = "macos"))]
     extern "C" fn cb(ctx: *mut UnwindContext, arg: *mut c_void) -> i32 {
         let st = unsafe { &mut *(arg as *mut State) };
         st.n += 1;
@@ -184,6 +191,41 @@ mod walk {
             return 5;
         }
         0
+    }
+
+    /// The frame pointer of the calling function.
+    #[cfg(target_os = "macos")]
+    #[inline(always)]
+    pub fn frame_pointer() -> usize {
+        let fp: usize;
+        unsafe {
+            #[cfg(target_arch = "aarch64")]
+            std::arch::asm!("mov {}, x29", out(reg) fp, options(nomem, nostack, preserves_flags));
+            #[cfg(target_arch = "x86_64")]
+            std::arch::asm!("mov {}, rbp", out(reg) fp, options(nomem, nostack, preserves_flags));
+        }
+        fp
+    }
+
+    /// macOS: the runtime has no unwind tables there (it is built with `panic = "abort"`), but all
+    /// code keeps frame pointers, so follow them through the runtime's frames too.
+    #[cfg(target_os = "macos")]
+    pub fn frames(is_code: &dyn Fn(usize) -> bool, stack_hi: usize) -> Vec<usize> {
+        let mut fp = frame_pointer();
+        for _ in 0..256 {
+            if fp == 0 || fp % 8 != 0 || fp + 16 > stack_hi {
+                break;
+            }
+            let (next, ra) = unsafe { (*(fp as *const usize), *((fp + 8) as *const usize)) };
+            if ra > 0 && is_code(ra - 1) {
+                return super::chain(ra, next, is_code, stack_hi).0;
+            }
+            if next <= fp {
+                break;
+            }
+            fp = next;
+        }
+        vec![]
     }
 
     /// End the stack `depth` frames up by clearing a return address, so that a full unwind stops
@@ -229,6 +271,7 @@ mod walk {
     /// Return addresses of the Firefly (Cranelift) frames on this thread's stack, innermost
     /// first: unwind through the runtime's frames to the first Firefly frame, then follow the
     /// frame-pointer chain.
+    #[cfg(not(target_os = "macos"))]
     pub fn frames(is_code: &dyn Fn(usize) -> bool, stack_hi: usize) -> Vec<usize> {
         let mut st = State { is_code, found: None, n: 0 };
         unsafe { _Unwind_Backtrace(cb, &mut st as *mut State as *mut c_void) };
@@ -365,6 +408,9 @@ fn capture() -> Captured {
     let t = TABLES.read().unwrap_or_else(|e| e.into_inner());
     if t.code.is_empty() {
         drop(t);
+        #[cfg(target_os = "macos")]
+        return Captured::Raw(chain(0, walk::frame_pointer(), &|_| true, crate::gc::stack_hi()).0);
+        #[cfg(not(target_os = "macos"))]
         return Captured::Std(std::backtrace::Backtrace::force_capture());
     }
     let is_code = |pc: usize| {
@@ -388,6 +434,9 @@ fn frames_in(text: &str) -> Vec<Frame> {
     let mut name: Option<String> = None;
     for l in text.lines() {
         let s = l.trim();
+        // C symbols start with an underscore on macOS
+        #[cfg(target_os = "macos")]
+        let s = s.strip_prefix('_').unwrap_or(s);
         if let Some(loc) = s.strip_prefix("at ") {
             let Some(n) = name.take() else { continue };
             // path:line[:col]
@@ -428,6 +477,8 @@ fn frames_of(c: &Captured) -> Vec<Frame> {
     match c {
         Captured::Frames(f) => f.clone(),
         Captured::Std(bt) => std_frames(bt),
+        #[cfg(target_os = "macos")]
+        Captured::Raw(ips) => symbolized(ips),
     }
 }
 
@@ -510,7 +561,13 @@ pub(crate) fn print_after_fault(at: Option<(usize, usize)>) {
     }
     #[cfg(target_os = "macos")]
     if let Some((pc, fp)) = at {
-        let fs = if have_jit_code() { frames_from(pc, fp) } else { symbolized(pc, fp) };
+        let fs = if have_jit_code() {
+            frames_from(pc, fp)
+        } else {
+            let mut ips = chain(pc + 1, fp, &|_| true, fp.saturating_add(1 << 16)).0;
+            ips.truncate(64);
+            symbolized(&ips)
+        };
         print_frames(&fs, true);
         return;
     }
@@ -520,16 +577,14 @@ pub(crate) fn print_after_fault(at: Option<(usize, usize)>) {
     }
 }
 
-/// C backend on macOS: the innermost frames from known registers on. Compiled C keeps frame
-/// pointers there, and the debug information next to the program names the source lines.
+/// C backend on macOS: the Firefly frames at these return addresses. The debug information next to
+/// the program names the source lines.
 #[cfg(target_os = "macos")]
-fn symbolized(pc: usize, fp: usize) -> Vec<Frame> {
+fn symbolized(ips: &[usize]) -> Vec<Frame> {
     use std::fmt::Write;
-    let mut ips = chain(pc + 1, fp, &|_| true, fp.saturating_add(1 << 16)).0;
-    ips.truncate(64);
     // the same text the standard library's backtrace prints, for `std_frames`
     let mut text = String::new();
-    for ip in ips {
+    for ip in ips.iter().filter(|&&ip| ip > 0) {
         backtrace::resolve((ip - 1) as *mut std::ffi::c_void, |s| {
             let _ = writeln!(text, "{:#}", s.name().unwrap_or(backtrace::SymbolName::new(b"?")));
             if let (Some(f), Some(l)) = (s.filename(), s.lineno()) {

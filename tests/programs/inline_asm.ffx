@@ -1,4 +1,4 @@
-// inline assembly (x86-64, GCC syntax; C backend only — `firefly run` compiles through C)
+// x86-64 only: inline assembly (GCC syntax; C backend only — `firefly run` compiles through C)
 asm("nop")
 asm("mfence", clobbers: "memory")
 

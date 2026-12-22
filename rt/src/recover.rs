@@ -256,9 +256,10 @@ pub fn unwind(msg: &str, line: i64) {
     if !imp::SUPPORTED || msg.starts_with("deadlock") || msg == "out of memory" {
         return;
     }
-    let Some(sp) = FRAMES.with(|f| f.borrow_mut().pop()) else { return };
+    let Some(sp) = FRAMES.with(|f| f.borrow().last().copied()) else { return };
     MESSAGE.with(|m| *m.borrow_mut() = (msg.to_string(), line));
-    crate::trace::remember();
+    crate::trace::remember(); // may walk the stack through this catch frame
+    FRAMES.with(|f| f.borrow_mut().pop());
     // threads run in parallel: never jump away while marked as being in a safe region
     crate::thread::before_unwind();
     unsafe { imp::firefly_catch_resume(sp) }

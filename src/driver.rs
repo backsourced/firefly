@@ -628,6 +628,11 @@ pub fn link_libs() -> Vec<String> {
     } else if cfg!(target_env = "msvc") {
         // the runtime library has `main`, so say what kind of program this is; no import library
         let mut v = vec!["-Wl,/subsystem:console".to_string(), "-Wl,/opt:ref".into()];
+        // clang asks for the static C runtime; Rust and the runtime library use the DLL one
+        for l in ["libcmt", "libucrt", "libvcruntime"] {
+            v.push(format!("-Wl,/nodefaultlib:{l}"));
+        }
+        v.extend(["-lmsvcrt", "-lucrt", "-lvcruntime"].map(String::from));
         for l in needs() {
             if let Some(name) = l.strip_suffix(".lib") {
                 v.push(format!("-l{name}"));

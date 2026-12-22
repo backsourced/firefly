@@ -10,6 +10,9 @@ fn firefly(file: &Path) -> std::process::Output {
 fn each_program(dir: &str, at_least: usize, check: impl Fn(&Path) -> Result<(), String>) {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(dir);
     let mut files: Vec<_> = fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "ffx")).collect();
+    if !cfg!(target_arch = "x86_64") {
+        files.retain(|p| !fs::read_to_string(p).unwrap().starts_with("// x86-64 only"));
+    }
     if cfg!(windows) {
         files.retain(|p| !fs::read_to_string(p).unwrap().starts_with("// posix-only"));
         // some programs write files to /tmp
