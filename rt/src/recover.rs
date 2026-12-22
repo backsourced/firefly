@@ -229,6 +229,13 @@ mod imp {
     pub const SUPPORTED: bool = false;
 }
 
+/// The active catch frames, outermost first: each has the registers saved by
+/// `firefly_catch_enter`, for the stack walk in trace.rs.
+#[cfg(windows)]
+pub(crate) fn catch_frames() -> Vec<usize> {
+    FRAMES.with(|f| f.borrow().clone())
+}
+
 struct Call {
     closure: i64,
     sp: usize,

@@ -115,9 +115,11 @@ fn lookup(t: &Tables, pc: usize) -> Option<Frame> {
 }
 
 /// Follow the frame-pointer chain from a Firefly frame (`ip` inside it, its frame pointer `fp`):
-/// the return addresses that lie in Firefly code, innermost first.
+/// the return addresses that lie in Firefly code, innermost first, and the frame pointer of the last
+/// frame found.
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
-fn chain(ip: usize, mut fp: usize, is_code: &dyn Fn(usize) -> bool, stack_hi: usize) -> Vec<usize> {
+fn chain(ip: usize, mut fp: usize, is_code: &dyn Fn(usize) -> bool, stack_hi: usize) -> (Vec<usize>, usize) {
+    let mut last = fp;
     let mut out = vec![ip];
     let mut misses = 0;
     while out.len() < 100_000 {
@@ -128,6 +130,7 @@ fn chain(ip: usize, mut fp: usize, is_code: &dyn Fn(usize) -> bool, stack_hi: us
         let (next, ra) = unsafe { (*(fp as *const usize), *((fp + 8) as *const usize)) };
         if ra > 0 && is_code(ra - 1) {
             out.push(ra);
+            last = fp;
             misses = 0;
         } else {
             // a runtime frame between two Firefly frames (e.g. a library call that calls back)
@@ -141,7 +144,7 @@ fn chain(ip: usize, mut fp: usize, is_code: &dyn Fn(usize) -> bool, stack_hi: us
         }
         fp = next;
     }
-    out
+    (out, last)
 }
 
 #[cfg(all(unix, any(target_arch = "x86_64", target_arch = "aarch64")))]
@@ -230,7 +233,7 @@ mod walk {
         let mut st = State { is_code, found: None, n: 0 };
         unsafe { _Unwind_Backtrace(cb, &mut st as *mut State as *mut c_void) };
         let Some((ip, fp)) = st.found else { return vec![] };
-        super::chain(ip, fp, is_code, stack_hi)
+        super::chain(ip, fp, is_code, stack_hi).0
     }
 }
 
@@ -299,20 +302,51 @@ mod walk {
         (c.pc(), c.fp())
     }
 
-    pub fn frames(is_code: &dyn Fn(usize) -> bool, stack_hi: usize) -> Vec<usize> {
+    /// The registers `firefly_catch_enter` saved at `sp`, as they were in its caller.
+    unsafe fn catch_frame(sp: usize) -> Context {
+        // xmm6-15 (168 bytes with padding), then r15 r14 r13 r12 rsi rdi rbx rbp, the return address
+        const SLOTS: [usize; 8] = [0xF0, 0xE8, 0xE0, 0xD8, 0xA8, 0xB0, 0x90, 0xA0];
+        let at = |k: usize| *((sp + 168 + 8 * k) as *const u64);
         let mut c = Context([0; 154]);
+        for (k, off) in SLOTS.iter().enumerate() {
+            c.0[off / 8] = at(k);
+        }
+        c.0[Context::RIP] = at(8);
+        c.0[Context::RSP] = (sp + 168 + 8 * 9) as u64;
+        c
+    }
+
+    /// Go up to the first Firefly frame, then along the frame pointers.
+    unsafe fn walk_up(mut c: Context, is_code: &dyn Fn(usize) -> bool, stack_hi: usize, out: &mut Vec<usize>) -> usize {
+        for _ in 0..256 {
+            if c.pc() > 0 && is_code(c.pc() - 1) {
+                let (ips, last) = super::chain(c.pc(), c.fp(), is_code, stack_hi);
+                out.extend(ips);
+                return last;
+            }
+            if !c.up() {
+                break;
+            }
+        }
+        c.0[Context::RSP] as usize
+    }
+
+    /// Return addresses of the Firefly frames on this thread's stack, innermost first. Code called
+    /// through a catch frame is separated from its caller by runtime frames that do not keep the
+    /// frame-pointer chain, so the walk starts again at each catch frame.
+    pub fn frames(is_code: &dyn Fn(usize) -> bool, stack_hi: usize) -> Vec<usize> {
+        let mut out = vec![];
         unsafe {
+            let mut c = Context([0; 154]);
             RtlCaptureContext(&mut c);
-            for _ in 0..256 {
-                if c.pc() > 0 && is_code(c.pc() - 1) {
-                    return super::chain(c.pc(), c.fp(), is_code, stack_hi);
-                }
-                if !c.up() {
-                    break;
+            let mut last = walk_up(c, is_code, stack_hi, &mut out);
+            for sp in crate::recover::catch_frames().into_iter().rev() {
+                if sp > last {
+                    last = walk_up(catch_frame(sp), is_code, stack_hi, &mut out);
                 }
             }
         }
-        vec![]
+        out
     }
 }
 
@@ -456,7 +490,7 @@ fn frames_from(pc: usize, fp: usize) -> Vec<Frame> {
         i > 0 && pc < t.code[i - 1].end
     };
     // `pc` is the instruction itself, not a return address behind it
-    let ips = chain(pc + 1, fp, &is_code, crate::gc::stack_hi());
+    let ips = chain(pc + 1, fp, &is_code, crate::gc::stack_hi()).0;
     ips.iter().filter_map(|&ip| lookup(&t, ip - 1)).collect()
 }
 
@@ -491,7 +525,7 @@ pub(crate) fn print_after_fault(at: Option<(usize, usize)>) {
 #[cfg(target_os = "macos")]
 fn symbolized(pc: usize, fp: usize) -> Vec<Frame> {
     use std::fmt::Write;
-    let mut ips = chain(pc + 1, fp, &|_| true, fp.saturating_add(1 << 16));
+    let mut ips = chain(pc + 1, fp, &|_| true, fp.saturating_add(1 << 16)).0;
     ips.truncate(64);
     // the same text the standard library's backtrace prints, for `std_frames`
     let mut text = String::new();

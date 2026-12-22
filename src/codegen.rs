@@ -271,6 +271,7 @@ pub fn jit_run(prog: &Program, args: Vec<String>) -> Result<i32, String> {
     let pic = if cfg!(target_arch = "x86_64") { "true" } else { "false" };
     let isa = target_isa(true, &[("is_pic", pic), ("use_colocated_libcalls", "false")]).map_err(|e| format!("cannot configure the JIT: {e}"))?;
     let mut builder = JITBuilder::with_isa(isa, default_libcall_names());
+    builder.symbol_lookup_fn(Box::new(crate::driver::find_c_function));
     for f in &table {
         builder.symbol(f.name, f.addr as *const u8);
     }
@@ -307,6 +308,7 @@ pub fn jit_run_repl(prog: &Program, cells: &[usize], new_from: usize) -> Result<
     let table = firefly_rt::table();
     let mut builder = JITBuilder::with_flags(&[("opt_level", "speed"), ("enable_multi_ret_implicit_sret", "true")], default_libcall_names())
         .map_err(|e| format!("cannot configure the JIT: {e}"))?;
+    builder.symbol_lookup_fn(Box::new(crate::driver::find_c_function));
     for f in &table {
         builder.symbol(f.name, f.addr as *const u8);
     }

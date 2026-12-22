@@ -10,15 +10,26 @@ fn firefly(file: &Path) -> std::process::Output {
 fn each_program(dir: &str, at_least: usize, check: impl Fn(&Path) -> Result<(), String>) {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(dir);
     let mut files: Vec<_> = fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "ffx")).collect();
+    if cfg!(windows) {
+        files.retain(|p| !fs::read_to_string(p).unwrap().starts_with("// posix-only"));
+        // some programs write files to /tmp
+        fs::create_dir_all("/tmp").unwrap();
+    }
     files.sort();
     assert!(files.len() >= at_least, "expected at least {at_least} programs, found {}", files.len());
     let bad: Vec<String> = files.iter().filter_map(|p| check(p).err().map(|e| format!("== {}: {e}", p.file_name().unwrap().to_string_lossy()))).collect();
     assert!(bad.is_empty(), "{} of {} failed:\n{}", bad.len(), files.len(), bad.join("\n"));
 }
 
+/// Without the sign of a rounded zero: -0.000 or 0.000 depends on the last bit of the system's sin
+/// and cos.
+fn unsigned_zeros(s: &str) -> String {
+    s.replace("-0.000", "0.000")
+}
+
 /// The lines that differ between the expected and the actual output (at most 10).
 fn same(what: &str, got: &[u8], want: &str) -> Result<(), String> {
-    let got = String::from_utf8_lossy(got);
+    let (got, want) = (&unsigned_zeros(&String::from_utf8_lossy(got)), &unsigned_zeros(want));
     if got.trim_end() == want.trim_end() {
         return Ok(());
     }
@@ -131,6 +142,9 @@ fn stack_traces_in_executables() {
 /// `firefly debug --batch` stops at a Firefly line in gdb, shows locals by name and Firefly frames.
 #[test]
 fn debugger_maps_to_firefly_sources() {
+    if cfg!(windows) {
+        return; // gdb does not read the debug information of Visual C++ programs
+    }
     let have_gdb = Command::new("gdb").arg("--version").output().map(|o| o.status.success()).unwrap_or(false);
     if !have_gdb {
         eprintln!("gdb not installed: skipped");

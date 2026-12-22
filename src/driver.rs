@@ -38,12 +38,24 @@ pub const PRELUDE: &str = concat!(
 /// a `const` into every place that uses it.
 static RT_LIB: &[u8] = include_bytes!(env!("FIREFLY_RT_LIB"));
 
-/// Unpack the native runtime library to `path`, for the linker.
-pub fn write_rt_lib(path: &Path) -> Result<(), String> {
-    let fail = |e: std::io::Error| format!("cannot write the Firefly runtime library to '{}': {e}", path.display());
-    let mut out = std::fs::File::create(path).map_err(fail)?;
-    std::io::copy(&mut flate2::read::GzDecoder::new(RT_LIB), &mut out).map_err(fail)?;
-    Ok(())
+/// Unpack the native runtime library into folder `dir`, for the linker, and return its path. On
+/// Windows, the import libraries it needs come with it (see build.rs).
+pub fn write_rt_lib(dir: &Path) -> Result<PathBuf, String> {
+    use std::io::{BufRead, Read};
+    let fail = |p: &Path, e: std::io::Error| format!("cannot write the Firefly runtime library to '{}': {e}", p.display());
+    let mut input = std::io::BufReader::with_capacity(1 << 16, flate2::read::GzDecoder::new(RT_LIB));
+    let mut first = None;
+    loop {
+        // each file: a line with its name and size, then its contents
+        let mut line = String::new();
+        input.read_line(&mut line).map_err(|e| fail(dir, e))?;
+        let Some((name, size)) = line.trim_end().rsplit_once(' ') else { break };
+        let path = dir.join(name);
+        let mut out = std::fs::File::create(&path).map_err(|e| fail(&path, e))?;
+        std::io::copy(&mut input.by_ref().take(size.parse().unwrap_or(0)), &mut out).map_err(|e| fail(&path, e))?;
+        first.get_or_insert(path);
+    }
+    first.ok_or_else(|| "this Firefly was built without its runtime library".to_string())
 }
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -516,39 +528,61 @@ pub fn jit_load_links(links: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// Shared libraries for the JIT: load one, and find a C function in the loaded ones.
 #[cfg(unix)]
 mod dl {
     use std::ffi::{c_char, c_int, c_void, CStr, CString};
     extern "C" {
         fn dlopen(name: *const c_char, flags: c_int) -> *mut c_void;
         fn dlerror() -> *const c_char;
+        fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
     }
     pub fn open(name: &str) -> Result<(), String> {
         let c = CString::new(name).map_err(|e| e.to_string())?;
-        // RTLD_NOW | RTLD_GLOBAL (same values on Linux; macOS uses 0x2 | 0x8)
+        // RTLD_NOW | RTLD_GLOBAL
         let flags = if cfg!(target_os = "macos") { 0x2 | 0x8 } else { 0x2 | 0x100 };
-        let h = unsafe { dlopen(c.as_ptr(), flags) };
-        if h.is_null() {
+        if unsafe { dlopen(c.as_ptr(), flags) }.is_null() {
             let e = unsafe { dlerror() };
-            let msg = if e.is_null() { "unknown error".into() } else { unsafe { CStr::from_ptr(e) }.to_string_lossy().into_owned() };
-            return Err(msg);
+            return Err(if e.is_null() { format!("cannot load {name}") } else { unsafe { CStr::from_ptr(e) }.to_string_lossy().into_owned() });
         }
         Ok(())
+    }
+    pub fn find(name: &str) -> Option<*const u8> {
+        let c = CString::new(name).ok()?;
+        // RTLD_DEFAULT: the program and everything loaded with RTLD_GLOBAL
+        let all = if cfg!(target_os = "macos") { -2isize as *mut c_void } else { std::ptr::null_mut() };
+        let p = unsafe { dlsym(all, c.as_ptr()) };
+        (!p.is_null()).then_some(p as *const u8)
     }
 }
 
 #[cfg(windows)]
 mod dl {
     use std::ffi::{c_char, c_void, CString};
+    use std::sync::Mutex;
     extern "system" {
         fn LoadLibraryA(name: *const c_char) -> *mut c_void;
+        fn GetModuleHandleA(name: *const c_char) -> *mut c_void;
+        fn GetProcAddress(module: *mut c_void, name: *const c_char) -> *const c_void;
     }
+    /// The libraries opened so far: Windows has no search through all loaded ones.
+    static OPENED: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+
     pub fn open(name: &str) -> Result<(), String> {
         let c = CString::new(name).map_err(|e| e.to_string())?;
-        if unsafe { LoadLibraryA(c.as_ptr()) }.is_null() {
+        let h = unsafe { LoadLibraryA(c.as_ptr()) };
+        if h.is_null() {
             return Err(format!("cannot load {name}"));
         }
+        OPENED.lock().unwrap().push(h as usize);
         Ok(())
+    }
+    pub fn find(name: &str) -> Option<*const u8> {
+        let c = CString::new(name).ok()?;
+        let mut all = vec![unsafe { GetModuleHandleA(std::ptr::null()) }];
+        all.extend(OPENED.lock().unwrap().iter().map(|&h| h as *mut c_void));
+        all.extend([c"ucrtbase.dll", c"msvcrt.dll", c"kernel32.dll"].map(|n| unsafe { GetModuleHandleA(n.as_ptr()) }));
+        all.into_iter().filter(|h| !h.is_null()).map(|h| unsafe { GetProcAddress(h, c.as_ptr()) }).find(|p| !p.is_null()).map(|p| p as *const u8)
     }
 }
 
@@ -557,6 +591,20 @@ mod dl {
     pub fn open(name: &str) -> Result<(), String> {
         Err(format!("cannot load {name} on this platform"))
     }
+    pub fn find(_name: &str) -> Option<*const u8> {
+        None
+    }
+}
+
+/// The address of a C function a program run by the JIT needs. A missing one ends the process: the
+/// JIT has no way to report it.
+pub fn find_c_function(name: &str) -> Option<*const u8> {
+    let p = dl::find(name);
+    if p.is_none() {
+        eprintln!("error: the C function '{name}' is not in the C library or in a library named with `link \"...\"`");
+        std::process::exit(1);
+    }
+    p
 }
 
 /// Run a checked program the way `firefly run` does: JIT, or through the C backend when the
@@ -646,12 +694,11 @@ pub fn build_cranelift(prog: &hir::Program, out: &Path, native: bool) -> Result<
     let tmp = std::env::temp_dir().join(format!("firefly-build-{}", std::process::id()));
     std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
     let obj_path = tmp.join("program.o");
-    let lib_path = tmp.join("libfirefly_rt.a");
     std::fs::write(&obj_path, obj).map_err(|e| e.to_string())?;
-    write_rt_lib(&lib_path)?;
+    let lib_path = write_rt_lib(&tmp)?;
     let cc = find_cc().ok_or_else(|| format!("{NO_CC}; it is used as the linker"))?;
     let mut cmd = Command::new(&cc);
-    cmd.args(cc_target_flags()).arg(&obj_path).arg(&lib_path).arg("-o").arg(out);
+    cmd.args(cc_target_flags()).arg(&obj_path).arg(&lib_path).arg(format!("-L{}", tmp.display())).arg("-o").arg(out);
     cmd.args(link_args(&prog.links));
     cmd.args(link_libs());
     let status = cmd.status();
@@ -670,6 +717,9 @@ pub enum Backend {
 }
 
 pub fn build_program(prog: &hir::Program, out: &Path, backend: Backend, native: bool) -> Result<(), String> {
+    if let Some(d) = out.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(d).map_err(|e| format!("cannot create the folder '{}': {e}", d.display()))?;
+    }
     match backend {
         Backend::C => crate::cgen::build_c(prog, out, native, None),
         Backend::Cranelift => build_cranelift(prog, out, native),

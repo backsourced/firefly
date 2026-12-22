@@ -1634,12 +1634,11 @@ pub fn build_c(prog: &Program, out: &Path, native: bool, emit_c: Option<&Path>) 
     let tmp = std::env::temp_dir().join(format!("firefly-build-c-{}", std::process::id()));
     std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
     let c_path = tmp.join("program.c");
-    let lib_path = tmp.join("libfirefly_rt.a");
     std::fs::write(&c_path, src).map_err(|e| e.to_string())?;
-    crate::driver::write_rt_lib(&lib_path)?;
+    let lib_path = crate::driver::write_rt_lib(&tmp)?;
     let mut cmd = Command::new(&cc);
     cmd.args(&flags);
-    cmd.arg(&c_path).arg(&lib_path).arg("-o").arg(out);
+    cmd.arg(&c_path).arg(&lib_path).arg(format!("-L{}", tmp.display())).arg("-o").arg(out);
     cmd.args(&links);
     let status = cmd.status();
     let keep = std::env::var("FIREFLY_KEEP_C").is_ok();

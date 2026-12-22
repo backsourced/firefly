@@ -1,6 +1,7 @@
 //! Builds the Firefly runtime as a static library (with the C `main` entry point) so that
 //! `firefly build` can link standalone executables without needing Rust at run time.
 
+use std::io::Write;
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -12,7 +13,7 @@ fn main() {
     let target_dir = out.join("rt-target");
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     let output = Command::new(cargo)
-        .args(["rustc", "--release", "--color", "never", "--manifest-path", "rt/Cargo.toml", "--features", "entry", "--target-dir"])
+        .args(["rustc", "--release", "--color", "never", "--manifest-path", "rt/Cargo.toml", "--features", "entry", "--message-format", "json-render-diagnostics", "--target-dir"])
         .arg(&target_dir)
         .args(["--crate-type", "staticlib", "--", "--print", "native-static-libs"])
         .env_remove("RUSTFLAGS")
@@ -31,12 +32,38 @@ fn main() {
         .map(|n| rel.join(n))
         .find(|p| p.exists())
         .unwrap_or_else(|| panic!("runtime library not found in {}", rel.display()));
+    let mut files = vec![lib];
+    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        // crates bring import libraries of their own there (windows.0.52.0.lib), found nowhere else
+        let paths = linked_paths(&String::from_utf8_lossy(&output.stdout));
+        for l in libs.split_whitespace() {
+            files.extend(paths.iter().map(|p| p.join(l)).find(|p| p.is_file()));
+        }
+        files.dedup();
+    }
     // Embed it compressed: rustc needs many times the size of an embedded file in memory.
     let packed = out.join("firefly_rt.gz");
-    let mut input = std::fs::File::open(&lib).expect("cannot open the runtime library");
     let file = std::io::BufWriter::new(std::fs::File::create(&packed).expect("cannot create the packed runtime library"));
     let mut gz = flate2::write::GzEncoder::new(file, flate2::Compression::new(6));
-    std::io::copy(&mut input, &mut gz).expect("cannot pack the runtime library");
-    gz.finish().and_then(|mut f| std::io::Write::flush(&mut f)).expect("cannot write the packed runtime library");
+    for f in &files {
+        let mut input = std::fs::File::open(f).expect("cannot open the runtime library");
+        let size = input.metadata().expect("cannot read the runtime library").len();
+        writeln!(gz, "{} {size}", f.file_name().unwrap().to_string_lossy()).expect("cannot pack the runtime library");
+        std::io::copy(&mut input, &mut gz).expect("cannot pack the runtime library");
+    }
+    gz.finish().and_then(|mut f| f.flush()).expect("cannot write the packed runtime library");
     println!("cargo:rustc-env=FIREFLY_RT_LIB={}", packed.display());
+}
+
+/// The library folders that build scripts announced, from cargo's JSON messages.
+fn linked_paths(messages: &str) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for l in messages.lines() {
+        let Some((_, rest)) = l.split_once("\"linked_paths\":[") else { continue };
+        for p in rest.split(']').next().unwrap_or("").split(',') {
+            let p = p.trim_matches('"').replace("\\\\", "\\");
+            out.push(PathBuf::from(p.split_once('=').map_or(p.as_str(), |x| x.1)));
+        }
+    }
+    out
 }
