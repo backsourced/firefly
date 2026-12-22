@@ -327,7 +327,7 @@ nav=[];
 for p in pages:
     if not nav or nav[-1][0]!=p['g']: nav.append([p['g'],[]])
     nav[-1][1].append((p['id'],p['t']))
-navh=''.join(f'<details{" open" if g in("Start","Language","Versions") else ""}><summary>{g}</summary>'+''.join(f'<a href="#{i}">{esc(t)}</a>' for i,t in ps)+'</details>' for g,ps in nav)
+navh=''.join(f'<details{" open" if g in("Start","Language","Versions") else ""}><summary>{g}</summary><div>'+''.join(f'<a href="#{i}">{esc(t)}</a>' for i,t in ps)+'</div></details>' for g,ps in nav)
 json.dump({'version':VER,'pages':pages},open(here+'/dist/pages.json','w'),ensure_ascii=False,separators=(',',':'))
 last=[r for r in rel['releases'] if not r.get('next')]
 mini=''.join(f'<li><a href="#timeline"><strong>{r["v"]}</strong> {esc(r["title"])}</a><span>{r["date"]}</span></li>' for r in last)
