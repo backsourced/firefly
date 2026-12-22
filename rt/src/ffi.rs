@@ -2,12 +2,13 @@
 //! C scalar width. The compiler lowers `extern` calls to these (see src/check/ffi.rs).
 
 use crate::text::{bytes, mk_str};
+use std::ffi::{c_char, c_void};
 
 extern "C" {
-    fn malloc(n: usize) -> *mut u8;
-    fn calloc(n: usize, s: usize) -> *mut u8;
-    fn free(p: *mut u8);
-    fn strlen(p: *const u8) -> usize;
+    fn malloc(n: usize) -> *mut c_void;
+    fn calloc(n: usize, s: usize) -> *mut c_void;
+    fn free(p: *mut c_void);
+    fn strlen(p: *const c_char) -> usize;
 }
 
 crate::rt_functions! { table_ffi;
@@ -15,7 +16,7 @@ crate::rt_functions! { table_ffi;
     fn firefly_ffi_cstr(s: i64) -> i64 {
         let b = bytes(s);
         unsafe {
-            let p = malloc(b.len() + 1);
+            let p = malloc(b.len() + 1) as *mut u8;
             if p.is_null() {
                 crate::sys::rt_error(0, "out of memory");
             }
@@ -26,7 +27,7 @@ crate::rt_functions! { table_ffi;
     }
     fn firefly_ffi_free(p: i64) {
         if p != 0 {
-            unsafe { free(p as *mut u8) }
+            unsafe { free(p as *mut c_void) }
         }
     }
     fn firefly_ffi_calloc(n: i64) -> i64 {
@@ -42,7 +43,7 @@ crate::rt_functions! { table_ffi;
             return mk_str(b"");
         }
         unsafe {
-            let n = strlen(p as *const u8);
+            let n = strlen(p as *const c_char);
             mk_str(std::slice::from_raw_parts(p as *const u8, n))
         }
     }

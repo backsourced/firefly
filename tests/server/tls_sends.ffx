@@ -1,0 +1,22 @@
+// Sending on a wss:// client does not wait for its reader (see let_writers_in in wsclient.rs).
+Server app = Server()
+app.ws("/echo", ws -> { ws.on_message(m -> ws.send(m)) })
+int port = app.start_tls(0, env("CERT"), env("KEY"))
+int got = 0
+bool up = false
+WebSocket ws = ws_connect("wss://localhost:{port}/echo", w -> {
+    w.on_open(() -> { up = true })
+    w.on_message(m -> { got += 1 })
+})
+ws_run_until(() -> up, 5000)
+float total = 0.0
+for i in 0..300 {
+    float t = clock()
+    ws.send("x")
+    float d = (clock() - t) * 1000.0
+    total += d
+    ws_run_until(() -> got > i, 5000)
+}
+print("{got} replies, sending is quick: {total / 300.0 < 5.0}")
+ws.close()
+app.stop()

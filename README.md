@@ -75,7 +75,7 @@ firefly lsp                             language server (VS Code extension in ed
 * **Standard library:** `Regex`, gzip/deflate, `DateTime`/`Duration`, CSV, `ArgParser`, and `Log`.
 * **Speed:** global arrays used inside functions are kept in registers and their bounds checks are
   removed (matmul: 2.4× → 1.2× Rust's time).
-* **Install:** one-line installers (`install.sh`, `install.ps1`), a `.deb`, a Homebrew formula
+* **Install:** a ready-to-run Linux download, installers (`install.sh`, `install.ps1`), a `.deb`, a Homebrew formula
   template, and CI that tests on Linux, Windows and macOS and publishes release archives.
 
 ## New in 0.5
@@ -103,25 +103,47 @@ firefly lsp                             language server (VS Code extension in ed
 
 ## Install
 
-From source. You need [Rust](https://rustup.rs) and a C compiler (gcc or clang):
+**Linux x86-64, ready to run.** No compiling and no Rust needed; works with glibc 2.28 (2018) or newer.
+
+Get `firefly-linux-x64.tar.gz` from the [latest release](https://github.com/backsourced/firefly/releases/latest), then:
+
+```
+tar xf firefly-linux-x64.tar.gz
+cd firefly-v0.7.1-linux-x64
+./install.sh                   # into ~/.firefly; prints the PATH line to add, if needed
+firefly --version
+```
+
+**From source.** Needs [Rust](https://rustup.rs), a C compiler (gcc or clang), about 6 GB of free memory and 3 GB of disk.
 
 ```
 git clone https://github.com/backsourced/firefly
 cd firefly
-./install.sh                   # builds, then installs into ~/.firefly/bin
-cargo test --release           # programs, error messages, native executables, GC, runtime
+./install.sh                   # builds, then installs into ~/.firefly
 ```
 
+`cargo build --release` alone leaves the program in `target/release/firefly`; `cargo test --release`
+runs the tests.
+
+**To update,** run `./install.sh` from the newer download, or after `git pull`. It replaces the program and the standard
+library in `~/.firefly`; your projects are not touched. **To remove Firefly,** delete `~/.firefly`
+and `~/.cache/firefly`.
+
+`firefly run` needs nothing else. `firefly build` uses gcc or clang.
+
 Once a [release](https://github.com/backsourced/firefly/releases) has ready-made programs attached,
-these install it without compiling. 0.7.0 and earlier are source only.
+these download and install it in one step:
 
 ```
 curl -fsSL https://raw.githubusercontent.com/backsourced/firefly/main/packaging/install.sh | sh
 irm https://raw.githubusercontent.com/backsourced/firefly/main/packaging/install.ps1 | iex     # Windows
 ```
 
-Supported on Linux x86-64. There is code for macOS, Windows and ARM64, but this version was not
-tested on them: see [Platforms](#platforms). `firefly build` produces a binary for the machine it
+`packaging/` also holds a `.deb` script and a Homebrew formula. `packaging/linux-release.sh` makes the
+ready-to-run Linux download.
+
+Supported on Linux x86-64. There is code for macOS, Windows and ARM64, but they do not
+fully work yet: see [compatibility.md](docs/compatibility.md#platforms). `firefly build` produces a binary for the machine it
 runs on; the portable `.ffb` bundle runs anywhere Firefly is installed.
 
 ## The language in one page
@@ -762,7 +784,7 @@ or `registry = "<url>"` in `~/.firefly/config`. There is no central hosted regis
 first —, hover with signatures and `///` docs, completion, go to definition including into the
 standard library, document outline, formatting). `editors/vscode` is a VS Code extension using
 it (syntax highlighting, commands to run/build the current file); install the packaged
-`firefly-lang-0.7.0.vsix` with `code --install-extension`. `firefly fmt` fixes indentation,
+`firefly-lang-0.7.1.vsix` with `code --install-extension`. `firefly fmt` fixes indentation,
 blank lines and spacing inside lines (strings, chars and comments are left as written).
 
 ### Modules
@@ -810,7 +832,7 @@ dependency and `$FIREFLY_HOME/lib`.
 | `firefly fmt`, `firefly doc`, `firefly repl`, `firefly lsp` | formatter, API docs, interactive session, language server |
 | `firefly debug file.ffx` | a debug build in gdb/lldb; in VS Code, press F5 on a `.ffx` file (type "Firefly") |
 
-The VS Code extension (`editors/vscode`, `firefly-lang-0.7.0.vsix`) provides:
+The VS Code extension (`editors/vscode`, `firefly-lang-0.7.1.vsix`) provides:
 
 * highlighting, completion, hover, go-to-definition, find references, rename;
 * quick fixes, parameter hints, formatting;
@@ -1064,7 +1086,7 @@ in exactly the pattern that loses objects without a barrier. It crashes with
 | Platform | Status |
 |----------|--------|
 | Linux x86-64 | fully tested — all suites and benchmarks run here (also in a real X11 window and headless Chrome) |
-| macOS, Windows, ARM64 (full runtime) | **code paths written but not tested in this environment.** The runtime is pure Rust `std` plus register-scan assembly for x86-64/ARM64, so it is portable by construction; the driver has per-OS linker flags and executable naming. Building *on* those systems uses this path. |
+| macOS, Windows, ARM64 (full runtime) | **not working yet.** On real machines, 0.7.0 did not build on Windows, and on an ARM64 Mac it built but `firefly build` could not link programs. See [compatibility.md](docs/compatibility.md#platforms). |
 | Linux arm64, Windows, macOS (cross-compiled) | `firefly build --target <os-arch>` from any host, with the C runtime — see "Cross-compiling" below. |
 
 If you build on macOS or Windows and hit a problem, it is almost certainly in the linker flags
@@ -1172,7 +1194,7 @@ Details: [docs/cross.md](docs/cross.md).
   1 byte, `i16`/`u16` 2, `i32`/`u32`/`f32`/`char` 4). Use an array for large byte/short data.
 * **Games** (`run_game`):
   * macOS: game, app and GUI windows now open on the process main thread, which macOS requires,
-    but nothing has been run on a Mac yet. Windows has been run only under Wine, without a GPU.
+    but no window has been opened on a Mac yet. Windows has been run only under Wine, without a GPU.
     The CI workflow (`.github/workflows/ci.yml`) runs on real Windows and macOS machines.
   * Native gamepads work only on Linux; the browser supports gamepads everywhere.
   * Rendering: no cube-map skies, no point-light or cascaded shadows.

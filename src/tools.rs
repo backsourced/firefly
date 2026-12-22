@@ -416,7 +416,7 @@ pub fn debug(args: &[String]) -> std::process::ExitCode {
         Some(o) => o.clone(),
         None => crate::driver::exe_path(dir.join(&stem)),
     };
-    if let Err(e) = crate::cgen::build_c(&prog, &exe, crate::driver::RT_LIB, false, None) {
+    if let Err(e) = crate::cgen::build_c(&prog, &exe, false, None) {
         eprintln!("{e}");
         return ExitCode::from(1);
     }

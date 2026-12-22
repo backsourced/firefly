@@ -1583,7 +1583,7 @@ fn prune_cache(dir: &Path, keep: usize) {
     }
 }
 
-pub fn build_c(prog: &Program, out: &Path, rt_lib: &[u8], native: bool, emit_c: Option<&Path>) -> Result<(), String> {
+pub fn build_c(prog: &Program, out: &Path, native: bool, emit_c: Option<&Path>) -> Result<(), String> {
     let src = compile_c_with(prog, CgOpts::for_build())?;
     if let Some(p) = emit_c {
         std::fs::write(p, &src).map_err(|e| e.to_string())?;
@@ -1612,7 +1612,7 @@ pub fn build_c(prog: &Program, out: &Path, rt_lib: &[u8], native: bool, emit_c: 
     let c_path = tmp.join("program.c");
     let lib_path = tmp.join("libfirefly_rt.a");
     std::fs::write(&c_path, src).map_err(|e| e.to_string())?;
-    std::fs::write(&lib_path, rt_lib).map_err(|e| e.to_string())?;
+    crate::driver::write_rt_lib(&lib_path)?;
     let mut cmd = Command::new(&cc);
     cmd.args(&flags);
     cmd.arg(&c_path).arg(&lib_path).arg("-o").arg(out);

@@ -34,7 +34,17 @@ pub const PRELUDE: &str = concat!(
     include_str!("std/csv.ffx"), "\n", include_str!("std/cli.ffx"), "\n",
     include_str!("std/style.ffx"), "\n", include_str!("std/app.ffx"), "\n", include_str!("std/components.ffx"), "\n",
 );
-pub const RT_LIB: &[u8] = include_bytes!(env!("FIREFLY_RT_LIB"));
+/// The native runtime library, gzip-packed by build.rs. A `static`, not a `const`: rustc copies
+/// a `const` into every place that uses it.
+static RT_LIB: &[u8] = include_bytes!(env!("FIREFLY_RT_LIB"));
+
+/// Unpack the native runtime library to `path`, for the linker.
+pub fn write_rt_lib(path: &Path) -> Result<(), String> {
+    let fail = |e: std::io::Error| format!("cannot write the Firefly runtime library to '{}': {e}", path.display());
+    let mut out = std::fs::File::create(path).map_err(fail)?;
+    std::io::copy(&mut flate2::read::GzDecoder::new(RT_LIB), &mut out).map_err(fail)?;
+    Ok(())
+}
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Where source files come from.
@@ -585,7 +595,7 @@ pub fn build_cranelift(prog: &hir::Program, out: &Path, native: bool) -> Result<
     let obj_path = tmp.join("program.o");
     let lib_path = tmp.join("libfirefly_rt.a");
     std::fs::write(&obj_path, obj).map_err(|e| e.to_string())?;
-    std::fs::write(&lib_path, RT_LIB).map_err(|e| e.to_string())?;
+    write_rt_lib(&lib_path)?;
     let cc = find_cc().ok_or("no C compiler found (install gcc or clang, or set CC); it is used as the linker")?;
     let mut cmd = Command::new(&cc);
     cmd.arg(&obj_path).arg(&lib_path).arg("-o").arg(out);
@@ -608,7 +618,7 @@ pub enum Backend {
 
 pub fn build_program(prog: &hir::Program, out: &Path, backend: Backend, native: bool) -> Result<(), String> {
     match backend {
-        Backend::C => crate::cgen::build_c(prog, out, RT_LIB, native, None),
+        Backend::C => crate::cgen::build_c(prog, out, native, None),
         Backend::Cranelift => build_cranelift(prog, out, native),
     }
 }
@@ -621,7 +631,7 @@ pub fn run_via_c(prog: &hir::Program, args: Vec<String>) -> Result<i32, String> 
     let dir = std::env::temp_dir().join(format!("firefly-run-{}-{k}", std::process::id()));
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let exe = exe_path(dir.join("program"));
-    let r = crate::cgen::build_c(prog, &exe, RT_LIB, false, None).and_then(|()| {
+    let r = crate::cgen::build_c(prog, &exe, false, None).and_then(|()| {
         Command::new(&exe).args(&args).status().map_err(|e| format!("cannot run '{}': {e}", exe.display()))
     });
     let _ = std::fs::remove_dir_all(&dir);

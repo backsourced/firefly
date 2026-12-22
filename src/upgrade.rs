@@ -147,7 +147,7 @@ fn merge_impls(src: &str) -> Result<(String, usize), String> {
         let start_tok = i;
         let (impl_g, j0) = generic_names(i + 1);
         let Some(Tok::Ident(name)) = toks.get(j0).map(|t| t.tok.clone()) else { i += 1; continue };
-        let (_, mut j) = generic_names(j0 + 1);
+        let (_, j) = generic_names(j0 + 1);
         if toks.get(j).map(|t| &t.tok) != Some(&Tok::LBrace) {
             i += 1; // `impl Trait for Type`, or something unexpected: leave it
             continue;

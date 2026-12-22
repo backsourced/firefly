@@ -4,7 +4,7 @@
 //! performs the opening handshake and then reads frames; events go into one global queue that
 //! the program drains on its own thread with `firefly_net_wsc_next` (from a `ui_app` frame or
 //! `ws_pump`). Writes happen on the caller's thread: over plain TCP on a cloned socket; over
-//! TLS the reader polls with a short timeout so writers can take the connection lock.
+//! TLS both sides share one stream under a lock, which the reader takes only when data has arrived.
 //! The browser version of the same functions is in rt-c/net.c.
 
 use crate::backend::ws;
@@ -14,7 +14,7 @@ use crate::thread::blocking;
 use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
 use std::net::TcpStream;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
@@ -45,6 +45,8 @@ struct Client {
     /// writer side: a clone of the socket (plain) or the shared TLS stream
     w: Mutex<Option<Io>>,
     tls: Option<Arc<Mutex<Io>>>,
+    /// threads waiting for (or holding) `tls` to send; the reader lets them go first
+    writers: AtomicUsize,
     open: std::sync::atomic::AtomicBool,
     close_sent: std::sync::atomic::AtomicBool,
 }
@@ -78,12 +80,32 @@ fn mask() -> [u8; 4] {
 
 fn send_frame(c: &Client, frame: &[u8]) -> Result<(), String> {
     if let Some(t) = &c.tls {
-        return t.lock().unwrap_or_else(|e| e.into_inner()).write_all(frame).map_err(|e| e.to_string());
+        c.writers.fetch_add(1, Ordering::SeqCst);
+        let r = t.lock().unwrap_or_else(|e| e.into_inner()).write_all(frame).map_err(|e| e.to_string());
+        c.writers.fetch_sub(1, Ordering::SeqCst);
+        return r;
     }
     let mut g = c.w.lock().unwrap_or_else(|e| e.into_inner());
     match g.as_mut() {
         Some(io) => io.write_all(frame).map_err(|e| e.to_string()),
         None => Err("not connected".into()),
+    }
+}
+
+/// A read that found nothing yet, as opposed to a broken connection.
+fn idle(e: &std::io::Error) -> bool {
+    matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut | std::io::ErrorKind::Interrupted)
+}
+
+/// Give waiting senders their turn before the reader takes the TLS lock again. The lock is not
+/// fair: without this a reader with a steady stream of messages can shut a sender out for
+/// seconds. Bounded, so that constant sending cannot stop the reading either.
+fn let_writers_in(c: &Client) {
+    for _ in 0..50 {
+        if c.writers.load(Ordering::SeqCst) == 0 {
+            return;
+        }
+        std::thread::sleep(Duration::from_micros(100));
     }
 }
 
@@ -167,6 +189,8 @@ fn run(id: i64, url: String, headers: Vec<Vec<u8>>) {
         LIVE.fetch_sub(1, Ordering::SeqCst);
         return;
     };
+    // over TLS: a second handle to the socket, to wait for data without holding the TLS lock
+    let mut wake: Option<TcpStream> = None;
     // writer side: a clone of the plain socket, or the TLS stream shared under a lock
     let (mut own, tls_slot, c): (Option<Io>, Option<Arc<Mutex<Io>>>, Arc<Client>) = match io {
         Io::Plain(s) => {
@@ -176,8 +200,9 @@ fn run(id: i64, url: String, headers: Vec<Vec<u8>>) {
         }
         Io::Tls(s) => {
             let _ = s.sock.set_read_timeout(Some(Duration::from_millis(10)));
+            wake = s.sock.try_clone().ok();
             let slot = Arc::new(Mutex::new(Io::Tls(s)));
-            let nc = Arc::new(Client { w: Mutex::new(None), tls: Some(slot.clone()), open: true.into(), close_sent: false.into() });
+            let nc = Arc::new(Client { w: Mutex::new(None), tls: Some(slot.clone()), writers: AtomicUsize::new(0), open: true.into(), close_sent: false.into() });
             CLIENTS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(id, nc.clone());
             (None, Some(slot), nc)
         }
@@ -186,6 +211,8 @@ fn run(id: i64, url: String, headers: Vec<Vec<u8>>) {
     let mut asm = ws::Assembler::default();
     let mut tmp = vec![0u8; 65536];
     let max = 64 << 20;
+    // over TLS: nothing decrypted is left, so wait for the socket before the next read
+    let mut drained = false;
     let (code, reason) = 'outer: loop {
         // whole frames already buffered
         loop {
@@ -220,6 +247,11 @@ fn run(id: i64, url: String, headers: Vec<Vec<u8>>) {
         }
         let r = match &tls_slot {
             Some(slot) => {
+                if let (true, Some(sock)) = (drained, &wake) {
+                    let mut one = [0u8; 1];
+                    while matches!(sock.peek(&mut one), Err(e) if idle(&e)) {}
+                }
+                let_writers_in(&c);
                 let mut g = slot.lock().unwrap_or_else(|e| e.into_inner());
                 g.read(&mut tmp)
             }
@@ -227,10 +259,11 @@ fn run(id: i64, url: String, headers: Vec<Vec<u8>>) {
         };
         match r {
             Ok(0) => break (1006, "connection closed".to_string()),
-            Ok(n) => buf.extend_from_slice(&tmp[..n]),
-            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut | std::io::ErrorKind::Interrupted) => {
-                std::thread::yield_now();
+            Ok(n) => {
+                drained = n < tmp.len();
+                buf.extend_from_slice(&tmp[..n]);
             }
+            Err(e) if idle(&e) => drained = true,
             Err(e) => break (1006, e.to_string()),
         }
     };
@@ -258,7 +291,7 @@ crate::rt_functions! { table_wsclient;
         let id = NEXT.fetch_add(1, Ordering::SeqCst);
         let u = text(url).into_owned();
         let hs = crate::net::list_strings_pub(headers);
-        let c = Arc::new(Client { w: Mutex::new(None), tls: None, open: false.into(), close_sent: false.into() });
+        let c = Arc::new(Client { w: Mutex::new(None), tls: None, writers: AtomicUsize::new(0), open: false.into(), close_sent: false.into() });
         CLIENTS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(id, c);
         LIVE.fetch_add(1, Ordering::SeqCst);
         let r = std::thread::Builder::new().name("firefly-ws".into()).spawn(move || run(id, u, hs));

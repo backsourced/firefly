@@ -13,7 +13,7 @@ mod imp {
     extern "C" {
         fn open(path: *const i8, flags: i32, ...) -> i32;
         fn close(fd: i32) -> i32;
-        fn read(fd: i32, buf: *mut u8, n: usize) -> isize;
+        fn read(fd: i32, buf: *mut std::ffi::c_void, n: usize) -> isize;
         fn ioctl(fd: i32, req: u64, ...) -> i32;
     }
     const O_RDONLY: i32 = 0;
@@ -114,7 +114,7 @@ mod imp {
                 }
                 let mut buf = [0u8; 24 * 64];
                 loop {
-                    let n = unsafe { read(d.fd, buf.as_mut_ptr(), buf.len()) };
+                    let n = unsafe { read(d.fd, buf.as_mut_ptr().cast(), buf.len()) };
                     if n <= 0 {
                         if n == 0 || std::io::Error::last_os_error().raw_os_error() == Some(19) {
                             // ENODEV: unplugged

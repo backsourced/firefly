@@ -166,7 +166,8 @@ jobs:
         run: |
           mkdir -p pkg/bin
           if [ "${{ matrix.ext }}" = zip ]; then cp target/release/firefly.exe pkg/bin/; else cp target/release/firefly pkg/bin/ && strip pkg/bin/firefly || true; fi
-          cp -r README.md docs examples pkg/
+          mkdir -p pkg/lib && cp src/std/*.ffx pkg/lib/
+          cp -r README.md CHANGELOG.md LICENSE-MIT LICENSE-APACHE install.sh docs examples pkg/
           cd pkg
           if [ "${{ matrix.ext }}" = zip ]; then 7z a ../firefly-${{ matrix.name }}.zip . >/dev/null; else tar -czf ../firefly-${{ matrix.name }}.tar.gz .; fi
           cd ..

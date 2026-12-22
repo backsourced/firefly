@@ -19,7 +19,8 @@ the new code would look. Firefly aims for written-out types, little boilerplate,
 can read. A change that breaks existing programs needs a rule in `firefly upgrade` that converts them.
 
 Good places to start are the [known gaps](README.md#not-included-honest-list) and testing on
-**Windows, macOS and ARM64**, where Firefly has not been tested on real machines yet.
+**Windows, macOS and ARM64**, where Firefly does not fully work yet.
+[compatibility.md](docs/compatibility.md#platforms) lists what fails.
 
 ## Build it
 
@@ -33,8 +34,7 @@ cargo build --release
 ./target/release/firefly run examples/hello.ffx
 ```
 
-The first build takes 5 to 12 minutes. Compiling 0.7.0 with a recent Rust can need more than 13 GB of
-memory in the last step.
+The first build takes 5 to 12 minutes and about 6 GB of memory.
 
 For the browser and cross-compiling targets, also run `pip install ziglang`.
 

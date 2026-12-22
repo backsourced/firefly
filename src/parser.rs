@@ -116,7 +116,6 @@ impl Parser {
     fn parse_unit_type(&mut self) -> Result<Vec<(String, i32)>> {
         self.expect(Tok::Lt, "'<'")?;
         let mut out: Vec<(String, i32)> = Vec::new();
-        let mut sign = 1;
         if matches!(self.peek().tok, Tok::Int(1)) {
             self.next();
             if !self.at(&Tok::Slash) {
@@ -124,10 +123,7 @@ impl Parser {
                 return Ok(out);
             }
         } else {
-            // first factor has positive sign
-            sign = 1;
-            let (n, e) = self.parse_unit_factor()?;
-            out.push((n, e * sign));
+            out.push(self.parse_unit_factor()?);
         }
         loop {
             match self.peek().tok {

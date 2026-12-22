@@ -36,8 +36,9 @@ A platform is **supported** only after the full test suite has run on a real mac
 
 | Platform | Status in 0.7 |
 | --- | --- |
-| Linux, x86-64 | **Supported.** The full test suite was run for this release. |
+| Linux, x86-64 | **Supported.** The full test suite was run for this release. The ready-to-run download needs glibc 2.28 or newer. |
 | Web browsers and Node (WebAssembly) | **Tested in Chrome and Node** on Linux. Firefox and Safari are untested. |
 | Linux, ARM64 | Untested in 0.7. Earlier versions were run only in an emulator. |
-| Windows, x86-64 | Untested. Earlier versions were run only under Wine, not on Windows. |
-| macOS | Untested. Programs were cross-compiled, but never run on a Mac. |
+| Windows, x86-64 | **Does not work yet.** Building 0.7.0 with the Microsoft toolchain failed on a real machine. |
+| macOS, ARM64 | **Not supported yet.** 0.7.0 was built on a real Mac and its runtime tests passed, but `firefly build` failed to link programs. |
+| macOS, Intel | Untested. |

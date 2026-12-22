@@ -232,7 +232,11 @@ crate::rt_functions! { table_sys;
             x ^= x >> 27;
             x
         };
-        let x = step(RNG.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |x| Some(step(x))).unwrap_or(0));
+        let mut old = RNG.load(Ordering::Relaxed);
+        while let Err(now) = RNG.compare_exchange_weak(old, step(old), Ordering::Relaxed, Ordering::Relaxed) {
+            old = now;
+        }
+        let x = step(old);
         let v = x.wrapping_mul(0x2545_F491_4F6C_DD1D);
         (v >> 11) as f64 / (1u64 << 53) as f64
     }

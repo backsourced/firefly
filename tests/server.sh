@@ -71,6 +71,13 @@ if command -v openssl >/dev/null; then
   else
     bad "TLS: $r"
   fi
+  # each send used to wait for the reader's lock, sometimes for seconds
+  if r=$(CERT=$OUT/cert.pem KEY=$OUT/key.pem FIREFLY_CA_FILE=$OUT/cert.pem timeout 30 $FIREFLY run tests/server/tls_sends.ffx 2>&1) &&
+     [ "$r" = "300 replies, sending is quick: true" ]; then
+    ok "wss:// client: 300 sends without waiting for the reader"
+  else
+    bad "wss:// sends: $r"
+  fi
 else
   echo "skip TLS: no openssl"
 fi

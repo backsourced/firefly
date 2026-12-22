@@ -4,7 +4,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/backsourced/firefly/main/packaging/install.sh | sh
 #
 # Downloads the latest release for this OS/CPU from GitHub (FIREFLY_REPO=owner/name, default
-# below; FIREFLY_VERSION=v0.7.0 for a specific one) into ~/.firefly (FIREFLY_HOME), puts
+# below; FIREFLY_VERSION=v0.7.1 for a specific one) into ~/.firefly (FIREFLY_HOME), puts
 # `firefly` in ~/.firefly/bin and tells you how to add it to PATH. Run inside a Firefly source
 # checkout with --from-source to build it with cargo instead.
 set -eu
@@ -16,11 +16,8 @@ say() { printf '%s\n' "$*"; }
 die() { printf 'firefly install: %s\n' "$*" >&2; exit 1; }
 
 if [ "${1:-}" = "--from-source" ]; then
-    command -v cargo >/dev/null || die "cargo not found (install Rust from https://rustup.rs)"
-    [ -f Cargo.toml ] && [ -d rt ] || die "run --from-source inside the Firefly source folder"
-    (cd rt && cargo build --release) && cargo build --release
-    mkdir -p "$HOME_DIR/bin"
-    cp target/release/firefly "$HOME_DIR/bin/firefly"
+    [ -f Cargo.toml ] && [ -f install.sh ] || die "run --from-source inside the Firefly source folder"
+    FIREFLY_HOME="$HOME_DIR" exec ./install.sh
 else
     os=$(uname -s); arch=$(uname -m)
     case "$os" in Linux) os=linux ;; Darwin) os=macos ;; *) die "unsupported OS '$os' (use install.ps1 on Windows)" ;; esac
@@ -39,8 +36,12 @@ else
     if command -v sha256sum >/dev/null && curl -fsL -o "$tmp/$asset.sha256" "$url.sha256" 2>/dev/null; then
         (cd "$tmp" && sha256sum -c "$asset.sha256" >/dev/null) || die "checksum mismatch"
     fi
-    mkdir -p "$HOME_DIR"
-    tar -xzf "$tmp/$asset" -C "$HOME_DIR"
+    tar -xzf "$tmp/$asset" -C "$tmp"
+    # the files are at the top of the archive, or in one folder
+    root="$tmp"; [ -d "$tmp/bin" ] || for d in "$tmp"/*/; do if [ -f "$d/bin/firefly" ]; then root="$d"; fi; done
+    mkdir -p "$HOME_DIR/bin" "$HOME_DIR/lib"
+    cp "$root/bin/firefly" "$HOME_DIR/bin/firefly.new" && mv -f "$HOME_DIR/bin/firefly.new" "$HOME_DIR/bin/firefly"
+    if [ -d "$root/lib" ]; then cp "$root"/lib/*.ffx "$HOME_DIR/lib/"; fi
 fi
 chmod +x "$HOME_DIR/bin/firefly"
 "$HOME_DIR/bin/firefly" info >/dev/null 2>&1 || say "warning: the installed firefly did not start"

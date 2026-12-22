@@ -272,7 +272,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         "--help" | "-h" | "help" => {
-            usage();
+            let _ = usage(); // its exit code is for a missing command
             ExitCode::SUCCESS
         }
         "info" => {

@@ -1,6 +1,6 @@
 [package]
 name = "firefly"
-version = "0.7.0"
+version = "0.7.1"
 license = "MIT OR Apache-2.0"
 edition = "2021"
 build = "build.rs"
@@ -13,6 +13,17 @@ cranelift-module = "0.138.1"
 cranelift-native = "0.138.1"
 cranelift-object = "0.138.1"
 firefly-rt = { path = "rt" }
+# unpacks the runtime library embedded by build.rs
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+
+[build-dependencies]
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 
 [profile.release]
+opt-level = 3
+
+# build.rs packs the 100 MB runtime library with these; unoptimized they take minutes
+[profile.release.package.miniz_oxide]
+opt-level = 3
+[profile.release.package.crc32fast]
 opt-level = 3

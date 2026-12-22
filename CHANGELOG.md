@@ -3,6 +3,39 @@
 All notable changes to Firefly. Versions follow the rules in
 [docs/compatibility.md](docs/compatibility.md).
 
+## 0.7.1 (2026-12-22): easier to install
+
+No change to the language or the standard library. Nothing to convert.
+
+### New
+
+* **A ready-to-run download for Linux x86-64**, `firefly-v0.7.1-linux-x64.tar.gz`. It needs no Rust
+  and no compiling, and works on systems with glibc 2.28 (2018) or newer.
+
+* Firefly is licensed under MIT or Apache 2.0, whichever you prefer.
+
+### Fixed
+
+* **Building from source ran out of memory.** The last step needed more than 13.5 GB, so it was
+  killed (`signal: 9, SIGKILL`) on computers with 16 GB. It now needs 1.3 GB, and the whole build about
+  6 GB with 16 compile jobs.
+* The `firefly` program is 59 MB instead of 238 MB. It unpacks its runtime when it links, so
+  `firefly build` takes about 0.15 s longer when the result is not already cached.
+* **Sending on a secure WebSocket (`wss://`) could stall for seconds** in programs that connect to a
+  server with `ws_connect`. Plain `ws://` and the server side were not affected.
+* No more compiler warnings with Rust 1.100.
+* `install.sh` can replace Firefly while it is running (for example in VS Code), says which version it
+  replaced, and warns when another `firefly` comes first on your PATH.
+
+### Known problems on Windows and macOS
+
+0.7.0 was the first version run on real Windows and Mac machines. These are not fixed in 0.7.1:
+
+* **Windows:** Firefly does not build with the Microsoft toolchain (`unresolved external symbol
+  clock_gettime`).
+* **macOS (ARM64):** Firefly builds, but `firefly build` fails to link programs (`_objc_release`), and
+  the report of a stack overflow does not name the source line.
+
 ## 0.7.0 (2026-12-22): reliability
 
 ### Upgrading from 0.6

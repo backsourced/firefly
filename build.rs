@@ -26,5 +26,12 @@ fn main() {
         .map(|n| rel.join(n))
         .find(|p| p.exists())
         .unwrap_or_else(|| panic!("runtime library not found in {}", rel.display()));
-    println!("cargo:rustc-env=FIREFLY_RT_LIB={}", lib.display());
+    // Embed it compressed: rustc needs many times the size of an embedded file in memory.
+    let packed = out.join("firefly_rt.gz");
+    let mut input = std::fs::File::open(&lib).expect("cannot open the runtime library");
+    let file = std::io::BufWriter::new(std::fs::File::create(&packed).expect("cannot create the packed runtime library"));
+    let mut gz = flate2::write::GzEncoder::new(file, flate2::Compression::new(6));
+    std::io::copy(&mut input, &mut gz).expect("cannot pack the runtime library");
+    gz.finish().and_then(|mut f| std::io::Write::flush(&mut f)).expect("cannot write the packed runtime library");
+    println!("cargo:rustc-env=FIREFLY_RT_LIB={}", packed.display());
 }
