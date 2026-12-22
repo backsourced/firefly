@@ -23,6 +23,7 @@ mod repl;
 mod tools;
 mod wasm;
 mod webassets;
+mod selfupdate;
 mod upgrade;
 mod faults;
 mod gpromote;
@@ -72,7 +73,8 @@ building
 projects
   new <name>                create a project        init            turn this directory into one
   new --web <name>          full-stack web project: shared/, server/ (HTTP API), client/ (browser UI)
-  upgrade [--check] [paths]  rewrite older Firefly code to the current syntax
+  upgrade [--check]          install the newest Firefly from its repository
+  upgrade [--check] <paths>  rewrite older Firefly code to the current syntax
   explain [code]            explain an error code (E0004) or list them all
   lint [--deny] [paths]     warnings about likely bugs and outdated style
   watch [run|test|build] [file] [-- args]   re-run whenever a source file changes
