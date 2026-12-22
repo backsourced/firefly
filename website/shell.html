@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Firefly programming language</title>
+<meta name="description" content="Documentation for Firefly, an all-in-one programming language for every use case that stays fast and easy to use. Covers installation, the whole language, guides for apps, websites, servers and games, the complete standard library, commands, error codes and a version timeline. Searchable, dark earth colours, like a language reference or wiki.">
+<style>
+/* Base2Tone Earth, dark */
+:root{color-scheme:dark;--bg:#322d29;--side:#2b2723;--deep:#292521;--line:#493f39;--soft:#6a5f58;--mut:#b5a598;--ink:#e6d8cc;--hi:#fff3eb;--gold:#fcc440;--ochre:#c9a85e;--serif:Georgia,"Times New Roman",serif;--mono:ui-monospace,Menlo,Consolas,"DejaVu Sans Mono",monospace}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:24px}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.65 var(--serif);overflow-x:clip}
+a{color:var(--gold);text-decoration-color:var(--soft);text-underline-offset:3px}a:hover{text-decoration-color:currentColor}
+:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+aside{background:var(--side)}
+.top{display:flex;align-items:center;gap:12px;padding:14px 16px}
+.brand{font-size:22px;color:var(--hi);text-decoration:none;display:flex;align-items:center;gap:10px}
+.brand i{width:8px;height:8px;border-radius:50%;background:var(--gold);box-shadow:0 0 12px var(--gold)}
+.ver{font-size:14px;color:var(--mut);margin-left:auto}
+#menu{font:inherit;font-size:15px;min-height:44px;padding:0 14px;background:none;border:1px solid var(--line);border-radius:4px;color:var(--ink);cursor:pointer}
+.find{padding:0 16px 14px;position:relative}
+#q{width:100%;height:44px;font:16px var(--serif);background:var(--deep);border:1px solid var(--line);border-radius:4px;color:var(--hi);padding:0 12px}
+#q::placeholder{color:var(--mut)}
+#hits{position:absolute;z-index:9;left:16px;right:16px;top:48px;max-height:60vh;overflow:auto;background:var(--deep);border:1px solid var(--soft);border-radius:4px;list-style:none;margin:0;padding:4px}
+#hits[hidden]{display:none}
+#hits a{display:block;padding:8px 10px;color:var(--ink);text-decoration:none;border-radius:3px;line-height:1.35}
+#hits a:hover,#hits a.on{background:var(--line);color:var(--hi)}
+#hits small{display:block;color:var(--mut);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#hits p{margin:8px 10px;color:var(--mut)}
+nav.side{padding:0 16px 32px;display:none}
+.open nav.side{display:block}
+nav.side details{margin-bottom:10px}
+nav.side summary{cursor:pointer;padding:6px 0;color:var(--hi);font-size:16px}
+nav.side summary::marker{color:var(--soft)}
+nav.side a{display:block;padding:5px 0 5px 14px;color:var(--mut);text-decoration:none;font-size:15.5px;line-height:1.4;border-left:1px solid var(--line)}
+nav.side a:hover{color:var(--hi)}
+nav.side a[aria-current]{color:var(--gold);border-left-color:var(--gold)}
+main{padding:32px 16px 72px;max-width:900px}
+h1{font-weight:400;font-size:clamp(32px,5vw,44px);line-height:1.1;color:var(--hi);margin:0 0 10px}
+h2{font-weight:400;font-size:25px;line-height:1.25;color:var(--hi);margin:44px 0 12px;overflow-wrap:anywhere}
+h3{font-weight:400;font-size:20px;color:var(--hi);margin:28px 0 8px}
+h4{font-weight:400;font-size:15px;color:var(--mut);margin:18px 0 0}
+.lede{font-size:19px;color:var(--mut);margin:0 0 28px}
+p,main li{max-width:72ch}p{margin:0 0 16px}
+main ul,main ol{padding-left:22px;margin:0 0 16px}main li{margin-bottom:6px}main li ul{margin:6px 0 0}
+strong{color:var(--hi);font-weight:700}
+code{font-family:var(--mono);font-size:.86em;overflow-wrap:anywhere}
+p code,li code,td code{color:var(--hi);background:var(--deep);padding:1px 5px;border-radius:3px}
+.code{position:relative;margin:14px 0 20px}
+pre{margin:0;overflow-x:auto;background:var(--deep);border-radius:4px;padding:16px 18px;font:14px/1.6 var(--mono);color:var(--ink)}
+pre code{font-size:inherit;overflow-wrap:normal}
+code i{color:#a08f82;font-style:normal}code s{color:var(--gold);text-decoration:none}code b{color:#d9b154;font-weight:400}code em{color:#dcae8d;font-style:normal}code u{color:var(--hi);text-decoration:none}
+.copy{position:absolute;top:8px;right:8px;font:14px var(--serif);min-height:32px;padding:0 10px;background:var(--bg);border:1px solid var(--line);border-radius:3px;color:var(--mut);cursor:pointer;opacity:0}
+.code:hover .copy,.copy:focus{opacity:1}@media(hover:none){.copy{opacity:1}}
+.copy:hover{color:var(--gold)}
+.out{margin:-20px 0 20px;background:#3b3531;border-radius:0 0 4px 4px;padding:10px 18px 14px}
+.out span{font-size:13px;color:var(--mut)}.out pre{background:none;padding:0;color:var(--ink)}
+.scroll{overflow-x:auto;margin:0 0 20px}
+table{border-collapse:collapse;width:100%;font-size:16px;line-height:1.5}
+th{font-weight:400;color:var(--mut);text-align:left;font-size:15px}
+th,td{padding:8px 16px 8px 0;border-bottom:1px solid var(--line);vertical-align:top}
+td{overflow-wrap:break-word}td:first-child{min-width:110px}
+ul.api{list-style:none;padding:0;margin:8px 0 20px}
+ul.api li{max-width:none;margin:0;padding:9px 0;border-bottom:1px solid var(--line)}
+ul.api code{background:none;padding:0;font-size:14.5px;color:var(--ink)}
+ul.api span{display:block;font-size:15.5px;color:var(--mut);line-height:1.45}
+ul.api span code{font-size:.86em;color:var(--ink)}
+.decl code{color:var(--mut)}
+.toc{display:flex;flex-wrap:wrap;gap:4px 18px;margin:0 0 28px;padding:0 0 18px;border-bottom:1px solid var(--line);font-size:15.5px}
+.toc a{color:var(--mut);text-decoration:none;padding:3px 0;overflow-wrap:anywhere}.toc a:hover{color:var(--gold)}
+.pager{display:flex;justify-content:space-between;gap:20px;margin-top:56px;padding-top:18px;border-top:1px solid var(--line)}
+.pager a{text-decoration:none;padding:8px 0}
+.tl{list-style:none!important;padding:0!important}
+.tl>li{display:grid;grid-template-columns:minmax(0,1fr);gap:4px 28px;padding:0 0 36px 24px;margin:0;border-left:2px solid var(--line);position:relative;max-width:none}
+.tl>li::before{content:"";position:absolute;left:-8px;top:8px;width:14px;height:14px;border-radius:50%;background:var(--gold)}
+.tl>.next::before{background:var(--bg);border:2px solid var(--gold)}
+.tl>.next{border-left-style:dashed}
+.when strong{font-size:27px;font-weight:400;color:var(--gold);line-height:1.1;display:block}
+.when span{color:var(--mut);font-size:15px}
+.what h2{margin:2px 0 6px}.what h3{font-size:16px;color:var(--mut);margin:16px 0 4px}
+.now{list-style:none;padding:0!important;border-top:1px solid var(--line)}
+.now li{display:flex;justify-content:space-between;gap:16px;border-bottom:1px solid var(--line);margin:0;padding:9px 0;max-width:none}
+.now a{color:var(--ink);text-decoration:none}.now a:hover,.now strong{color:var(--gold)}.now strong{font-weight:400;display:inline-block;min-width:3.4em}
+.now span{color:var(--mut);font-size:15px;text-align:right}
+.go{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:2px 28px;padding:0!important;list-style:none}
+.go li{border-bottom:1px solid var(--line);margin:0;padding:12px 0}.go a{font-size:19px;text-decoration:none}.go span{display:block;color:var(--mut);font-size:15.5px;line-height:1.45}
+@media(max-width:600px){table{font-size:15px}pre{font-size:13px}}
+@media(min-width:700px){.tl>li{grid-template-columns:130px minmax(0,1fr)}}
+@media(min-width:960px){
+body{display:grid;grid-template-columns:280px minmax(0,1fr)}
+aside{position:sticky;top:0;height:100vh;overflow-y:auto}
+#menu{display:none}nav.side{display:block}.top{padding-top:28px}
+main{padding:52px 48px 96px;margin:0 auto;width:100%}}
+@media(prefers-reduced-motion:no-preference){.brand i{animation:f 3.2s ease-in-out infinite}@keyframes f{0%,100%{opacity:1}45%{opacity:.45}}}
+</style>
+</head>
+<body>
+<aside id="side">
+  <div class="top"><a class="brand" href="#home"><i></i>Firefly</a><a class="ver" href="#timeline" style="text-decoration:none">v{{VERSION}}</a><button id="menu" aria-expanded="false" aria-controls="nav">Contents</button></div>
+  <div class="find"><input id="q" type="search" placeholder="Search everything" aria-label="Search the documentation" autocomplete="off"><ul id="hits" hidden></ul></div>
+  <nav class="side" id="nav" aria-label="Contents">{{NAV}}</nav>
+</aside>
+<main id="main" tabindex="-1" style="outline:none">
+<div id="home">
+  <h1>One language for everything you build</h1>
+  <p class="lede">Firefly is an all-in-one, object-oriented programming language for every use case. It is fast, and easy to learn and use.</p>
+  {{HERO}}
+  <ul class="go">
+    <li><a href="#first-program">Your first program</a><span>From an empty file to a finished executable</span></li>
+    <li><a href="#syntax">The language</a><span>Types, functions, classes, loops, output</span></li>
+    <li><a href="#guide-ui">Apps and websites</a><span>Desktop windows and web pages from the same code</span></li>
+    <li><a href="#guide-games">Games</a><span>2D and 3D, on the desktop and in the browser</span></li>
+    <li><a href="#guide-services">Servers</a><span>HTTP, WebSockets, databases and logins</span></li>
+    <li><a href="#lib-builtins">The library</a><span>Every function, class, field and method</span></li>
+  </ul>
+  <h2>Versions</h2>
+  <p>The current version is {{VERSION}}, released on {{DATE}}. This site describes that version. <a href="#timeline">See everything that changed</a>, or get the <a href="https://github.com/backsourced/firefly">source code on GitHub</a>.</p>
+  <ul class="now">{{RELEASES}}</ul>
+</div>
+<div id="page" hidden></div>
+</main>
+<script>
+{
+const $=s=>document.querySelector(s),home=$('#home'),box=$('#page'),q=$('#q'),hits=$('#hits'),side=$('#side'),btn=$('#menu');
+let P=[],by={},idx=[];
+const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const menu=o=>{side.classList.toggle('open',o);btn.setAttribute('aria-expanded',o)};
+btn.onclick=()=>menu(!side.classList.contains('open'));
+function copies(el){el.querySelectorAll('.code').forEach(d=>{if(d.querySelector('.copy'))return;const b=document.createElement('button');b.className='copy';b.textContent='Copy';b.onclick=async()=>{try{await navigator.clipboard.writeText(d.querySelector('pre').textContent);b.textContent='Copied'}catch(e){b.textContent='Select and copy'}setTimeout(()=>b.textContent='Copy',1500)};d.append(b)})}
+let shown='home';
+function route(){
+  const h=decodeURIComponent(location.hash.slice(1))||'home',id=h.split('--')[0],p=by[id];
+  if(!p&&id!=='home'){if(!P.length){home.hidden=true;box.hidden=false;box.innerHTML='<p>Loading…</p>'}else location.hash='home';return}
+  const same=shown===id;shown=id;home.hidden=!!p;box.hidden=!p;
+  if(p&&!(same&&box.dataset.id===id)){
+    const i=P.indexOf(p),a=P[i-1],b=P[i+1];
+    box.dataset.id=id;
+    box.innerHTML='<h1>'+esc(p.t)+'</h1><p class="lede">'+esc(p.l).replace(/`([^`]+)`/g,'<code>$1</code>')+'</p>'+(p.toc.length>2&&id!=='timeline'?'<nav class="toc" aria-label="On this page">'+p.toc.map(t=>'<a href="#'+id+'--'+t[0]+'">'+esc(t[1])+'</a>').join('')+'</nav>':'')+p.h+'<nav class="pager" aria-label="Pages">'+(a?'<a href="#'+a.id+'">← '+esc(a.t)+'</a>':'<span></span>')+(b?'<a href="#'+b.id+'">'+esc(b.t)+' →</a>':'<span></span>')+'</nav>';
+    copies(box)}
+  document.querySelectorAll('nav.side a').forEach(l=>{if(l.hash==='#'+id){l.setAttribute('aria-current','page');l.parentElement.open=true}else l.removeAttribute('aria-current')});
+  const t=h.includes('--')&&document.getElementById(h);
+  if(t)t.scrollIntoView();else scrollTo(0,0);
+  menu(false)}
+addEventListener('hashchange',route);
+let sel=-1,res=[];
+function search(){
+  const s=q.value.trim().toLowerCase();sel=-1;
+  if(!s){hits.hidden=true;return}
+  const w=s.split(/\s+/);
+  res=idx.map(e=>{const n=e.n;let k=n===s?100:e.last===s?90:n.startsWith(s)||e.last.startsWith(s)?70:w.every(x=>n.includes(x))?50:w.every(x=>e.x.includes(x))?10:0;return k?[k+e.b,e]:0}).filter(Boolean).sort((a,b)=>b[0]-a[0]).slice(0,40).map(r=>r[1]);
+  hits.innerHTML=res.length?res.map(e=>'<li><a href="#'+e.u+'">'+esc(e.t)+'<small>'+esc(e.s)+'</small></a></li>').join(''):'<li><p>'+(P.length?'Nothing found for “'+esc(q.value)+'”.':'Still loading…')+'</p></li>';
+  hits.hidden=false}
+q.oninput=search;q.onfocus=()=>q.value&&search();
+q.onkeydown=e=>{const as=hits.querySelectorAll('a');
+  if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();if(!as.length)return;as[sel]?.classList.remove('on');sel=(sel+(e.key==='ArrowDown'?1:-1)+as.length)%as.length;as[sel].classList.add('on');as[sel].scrollIntoView({block:'nearest'})}
+  else if(e.key==='Enter'&&as.length)as[Math.max(sel,0)].click();
+  else if(e.key==='Escape'){hits.hidden=true;q.blur()}};
+hits.onclick=e=>{const a=e.target.closest('a');if(a){hits.hidden=true;q.value='';if(a.hash===location.hash)route()}};
+document.addEventListener('click',e=>{if(!e.target.closest('.find'))hits.hidden=true});
+document.addEventListener('keydown',e=>{if(e.key==='/'&&!/INPUT|TEXTAREA/.test(document.activeElement.tagName)){e.preventDefault();q.focus()}});
+copies(home);if(location.hash.length>1&&location.hash!=='#home')route();
+fetch('pages.json').then(r=>{if(!r.ok)throw 0;return r.json()}).then(d=>{
+  P=d.pages;P.forEach(p=>{by[p.id]=p;
+    const add=(t,s,u,x,b)=>{const n=t.toLowerCase();idx.push({t,s,u,n,last:n.split('.').pop(),x:(n+' '+x).toLowerCase(),b})};
+    add(p.t,p.g,p.id,p.l+' '+p.h.replace(/<[^>]+>/g,' '),6);
+    if(p.g!=='Library')p.toc.forEach(t=>add(t[1],p.t,p.id+'--'+t[0],'',3));
+    p.e.forEach(e=>{const o=e[0].split('.')[0],t=p.toc.find(t=>t[1]===o);add(e[0],e[1]+'  ·  '+p.t,p.id+(t?'--'+t[0]:''),e[1],0)})});
+  route()}).catch(()=>{box.innerHTML='<p>The documentation could not be loaded. Reload the page to try again.</p>'});
+}
+</script>
+</body>
+</html>

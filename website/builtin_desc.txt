@@ -1,0 +1,125 @@
+print|void print(values...)|Writes the values separated by spaces, then a new line. Accepts any number of values of any type.|output
+write|void write(values...)|Like `print`, without the new line at the end.|output
+eprint|void eprint(string s)|Writes a line to the error output.|output
+flush|void flush()|Sends buffered output to the screen now.|output
+str|string str(x)|Any value as text, the same text `print` shows.|text
+repr|string repr(x)|Any value as text, with quotes around strings.|text
+fmt|string fmt(float x, int decimals)|A number with a fixed number of decimals.|text
+chr|string chr(int code)|A string with the character of this code.|text
+concat_all|string concat_all(List<string> parts)|Joins many strings at once; faster than repeated `+`.|text
+html_escape|string html_escape(string s)|Makes text safe to put in HTML.|text
+url_encode|string url_encode(string s)|Makes text safe to put in a web address.|text
+len|int len(x)|Number of elements of an array, list or map, or characters of a string. `x.len()` does the same.|collections
+sum|sum(xs)|The total of an `int` or `float` array or list.|collections
+dot|dot(a, b)|Sum of the products of two arrays, element by element.|collections
+copy|T[] copy(T[] a)|A copy of an array.|collections
+int|int int(x)|Converts to a whole number; decimals are cut off.|numbers
+float|float float(x)|Converts to a decimal number.|numbers
+abs|abs(x)|The number without its sign.|numbers
+min|min(a, b)|The smaller of two numbers.|numbers
+max|max(a, b)|The larger of two numbers.|numbers
+sqrt|float sqrt(float x)|Square root.|numbers
+cbrt|float cbrt(float x)|Cube root.|numbers
+floor|float floor(float x)|Rounded down.|numbers
+ceil|float ceil(float x)|Rounded up.|numbers
+round|float round(float x)|Rounded to the nearest whole number.|numbers
+pow|float pow(float x, float y)|`x` to the power `y`; `x ** y` does the same.|numbers
+exp|float exp(float x)|e to the power `x`.|numbers
+ln|float ln(float x)|Natural logarithm.|numbers
+log10|float log10(float x)|Base-10 logarithm.|numbers
+hypot|float hypot(float x, float y)|Length of the diagonal, `sqrt(x*x + y*y)`.|numbers
+sin|float sin(float x)|Sine of an angle in radians.|numbers
+cos|float cos(float x)|Cosine of an angle in radians.|numbers
+tan|float tan(float x)|Tangent of an angle in radians.|numbers
+asin|float asin(float x)|Inverse sine, in radians.|numbers
+acos|float acos(float x)|Inverse cosine, in radians.|numbers
+atan|float atan(float x)|Inverse tangent, in radians.|numbers
+atan2|float atan2(float y, float x)|Angle of the point (x, y), in radians.|numbers
+sinh|float sinh(float x)|Hyperbolic sine.|numbers
+cosh|float cosh(float x)|Hyperbolic cosine.|numbers
+tanh|float tanh(float x)|Hyperbolic tangent.|numbers
+rand|float rand()|A random number from 0 up to but not including 1.|numbers
+seed|void seed(int n)|Starts the random numbers at a fixed point, so a run can be repeated.|numbers
+panic|panic(string msg)|Ends in a runtime error with your message. `catch` can handle it.|program
+exit|void exit(int code)|Ends the program; 0 means success.|program
+args|List<string> args()|The command-line arguments.|program
+arg|string arg(int i)|One command-line argument.|program
+arg_count|int arg_count()|Number of command-line arguments.|program
+env|string env(string name)|An environment variable, or empty text.|program
+file_exists|bool file_exists(string path)|True when the file is there.|program
+last_error|string last_error()|The reason the last file operation failed.|program
+clock|float clock()|Seconds since 1970-01-01 UTC, with fractions. Subtract two readings to time something.|time
+now_ms|int now_ms()|Milliseconds on a steady clock, for measuring.|time
+unix_time_ms|int unix_time_ms()|Milliseconds since 1970-01-01 UTC.|time
+http_date|string http_date()|The time in the format HTTP headers use.|time
+sleep_ms|void sleep_ms(int ms)|Waits.|threads
+yield_now|void yield_now()|Lets another thread run.|threads
+thread_id|int thread_id()|Number of the current thread.|threads
+cpu_count|int cpu_count()|Number of processor cores.|threads
+gc|void gc()|Runs a full garbage collection.|memory
+heap_bytes|int heap_bytes()|Memory in use on the heap.|memory
+gc_step|bool gc_step(int microseconds)|Up to this much collector work now; true when there is nothing left to do.|memory
+gc_reset_stats|void gc_reset_stats()|Sets the collector statistics back to zero.|memory
+sha256|string sha256(string s)|SHA-256 checksum, in hex.|security
+sha256_bytes|string sha256_bytes(string s)|SHA-256 checksum, as raw bytes.|security
+hmac_sha256|string hmac_sha256(string key, string msg)|Keyed checksum, in hex.|security
+hmac_sha256_bytes|string hmac_sha256_bytes(string key, string msg)|Keyed checksum, as raw bytes.|security
+hex_encode|string hex_encode(string bytes)|Bytes as hex digits.|security
+random_bytes|string random_bytes(int n)|Secure random bytes.|security
+secure_random_int|int secure_random_int(int lo, int hi)|A secure random whole number from `lo` up to but not including `hi`.|security
+uuid|string uuid()|A random unique identifier.|security
+constant_time_eq|bool constant_time_eq(string a, string b)|Compares secrets without leaking timing.|security
+verify_password|bool verify_password(string password, string hash)|Checks a password against a hash from `hash_password`.|security
+alloc|ptr alloc(int bytes)|Memory managed by the garbage collector.|raw memory
+c_alloc|ptr c_alloc(int bytes)|Memory from C; free it with `c_free`.|raw memory
+c_free|void c_free(ptr p)|Frees memory from `c_alloc` or `to_cstr`.|raw memory
+addr_of|ptr addr_of(x)|The address of an object.|raw memory
+load_int|int load_int(ptr p, int offset)|Reads 8 bytes as an `int`.|raw memory
+store_int|void store_int(ptr p, int offset, int v)|Writes 8 bytes.|raw memory
+load_i32|i32 load_i32(ptr p, int offset)|Reads 4 bytes.|raw memory
+store_i32|void store_i32(ptr p, int offset, i32 v)|Writes 4 bytes.|raw memory
+load_byte|int load_byte(ptr p, int offset)|Reads 1 byte.|raw memory
+store_byte|void store_byte(ptr p, int offset, int v)|Writes 1 byte.|raw memory
+load_float|float load_float(ptr p, int offset)|Reads 8 bytes as a `float`.|raw memory
+store_float|void store_float(ptr p, int offset, float v)|Writes 8 bytes.|raw memory
+load_f32|f32 load_f32(ptr p, int offset)|Reads 4 bytes as an `f32`.|raw memory
+store_f32|void store_f32(ptr p, int offset, f32 v)|Writes 4 bytes.|raw memory
+load_ptr|ptr load_ptr(ptr p, int offset)|Reads a pointer.|raw memory
+store_ptr|void store_ptr(ptr p, int offset, ptr v)|Writes a pointer.|raw memory
+from_cstr|string from_cstr(ptr p)|Copies C text into a string.|raw memory
+to_cstr|ptr to_cstr(string s)|Copies a string to C text; free it with `c_free`.|raw memory
+string.len|int len()|Number of characters.|m:string
+string.substr|string substr(int from, int to)|The part from character `from` up to but not including `to`.|m:string
+string.find_from|int find_from(string sub, int from)|Position of `sub`, searching from `from`; -1 when absent.|m:string
+string.upper|string upper()|Upper-case copy.|m:string
+string.lower|string lower()|Lower-case copy.|m:string
+string.trim|string trim()|Without spaces and line breaks at both ends.|m:string
+string.replace|string replace(string from, string to)|Every `from` replaced by `to`.|m:string
+string.split|List<string> split(string sep)|The pieces between separators.|m:string
+string.char_at|string char_at(int i)|The character at position `i`.|m:string
+string.code|int code(int i)|The code number of the character at position `i`.|m:string
+string.repeat|string repeat(int n)|The string `n` times.|m:string
+string.is_int|bool is_int()|True when it reads as a whole number.|m:string
+string.is_float|bool is_float()|True when it reads as a number.|m:string
+string.char_list|List<char> char_list()|The characters as `char` values.|m:string
+List<T>.len|int len()|Number of elements.|m:List<T>
+List<T>.push|void push(T x)|Adds to the end.|m:List<T>
+List<T>.pop|T pop()|Removes and returns the last element; a runtime error when empty.|m:List<T>
+List<T>.insert|void insert(int i, T x)|Puts `x` at position `i`.|m:List<T>
+List<T>.remove|T remove(int i)|Removes and returns the element at `i`.|m:List<T>
+List<T>.clear|void clear()|Removes everything.|m:List<T>
+Map<K, V>.len|int len()|Number of entries.|m:Map<K, V>
+Map<K, V>.has|bool has(K key)|True when the key is present.|m:Map<K, V>
+Map<K, V>.get|V get(K key)|The value; a runtime error when the key is missing. `m[key]` does the same.|m:Map<K, V>
+Map<K, V>.set|void set(K key, V value)|Adds or replaces. `m[key] = value` does the same.|m:Map<K, V>
+Map<K, V>.remove|bool remove(K key)|Removes the entry; true when it was there.|m:Map<K, V>
+Map<K, V>.clear|void clear()|Removes everything.|m:Map<K, V>
+Map<K, V>.keys|List<K> keys()|The keys, in the order they were added.|m:Map<K, V>
+Map<K, V>.values|List<V> values()|The values, in the order their keys were added.|m:Map<K, V>
+T[].len|int len()|Number of elements.|m:T[]
+T[].copy|T[] copy()|A copy.|m:T[]
+string.byte_len|int byte_len()|Number of bytes the text takes in UTF-8.|m:string
+string.byte_at|int byte_at(int i)|The byte at byte position `i`, 0 to 255.|m:string
+string.byte_slice|string byte_slice(int from, int to)|The bytes from `from` up to but not including `to`.|m:string
+string.starts_with|bool starts_with(string p)|Whether the text begins with `p`.|m:string
+string.ends_with|bool ends_with(string p)|Whether the text ends with `p`.|m:string

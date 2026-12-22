@@ -1,0 +1,1126 @@
+# wildcard rules first; exact rules win
+*.to_string: The text shown when the value is printed.
+Dual.add HyperDual.add Var.add Vec2.add Vec3.add Vec4.add Quat.add Mat4.add Color.add Duration.add: Operator `a + b`.
+Dual.sub HyperDual.sub Var.sub Vec2.sub Vec3.sub Vec4.sub Quat.sub Mat4.sub Color.sub Duration.sub: Operator `a - b`.
+Dual.mul HyperDual.mul Var.mul Vec2.mul Vec3.mul Vec4.mul Quat.mul Mat4.mul Color.mul Duration.mul: Operator `a * b`.
+Dual.div HyperDual.div Var.div Vec2.div Vec3.div Vec4.div Quat.div Mat4.div Color.div Duration.div: Operator `a / b`.
+Dual.neg HyperDual.neg Var.neg Vec2.neg Vec3.neg Vec4.neg Quat.neg Mat4.neg Color.neg Duration.neg: Operator `-a`.
+Dual.eq HyperDual.eq Var.eq Set.eq: Operator `a == b`.
+Dual.cmp HyperDual.cmp Var.cmp DateTime.cmp: Ordering used by `<`, `<=`, `>`, `>=`: negative, zero or positive.
+Dual.pow HyperDual.pow Var.pow: Operator `a ** b`.
+Dual.* HyperDual.* Var.*: The same maths function as for a `float`, carrying the derivative along.
+Var.sigmoid: 1 / (1 + e^-x), with its derivative.
+HyperDual.inv: 1 / x.
+Dual.constant: A constant: its derivative is 0.
+Dual.v HyperDual.v Var.v: The value.
+Dual.d: The derivative.
+Tape.reset: Forget everything recorded.
+Tape.size: Number of recorded operations.
+Tape: The record of operations that reverse-mode differentiation plays backwards.
+HyperDual: A number that carries exact first and second derivatives; `diff2` and `hessian` use it.
+Option: A value that may be missing: `Some(x)` or `None`.
+Result: Success or failure: `Ok(x)` or `Err(e)`.
+Option<T>.is_some: True for `Some`.
+Option<T>.is_none: True for `None`.
+Option<T>.unwrap: The value; a runtime error if it is `None`.
+Option<T>.expect: The value; a runtime error with `msg` if it is `None`.
+Option<T>.unwrap_or: The value, or `fallback`.
+Option<T>.unwrap_or_else: The value, or the result of `f()`.
+Option<T>.map: `Some(f(x))`, or `None`.
+Option<T>.and_then: `f(x)` when there is a value, for chaining steps that may fail.
+Option<T>.or_else: This option if it has a value, otherwise `other`.
+Option<T>.ok_or: `Ok(x)`, or `Err(e)` when it is `None`.
+Option<T>.unwrap_or_throw: The value, or throw an exception with `msg`.
+Result<T, E>.is_ok: True for `Ok`.
+Result<T, E>.is_err: True for `Err`.
+Result<T, E>.unwrap: The value; a runtime error if it is an error.
+Result<T, E>.expect: The value; a runtime error with `msg` and the error if it is an error.
+Result<T, E>.unwrap_or: The value, or `fallback`.
+Result<T, E>.ok: `Some(value)`, or `None` for an error.
+Result<T, E>.map: Changes the value and leaves an error alone.
+Result<T, E>.map_err: Changes the error and leaves a value alone.
+Result<T, E>.and_then: `f(x)` when it is `Ok`, for chaining steps that may fail.
+List<T>.is_empty Map<K, V>.is_empty string.is_empty Set.is_empty: True when the length is 0.
+List<T>.get T[].get: The element at `i` as an `Option`, so a bad index gives `None`.
+List<T>.first T[].first: The first element, or `None`.
+List<T>.last T[].last: The last element, or `None`.
+List<T>.pop_opt: Removes and returns the last element, or `None` when empty.
+List<T>.copy Set.copy: A shallow copy.
+List<T>.extend: Appends every element of `other`.
+List<T>.contains T[].contains: True when an element equals `x`.
+List<T>.index_of T[].index_of: Position of the first element equal to `x`, or -1.
+List<T>.reverse T[].reverse: Reverses in place.
+List<T>.reversed T[].reversed: A reversed copy.
+List<T>.swap T[].swap: Exchanges two elements.
+List<T>.map T[].map: A new collection with `f` applied to every element.
+List<T>.filter T[].filter: A new collection of the elements for which `f` is true.
+List<T>.fold T[].fold: Combines all elements into one value, starting from `init`.
+List<T>.each T[].each: Calls `f` for every element.
+List<T>.any T[].any: True when `f` is true for at least one element.
+List<T>.all T[].all: True when `f` is true for every element.
+List<T>.find T[].find: The first element for which `f` is true, or `None`.
+List<T>.enumerate T[].enumerate: All `(index, element)` pairs.
+List<T>.zip T[].zip: Pairs up two lists; stops at the shorter one.
+List<T>.to_array: A fixed-size array with the same elements.
+T[].to_list: A `List` with the same elements.
+List<T>.sort T[].sort: Sorts in place, smallest first. Equal elements keep their order.
+List<T>.sort_by T[].sort_by: Sorts in place with your own comparison: return negative, zero or positive.
+List<T>.sorted T[].sorted: A sorted copy.
+List<T>.slice T[].slice string.slice: The part from `lo` up to but not including `hi`. Negative positions count from the end.
+List<T>.slice_from T[].slice_from string.slice_from: From `lo` to the end.
+List<T>.slice_to T[].slice_to string.slice_to: From the start up to `hi`.
+List<T>.at T[].at: The element at `i`; throws `IndexError` when it is out of range.
+List<int>.sum List<float>.sum: The total.
+List<string>.join: One string with `sep` between the elements.
+Map<K, V>.find: The value for `k`, or `None`.
+Map<K, V>.get_or: The value for `k`, or `fallback`.
+Map<K, V>.items: A list of `(key, value)` pairs.
+Map<K, V>.get_or_throw: The value for `key`; throws `KeyError` when it is missing.
+string.find: Position of the first occurrence, or -1.
+string.contains: True when `sub` occurs in the string.
+string.chars: The characters, each as a string of its own.
+string.lines: The string split at line breaks.
+string.pad_left: Adds `fill` in front until it is `width` long.
+string.pad_right: Adds `fill` at the end until it is `width` long.
+string.reversed: The characters in reverse order.
+parse_int: The number in the text, or `None` when it is not a whole number.
+parse_float: The number in the text, or `None` when it is not a number.
+read_line: One line from the keyboard (standard input), or `None` at the end of the input.
+read_file: The whole file as text, or `Err` with the reason.
+write_file: Creates or replaces a file.
+append_file: Adds to the end of a file, creating it if needed.
+assert: Ends in a runtime error with `msg` when `cond` is false.
+assert_eq: Ends in a runtime error when the two values differ, showing both.
+assert_ne: Ends in a runtime error when the two values are equal.
+clamp: `x`, kept between `lo` and `hi`.
+lerp: The point `t` of the way from `a` to `b` (0 gives `a`, 1 gives `b`).
+radians: Degrees to radians.
+degrees: Radians to degrees.
+sign: -1, 0 or 1.
+gcd: Greatest common divisor.
+range: The whole numbers from `a` up to but not including `b`, as a list.
+zeros: An array of `n` zeros.
+linspace: `n` evenly spaced values from `a` to `b`, both included.
+matrix: A `rows` × `cols` table of zeros.
+Set: A collection with no duplicates.
+Set.new: An empty set; `Set<T>()` does the same.
+Set.add: Puts `x` in the set.
+Set.has: True when `x` is in the set.
+Set.remove: Takes `x` out; true when it was there.
+Set.len: Number of elements.
+Set.clear: Removes everything.
+Set.to_list: The elements as a list.
+Set.union: Elements in either set.
+Set.intersect: Elements in both sets.
+Set.difference: Elements of this set that are not in `o`.
+Set.is_subset: True when every element is also in `o`.
+char.is_digit: `0` to `9`.
+char.is_lower: `a` to `z`.
+char.is_upper: `A` to `Z`.
+char.is_alpha: A letter from A to Z, either case.
+char.is_alnum: A letter or digit.
+char.is_whitespace: Space, tab or line break.
+char.to_upper: The upper-case letter.
+char.to_lower: The lower-case letter.
+char.code: The character's code number.
+char.to_digit: The digit's value (`a` is 10, `b` is 11, …), or -1.
+from_chars: Builds a string from a list of `char`.
+char_of: The character with this code number.
+Thread: A running thread, returned by `spawn`, `go` and `async` calls.
+Thread.is_done: True once the thread has finished.
+join_all: Waits for every thread in the list.
+Mutex.lock: Waits until the lock is free, then takes it.
+Mutex.try_lock: Takes the lock if it is free; false when it is not.
+Mutex.unlock: Releases the lock.
+Condition.wait: Unlocks `m`, waits to be woken, and locks `m` again.
+Condition.notify_all: Wakes every waiting thread.
+Condition.notify_one: Wakes waiting threads.
+Atomic.new: An atomic starting at `v`.
+Atomic.get: The current value.
+Atomic.set: Stores a value.
+Channel.new: A channel with no size limit.
+Channel.bounded: A channel that holds at most `cap` values; `send` waits when it is full.
+Channel.send: Puts a value in; waits while a bounded channel is full.
+Channel.try_recv: A value if one is waiting, otherwise `None`. Never waits.
+Channel.close: No more values will be sent; receivers get `None` once it is empty.
+Channel.len: Number of waiting values.
+WaitGroup.add: `n` more tasks to wait for.
+WaitGroup.done: One task has finished.
+WaitGroup.wait: Waits until every task is done.
+RwLock.read_lock: Waits for a turn to read; many readers may hold it together.
+RwLock.read_unlock: Finishes reading.
+RwLock.write_lock: Waits for sole access.
+RwLock.write_unlock: Finishes writing.
+Stopwatch: Measures elapsed time.
+Stopwatch.new: Starts now.
+Stopwatch.elapsed_ms: Milliseconds since the start or the last `reset`.
+Stopwatch.reset: Starts again from zero.
+Exception: The base of everything that can be thrown.
+Exception.message: What went wrong.
+Exception.line: The line that threw it.
+Exception.name: The class name, such as `ParseError`.
+ValueError: A value is not acceptable.
+ParseError: Text could not be read as the wanted kind of value.
+IOError: Reading or writing failed.
+IndexError: A position is outside a list.
+KeyError: A key is not in a map.
+StateError: The operation is not possible right now.
+parse_int_or_throw: Like `parse_int`, but throws `ParseError`.
+parse_float_or_throw: Like `parse_float`, but throws `ParseError`.
+read_file_or_throw: Like `read_file`, but throws `IOError`.
+write_file_or_throw: Like `write_file`, but throws `IOError`.
+gzip: Compresses data to the gzip format. Level 0 is fastest, 9 is smallest.
+gunzip: Unpacks gzip data.
+deflate: Compresses data to the zlib format.
+inflate: Unpacks zlib data.
+csv_parse: The rows of a CSV text, each a list of fields.
+gc_stats: The collector's current statistics.
+post_json: Sends `body` as JSON with POST.
+put_json: Sends `body` as JSON with PUT.
+Vec2.zero Vec3.zero Vec4.zero Quat.zero: All components 0.
+Vec2.one Vec3.one Vec4.one Quat.one: All components 1.
+Vec2.splat Vec3.splat Vec4.splat Quat.splat: The same value in every component.
+Vec2.x Vec2.y Vec3.x Vec3.y Vec3.z Vec4.x Vec4.y Vec4.z Vec4.w Quat.x Quat.y Quat.z Quat.w: The component.
+Vec2.dot Vec3.dot Vec4.dot Quat.dot: Dot product.
+Vec2.cross Vec3.cross Vec4.cross Quat.cross: Cross product.
+Vec2.length Vec3.length Vec4.length Quat.length: Length.
+Vec2.length_sq Vec3.length_sq Vec4.length_sq Quat.length_sq: Length squared (cheaper than `length`).
+Vec2.distance Vec3.distance Vec4.distance Quat.distance: Distance to the other point.
+Vec2.normalize Vec3.normalize Vec4.normalize Quat.normalize: The same direction with length 1.
+Vec2.lerp Vec3.lerp Vec4.lerp Quat.lerp Color.lerp: Blend towards the other value; `t` from 0 to 1.
+*.identity: The value that changes nothing.
+Vec2.rotate: Rotated by an angle in radians.
+Vec2.angle: Direction of the vector, in radians.
+Vec2.min Vec3.min: The smaller of each component.
+Vec2.max Vec3.max: The larger of each component.
+Vec2.abs Vec3.abs: Each component made positive.
+Vec2.extend Vec3.extend: One more component added at the end.
+Vec3.xy: The first two components.
+Vec4.xyz: The first three components.
+Vec2.scale Vec3.scale Vec4.scale Quat.scale: Multiplied by a number.
+Vec3.unit_x Vec3.unit_y Vec3.unit_z: The unit vector along this axis.
+Vec2: A 2D point, size or direction.
+Vec3: A 3D point, size or direction.
+Vec4: Four numbers.
+Quat: A 3D rotation.
+Mat4: A 4 × 4 matrix, stored by column.
+Color: A colour with red, green, blue and alpha from 0 to 1.
+Quat.conjugate: The opposite rotation (for a unit quaternion).
+Quat.inverse: The opposite rotation.
+Quat.to_mat4: The same rotation as a matrix.
+Mat4.from_rows: A matrix from its four rows.
+Mat4.translation: Moves by a vector.
+Mat4.scaling: Scales along each axis.
+Mat4.rotation: Rotates about an axis.
+Mat4.rotation_x Mat4.rotation_y Mat4.rotation_z: Rotates about this axis, in radians.
+Mat4.col: One column.
+Mat4.transpose: Rows and columns swapped.
+Mat4.determinant: The determinant.
+Color.r Color.g Color.b Color.a: This channel, 0 to 1.
+Color.rgba: From 0–255 channels with alpha.
+Color.hex_alpha: From a hex number and an alpha.
+Color.white Color.black Color.transparent Color.red Color.green Color.blue: This colour.
+Color.with_alpha: The same colour with another alpha.
+Color.to_vec4: The channels as a `Vec4`.
+Duration.ms: The length in milliseconds.
+Duration.millis Duration.seconds Duration.minutes Duration.hours Duration.days: A duration of `n` of this unit.
+Duration.total_millis Duration.total_seconds Duration.total_minutes Duration.total_hours Duration.total_days: The whole length in this unit.
+DateTime.unix_ms: Milliseconds since 1970-01-01 UTC.
+DateTime.offset: Minutes east of UTC.
+DateTime.ymd: Year, month and day as a list.
+DateTime.year DateTime.month DateTime.day DateTime.hour DateTime.minute DateTime.second DateTime.millisecond DateTime.day_of_year: This part of the date and time.
+DateTime.weekday_name DateTime.month_name: The English name.
+DateTime.unix_seconds: Seconds since 1970-01-01 UTC.
+DateTime.to_utc: The same moment shown in UTC.
+DateTime.to_local: The same moment in the computer's time zone.
+DateTime.with_offset: The same moment in another time zone.
+DateTime.plus DateTime.minus: Later or earlier by a duration.
+DateTime.plus_years: Calendar years later.
+DateTime.is_before DateTime.is_after: Compares two moments.
+Json: Any JSON value: null, bool, number, string, array or object.
+Json.from_int Json.from_float Json.from_str Json.from_bool: A JSON value from a Firefly value.
+Json.get: The member with this key.
+Json.at: The element at this position.
+Json.has: True when the object has this key.
+Json.keys: The object's keys.
+Json.is_null Json.is_bool Json.is_int Json.is_number Json.is_str Json.is_array Json.is_object: Checks the kind of value.
+Json.as_float Json.as_str Json.as_bool: The value as this type; a runtime error when it is another kind.
+Json.int_or Json.float_or Json.str_or Json.bool_or: The value as this type, or the fallback.
+Row: One row of a query result.
+Row.len: Number of columns.
+Row.at: The value in a column, by position.
+Row.has: True when there is a column with this name.
+Row.is_null: True when the column holds NULL.
+Db: An SQLite database.
+Pg: A PostgreSQL connection pool. Safe to share between threads.
+Db.begin: Starts a transaction.
+Db.commit: Keeps the transaction's changes.
+Db.rollback: Undoes the transaction's changes.
+*.in_transaction: True inside a transaction.
+Db.close Pg.close: Closes the connection.
+Pg.query: Runs a query and returns its rows.
+Pg.query_one: Runs a query and returns the first row, if any.
+Server: An HTTP and WebSocket server.
+Request: What the client sent.
+Response: What a handler sends back.
+Server.get Server.post Server.put Server.patch Server.delete: Handles this HTTP method on a path. `:name` in the path is a parameter.
+Server.log_requests: Prints a line for every request.
+Server.bind_host: The address to listen on.
+Server.start_tls: Starts serving HTTPS in the background.
+Server.websockets: Number of open WebSocket connections.
+Server.broadcast_binary: Sends bytes to everyone in a room.
+Request.method: `GET`, `POST` and so on.
+Request.query_string: The part of the address after `?`.
+Request.body: The request's content.
+Request.has_header: True when the header is present.
+Request.cookie: The value of a cookie.
+Response.status FetchResponse.status: The HTTP status code.
+Response.body FetchResponse.body: The content.
+Response.text: A plain-text answer.
+Response.html: An HTML answer.
+Response.json: A JSON answer.
+Response.not_found: A 404 answer.
+Response.bad_request: A 400 answer with a message.
+Response.with_status: The same answer with another status.
+Response.has_header: True when the header is set.
+Response.ok: True for a 2xx status.
+http_status_text: The standard text for a status, such as `Not Found`.
+http_get: Fetches a page and waits for the answer.
+http_post: Sends data and waits for the answer.
+FetchResponse.error: Why no response arrived, or empty.
+FetchResponse.header: The value of a response header.
+FetchOptions.with_method: Sets the HTTP method.
+FetchOptions.with_header: Adds a header.
+FetchOptions.with_body: Sets the content.
+FetchOptions.with_json: Sets JSON content.
+Html: An HTML element. Text is escaped automatically.
+Html.attr: Sets an attribute.
+Html.id: Sets the `id`.
+Html.cls: Adds a CSS class.
+Html.add: Puts a child element inside.
+Html.add_all: Puts several children inside.
+Html.render: The HTML text.
+Session.get: The stored value.
+Session.has: True when the key is stored.
+Session.set: Stores a value.
+Session.remove: Removes a value.
+Session.keys: The stored keys.
+WebSocket.is_open: True while the connection is open.
+WebSocket.leave: Leaves a room.
+WebSocket.on_binary: Called with each binary message.
+WebSocket.on_close: Called when the connection closes.
+Args.get_int: The option as a whole number.
+Args.get_float: The option as a decimal number.
+Args.has: True when the option was given.
+ArgParser: Describes a command line, reads it, and prints help.
+ArgParser.usage: The help text.
+ArgParser.fail: Prints an error and the usage, then exits with status 2.
+Log.debug Log.info Log.warn Log.error: Writes a message at this level.
+Ref.get: The value.
+Ref.set: Changes the value without drawing again.
+Async.loading: True while waiting.
+Async.failed: True when it failed.
+Async.ready: True when the data has arrived.
+Async.value: The data.
+Router.route: Shows a page for a path; `:name` in the path is a parameter.
+Router.not_found: The page for unknown paths.
+Params.get: The value of a path parameter.
+component: A component from a function.
+el: Any element, by kind and HTML tag.
+box div: A plain container.
+if_: The view when `cond` is true, otherwise nothing.
+heading: A heading; level 1 is the largest.
+paragraph: A paragraph of text.
+cancel_timer: Stops a timer started with `every` or `after`.
+close_window: Closes a window.
+set_theme: Changes the colours of the whole app.
+is_dark: True when the dark theme is on.
+set_dark: Turns the dark theme on or off.
+clipboard_set: Copies text to the clipboard.
+storage_set: Saves a small setting.
+slider: A slider tied to a state.
+select: A drop-down list; the state holds the chosen position.
+menu_item: An entry in a menu.
+menu_separator: A line between menu entries.
+menu: A menu with a title.
+menu_bar: A bar of menus.
+tooltip: Shows `tip` when the pointer rests on `child`.
+split_pane: Two views with a divider that can be dragged.
+virtual_list: A long list that only creates the visible rows.
+canvas: A drawing area.
+Slider Select Menu MenuBar MenuItem Tooltip SplitPane VirtualList CanvasView: The component behind the function of the same name.
+Painter.clear Canvas.clear: Fills the whole area.
+Painter.fill_rect Canvas.fill_rect: A filled rectangle.
+Painter.round_rect: A filled rectangle with round corners.
+Painter.rect Canvas.rect: A rectangle's outline.
+Painter.line Canvas.line: A straight line.
+Painter.fill_circle Canvas.fill_circle: A filled circle.
+Painter.circle Canvas.circle: A circle's outline.
+Painter.polyline: A line through several points.
+Painter.polygon: A filled shape.
+View.on_click: Called when it is clicked.
+View.on_double_click: Called on a double click.
+View.on_input: Called on every change while typing or dragging.
+View.on_change: Called when a value is confirmed.
+View.on_key: Called when a key is pressed.
+View.on_focus View.on_blur: Called when it gains or loses the keyboard focus.
+View.on_pointer_down View.on_pointer_move View.on_pointer_up View.on_enter View.on_leave: Pointer events.
+View.on_scroll: Called when it scrolls.
+View.on_context_menu: Called on a right click.
+View.key: A stable identity in a list, so reordering keeps state.
+View.disabled: Turns the control off.
+View.placeholder: Grey text shown while a field is empty.
+View.add View.children: Puts views inside.
+View.css: Sets a CSS property directly.
+View.hover Style.hover: Style while the pointer is over it.
+View.pressed Style.pressed: Style while it is pressed.
+View.focused Style.focused: Style while it has the keyboard focus.
+View.disabled_style Style.disabled_style: Style while it is disabled.
+View.padding* Style.padding*: Space inside the border.
+View.margin* Style.margin*: Space outside the border.
+View.width* View.height* View.size View.fill* View.min_* View.max_* Style.width* Style.height* Style.size Style.fill* Style.min_* Style.max_*: Sets the size, in pixels or percent.
+View.horizontal View.vertical View.wrap View.justify View.align View.align_self View.center Style.vertical Style.wrap Style.align_self Style.center: How children are arranged (flexbox).
+View.gap Style.gap: Space between children.
+View.grow Style.grow: Takes up free space.
+View.shrink View.no_shrink View.basis Style.shrink Style.no_shrink Style.basis: How it gives up space.
+View.relative View.absolute View.fixed View.top View.left View.right View.bottom View.inset View.z Style.absolute Style.top Style.left Style.right Style.bottom Style.inset Style.z: Places it by position instead of in the flow.
+View.clip View.scroll* Style.scroll*: What happens to content that does not fit.
+View.background Style.background: Background colour.
+View.color Style.color: Text colour.
+View.radius Style.radius: Rounded corners.
+View.border* Style.border*: The border.
+View.opacity Style.opacity: 1 is solid, 0 is invisible.
+View.shadow: A drop shadow.
+View.cursor View.pointer Style.cursor Style.pointer: The mouse pointer shown over it.
+View.animate: Style changes fade over this many milliseconds.
+View.hidden Style.hidden: Takes it out of the layout.
+View.font* View.bold View.italic View.mono View.line_height View.text_align View.nowrap View.ellipsis View.underline View.uppercase Style.bold Style.font* Style.italic Style.mono Style.line_height Style.nowrap Style.ellipsis Style.underline Style.uppercase: Text style.
+*.render: Draws the component.
+Tween.from Tween.to Tween.duration Tween.ease: As passed to `tween`.
+Tween.forever: Repeats until stopped.
+Tween.on_done: Called when it finishes.
+Tween.stop Timer.cancel: Stops it.
+tween: Moves a number from one value to another over time.
+tween_vec2 tween_vec3 tween_color: The same as `tween` for this type.
+Ease: The easing curves, for tweens.
+Timer: A timer in game time, from `after` or `every`.
+Keyboard: The keys. In a game it is `keys`.
+Mouse: The mouse. In a game it is `mouse`.
+Gamepad: A game controller, from `gamepad(i)`.
+*.released: True in the one update when it was let go.
+Gamepad.pressed Mouse.pressed: True in the one update when it was pushed.
+Mouse.left Mouse.right: True while this button is held.
+Mouse.clicked: The left button was just pressed.
+Mouse.show Mouse.hide: Shows or hides the pointer.
+Gamepad.connected: True when it is plugged in.
+Gamepad.left_stick Gamepad.right_stick: The stick's position, -1 to 1 on each axis.
+Texture: An image on the graphics card.
+Texture.from_colors: An image from an array of colours.
+Font: A typeface for `Renderer.text`.
+Font.measure Font.width: The size of a text.
+Camera2D: What part of a 2D world is shown.
+Camera3D: Where a 3D scene is seen from.
+Camera2D.zoom: 2 shows everything twice as large.
+Camera3D.look_at: Points the camera at a position.
+Camera3D.near Camera3D.far: The nearest and farthest visible distance.
+Mesh: A 3D shape on the graphics card.
+Mesh.sphere Mesh.plane Mesh.cylinder: A shape of size 1, centred.
+Mesh.vertex_count Mesh.triangle_count Model.triangle_count Model.mesh_count: How detailed it is.
+Material.*: Sets this property and returns the material.
+Transform.position Transform.rotation Transform.scale SceneNode.position SceneNode.rotation SceneNode.scale: This part of the placement.
+Transform.at: Placed at a position.
+Transform.moved: Moved by a vector.
+Transform.scaled Transform.scaled3: Made larger or smaller.
+Transform.rotated_x Transform.rotated_y Transform.rotated_z: Turned about this axis, in radians.
+Transform.with_position Transform.with_rotation: The same with this part replaced.
+Game: A game. Extend it and override `start`, `update` and `draw`.
+Game.width Game.height: Window size.
+Game.vsync: Wait for the screen's refresh.
+Game.fullscreen Game.set_fullscreen: Fill the screen.
+Game.resizable: The player may resize the window.
+Game.keys Game.mouse: The input devices.
+Game.gamepad: A controller, by number.
+Game.gamepad_count: How many controllers are connected.
+Game.fps: Frames per second.
+Game.frame: Number of the current frame.
+Game.set_title: Changes the window title.
+Game.gpu_name: The graphics card's name.
+Renderer.sprite: A whole texture centred on a point.
+Renderer.image: A whole texture with its top left at a point.
+Renderer.image_region: Part of a texture.
+Renderer.rect Renderer.circle Renderer.line: Draws this shape.
+Renderer.rect_outline Renderer.circle_outline: Draws only the edge.
+Renderer.text: Draws text with its top left at a point.
+Renderer.text_width: How wide a text will be.
+Renderer.begin_target Renderer.end_target: Draws into a texture instead of the screen.
+Renderer.ambient: Light from everywhere.
+Renderer.point_light: A light at a position.
+Renderer.mesh Renderer.mesh_at Renderer.mesh_matrix: Draws a 3D shape.
+Renderer.node: Draws a scene graph.
+Renderer.model: Draws a 3D model.
+Renderer.line3d: A line in 3D space.
+Audio: The sound mixer and the listener.
+Bus: The mixer's volume groups.
+Voice.stop Music.stop: Stops the sound.
+Voice.pause Music.pause: Pauses the sound.
+Voice.resume Music.resume: Continues after a pause.
+*.set_volume: 1 is normal, 0 is silent.
+Voice.set_pitch: 2 is an octave up, 0.5 an octave down.
+Voice.set_pan: -1 is left, 1 is right.
+*.playing: True while it plays.
+Sound.load Music.load Texture.load Font.load Shader.load Model.load: Loads the file.
+Sound.play: Plays the sound and returns its `Voice`.
+Sound.loop: Plays the sound over and over.
+Music.play: Starts the track.
+assets: Loads game files once and keeps them.
+assets.texture assets.sound assets.music assets.font assets.model assets.text assets.json: Loads this kind of file, or returns it if it is already loaded.
+assets.exists: True when the file can be found.
+assets.clear: Forgets every loaded file.
+asset_text: The text of a game file.
+Model: A 3D model with its animations.
+Model.animations: The names of its animations.
+Model.stop: Stops the animation.
+Model.on_end: Called when an animation finishes.
+Model.update: Moves the animation on; call it every update.
+AnimationClip: One named animation in a model.
+AnimChannel: How one node moves in a clip.
+Skin: The bones that bend a mesh.
+Body2D Body3D: A physical object.
+World2D World3D: A physics simulation. Call `step(dt)` every update.
+Contact2D Contact3D: Two bodies touching.
+RayHit2D RayHit3D: What a ray hit first.
+*.restitution: Bounciness, 0 to 1.
+*.friction: How strongly it grips.
+*.velocity: Speed and direction.
+*.angular_velocity: Spinning speed.
+World2D.gravity World3D.gravity: Acceleration that pulls every body.
+*.gravity_scale: How strongly gravity affects this body.
+*.STATIC: Never moves.
+*.DYNAMIC: Moved by forces and collisions.
+*.KINEMATIC: Moved only by its own velocity.
+*.apply_force: Pushes the body for this step.
+*.apply_impulse *.apply_central_impulse: Changes the velocity at once.
+*.apply_torque: Turns the body.
+*.add_circle *.add_box *.add_sphere: Adds a body of this shape.
+World2D.on_begin World3D.on_begin: Called when two bodies start touching.
+World2D.on_end World3D.on_end: Called when it ends.
+World2D.step World3D.step: Moves the simulation on by `dt` seconds.
+World2D.query_point World3D.query_point: The bodies at a point.
+World2D.query_box World3D.query_box: The bodies in a rectangle.
+World2D.is_touching World3D.is_touching: True when the two bodies touch.
+Scene.update: Override: runs every update while the scene is on top.
+Scene.draw: Override: draws the scene.
+Scene.scenes: The manager that runs this scene.
+SceneManager.push: Puts a scene on top.
+SceneManager.pop: Removes the top scene.
+SceneManager.push_fade: Puts a scene on top with a fade.
+Tile: Flags that say how a tile behaves.
+TileLayer: One layer of a tilemap.
+TileLayer.get TileLayer.set: Reads or changes a tile.
+Tilemap.solid: True when the tile blocks movement.
+Tilemap.objects_of: The objects of one type.
+MapObject.prop: A custom property from the map editor.
+AnimatedSprite.add: Defines a named animation from frame numbers.
+Mouse.x Mouse.y Canvas.mouse_y: The pointer's position.
+Ui.heading: A heading.
+Ui.column: Stacks what the function draws.
+Ui.separator: A line.
+Ui.spacer: Empty space.
+Ui.canvas: A drawing area.
+Ui.dark_mode: Turns the dark theme on or off.
+
+# fields, constants and the remaining methods
+Set.items: Internal: the map whose keys are the members.
+Thread.id: The number of the thread inside the runtime.
+Thread.slot: Internal: where the thread leaves its result.
+Mutex.cell: Internal: the lock's shared memory.
+Mutex.new: Creates an unlocked mutex. `Mutex()` does the same.
+Condition.cell: Internal: the condition's shared memory.
+Condition.new: Creates a condition. `Condition()` does the same.
+Atomic.cell: Internal: the shared memory that holds the number.
+Channel.buf: Internal: the values waiting to be received.
+Channel.head: Internal: position of the next value in `buf`.
+Channel.m: Internal: the lock that guards the channel.
+Channel.readable: Internal: wakes threads that wait for a value.
+Channel.writable: Internal: wakes threads that wait for room.
+Channel.closed: True after `close()`.
+Channel.cap: How many values fit before `send` waits; 0 means no limit.
+WaitGroup.count: How many tasks are still running.
+WaitGroup.m: Internal: the lock that guards the count.
+WaitGroup.zero: Internal: wakes the waiting threads when the count reaches 0.
+WaitGroup.new: Creates an empty group. `WaitGroup()` does the same.
+RwLock.readers: How many threads are reading now.
+RwLock.writer: True while a thread is writing.
+RwLock.m: Internal: the lock that guards the state.
+RwLock.changed: Internal: wakes threads that wait for their turn.
+RwLock.new: Creates an unlocked lock. `RwLock()` does the same.
+Stopwatch.start: Internal: the clock reading when the stopwatch started.
+Match.text: The text that matched.
+Match.start: Position of the first character of the match.
+Match.end: Position just after the match.
+Regex.id: Internal: number of the compiled pattern.
+Regex.pattern: The pattern as it was written.
+Args.values: Single-value options and named arguments, by name.
+Args.lists: Arguments that can hold several values, by name.
+ArgParser.program: The program name shown in the help text.
+ArgParser.about: The one-line description shown in the help text.
+Log.level: The lowest level that is written. It starts from the `FIREFLY_LOG` environment variable.
+Log.file: The log file; empty means no file.
+Request.version: The HTTP version of the request.
+Server.static_prefixes: Internal: URL prefixes added by `static_dir`.
+Server.static_dirs: Internal: the folders that belong to those prefixes.
+Server.body_timeout_ms: How long a client may take to send the body, in milliseconds (60000 by default).
+Server.max_workers: The most threads that may run handlers (256 by default).
+Server.stopped: True after the server was told to stop.
+Server.listener: Internal: the listening socket, or -1.
+Server.host: The address the server listens on.
+Server.port: The port the server listens on.
+Server.tls: Internal: the HTTPS setup.
+Server.ws_lock: Internal: guards the list of open WebSocket connections.
+Server.session_cookie: The name of the session cookie.
+Server.session_max_age: How long a session lasts, in seconds (7 days by default).
+WebSocket.conn: Internal: number of the connection.
+WebSocket.client: True when this side opened the connection.
+WebSocket.handler: The object whose methods receive the events.
+WebSocket.url: The address a client connected to; empty on the server.
+FetchOptions.method: The HTTP method, `"GET"` by default.
+FetchOptions.headers: The headers to send.
+FetchOptions.body: The text to send.
+Row.index: Internal: column name to position.
+Row.names: The column names, in order.
+Row.vals: The values, in column order.
+Db.handle Pg.handle: Internal: number of the open connection.
+Db.path: The database file.
+Session.values: The stored values. Use `get` and `set`, which also mark the session as changed.
+Session.changed: True when the cookie has to be sent again.
+Session.destroyed: True after `clear()`.
+Html.content: The text inside the element.
+Html.attr_names: Internal: attribute names, in order.
+Html.attr_values: Internal: attribute values, in the same order.
+Html.attr_bare: Internal: which attributes have no value, such as `disabled`.
+Html.kids: The child elements.
+State.update: Sets the state to `f(current value)`.
+Store.state: Creates a state that belongs to the store.
+Async.status: 0 loading, 1 ready, 2 failed.
+Async.err: Internal: the error text as state.
+Async.data: Internal: the loaded value.
+Async.error: The error text, or `""`.
+Async.resolve: Stores the result and shows it.
+Async.fail: Marks the work as failed with this error text.
+Event.type: The kind of event, such as `"click"`, `"input"` or `"key"`.
+Event.target: The id of the element the event happened on.
+Event.value: The new text of an input.
+Event.x Event.y: The pointer position inside the element.
+Event.wx Event.wy: The pointer position inside the window.
+Event.w Event.h: The size of the element.
+Event.button: The mouse button.
+Event.key: The key that was pressed.
+Event.ctrl: True while Ctrl is held.
+Event.shift: True while Shift is held.
+Event.alt: True while Alt is held.
+Event.meta: True while the Windows or Command key is held.
+Event.scroll_top Event.scroll_left: How far the element is scrolled.
+Event.client_w Event.client_h: The visible size of a scrolling element.
+Event.scroll_h: The full height of the scrolling content.
+Event.stopped: True after `stop()`.
+Event.checked: Whether a checkbox was turned on.
+View.kind: The kind of element.
+View.tag: The HTML tag used on the web.
+View.props: The attributes, by name.
+View.kids: The child views.
+View.st: The style of the view.
+View.is_component Component.is_component: Internal: tells components and plain elements apart.
+Window.title: The text in the title bar.
+Window.win_width Window.win_height: The size of the window in pixels.
+Params.path: The path of the current page.
+Params.values: The parts of the path that the route named, such as `id` in `/users/:id`.
+Params.query: The values after `?` in the address.
+TestApp.root: The component under test.
+TestApp.tree: The rendered tree.
+TestApp.log: Internal: changes made since the last `ops()`.
+TestApp.click: Clicks the element that has this text.
+TestApp.type_into: Types a value into the field found by its text, placeholder or id.
+TestApp.key: Presses a key in a field.
+TestApp.node_count: How many elements the page has now.
+Slider.value: The current value.
+Slider.lo Slider.hi: The ends of the range.
+Slider.step: The size of one step.
+Slider.set_from: Internal: sets the value from a pointer position.
+Select.value: The position of the chosen option.
+Select.options: The texts to choose from.
+Select.placeholder: The text shown before a choice is made.
+Select.open: Whether the list is open.
+MenuItem.label: The text of the item.
+MenuItem.shortcut_keys: The keyboard shortcut, such as `"Ctrl+S"`.
+MenuItem.enabled: Whether the item can be chosen.
+MenuItem.is_separator: True for a dividing line.
+Menu.title: The name shown in the menu bar.
+Menu.items: The entries, from top to bottom.
+MenuBar.menus: The menus, from left to right.
+MenuBar.open: The position of the open menu, or -1.
+Tooltip.child: The view the tip belongs to.
+Tooltip.tip: The text of the tip.
+Tooltip.shown: Whether the tip is visible.
+SplitPane.a: The first pane.
+SplitPane.b: The second pane.
+SplitPane.size: The size of the first pane in pixels.
+SplitPane.dragging: True while the divider is being dragged.
+SplitPane.start_x: Internal: pointer position when the drag began.
+SplitPane.start_size: Internal: pane size when the drag began.
+SplitPane.min_size: The smallest size a pane can be dragged to.
+VirtualList.count: How many rows there are.
+VirtualList.row_height: The height of one row in pixels.
+VirtualList.top: How far the list is scrolled.
+VirtualList.viewport: The visible height.
+Painter.width Painter.height: The size of the drawing area.
+Painter.cmds: Internal: the drawing commands so far.
+CanvasView.w CanvasView.h: The size of the drawing area.
+Theme.dark: True for a dark theme.
+Theme.bg: The window background.
+Theme.surface: The background of cards and inputs.
+Theme.surface2: The background of quieter areas.
+Theme.hover: The background under the pointer.
+Theme.pressed: The background while pressed.
+Theme.border: Lines and outlines.
+Theme.text: Normal text.
+Theme.muted: Less important text.
+Theme.accent: The main colour, used for primary buttons.
+Theme.accent_hover: The main colour under the pointer.
+Theme.on_accent: Text on top of the main colour.
+Theme.danger: Errors and delete buttons.
+Theme.success: Good results.
+Theme.warning: Warnings.
+Theme.selection: The background of selected text.
+Theme.shadow: The colour of shadows.
+Theme.radius: The corner radius in pixels.
+Theme.font_size: The normal text size in pixels.
+Theme.font: The name of the font.
+Theme.light: The built-in light theme.
+Theme.dark_theme: The built-in dark theme.
+Style.decls: Internal: the style rules so far.
+Style.hover_s: Internal: the style under the pointer.
+Style.active_s: Internal: the style while pressed.
+Style.focus_s: Internal: the style with keyboard focus.
+Style.disabled_s: Internal: the style while disabled.
+Style.copy: An independent copy.
+Canvas.handle: Internal: number of the canvas.
+Canvas.width Canvas.height: The size in pixels.
+Canvas.hovered: True while the pointer is over the canvas.
+Ui.is_dark: True when the dark theme is on.
+Ui.width: The width of the window.
+Ui.height: The height of the window.
+Blend.ALPHA: Normal transparency.
+Blend.ADD: Adds the light of both colours; for glows and fire.
+Blend.MULTIPLY: Darkens what is behind; for shadows.
+Mouse.wheel_x: Sideways wheel movement in this frame.
+Gamepad.index: Which gamepad, counted from 0.
+Gamepad.name: The name the gamepad reports.
+Texture.handle Font.handle Mesh.handle Shader.handle Sound.handle Music.handle: Internal: number of the loaded resource.
+Texture.width: Width in pixels.
+Texture.height: Height in pixels.
+Texture.size: Width and height as a `Vec2`.
+Sprite.texture: The picture.
+Sprite.position: Where it is drawn.
+Sprite.sy: Top edge of the part of the texture that is drawn.
+Sprite.sw Sprite.sh: Size of the part of the texture that is drawn.
+Sprite.tint: The colour the picture is multiplied by.
+Sprite.flip_x: Mirrors left and right.
+Sprite.flip_y: Mirrors top and bottom.
+Sprite.region: Draws only this part of the texture.
+SpriteSheet.texture: The picture with all the cells.
+SpriteSheet.cell_w SpriteSheet.cell_h: The size of one cell in pixels.
+SpriteSheet.columns: Cells in a row.
+SpriteSheet.rows: Rows of cells.
+SpriteSheet.count: The number of cells.
+Camera2D.rotation: The angle in radians.
+SceneNode.name: A name to find the node by.
+SceneNode.mesh: The shape to draw; `null` draws nothing.
+SceneNode.material: The look of the surface.
+SceneNode.tint: The colour the material is multiplied by.
+SceneNode.visible: False hides the node.
+SceneNode.children: The nodes that move with this one.
+SceneNode.add: Adds a child and returns it.
+SceneNode.transform: Position, rotation and scale together.
+SceneNode.set_transform: Sets position, rotation and scale together.
+SceneNode.local: The matrix relative to the parent.
+SceneNode.count: How many nodes this part of the scene has.
+Camera3D.position: Where the camera is.
+Camera3D.target: The point it looks at.
+Camera3D.up: Which way is up.
+OrbitCamera.camera FlyCamera.camera: The camera that is moved.
+OrbitCamera.pitch FlyCamera.pitch: The up and down angle in radians.
+OrbitCamera.update FlyCamera.update: Moves the camera from keyboard and mouse. Call it every frame.
+OrbitCamera.apply FlyCamera.apply: Writes the angles and position to `camera`.
+OrbitCamera.center: The point the camera circles around.
+OrbitCamera.yaw: The sideways angle in radians.
+OrbitCamera.distance: How far the camera is from the centre.
+FlyCamera.speed: Movement in units per second.
+FlyCamera.sensitivity: How far the view turns per pixel of mouse movement.
+FlyCamera.forward: The direction the camera faces.
+Renderer.size: The size of the drawing area.
+Renderer.model_root: Internal: the transform of the model being drawn.
+Renderer.draw_node: Internal: draws a node and its children.
+Renderer.sprite_count: How many sprites have been drawn in this frame.
+Game.virtual_height: The height of the game picture when it is scaled to the window; 0 uses the window's own size.
+Game.set_vsync: Turns waiting for the screen refresh on or off.
+Ease.LINEAR: The same speed all the way.
+Ease.IN_QUAD: Starts gently.
+Ease.OUT_QUAD: Ends gently.
+Ease.IN_OUT_QUAD: Starts and ends gently.
+Ease.IN_CUBIC: Starts slowly, more strongly than `IN_QUAD`.
+Ease.OUT_CUBIC: Ends slowly, more strongly than `OUT_QUAD`.
+Ease.IN_OUT_CUBIC: Starts and ends slowly, more strongly than `IN_OUT_QUAD`.
+Ease.IN_SINE: Starts very softly.
+Ease.OUT_SINE: Ends very softly.
+Ease.IN_OUT_SINE: Starts and ends very softly.
+Ease.IN_EXPO: Nearly still at first, then very fast.
+Ease.OUT_EXPO: Very fast at first, then nearly still.
+Ease.IN_BACK: Pulls back a little before it starts.
+Ease.OUT_BACK: Goes a little too far, then returns.
+Ease.OUT_ELASTIC: Swings around the end like a spring.
+Ease.OUT_BOUNCE: Bounces at the end like a ball.
+Ease.STEP: Jumps from start to end.
+Tween.time: Seconds played so far.
+Tween.wait: Seconds left before it starts.
+Tween.yoyo_on: Whether it plays back and forth.
+Tween.forward: False while it plays backwards.
+Tween.done: True when it has ended or was stopped.
+Tween.paused: True holds it still.
+Tween.next: The tween that starts when this one ends.
+Tween.group: The `Tweens` set it runs in.
+Tween.progress: How far it is, from 0 to 1.
+Tween.value: The value at this moment.
+Tweens.main: The set that `run_game` updates for you.
+Tweens.items: The running tweens.
+Tweens.add: Starts a tween in this set and returns it.
+Tweens.remove: Takes a tween out of the set.
+Tweens.update: Moves every tween forward by `dt` seconds.
+Tweens.clear: Removes all tweens.
+Tweens.count: How many tweens are running.
+Timer.interval: Seconds between calls.
+Timer.left: Seconds until the next call.
+Timer.cancelled: True after `cancel()`.
+Timer.active: True while calls are still to come.
+Timers.main: The set that `run_game` updates for you.
+Timers.items: The timers in the set.
+Timers.after: Calls `f` once after `secs` seconds.
+Timers.every: Calls `f` every `secs` seconds until it is cancelled.
+Timers.update: Moves every timer forward by `dt` seconds and makes the calls that are due.
+Timers.clear: Removes all timers.
+Animation.name: The name used to play it.
+Animation.frames: The cells of the sprite sheet, in order.
+Animation.fps: Frames per second.
+Animation.loop: Whether it starts again at the end.
+AnimatedSprite.sheet: The sheet with the frames.
+AnimatedSprite.sprite: The sprite that is drawn. Set its position here.
+AnimatedSprite.anims: The animations, by name.
+AnimatedSprite.current: The animation that is playing.
+AnimatedSprite.time: Internal: time spent in the animation.
+AnimatedSprite.finished: True when an animation that does not loop has ended.
+AnimatedSprite.speed: Playing speed; 1 is normal.
+AnimatedSprite.frame: The frame that is shown.
+AnimatedSprite.fire: Internal: calls what was set for a frame.
+AnimatedSprite.update: Moves the animation forward by `dt` seconds.
+AnimatedSprite.draw: Draws the current frame.
+ParticleEmitter.position: Where particles appear.
+ParticleEmitter.active: Whether new particles keep coming.
+ParticleEmitter.lifetime: How long a particle lives, in seconds.
+ParticleEmitter.speed: Starting speed.
+ParticleEmitter.speed_var: How much the starting speed varies, up or down.
+ParticleEmitter.gravity: Acceleration of every particle.
+ParticleEmitter.start_color ParticleEmitter.end_color: The colour at the start and end of a particle's life.
+ParticleEmitter.start_size ParticleEmitter.end_size: The size at the start and end of a particle's life.
+ParticleEmitter.layer: The drawing layer.
+ParticleEmitter.count: How many particles are alive.
+ParticleEmitter.px ParticleEmitter.py: Internal: positions of the particles.
+ParticleEmitter.vx ParticleEmitter.vy: Internal: speeds of the particles.
+ParticleEmitter.age: Internal: how long each particle has lived.
+ParticleEmitter.life: Internal: how long each particle will live.
+ParticleEmitter.rot: Internal: the angle of each particle.
+ParticleEmitter.vrot: Internal: the turning speed of each particle.
+ParticleEmitter.acc: Internal: part of a particle left over from the last frame.
+ParticleEmitter.spawn: Adds one particle at a position.
+ParticleEmitter.emit: Adds `n` particles at the emitter's position.
+ParticleEmitter.alive: How many particles are alive.
+ParticleEmitter.clear: Removes all particles.
+ParticleEmitter.update: Moves the particles forward by `dt` seconds.
+ParticleEmitter.draw: Draws the particles.
+Scene.manager: The manager that shows this scene; `null` when it is not shown.
+Scene.keys: The keyboard.
+Scene.mouse: The mouse.
+SceneManager.stack: The open scenes; the last one is on top.
+SceneManager.pending: The scene that appears after the fade.
+SceneManager.fade_time: Internal: time spent in this half of the fade.
+SceneManager.fade_len: Internal: length of half a fade; 0 means no fade.
+SceneManager.fading_out: Internal: true during the first half of a fade.
+SceneManager.fade_color: The colour of the fade.
+SceneManager.top: The scene on top, or `null`.
+SceneManager.depth: How many scenes are open.
+SceneManager.transition: Internal: starts a scene change with a fade.
+SceneManager.run_op: Internal: makes the scene change.
+SceneManager.transitioning: True during a fade.
+SceneManager.update: Updates the top scene.
+SceneManager.draw: Draws the visible scenes and the fade.
+SceneGame.scenes: The scene manager.
+SceneGame.first: The scene the game starts with.
+SceneGame.start: Opens the first scene.
+SceneGame.update: Updates the scenes.
+SceneGame.draw: Draws the scenes.
+Tile.SOLID: Blocks movement from every side.
+Tile.HAZARD: Marks a tile that hurts. Your game decides what happens.
+Tile.LADDER: Marks a tile that can be climbed. Your game decides what happens.
+Tileset.name: The name of the tileset.
+Tileset.texture: The picture with all the tiles.
+Tileset.tile_w Tileset.tile_h: The size of one tile in pixels.
+Tileset.columns: Tiles in a row of the picture.
+Tileset.count: The number of tiles.
+Tileset.first_gid: The map-wide number of its first tile.
+Tileset.margin: Empty pixels around the picture's edge.
+Tileset.spacing: Empty pixels between tiles.
+Tileset.props: Custom properties, by tile number.
+Tileset.source: Where a tile starts in the picture.
+TileLayer.name: The name of the layer.
+TileLayer.width TileLayer.height: The size in tiles.
+TileLayer.visible: False hides the layer.
+TileLayer.opacity: From 0 (invisible) to 1 (solid).
+TileLayer.offset: Moves the layer by this many pixels.
+TileLayer.parallax: How fast it scrolls compared with the camera; 1 is the same speed.
+MapObject.id: The number of the object.
+MapObject.name: The name of the object.
+MapObject.type: The type set in the map editor.
+MapObject.layer: The name of the layer it is in.
+MapObject.x MapObject.y: The top left corner in pixels.
+MapObject.width MapObject.height: The size in pixels.
+MapObject.props: Custom properties, by name.
+MapObject.position: `x` and `y` as a `Vec2`.
+MapObject.center: The middle of the object.
+Tilemap.width Tilemap.height: The size in tiles.
+Tilemap.tile_w Tilemap.tile_h: The size of one tile in pixels.
+Tilemap.layers: The layers, from back to front.
+Tilemap.tilesets: The tilesets the map uses.
+Tilemap.objects: The objects placed in the map.
+Tilemap.props: Custom properties of the map.
+Tilemap.background: The background colour.
+Tilemap.add_layer: Adds an empty layer and returns it.
+Tilemap.add_tileset: Adds a tileset and returns it.
+Tilemap.layer: The layer with this name, or `null`.
+Tilemap.object: The object with this name, or `null`.
+Tilemap.pixel_size: The size of the whole map in pixels.
+Tilemap.tileset_of: The tileset a tile number belongs to, or `null`.
+Tilemap.solid_at_px: Whether the tile at a pixel position is solid.
+Tilemap.tile_x: The tile column at pixel `x`.
+Tilemap.tile_y: The tile row at pixel `y`.
+Tilemap.draw_with: Draws every visible layer as seen by a camera.
+Tilemap.draw_layer: Draws one layer.
+TileBody.pos: The top left corner in pixels.
+TileBody.size: The size in pixels.
+TileBody.vel: The speed in pixels per second.
+TileBody.on_ground: True when it stands on something after the last move.
+TileBody.hit_ceiling: True when it hit something above in the last move.
+TileBody.hit_wall: True when it hit something sideways in the last move.
+TileBody.center: The middle of the body.
+Body2D.CIRCLE: Shape number of a circle.
+Body2D.POLYGON: Shape number of a polygon or box.
+Body2D.angle: The angle in radians.
+Body2D.inertia: How hard it is to turn; worked out from the shape and mass.
+Body2D.inv_inertia: Internal: 1 divided by the inertia.
+Body2D.fixed_rotation: True stops it from turning.
+Body2D.normals: Internal: the directions the sides face.
+Body2D.wnormals: Internal: the same directions in the world.
+Body2D.is_dynamic: True when forces move it.
+Body2D.is_static: True when it never moves.
+Body2D.to_world: Turns a point on the body into a point in the world.
+Body2D.to_local: Turns a point in the world into a point on the body.
+Body2D.set_mass: Sets the mass and works out the rest from it.
+Body2D.set_fixed_rotation: Turns rotation off or on.
+Body2D.update_cache: Internal: refreshes the corner positions.
+Body2D.contains: Whether a point is inside the body.
+Body3D.SPHERE: Shape number of a sphere.
+Body3D.BOX: Shape number of a box.
+Body3D.CAPSULE: Shape number of a capsule.
+Body3D.rotation: The rotation.
+Body3D.sensor: True reports touches but lets everything through.
+Body3D.layer: The collision layers it is in, as bits.
+Body3D.mask: The collision layers it touches, as bits; -1 is all.
+Body3D.tag: A number for your own use.
+Body3D.transform: Position and rotation, ready for drawing.
+Body3D.matrix: Position and rotation as a matrix.
+Body3D.velocity_at: The speed of a point on the body, with its turning.
+Body3D.seg_b: Internal: the lower end of a capsule's middle line.
+Body3D.update_bounds: Internal: refreshes the surrounding box.
+Body2D.id Body3D.id: The number the world gave it.
+Body2D.type Body3D.type: Whether it is dynamic, static or kinematic.
+Body2D.shape Body3D.shape: The number of its shape.
+Body2D.position Body3D.position: Where its centre is.
+Body2D.force Body3D.force: The force gathered for the next step.
+Body2D.torque Body3D.torque: The turning force gathered for the next step.
+Body2D.density Body3D.density: Mass per area (2D) or volume (3D).
+Body2D.mass Body3D.mass: The mass; worked out from the shape and density.
+Body2D.inv_mass Body3D.inv_mass: Internal: 1 divided by the mass.
+Body2D.linear_damping Body3D.linear_damping: How quickly movement dies out.
+Body2D.angular_damping Body3D.angular_damping: How quickly turning dies out.
+Body2D.enabled Body3D.enabled: False takes it out of the simulation.
+Body2D.name Body3D.name: A name for your own use.
+Body2D.lo Body2D.hi Body3D.lo Body3D.hi: Two corners of the box around the body.
+Body2D.compute_mass Body3D.compute_mass: Works out the mass from the shape and density.
+Contact2D.count: The number of touching points, 1 or 2.
+Contact2D.p0 Contact2D.p1: The touching points.
+Contact2D.d0 Contact2D.d1: How deep each point is.
+Contact2D.pn1: Internal: push at the second point.
+Contact2D.pt0 Contact2D.pt1: Internal: friction at each point.
+Contact2D.mn0 Contact2D.mn1 Contact2D.mt0 Contact2D.mt1: Internal: contact masses for the solver.
+Contact2D.bias0 Contact2D.bias1: Internal: correction speeds for the solver.
+Contact3D.points: The touching points.
+Contact3D.depths: How deep each point is.
+Contact3D.pt1 Contact3D.pt2: Internal: friction in two directions, per point.
+Contact3D.mn Contact3D.mt1 Contact3D.mt2: Internal: contact masses for the solver, per point.
+Contact3D.bias: Internal: bounce speed for the solver, per point.
+Contact3D.t1 Contact3D.t2: Internal: the two friction directions.
+Contact3D.add: Internal: adds a touching point.
+Contact3D.other: The body that is not `x`.
+Contact2D.a Contact3D.a: The first body.
+Contact2D.b Contact3D.b: The second body.
+Contact2D.depth Contact3D.depth: How far the bodies overlap.
+Contact2D.key Contact3D.key: Internal: number of this pair of bodies.
+Contact2D.involves Contact3D.involves: Whether `x` is one of the two bodies.
+Contact2D.point Contact3D.point: The middle of the touching points.
+Contact2D.is_sensor Contact3D.is_sensor: Whether one of the bodies is a sensor.
+RayHit2D.body RayHit3D.body: The body that was hit.
+RayHit2D.point RayHit3D.point: Where it was hit.
+RayHit2D.normal RayHit3D.normal: The direction the surface faces there.
+RayHit2D.distance RayHit3D.distance: How far from the start of the ray.
+RayHit2D.fraction RayHit3D.fraction: How far along the ray, from 0 to 1.
+World2D.iterations World3D.iterations: How often each step refines the result; more is steadier and slower.
+World2D.bodies World3D.bodies: The bodies in the world.
+World2D.contacts World3D.contacts: The contacts found in the last step.
+World2D.next_id World3D.next_id: Internal: the number for the next body.
+World2D.touching World3D.touching: Internal: the pairs that touched in the last step.
+World2D.add World3D.add: Adds a body and returns it.
+World2D.remove World3D.remove: Takes a body out of the world.
+World2D.solve World3D.solve: Internal: solves one contact.
+World2D.ray_body World3D.ray_body: Internal: tests a ray against one body.
+World2D.warm_starting: Starts each step from the last result, which makes stacks steadier.
+World2D.pairs: Internal: contacts kept between steps.
+World2D.steps: How many steps have run.
+World2D.clear: Removes everything.
+World2D.filter: Internal: whether two bodies may touch.
+World2D.find_contacts: Internal: finds the bodies that touch.
+World2D.poly_circle: Internal: tests a polygon against a circle.
+World2D.poly_poly: Internal: tests two polygons.
+World3D.slop: How far bodies may overlap without being pushed apart.
+World3D.correction: The share of an overlap that is corrected in a step.
+World3D.bounce_threshold: Hits slower than this do not bounce.
+World3D.cache: Internal: contact results kept between steps.
+World3D.spheres: Internal: tests two spheres.
+World3D.box_box: Internal: tests two boxes.
+World3D.touching_bodies: The bodies that touch `b` now.
+Skin.name: The name of the skin.
+Skin.inverse_bind: Internal: the matrix of each bone in the rest pose, inverted.
+AnimChannel.node: The number of the node it moves.
+AnimChannel.times: The key times in seconds.
+AnimChannel.values: The key values, one after another.
+AnimationClip.name: The name used to play it.
+AnimationClip.duration: The length in seconds.
+AnimationClip.channels: What it moves.
+ModelData.path: The file it was loaded from.
+ModelData.materials: The materials.
+ModelData.prim_material: Internal: material number of each mesh.
+ModelData.prim_skinned: Internal: which meshes follow bones.
+ModelData.node_names: The name of each node.
+ModelData.node_mesh: Internal: mesh number of each node.
+ModelData.node_skin: Internal: skin number of each node.
+ModelData.node_children: Internal: the children of each node.
+ModelData.rest_t ModelData.rest_r ModelData.rest_s: Internal: position, rotation and scale of each node at rest.
+ModelData.roots: Internal: the nodes without a parent.
+ModelData.skins: The skins, for models with bones.
+ModelData.clips: The animations.
+ModelData.lo ModelData.hi: Two corners of the box around the model.
+Model.data: The loaded file, shared by all copies.
+Model.root: The node to place in your scene. Move this one.
+Model.nodes: All nodes, by number.
+Model.parents: Internal: the parent number of each node.
+Model.previous: The animation that is fading out.
+Model.time: The position in the current animation, in seconds.
+Model.prev_time: Internal: the position in the previous animation.
+Model.blend_len: Internal: length of the fade between animations.
+Model.looping: Whether the current animation repeats.
+Model.prev_loop: Internal: whether the previous animation repeats.
+Model.speed: Playing speed; 1 is normal.
+Model.finished: True when an animation that does not loop has ended.
+Model.pose_t Model.pose_r Model.pose_s: Internal: the current pose.
+Model.pose_t2 Model.pose_r2 Model.pose_s2: Internal: the pose being faded from.
+Model.world: Internal: the matrix of each node in the model.
+Model.build: Internal: makes the nodes from the loaded file.
+Model.clip: The animation with this name, or `null`.
+Model.playing_name: The name of the current animation.
+Model.reset_pose: Returns to the rest pose.
+Model.sample: Internal: reads an animation at one moment.
+Model.world_of: Internal: works out the matrices of a node and its children.
+Model.node: The node with this name, or `null`.
+Model.update_world: Works out where every node is now.
+Model.bounds_max: The highest corner of the box around the model.
+Model.center: The middle of the box around the model.
+Model.size: The size of the box around the model.
+Bus.MASTER: Scales every other group.
+Bus.MUSIC: Music.
+Bus.SFX: Sound effects.
+Bus.UI: Clicks and other interface sounds.
+Bus.VOICE: Speech.
+Bus.AMBIENT: Background sounds.
+Audio.volumes: The volume of each group.
+Audio.right: Internal: the direction to the listener's right.
+Audio.max_distance: 3D sounds are silent beyond this distance.
+Audio.rolloff: How quickly sounds get quieter with distance.
+Audio.max_distance2d: 2D sounds are silent beyond this many pixels.
+Audio.pan_width: How many pixels to the side a sound is fully left or right.
+Audio.get_volume: The volume of a group.
+Audio.mute: Silences everything, or turns it back on.
+Audio.spatial2d: Volume and left/right position for a sound at `p`.
+Voice.id: Internal: number of the playing sound.
+Voice.base_volume: The volume before distance is counted.
+Voice.set_looping: Whether it starts again at the end.
+Voice.paused: True while it is paused.
+Voice.set_position2d: Moves the sound in a 2D world.
+Sound.volume: The volume used when it is played; 1 is normal.
+Sound.pitch: The pitch and speed used when it is played; 1 is normal.
+Sound.play_at3d: Plays it at a place in a 3D world.
+Sound.start: Plays it with every setting given.
+Sound.channels: 1 for mono, 2 for stereo.
+Sound.rate: Samples per second.
+Music.voice: The playing sound; `null` when it is not playing.
+Music.volume: The volume; 1 is normal.
+Music.duration: The length in seconds.
+assets.textures: The loaded textures, by path.
+assets.stamps: Internal: when each file last changed.
+assets.sounds: The loaded sounds, by path.
+assets.musics: The loaded music, by path.
+assets.fonts: The loaded fonts.
+assets.models: The loaded models, by path.
+assets.hot: Whether changed files are loaded again while the game runs.
+assets.since: Internal: seconds since the last check for changed files.
+Mat4.c0 Mat4.c1 Mat4.c2 Mat4.c3: One column of the matrix, from left to right.
+Tape.vals: Internal: the value of each step.
+Tape.pa Tape.pb: Internal: the inputs of each step.
+Tape.wa Tape.wb: Internal: the derivative for each input.
+GcStats.mode: The collector mode.
+GcStats.full_collections: Collections that stopped the whole program from start to end.
+GcStats.pauses: How many times the program was paused.
+GcStats.total_ns: All pauses together, in nanoseconds.
+GcStats.max_ns: The longest pause, in nanoseconds.
+GcStats.p50_ns: Half of the pauses were shorter than this.
+GcStats.p99_ns: 99% of the pauses were shorter than this.
+GcStats.p999_ns: 99.9% of the pauses were shorter than this.
+GcStats.stw_max_ns: The longest pause that stopped every thread.
+GcStats.heap_bytes: Memory held for objects.
+GcStats.cpu_p99_ns: 99% of the pauses used less processor time than this.
+GcStats.max_ms: The longest pause, in milliseconds.
+GcStats.p50_ms: The middle pause, in milliseconds.
+GcStats.p99_ms: 99% of the pauses were shorter than this, in milliseconds.
+GcStats.total_ms: All pauses together, in milliseconds.
+GcStats.step_ms: Time spent in `gc_step`, in milliseconds.
+
+RuntimeError: A mistake found while running that is not a bad index or a missing key.
+T[].is_empty: True when it has no elements.
+T[].copy: An independent copy.
+int[].sum float[].sum: The total of all elements.
+string[].join: One string with `sep` between the elements.

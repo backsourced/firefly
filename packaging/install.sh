@@ -1,14 +1,14 @@
 #!/bin/sh
 # Firefly installer for Linux and macOS.
 #
-#   curl -fsSL https://raw.githubusercontent.com/OWNER/firefly/main/packaging/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/backsourced/firefly/main/packaging/install.sh | sh
 #
 # Downloads the latest release for this OS/CPU from GitHub (FIREFLY_REPO=owner/name, default
 # below; FIREFLY_VERSION=v0.7.0 for a specific one) into ~/.firefly (FIREFLY_HOME), puts
 # `firefly` in ~/.firefly/bin and tells you how to add it to PATH. Run inside a Firefly source
 # checkout with --from-source to build it with cargo instead.
 set -eu
-REPO="${FIREFLY_REPO:-firefly-lang/firefly}"
+REPO="${FIREFLY_REPO:-backsourced/firefly}"
 HOME_DIR="${FIREFLY_HOME:-$HOME/.firefly}"
 VERSION="${FIREFLY_VERSION:-latest}"
 

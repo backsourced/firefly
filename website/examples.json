@@ -1,0 +1,282 @@
+{
+ "8e03365bf01d": {
+  "ok": true,
+  "page": "",
+  "out": "[x] write code\n[ ] ship it\na sprinter runs 37.6 km/h\n"
+ },
+ "7c0299ce4663": {
+  "ok": true,
+  "page": "syntax",
+  "out": "Hello, Ada\n"
+ },
+ "54f6f73e81e2": {
+  "ok": true,
+  "page": "syntax",
+  "out": "12.566370614359172\n"
+ },
+ "89a80be89432": {
+  "ok": true,
+  "page": "types",
+  "out": "21 3.5 Ada true 40 3\n"
+ },
+ "95564a323888": {
+  "ok": true,
+  "page": "types",
+  "out": "255 -5 1.5 A 65 255 -2147483648\n44 A -5\n"
+ },
+ "d910f7ca57ec": {
+  "ok": true,
+  "page": "types",
+  "out": "[1, 2, 3, 4] [10, 20, 30] [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0]] {\"Ada\": 36} 1 Ada 36\n"
+ },
+ "7e869a7b8586": {
+  "ok": true,
+  "page": "types",
+  "out": "42\n"
+ },
+ "fe2d61972b87": {
+  "ok": true,
+  "page": "operators",
+  "out": "3 3.5 1 1024\n1 7 6 -6 16 4\n30 true\na5 true\n"
+ },
+ "b5bcd90a5138": {
+  "ok": true,
+  "page": "operators",
+  "out": "[12.0, 24.0, 36.0] 6.0 140.0\n"
+ },
+ "e19573656ed1": {
+  "ok": true,
+  "page": "operators",
+  "out": "$4.49 true\n"
+ },
+ "fb8c066017cd": {
+  "ok": true,
+  "page": "strings",
+  "out": "Hello, Ada! Score: 97.5\n1 + 2 = 3\ntab\there, quote \" and braces { }\nraw: C:\\new\\{folder}\n"
+ },
+ "838fb5c91351": {
+  "ok": true,
+  "page": "strings",
+  "out": "FIREFLY IS FAST 15 true 8\n[\"Firefly\", \"is\", \"fast\"] Firefly is fun\nFirefly true ababab\na-b-c 007\na b c \n"
+ },
+ "3a38fdb2633d": {
+  "ok": true,
+  "page": "strings",
+  "out": "10 ï 日本 😀 本日 evïan\né 😀 \n2 195 na\n"
+ },
+ "4bc704656776": {
+  "ok": true,
+  "page": "output",
+  "out": "one 2 3.0 true\nno new line, then the rest\n3.142 \"text\" [1, 2] Point { x: 3, y: 4 }\naligned:     7\n"
+ },
+ "b23074204552": {
+  "ok": true,
+  "page": "output",
+  "out": "[\"first\", \"second\", \"\"]\nfalse\n"
+ },
+ "5fa7a01fa9d1": {
+  "ok": true,
+  "page": "output",
+  "out": "800 true\n"
+ },
+ "3e07b79e8a82": {
+  "ok": true,
+  "page": "control-flow",
+  "out": "teenager\nbig\n"
+ },
+ "fc1eef464d95": {
+  "ok": true,
+  "page": "control-flow",
+  "out": "6.0\nseveral\n"
+ },
+ "6314c4235d56": {
+  "ok": true,
+  "page": "control-flow",
+  "out": "found 8\n3 2 1 \n"
+ },
+ "dcfcd2c833b6": {
+  "ok": true,
+  "page": "loops",
+  "out": "0 1 2 1 2 3 0 3 6 9 3 2 1 \na b 0=a 1=b \nAda 36\nBob 41\n1 one\n2 two\n0\n"
+ },
+ "951b4503bd4b": {
+  "ok": true,
+  "page": "loops",
+  "out": "7 x 6\n"
+ },
+ "ab464ad34110": {
+  "ok": true,
+  "page": "functions",
+  "out": "5 25 256 6\nHi, Ada\n2 9\n"
+ },
+ "cdb8599be649": {
+  "ok": true,
+  "page": "functions",
+  "out": "[4, 16, 36]\n21\n2\n15\n"
+ },
+ "c5ae4685ea74": {
+  "ok": true,
+  "page": "functions",
+  "out": "whole number 3\ndecimal 2.5m\n"
+ },
+ "6bd536aae03d": {
+  "ok": true,
+  "page": "classes",
+  "out": "Ada 70 Guest Pro 3\n"
+ },
+ "84152bfc55de": {
+  "ok": true,
+  "page": "classes",
+  "out": "Rex says woof\nBo says woof!\ntrue true\nBo\n"
+ },
+ "c4c1322f3dc0": {
+  "ok": true,
+  "page": "classes",
+  "out": "a shape of 9.0\nsquare\n"
+ },
+ "2017632d531f": {
+  "ok": true,
+  "page": "classes",
+  "out": "6.00\n3.14\n"
+ },
+ "e6063d7633f3": {
+  "ok": true,
+  "page": "classes",
+  "out": "Point { x: 3.0, y: 4.0 } 5.0 true\nPoint { x: 1.0, y: 2.0 }\n"
+ },
+ "14849ee91d0a": {
+  "ok": true,
+  "page": "classes",
+  "out": "Pixel { r: 255, g: 0, b: 0 } Pixel { r: 255, g: 128, b: 0 }\nPixel { r: 9, g: 0, b: 0 }\n"
+ },
+ "6d2117fcd363": {
+  "ok": true,
+  "page": "classes",
+  "out": "move to 3,4 bye Say(\"hi\")\n"
+ },
+ "1d34789376fa": {
+  "ok": true,
+  "page": "collections",
+  "out": "[9, 50, 3, 8] 1 4 9\n[50, 3] [8]\n[3, 8, 9, 50] true 3\n[6, 16, 18, 100] [9, 50] 70\n"
+ },
+ "28293c700cbc": {
+  "ok": true,
+  "page": "collections",
+  "out": "[1, 2, 3] 3 [0.0, 0.0, 0.0, 0.0]\n[1, 2, 3] [1, 2]\n[2, 3] [3, 2, 1] Some(1) 6\n"
+ },
+ "a281db4ff42e": {
+  "ok": true,
+  "page": "collections",
+  "out": "3 false 0\n{\"apple\": 3} [\"apple\"] [3]\nhave 3\n"
+ },
+ "c0da42058c6a": {
+  "ok": true,
+  "page": "collections",
+  "out": "{\"red\", \"green\"} 2 true\n"
+ },
+ "8f545c02c424": {
+  "ok": true,
+  "page": "collections",
+  "out": "Ada 36\nAda 36\n"
+ },
+ "2691f92e79aa": {
+  "ok": true,
+  "page": "generics",
+  "out": "4 none\nnumber 20\n"
+ },
+ "8d8dc620a371": {
+  "ok": true,
+  "page": "generics",
+  "out": "6 0.75\nOslo, Lima\n"
+ },
+ "ab61f28f50bf": {
+  "ok": true,
+  "page": "null-safety",
+  "out": "Bob\nnobody\nhas a rival\nBob\nBob\nBob\n"
+ },
+ "101716a3ee9f": {
+  "ok": true,
+  "page": "null-safety",
+  "out": "36 0 true\n43\n-1\nnull nobody\n"
+ },
+ "5eb3f069306c": {
+  "ok": true,
+  "page": "errors",
+  "out": "ok 20\nchecked 20\nno: 7 is too young\nchecked 7\nParseError invalid integer: \"abc\"\nchecked abc\n"
+ },
+ "2e64ab0c0b2e": {
+  "ok": true,
+  "page": "errors",
+  "out": "Some(42) None 42\nfailed: No such file or directory (os error 2)\nOk(3) Err(\"3 is odd\")\n"
+ },
+ "5f63444248ca": {
+  "ok": true,
+  "page": "errors",
+  "out": "index: index 5 is out of bounds for length 3\nkey: key not found in map\nother: integer division by zero\nRuntimeError my own\n"
+ },
+ "1989c22f5dce": {
+  "ok": true,
+  "page": "concurrency",
+  "out": "42\n42\n[1, 4, 9]\n"
+ },
+ "17a9774015d7": {
+  "ok": true,
+  "page": "concurrency",
+  "out": "1 4 9 16 25 \n"
+ },
+ "ef06f4813c3d": {
+  "ok": true,
+  "page": "concurrency",
+  "out": "[0, 1, 2, 3] 4\n"
+ },
+ "07ea83719ab2": {
+  "ok": true,
+  "page": "units",
+  "out": "37.578288100208766 km/hour\n0.1 5300.0 m\n67.99999999999993\n"
+ },
+ "fa8e4ad467ec": {
+  "ok": true,
+  "page": "units",
+  "out": "320.0 px\n"
+ },
+ "1be10727a62c": {
+  "ok": true,
+  "page": "autodiff",
+  "out": "12.0\n12.0\n[2.0, 1.0, 6.0]\n[[4.0, 2.0], [2.0, 0.0]]\n1.414213562373095\n"
+ },
+ "b3db406400ca": {
+  "ok": true,
+  "page": "reflection",
+  "out": "Circle [\"r\"] [\"area\"] true\n2.0 Circle { r: 2.0 }\n5.0 {\"r\": \"5.0\"}\n"
+ },
+ "4256dc436061": {
+  "ok": true,
+  "page": "reflection",
+  "out": "25 4 3\n"
+ },
+ "a1643d0a3263": {
+  "ok": true,
+  "page": "c-interop",
+  "out": "3.0000000000000004 5 4\n"
+ },
+ "2c29323eab8d": {
+  "ok": true,
+  "page": "c-interop",
+  "out": "42\n"
+ },
+ "633c4769d20c": {
+  "ok": true,
+  "page": "c-interop",
+  "out": "42\n"
+ },
+ "1ca5b682c2b0": {
+  "ok": true,
+  "page": "first-program",
+  "out": "Hello, Firefly!\n"
+ },
+ "b881ed073895": {
+  "ok": true,
+  "page": "first-program",
+  "out": "the    2\ncat    2\nsaw    1\nother  1\n"
+ }
+}

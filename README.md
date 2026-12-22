@@ -1,5 +1,7 @@
 # Firefly 0.7
 
+**[Documentation](https://backsourced.github.io/firefly/)** · [Releases](https://github.com/backsourced/firefly/releases) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
+
 A statically typed, compiled, object-oriented language written in Rust. It is meant to cover
 every layer of an application in one language, primarily **games, websites and applications**:
 
@@ -9,7 +11,7 @@ every layer of an application in one language, primarily **games, websites and a
   as HTML rendered on the server.
 * **Servers:** back-end services with WebSockets, logins and Postgres.
 * **Also:** numeric and scientific code.
-Java-flavoured syntax with the ceremony stripped out. One front end feeds an in-memory JIT
+Types are written out and there is little boilerplate. One front end feeds an in-memory JIT
 for `run`, two native compilers for `build` — a **C backend** (gcc/clang `-O3`, the default)
 and [Cranelift](https://cranelift.dev) — a WebAssembly target, and cross-compilation to
 Linux, Windows and macOS.
@@ -101,22 +103,21 @@ firefly lsp                             language server (VS Code extension in ed
 
 ## Install
 
-From a release (Linux and macOS; Windows uses the PowerShell installer):
+From source. You need [Rust](https://rustup.rs) and a C compiler (gcc or clang):
 
 ```
-curl -fsSL https://raw.githubusercontent.com/OWNER/firefly/main/packaging/install.sh | sh
-irm https://raw.githubusercontent.com/OWNER/firefly/main/packaging/install.ps1 | iex
-sudo apt install ./firefly_0.7.0_amd64.deb          # the .deb from a release
-```
-
-(Replace OWNER with the GitHub account that hosts the repository; releases are built by the CI
-workflow on `v*` tags.) From source:
-
-```
-cargo build --release          # needs Rust; `build` also needs a C compiler (gcc or clang), used as linker
-cargo install --path .         # puts `firefly` on your PATH
-sh packaging/install.sh --from-source   # or: build and copy into ~/.firefly/bin
+git clone https://github.com/backsourced/firefly
+cd firefly
+./install.sh                   # builds, then installs into ~/.firefly/bin
 cargo test --release           # programs, error messages, native executables, GC, runtime
+```
+
+Once a [release](https://github.com/backsourced/firefly/releases) has ready-made programs attached,
+these install it without compiling. 0.7.0 and earlier are source only.
+
+```
+curl -fsSL https://raw.githubusercontent.com/backsourced/firefly/main/packaging/install.sh | sh
+irm https://raw.githubusercontent.com/backsourced/firefly/main/packaging/install.ps1 | iex     # Windows
 ```
 
 Supported on Linux x86-64. There is code for macOS, Windows and ARM64, but this version was not
@@ -1244,4 +1245,6 @@ bench/            benchmarks vs Rust; gc_pause, server_bench.sh + load/
 
 ## License
 
-Provided as-is for the author's use.
+Either [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE), whichever you prefer. This also covers
+the earlier versions in this repository's history. The DejaVu fonts
+in `rt/assets` have [their own licence](rt/assets/DejaVuSans-LICENSE.txt).

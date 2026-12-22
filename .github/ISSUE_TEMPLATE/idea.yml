@@ -1,0 +1,27 @@
+name: Idea
+description: A change to the language, the library or the tools
+labels: [enhancement]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: What are you trying to do?
+    validations: { required: true }
+  - type: textarea
+    id: today
+    attributes:
+      label: How do you do it today?
+      render: text
+  - type: textarea
+    id: proposal
+    attributes:
+      label: How would it look?
+      description: Show the code you wish you could write.
+      render: text
+    validations: { required: true }
+  - type: checkboxes
+    id: breaking
+    attributes:
+      label: Compatibility
+      options:
+        - label: This would change how existing programs behave

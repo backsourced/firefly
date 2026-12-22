@@ -1,0 +1,331 @@
+"""Build the Firefly documentation site. usage: python3 build.py <firefly source dir> <firefly binary>
+Reads content/*.md, releases.json, desc.txt, builtin_desc.txt, examples.json; writes dist/."""
+import re,sys,json,os,html,subprocess,hashlib,glob,fnmatch
+import markdown
+root,ff=sys.argv[1:3]; here=os.path.dirname(os.path.abspath(__file__))
+R=lambda p:open(os.path.join(here,p),encoding='utf8').read()
+S=lambda p:open(os.path.join(root,p),encoding='utf8').read()
+esc=lambda s:html.escape(s,quote=False)
+rel=json.loads(R('releases.json')); VER=rel['current']
+subprocess.check_call([sys.executable,'-I',here+'/api.py',root,here+'/api.raw.json'],stdout=subprocess.DEVNULL)
+api=json.loads(R('api.raw.json')); ex=json.loads(R('examples.json'))
+
+# ---------------------------------------------------------------- code colours
+KW='abstract as async await break catch class const continue data else enum extends extern final finally fn for if impl implements import in interface is let link macro match new override private protected public return static step struct super this self throw throws trait try unit unsafe value var while and or'.split()
+KW.remove('and');KW.remove('or')
+TY='int float bool string char void i8 i16 i32 i64 u8 u16 u32 u64 f32 f64 byte ptr'.split()
+TOK=re.compile(r'(?P<c>//[^\n]*|/\*.*?\*/)|(?P<s>r#".*?"#|r"[^"]*"|"(?:\\.|\{[^{}\n]*\}|[^"\\])*"|\'(?:\\.|[^\'\\])\')|(?P<n>\b\d[\w]*(?:\.\d+)?(?:e-?\d+)?)|(?P<w>[A-Za-z_]\w*)|(?P<o>.)',re.S)
+def hl(code):
+    out=[]
+    for m in TOK.finditer(code):
+        t=m.group(0); k=m.lastgroup; e=esc(t)
+        if k=='c': out.append(f'<i>{e}</i>')
+        elif k=='s': out.append(f'<s>{e}</s>')
+        elif k=='n' or t in('true','false','null','None'): out.append(f'<b>{e}</b>')
+        elif k=='w' and t in KW: out.append(f'<em>{e}</em>')
+        elif k=='w' and (t in TY or t[0].isupper()): out.append(f'<u>{e}</u>')
+        else: out.append(e)
+    return ''.join(out)
+def codeblock(code,lang,out=None):
+    c=hl(code.rstrip('\n')) if lang=='firefly' else esc(code.rstrip('\n'))
+    h=f'<div class="code"><pre><code>{c}</code></pre></div>'
+    if out and out.strip(): h+=f'<div class="out"><span>Output</span><pre>{esc(out.rstrip())}</pre></div>'
+    return h
+def md(txt):
+    keep=[]
+    def fence(m):
+        ind,info,code=m.group(1),m.group(2).strip(),m.group(3)
+        if ind: code=re.sub('(?m)^'+ind,'',code)
+        lang=(info.split() or ['text'])[0]
+        o=None
+        if lang=='firefly' and 'norun' not in info:
+            k=hashlib.sha1(code.encode()).hexdigest()[:12]
+            if k in ex: o=ex[k]['out']
+        keep.append(codeblock(code,lang,o)); return f'\n\n{ind}@@K{len(keep)-1}@@\n\n'
+    txt=re.sub(r'(?ms)^( *)```([^\n]*)\n(.*?)^ *```[ \t]*$',fence,txt)
+    # 2-space nested lists to 4
+    txt=re.sub(r'(?m)^( +)(?=[*-] )',lambda m:' '*(len(m.group(1))*2),txt)
+    txt=re.sub(r'(?m)^((?!\s*[*-] |\s*\||#|\s*\d+\. |>).+)\n(?=[*-] )',r'\1\n\n',txt)
+    # keep pipes inside inline code in tables
+    txt=re.sub(r'`[^`\n]*`',lambda m:m.group(0).replace('\\|','@@P@@'),txt)
+    h=markdown.markdown(txt,extensions=['tables','sane_lists'],output_format='html5')
+    h=h.replace('@@P@@','|')
+    h=re.sub(r'<p>\s*@@K(\d+)@@\s*</p>|@@K(\d+)@@',lambda m:keep[int(m.group(1) or m.group(2))],h)
+    h=re.sub(r'<table>',r'<div class="scroll"><table>',h).replace('</table>','</table></div>')
+    return h
+slug=lambda s:re.sub(r'-+','-',re.sub(r'[^a-z0-9]+','-',re.sub(r'<[^>]+>','',html.unescape(s)).lower())).strip('-') or 'x'
+
+pages=[]; ids=set()
+def page(id,group,title,lede,body,entries=()):
+    assert id not in ids,id; ids.add(id)
+    toc=[];used=set()
+    def h(m):
+        t=re.sub(r'<[^>]+>','',m.group(2)); a=slug(t); n=a;i=2
+        while n in used: n=f'{a}-{i}'; i+=1
+        used.add(n)
+        if m.group(1)=='2': toc.append([n,html.unescape(t)])
+        return f'<h{m.group(1)} id="{id}--{n}">{m.group(2)}</h{m.group(1)}>'
+    body=re.sub(r'<h([23])>(.*?)</h\1>',h,body,flags=re.S)
+    pages.append(dict(id=id,g=group,t=title,l=lede,h=body,toc=toc,e=list(entries)))
+
+# ---------------------------------------------------------------- handwritten pages
+def fill(name):
+    if name=='keywords':
+        w=sorted(set(KW)-{'self'}|{'null','true','false'}); return ' '.join(f'`{x}`' for x in w)
+    if name=='units':
+        names=dict(m='metre',s='second',kg='kilogram',A='ampere',K='kelvin',mol='mole',cd='candela',rad='radian',km='kilometre',cm='centimetre',mm='millimetre',um='micrometre',nm='nanometre',inch='inch',ft='foot',mi='mile',g='gram',mg='milligram',lb='pound',ms='millisecond',us='microsecond',ns='nanosecond',minute='minute',hour='hour',day='day',Hz='hertz',N='newton',J='joule',W='watt',Pa='pascal',C='coulomb',V='volt',deg='degree of angle',degC='degree Celsius',degF='degree Fahrenheit')
+        us=[x for m in api['mods'] if m['name']=='core' for x in m['items'] if x['kind']=='unit']; rows=[]
+        for u in us:
+            d=u['sig'][5:]
+            for n in (d.split(', ') if '=' not in d else [u['name']]): rows.append(f"| `{n}` | {names[n]} | {'base unit' if '=' not in d else '`'+d.split('= ')[1]+'`'} |")
+        return '| Unit | Name | Definition |\n|---|---|---|\n'+'\n'.join(rows)
+    if name=='errors':
+        src=S('src/explain.rs').replace('A few forms from Java, C# or JavaScript','A few forms from other languages'); o=''
+        for c,t,x in re.findall(r'code: "(E\d+)",.*?title: "(.*?)",\s*text: "((?:\\.|[^"\\])*)"',src,re.S):
+            x=x.replace('\\n','\n').replace('\\"','"').replace('\\\\','\\')
+            o+=f'\n\n## {c}: {t}\n\n'; buf=[]
+            def flush(b):
+                return '\n```firefly norun\n'+'\n'.join(b).strip('\n')+'\n```\n' if any(z.strip() for z in b) else ''
+            for l in x.split('\n'):
+                if l.startswith('  '): buf.append(l[2:])
+                elif not l.strip() and buf: buf.append('')
+                else:
+                    if buf: o+=flush(buf); buf=[]; o+='\n'
+                    o+=l+'\n'
+            o+=flush(buf)
+        return o
+    if name=='limits':
+        t=S('README.md'); t=t[t.index('## Not included'):]; t=t[t.index('\n')+1:t.index('\n## ')]
+        t=t.replace('runs on real Windows and macOS machines.','is meant to run on real Windows and macOS machines. It has not run yet.')
+        return '## What is missing or limited\n\nThis list comes from the '+VER+' release notes.\n'+cleanmd(t)
+def cleanmd(t):
+    t=re.sub(r'(?<![\w`])new (?=[A-Z]\w*(?:<[\w, ]+>)?\()','',t); t=re.sub(r'`new (?=[A-Z]\w*(?:<[\w, ]+>)?\()','`',t)
+    links={'gfx.md':'#guide-gfx','games.md':'#guide-games','ui.md':'#guide-ui','fullstack.md':'#guide-fullstack','modules.md':'#modules','server.md':'#guide-server','wasm.md':'#guide-wasm','cross.md':'#cross-compiling','ui-protocol.md':'#guide-window'}
+    def ln(m):
+        u=m.group(2)
+        if u.startswith('http'): return m.group(0)
+        b=u.split('/')[-1]; txt=m.group(1).strip('`'); txt={'gfx.md':'Game engine','docs/gfx.md':'Game engine'}.get(txt,txt)
+        if b in links:
+            nm={'#guide-gfx':'Game engine','#guide-games':'Games','#guide-ui':'Apps and websites','#guide-fullstack':'Full-stack websites','#modules':'Modules and projects','#guide-server':'Servers','#guide-wasm':'In the browser','#cross-compiling':'Cross-compiling','#guide-window':'Simple windows'}[links[b]]
+            return f'[{nm if txt.endswith(".md") else txt}]({links[b]})'
+        return m.group(1)
+    t=re.sub(r'\[([^\]\n]+)\]\(([^)\s]+)\)',ln,t)
+    for b,l in links.items():
+        t=re.sub(r'(?:see |See )?\(?`?docs/'+re.escape(b)+r'`?\)?',lambda m:f'see [the guide]({l})' if 'ee ' in m.group(0) else f'[the guide]({l})',t); t=re.sub(r'\bsee '+re.escape(b),f'see [the guide]({l})',t)
+    t=re.sub(r'where (?:Java/C#|Java) habits apply: ','',t)
+    parts=re.split(r'(`[^`\n]*`)',t)
+    return ''.join(p if i%2 else p.replace(' — ',', ').replace(' —\n',',\n').replace('\n— ','\n') for i,p in enumerate(parts))
+def hand(f):
+    for m in re.finditer(r'(?ms)^=== (.*?)\n(.*?)(?=^=== |\Z)',R(f)):
+        id,g,t,l=[x.strip() for x in m.group(1).split(' | ')]
+        b=re.sub(r'@@(\w+)@@',lambda k:fill(k.group(1)),m.group(2))
+        page(id,g,t,l,md(b))
+
+# ---------------------------------------------------------------- guides from the source's docs
+def sections(t,drop):
+    out=[];sk=False
+    for l in t.split('\n'):
+        m=re.match(r'^(##+) (.*)$',l)
+        if m and len(m.group(1))==2: sk=any(re.fullmatch(d,m.group(2)) for d in drop)
+        if not sk: out.append(l)
+    t='\n'.join(out); t=re.sub(r'(?m)^## \d+\. ','## ',t); return re.sub(r'(?m)^###+ ','### ',t)
+# shown first on a guide whose test results or timings are older than this release: update or empty at each release
+OLDER={'cross-compiling':'The test results on this page are from earlier versions. In 0.7.0, programs built for Windows, macOS and Linux ARM64 are untested.',
+ 'performance':'These times were measured with 0.6.0. They have not been measured again for 0.7.0.'}
+def guide(id,title,lede,f,drop=(),start=None,end=None):
+    t=S(f)
+    if start: i=t.index(start); t=t[i+len(start):]; t=t[t.index('\n'):]; 
+    if end: t=t[:t.index(end)]
+    t=re.sub(r'\A# .*\n','',t)
+    page(id,'Guides',title,lede,(f'<p><strong>{esc(OLDER[id])}</strong></p>' if id in OLDER else '')+md(cleanmd(sections(t,drop)).replace('```\nfirefly','```text\nfirefly')))
+DEV=['Implementation','How it works','Architecture','Tests','What was tested']
+
+hand('content/02-start.md'); hand('content/01-language.md')
+guide('guide-ui','Apps and websites','One set of components for desktop windows, web pages and server-made HTML.','docs/ui.md')
+guide('guide-window','Simple windows','A small window in a few lines, drawn again on every frame.','README.md',start='### Desktop GUI (immediate mode)',end='### Games: GPU engine')
+guide('guide-games','Games','Sound, physics, animation, tilemaps and everything else around the engine.','docs/games.md')
+guide('guide-gfx','Game engine','The window, the game loop, input, and drawing in 2D and 3D.','docs/gfx.md',drop=['.*[Ii]mplementation.*','.*[Rr]untime (boundary|contract|protocol).*','.*[Bb]uiltins.*','.*[Aa]rchitecture.*'])
+guide('guide-services','Servers and databases','HTTP, WebSockets, JSON, SQLite, PostgreSQL and logins.','README.md',start='### Back-end services',end='### C FFI')
+guide('guide-server','Server limits and speed','How the server behaves under load, and what you can tune.','docs/server.md',drop=['Tests'])
+guide('guide-fullstack','Full-stack websites','The browser, the server and the data they share, in one project.','docs/fullstack.md',drop=['Testing'])
+guide('guide-wasm','In the browser','Firefly programs as WebAssembly, and talking to JavaScript.','docs/wasm.md',drop=DEV)
+guide('cross-compiling','Cross-compiling','Programs for Windows, macOS and Linux ARM from one computer.','docs/cross.md',drop=['How it works'])
+guide('debugging','Debugging','Error messages, call stacks, and stepping through a program.','README.md',start='## Errors and debugging',end='## How it works')
+guide('repl','Trying things out','The interactive session: type a line, see the result.','README.md',start='### REPL',end='## Full-stack')
+guide('performance','Speed','Measured against Rust, with what is slower.','README.md',start='## Performance',end='## Memory and GC')
+guide('memory','Memory','How memory is cleaned up without making a game stutter.','README.md',start='## Memory and GC',end='## Platforms')
+
+# ---------------------------------------------------------------- library
+rules=[]
+for l in R('desc.txt').split('\n'):
+    if l.strip() and not l.startswith('#'):
+        k,_,v=l.partition(': ')
+        parts=re.findall(r'(?:\w+(?:<[^>]*>)?(?:\[\])?|\*)(?:\.[\w*]+)?',k)
+        for p in parts: rules.append((p,v))
+exact={p:v for p,v in rules if '*' not in p}; wild=[(p,v) for p,v in rules if '*' in p]
+def desc(own,nm):
+    k=f'{own}.{nm}' if own else nm
+    if k in exact: return exact[k]
+    for p,v in wild:
+        if own and fnmatch.fnmatchcase(k.replace('[','('),p.replace('[','(')): return v
+    if own and nm==own.split('<')[0]: return f'Creates a `{own}`.'
+    return ''
+inl=lambda s:re.sub(r'`([^`]+)`',lambda m:f'<code>{m.group(1)}</code>',esc(s))
+def docfmt(d):
+    """doc comment: prose, with indented lines as code"""
+    o='';code=[];p=[]
+    def fl():
+        nonlocal o,p,code
+        if p: o+='<p>'+inl(' '.join(p))+'</p>'; p=[]
+        if any(c.strip() for c in code): 
+            n=min(len(c)-len(c.lstrip()) for c in code if c.strip()); o+=codeblock('\n'.join(c[n:] for c in code).strip('\n'),'firefly'); 
+        code=[]
+    for l in d.split('\n'):
+        if re.match(r'\s{2,}\S',l) and not (p and not re.search(r'[({;=]',l)):
+            if p: fl()
+            code.append(l)
+        elif not l.strip(): fl()
+        else:
+            if code: fl()
+            p.append(l.strip())
+    fl(); return o
+def tidy(d):
+    d=re.sub(r'rt/src/\S+|\(?(?:see )?src/\S+\)?|\(?std/\w+\.ffx\)?|\(?docs/\S+\.md\S*\)?','',d); d=re.sub(r'\bnew ([A-Z]\w*\()',r'\1',d); d=re.sub(r'\(\s*:?\s+','(',d); return d.replace(' — ',', ')
+def signame(s): return re.sub(r'\s+',' ',s.replace('(self, ','(').replace('(self)','()')).strip()
+UND=[]
+stats=dict(entries=0,described=0)
+def row(sig,d,own,nm):
+    d=tidy(d) or desc(own,nm); stats['entries']+=1; stats['described']+=bool(d)
+    if not d: UND.append((own,nm))
+    return f'<li><code>{hl(sig)}</code>'+(f'<span>{inl(re.sub(chr(10)," ",d))}</span>' if d else '')+'</li>'
+def tyname(x): return x['name']
+bd=[l.split('|') for l in re.sub(r'\|\|','@@OR@@',R('builtin_desc.txt')).split('\n') if l.strip()]
+known={b[0].split('.')[-1] for b in bd}
+miss=[b['name'] for b in api['builtins'] if b['name'] not in known]; assert not miss,miss
+def libpage(id,title,lede,mods,intro=True):
+    o='';ent=[]
+    for mn in mods:
+        M=next(m for m in api['mods'] if m['name']==mn)
+        if intro and M['head']:
+            h=tidy(M['head']); h=h.split('\n'); h='\n'.join(h[1:] if len(h)>1 and len(h[0])<70 and not h[0].endswith('.') else h)
+            o+=docfmt(h.strip('\n'))
+        fns=[x for x in M['items'] if x['kind'] in('fn','const','var')]
+        types=[x for x in M['items'] if x['kind']=='type']
+        if fns:
+            o+=f'<h2>{"Functions" if len(mods)==1 else "Functions: "+NAMES.get(mn,mn)}</h2><ul class="api">'
+            for x in fns:
+                o+=row(signame(x['sig']),x['doc'],'',x['name']); ent.append([x['name'],signame(x['sig'])])
+            o+='</ul>'
+        for x in types:
+            nm=x['name']; stats['entries']+=1
+            d=tidy(x['doc']) or desc('',nm); stats['described']+=bool(d)
+            o+=f'<h2>{esc(nm)}</h2>'
+            if x['sig']!=nm: o+=f'<p class="decl"><code>{hl(signame(x["sig"]))}</code></p>'
+            if d: o+=docfmt(d)
+            ent.append([nm,x['sig'] if x['sig']!=nm else 'methods'])
+            mem=[y for y in x['members'] if '__' not in y[2].split('=')[0]]
+            ex_=[b for b in bd if b[0].startswith(nm+'.') and b[3]=='m:'+nm] if mn=='core' else []
+            grp=[('Create',[y for y in mem if y[0]=='c']),('Fields',[y for y in mem if y[0]=='f']),('Methods',[y for y in mem if y[0]=='m'])]
+            for lab,ys in grp:
+                if not ys and not(lab=='Methods' and ex_): continue
+                if sum(1 for _,z in grp if z)>1: o+=f'<h4>{lab}</h4>'
+                o+='<ul class="api">'
+                if lab=='Methods':
+                    for b in ex_: o+=row(b[1].replace('@@OR@@','||'),b[2],nm,b[0].split('.')[-1]); ent.append([b[0],b[1]])
+                for y in ys:
+                    sg=signame(y[2]); sg=re.sub(r'\s*=\s*__\w.*$','',sg)
+                    if y[0]=='f': sg=re.sub(r'\s*=.*$','',sg) if len(sg)>70 else sg
+                    o+=row(sg,y[3],nm,y[1])
+                    if y[0]!='c': ent.append([f'{nm}.{y[1]}',sg])
+                o+='</ul>'
+    page(id,'Library',title,lede,o,ent)
+NAMES=dict(components='widgets',style='styles',app='components and pages',time='dates',csv='CSV',regex='regular expressions',exceptions='throwing versions')
+# built-ins
+order=['output','text','numbers','collections','program','time','threads','memory','security','raw memory']
+T=dict(output='Output',text='Text',numbers='Numbers',collections='Collections',program='Program and files',time='Time',threads='Threads',memory='Memory',security='Security')
+T['raw memory']='Raw memory (inside unsafe)'
+extra=[('Looking at values',[('string type_name(x)','The name of its class.'),('List<string> fields(x)','The names of its fields.'),('List<string> methods(x)','The names of its methods.'),('string field_value(x, string name)','A field as text.'),('get_field(x, string name)','A field with its own type, taken from where the result goes.'),('void set_field(x, string name, value)','Changes a field.'),('bool is_instance(x, string name)','Checks the class by name.'),('string debug(x)','All fields as text.'),('Map<string, string> x.to_map()','All fields as a map of text.')]),
+('JSON',[('Json to_json(x)','Any value as JSON. `x.to_json()` does the same.'),('Result<T, string> from_json(json)','A value from JSON text or a `Json`. The type comes from where the result goes.'),('Result<T, string> T::from_json(json)','The same for a class you name.')]),
+('Units',[('float q.to(unit)','A quantity as a number in another unit.'),('string q.show(unit)','A quantity as text in another unit.')]),
+('Assembly',[('asm(string code)','Machine instructions. C backend only.'),('int asm_int(string code, ...)','Instructions that give an `int`.'),('float asm_float(string code, ...)','Instructions that give a `float`.')])]
+o='<p>These are part of the compiler and need no import. Methods of strings, lists, maps and arrays are on <a href="#lib-core">Text, lists and maps</a>.</p>';ent=[]
+for g in order:
+    o+=f'<h2>{T[g]}</h2><ul class="api">'
+    for b in bd:
+        if b[3]==g: o+=row(b[1],b[2],'',b[0]); ent.append([b[0],b[1]])
+    o+='</ul>'
+for t,rs in extra:
+    o+=f'<h2>{t}</h2><ul class="api">'
+    for s_,d in rs: o+=row(s_,d,'','?'); ent.append([re.search(r'(\w+)\(',s_).group(1),s_])
+    o+='</ul>'
+page('lib-builtins','Library','Built-in functions','Functions that are always there.',o,ent)
+libpage('lib-core','Text, lists and maps','Strings, collections, Option and Result, files, threads and basic maths.',['core'],intro=False)
+libpage('lib-exceptions','Exceptions','The built-in kinds of exception and the functions that throw them.',['exceptions'],intro=False)
+libpage('lib-time','Dates and times','Moments, durations and calendars.',['time'])
+libpage('lib-regex','Regular expressions','Searching text by pattern.',['regex'])
+libpage('lib-json','JSON','Reading and writing JSON.',['json'])
+libpage('lib-csv','CSV','Reading and writing tables as text.',['csv'])
+libpage('lib-compress','Compression','gzip and deflate.',['compress'])
+libpage('lib-cli','Command-line tools','Options, help texts and logging.',['cli'])
+libpage('lib-http','HTTP server and client','Serving and fetching over HTTP.',['http'])
+libpage('lib-websocket','WebSockets','Connections that stay open.',['websocket'])
+libpage('lib-web','Web requests from apps','Requests that do not block, in the browser and on the desktop.',['web'])
+libpage('lib-db','Databases','SQLite and PostgreSQL.',['db'])
+libpage('lib-auth','Logins and security','Passwords, sessions, tokens and checksums.',['auth'])
+libpage('lib-html','HTML','Building web pages in code.',['html'])
+libpage('lib-app','App components','Components, state, views, pages and windows.',['app'])
+libpage('lib-components','Widgets','Buttons, lists, menus, dialogs and drawing.',['components'])
+libpage('lib-style','Styles and themes','Looks shared between components.',['style'])
+libpage('lib-ui','Simple windows','The immediate-mode window and its canvas.',['ui'])
+libpage('lib-gfx','Game engine','Drawing, input, cameras, meshes and materials.',['gfx'])
+libpage('lib-game','Game kit','Tweens, timers, sprites, particles, scenes and tilemaps.',['game'])
+libpage('lib-physics2d','Physics in 2D','Bodies, collisions and rays.',['physics2d'])
+libpage('lib-physics3d','Physics in 3D','Bodies, collisions and rays.',['physics3d'])
+libpage('lib-model','3D models','glTF and OBJ models with animation.',['model'])
+libpage('lib-audio','Sound','Effects, music and the mixer.',['audio'])
+libpage('lib-assets','Game files','Loading images, sounds and models once.',['assets'])
+libpage('lib-math3d','Vectors and matrices','Vec2, Vec3, Vec4, Quat, Mat4 and Color.',['math3d'])
+libpage('lib-autodiff','Automatic differentiation','Exact derivatives. The one-input functions are under Text, lists and maps.',['autodiff'])
+libpage('lib-gc','Memory control','Tuning and measuring the garbage collector.',['gc'])
+hand('content/04-reference.md')
+
+# ---------------------------------------------------------------- timeline
+o='<ol class="tl">'
+for r in rel['releases']:
+    o+=f'<li{" class=next" if r.get("next") else ""}><div class="when"><strong>{r["v"]}</strong><span>{r["date"]}</span></div><div class="what"><h2>{esc(r["title"])}</h2><p>{inl(r["text"])}</p>'
+    for k,l in (('added','Planned' if r.get('next') else 'New'),('changed','Changed'),('fixed','Fixes' if not r.get('next') else 'Being fixed'),('removed','Removed')):
+        if r.get(k): o+=f'<h3>{l}</h3><ul>'+''.join(f'<li>{inl(x)}</li>' for x in r[k])+'</ul>'
+    if r.get('upgrade'): o+=f'<h3>Upgrading</h3><p>{inl(r["upgrade"])}</p>'
+    o+='</div></li>'
+page('timeline','Versions','Timeline','Every version of Firefly and what changed in it.',o+'</ol>')
+
+# ---------------------------------------------------------------- check links, write
+allids={p['id'] for p in pages}|{'home'}
+anchors={a for p in pages for a in re.findall(r' id="([^"]+)"',p['h'])}
+for p in pages:
+    for u in re.findall(r'href="#([^"]+)"',p['h']):
+        if u not in allids and u not in anchors: print('BROKEN LINK',p['id'],u)
+    if '@@' in p['h']: print('LEFTOVER',p['id'],re.findall(r'.{30}@@.{30}',p['h'])[:2])
+    txt=re.sub(r'<[^>]+>',' ',p['h'])
+    for w in ('Ratt','Java-','Java/'):
+        if w in txt: print('WORD',w,p['id'],txt[txt.index(w)-40:txt.index(w)+40])
+os.makedirs(here+'/dist',exist_ok=True)
+nav=[];
+for p in pages:
+    if not nav or nav[-1][0]!=p['g']: nav.append([p['g'],[]])
+    nav[-1][1].append((p['id'],p['t']))
+navh=''.join(f'<details{" open" if g in("Start","Language","Versions") else ""}><summary>{g}</summary>'+''.join(f'<a href="#{i}">{esc(t)}</a>' for i,t in ps)+'</details>' for g,ps in nav)
+json.dump({'version':VER,'pages':pages},open(here+'/dist/pages.json','w'),ensure_ascii=False,separators=(',',':'))
+last=[r for r in rel['releases'] if not r.get('next')]
+mini=''.join(f'<li><a href="#timeline"><strong>{r["v"]}</strong> {esc(r["title"])}</a><span>{r["date"]}</span></li>' for r in last)
+hero=re.search(r'```firefly home\n(.*?)```',R('content/00-home.md'),re.S).group(1)
+hx=ex[hashlib.sha1(hero.encode()).hexdigest()[:12]]
+t=R('shell.html')
+for k,v in dict(NAV=navh,VERSION=VER,RELEASES=mini,HERO=codeblock(hero,'firefly',hx['out']),DATE=last[0]['date'],COUNT=f"{stats['entries']:,}").items(): t=t.replace('{{'+k+'}}',v)
+open(here+'/dist/index.html','w').write(t)
+print(len(pages),'pages',stats,{f:os.path.getsize(here+'/dist/'+f) for f in os.listdir(here+'/dist')})
+
+from collections import defaultdict
+g=defaultdict(list)
+for o_,n_ in UND: g[o_].append(n_)
+open(here+'/undescribed.txt','w').write('\n'.join(f'{k}: '+' '.join(v) for k,v in g.items()))

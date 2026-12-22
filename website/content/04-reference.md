@@ -1,0 +1,161 @@
+=== cli | Reference | Command line | Every `firefly` command and option.
+`firefly app.ffx` is short for `firefly run app.ffx`.
+
+## Run
+
+| Command | What it does |
+|---|---|
+| `firefly run [file] [args]` | compiles in memory and runs; without a file, runs the project |
+| `firefly run --target wasm file` | builds for the browser and runs it in Node.js |
+| `firefly repl` | an interactive session |
+| `firefly watch [run\|test\|build] [file]` | runs again whenever a source file is saved |
+| `firefly check [file]` | checks types without running; reports up to 20 errors |
+| `firefly test [files]` | runs `tests/*.ffx` and every function named `void test_...()` |
+
+## Build
+
+| Command | What it does |
+|---|---|
+| `firefly build [file] [-o out]` | makes a native executable |
+| `firefly bundle [file] [-o out]` | makes one portable `.ffb` file |
+| `firefly package [file] [-o dist]` | makes ready-to-ship files; choose with `--targets host,web,ffb,windows-x64` |
+| `firefly emit-c [file] [-o out.c]` | shows the generated C code |
+| `firefly clean` | removes build output |
+
+| Option of `build` | What it does |
+|---|---|
+| `--backend c` or `cranelift` | the code generator; C is the default and makes the fastest programs |
+| `--target wasm` | a web page: `.wasm`, `.js` and `.html` |
+| `--target windows-x64` | another system: also `linux-x64-static`, `linux-arm64`, `windows-arm64`, `macos-x64`, `macos-arm64` |
+| `--native` | tunes for this computer's processor |
+| `--debug` | keeps everything a debugger needs |
+| `--no-trace` | leaves out call stacks for crashes |
+| `--no-bounds-checks` | faster, but a bad position is no longer caught |
+| `--export f,g` | makes functions callable from JavaScript |
+
+| Option of `bundle` | What it does |
+|---|---|
+| `--strip` | leaves out comments and indentation |
+| `--exe` | makes a native executable instead |
+| `--embed-compiler` | makes an executable that contains the compiler and your source |
+
+A `.ffb` file contains your source code.
+
+## Projects and packages
+
+| Command | What it does |
+|---|---|
+| `firefly new <name>` | a new project; add `--app`, `--game` or `--web` for a template |
+| `firefly init` | turns this folder into a project |
+| `firefly dev [--port N]` | for websites: builds the browser part, runs the server, rebuilds on changes |
+| `firefly add <name> [path\|git:url[#version]]` | adds a package |
+| `firefly install` | fetches the packages in `firefly.lock` |
+| `firefly update [name]` | moves packages to their newest version |
+| `firefly search <word>` | searches the package registry |
+
+## Tools
+
+| Command | What it does |
+|---|---|
+| `firefly fmt [--check] <files>` | tidies the layout of source files |
+| `firefly lint [--deny] [paths]` | warns about likely bugs. See [Lint rules](#lint). |
+| `firefly explain [code]` | explains an error. See [Error codes](#error-codes). |
+| `firefly upgrade [--check] [paths]` | rewrites older code to the current syntax |
+| `firefly profile [file] [-- args]` | shows the time spent in each function |
+| `firefly debug <file> [--break file:line]` | opens the program in gdb or lldb |
+| `firefly doc <files> [-o out.md]` | makes documentation from `///` comments |
+| `firefly docs-site [-o site]` | makes a website from the documentation in the release |
+| `firefly playground [--port N]` | a local page for trying out code |
+| `firefly lsp` | the language server for editors |
+| `firefly info` | version, platform and the tools it found |
+| `firefly --version`, `firefly --help` | version, list of commands |
+
+=== error-codes | Reference | Error codes | What the compiler's messages mean and how to fix them.
+`firefly explain E0004` prints the same text in the terminal. In the examples, "wrong" marks the line that causes the error.
+
+@@errors@@
+
+=== lint | Reference | Lint rules | Warnings from `firefly lint` about likely bugs and old style.
+| Code | Warns about |
+|---|---|
+| L001 | `new` before a constructor; it is not needed |
+| L002 | a local variable that is never used |
+| L003 | an import that is never used |
+| L004 | a value compared with itself, such as `x == x` |
+| L005 | an empty `catch` block, which hides the error |
+| L006 | names: types are `UpperCamelCase`, functions and variables start lower case |
+| L007 | old type syntax: `struct`, and `impl` blocks next to their class |
+| L008 | code after `return`, `break`, `continue` or `throw`, which never runs |
+
+Silence one line with a comment `// lint: allow L002`, or the whole file with `// lint: allow-file L002`. `firefly lint --deny` makes warnings fail the command, for automatic checks. `firefly upgrade` fixes L001 and L007.
+
+=== environment | Reference | Environment variables | Settings read from the environment.
+| Variable | What it does |
+|---|---|
+| `FIREFLY_HOME` | where Firefly keeps its own files; also searched for imports in `lib/` |
+| `FIREFLY_CACHE` | folder for the build cache |
+| `FIREFLY_REGISTRY` | the package registry: a git address or a folder |
+| `FIREFLY_LOG` | level for `Log`: `debug`, `info`, `warn`, `error` or `off` |
+| `FIREFLY_TRACE` | `0` switches off call stacks in error messages |
+| `FIREFLY_ZIG` | the zig program to use for browser and cross builds |
+| `FIREFLY_NODE` | the Node.js program for `run --target wasm` |
+| `FIREFLY_KEEP_C` | `1` keeps the generated C code next to the output |
+| `FIREFLY_CFLAGS`, `FIREFLY_CROSS_CFLAGS`, `FIREFLY_WASM_CFLAGS` | extra options for the C compiler |
+| `FIREFLY_WASM_STACK` | stack size in the browser, 16 MiB by default |
+| `FIREFLY_GC_MODE` | `incremental` or `stw` (stop everything while collecting) |
+| `FIREFLY_GC_TRIGGER` | how much to allocate before collecting, in percent of live memory |
+| `FIREFLY_GC_THRESHOLD` | heap size in bytes at which collection starts |
+| `FIREFLY_GC_STATS` | `1` prints a memory summary at the end |
+| `FIREFLY_UI_SNAPSHOT` | draws an app to a PNG file instead of a window |
+| `FIREFLY_UI_SCRIPT` | clicks and types in an app from a script, for tests |
+| `FIREFLY_UI_HEADLESS` | `1` runs an app without a window |
+| `FIREFLY_GFX_SNAPSHOT` | draws a game to a PNG file |
+| `FIREFLY_GFX_SCRIPT` | plays a game from a script |
+| `FIREFLY_GFX_FRAMES`, `FIREFLY_GFX_SCALE` | number of frames and screen scale for snapshots |
+| `FIREFLY_AUDIO_OUT` | records a game's sound to a WAV file |
+| `FIREFLY_CA_FILE` | certificates to trust for HTTPS |
+
+=== platforms | Reference | Platforms and limits | What has been tested, and what Firefly cannot do yet.
+A system counts as supported only after every test has run on a real machine of that kind.
+
+| System | Status in 0.7.0 |
+|---|---|
+| Linux x86-64 | supported: every test was run for this release |
+| Browser and Node (WebAssembly) | tested in Chrome and Node, on Linux |
+| Firefox and Safari | untested |
+| Linux ARM64 | untested; earlier versions ran only in an emulator |
+| Windows x64 | untested; earlier versions ran only under Wine, not on Windows |
+| macOS | untested; programs were built for it, but never run on a Mac |
+| Phones | not supported |
+
+@@limits@@
+
+=== versions | Reference | Versions and upgrades | What a version number promises, and how to move to a new one.
+Versions are written `major.minor.patch`.
+
+| Change | Before 1.0 | From 1.0 |
+|---|---|---|
+| **Patch**, 0.7.0 to 0.7.1 | fixes only; your programs keep working unless they relied on the bug | the same |
+| **Minor**, 0.7 to 0.8 | may change the language; every change is in the [timeline](#timeline) with what to do | only adds things |
+| **Major**, 1 to 2 | | may change the language |
+
+## Upgrading
+
+```text
+firefly upgrade --check     only list what would change
+firefly upgrade             rewrite the project's code
+```
+
+- `firefly upgrade` converts old code wherever its meaning is clear from the text. Running it twice does no harm.
+- What it cannot convert is listed for that version in the [timeline](#timeline).
+- Where possible, an old form keeps working for at least one more minor version, and `firefly lint` points it out.
+
+## What the promise covers
+
+- the language
+- the library, except names that start with `__`
+- the commands and options that `firefly --help` shows
+- the meaning of error codes, though the wording of a message may change
+- `.ffb` files: a newer Firefly runs files made by an older one
+
+It does not cover the C code Firefly generates, how objects are laid out in memory, how fast a program runs, or `unsafe` and `asm` code that depends on those.

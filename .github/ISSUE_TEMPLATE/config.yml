@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Documentation
+    url: https://backsourced.github.io/firefly/
+    about: The whole language, the library and guides

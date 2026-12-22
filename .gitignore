@@ -1,3 +1,6 @@
 target/
 rt/target/
 *.tar.gz
+website/api.raw.json
+website/undescribed.txt
+__pycache__/
