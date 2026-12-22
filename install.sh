@@ -13,7 +13,7 @@ bin="$here/target/release/firefly"
 mkdir -p "$home/bin" "$home/lib"
 cp "$bin" "$home/bin/firefly"
 # the standard library is compiled into the binary; copying it lets `import` find shared library files
-cp "$here"/src/std/*.firefly "$home/lib/" 2>/dev/null || true
+cp "$here"/src/std/*.ffx "$home/lib/" 2>/dev/null || true
 
 echo
 echo "Installed firefly -> $home/bin/firefly"
@@ -22,4 +22,4 @@ case ":$PATH:" in
   *) echo "Add this to your shell profile:"; echo "    export FIREFLY_HOME=\"$home\""; echo "    export PATH=\"\$FIREFLY_HOME/bin:\$PATH\"";;
 esac
 echo
-echo "Try it:   firefly run $here/examples/shapes.firefly"
+echo "Try it:   firefly run $here/examples/shapes.ffx"

@@ -1,7 +1,7 @@
 // A form: text fields, a dropdown, radio buttons, a checkbox and validation.
-//   firefly run examples/gui_form.firefly
+//   firefly run examples/gui_form.ffx
 //   FIREFLY_UI_SNAPSHOT=form.png FIREFLY_UI_SCRIPT="type:Your name=Ada Lovelace;type:Email=ada@example.com;click:Country" \
-//       firefly run examples/gui_form.firefly
+//       firefly run examples/gui_form.ffx
 
 string name = ""
 string email = ""

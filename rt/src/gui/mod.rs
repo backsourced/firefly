@@ -1,6 +1,6 @@
 //! GUI toolkit runtime: an immediate-mode UI core shared by every backend.
 //!
-//! The Firefly library (`src/std/ui.firefly`) calls the `__ui_*` builtins listed in
+//! The Firefly library (`src/std/ui.ffx`) calls the `__ui_*` builtins listed in
 //! `docs/ui-protocol.md`. This module keeps the per-app state (focus, pressed widget,
 //! open dropdown, theme), lays widgets out as nested rows/columns while the view runs,
 //! resolves mouse/keyboard input against the widgets, and records a display list.

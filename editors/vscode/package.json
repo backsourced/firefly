@@ -2,7 +2,7 @@
   "name": "firefly-lang",
   "displayName": "Firefly",
   "description": "Firefly language support: syntax highlighting, diagnostics, completion, hover, go to definition, formatting.",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "publisher": "firefly",
   "license": "MIT",
   "engines": { "vscode": "^1.80.0" },
@@ -13,12 +13,12 @@
     "languages": [{
       "id": "firefly",
       "aliases": ["Firefly", "firefly"],
-      "extensions": [".firefly", ".ffx"],
+      "extensions": [".ffx"],
       "configuration": "./language-configuration.json"
     }],
     "grammars": [{
       "language": "firefly",
-      "scopeName": "source.firefly",
+      "scopeName": "source.ffx",
       "path": "./syntaxes/firefly.tmLanguage.json"
     }],
     "configuration": {

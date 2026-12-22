@@ -1,6 +1,6 @@
 // A desktop app in a dozen lines: a counter with a dark-mode switch.
-//   firefly run examples/gui_counter.firefly
-//   FIREFLY_UI_SNAPSHOT=counter.png firefly run examples/gui_counter.firefly   (offscreen, saves a PNG)
+//   firefly run examples/gui_counter.ffx
+//   FIREFLY_UI_SNAPSHOT=counter.png firefly run examples/gui_counter.ffx   (offscreen, saves a PNG)
 
 int count = 0
 bool dark = false

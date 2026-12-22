@@ -3,8 +3,8 @@
 //!
 //! ```toml
 //! [web]
-//! client = "client/main.firefly"   # built to WebAssembly into <public>/app.{wasm,js}
-//! server = "server/main.firefly"   # run with the JIT by `dev`, built natively by `build`
+//! client = "client/main.ffx"   # built to WebAssembly into <public>/app.{wasm,js}
+//! server = "server/main.ffx"   # run with the JIT by `dev`, built natively by `build`
 //! public = "public"                # static files served by the server (index.html loads app.js)
 //! port = 8080                      # passed to the server as the PORT environment variable
 //! ```
@@ -32,7 +32,7 @@ pub fn find(start: &Path) -> Option<WebConfig> {
     let (root, m) = project::find_project(start)?;
     let text = std::fs::read_to_string(root.join("firefly.toml")).ok()?;
     let mut section = String::new();
-    let (mut client, mut server, mut public, mut port, mut any) = ("client/main.firefly".to_string(), "server/main.firefly".to_string(), "public".to_string(), 8080u16, false);
+    let (mut client, mut server, mut public, mut port, mut any) = ("client/main.ffx".to_string(), "server/main.ffx".to_string(), "public".to_string(), 8080u16, false);
     for raw in text.lines() {
         let line = project::strip_comment(raw).trim();
         if line.starts_with('[') && line.ends_with(']') {
@@ -114,7 +114,7 @@ fn rel(cfg: &WebConfig, p: &Path) -> String {
 
 // ------------------------------------------------------------------ dev server
 
-/// Newest modification time of the `.firefly` files under `dir` (recursively).
+/// Newest modification time of the `.ffx` files under `dir` (recursively).
 fn newest(dir: &Path, skip: &Path, acc: &mut Option<SystemTime>) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };
     for e in rd.flatten() {
@@ -127,7 +127,7 @@ fn newest(dir: &Path, skip: &Path, acc: &mut Option<SystemTime>) {
             if n != "dist" && n != "build" && n != "target" && n != "node_modules" {
                 newest(&p, skip, acc);
             }
-        } else if p.extension().map(|x| x == "firefly" || x == "toml").unwrap_or(false) {
+        } else if p.extension().map(|x| x == "ffx" || x == "toml").unwrap_or(false) {
             if let Ok(t) = e.metadata().and_then(|m| m.modified()) {
                 if acc.map(|a| t > a).unwrap_or(true) {
                     *acc = Some(t);
@@ -356,15 +356,15 @@ pub fn scaffold(dir: &Path, name: &str) -> Result<(), String> {
     w(
         "firefly.toml",
         format!(
-            "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nmain = \"server/main.firefly\"\n\n[web]\nclient = \"client/main.firefly\"\nserver = \"server/main.firefly\"\npublic = \"public\"\nport = 8080\n\n[dependencies]\n"
+            "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nmain = \"server/main.ffx\"\n\n[web]\nclient = \"client/main.ffx\"\nserver = \"server/main.ffx\"\npublic = \"public\"\nport = 8080\n\n[dependencies]\n"
         ),
     )?;
-    w("shared/model.firefly", MODEL.to_string())?;
-    w("server/main.firefly", SERVER.to_string())?;
-    w("client/main.firefly", CLIENT.replace("{name}", name))?;
+    w("shared/model.ffx", MODEL.to_string())?;
+    w("server/main.ffx", SERVER.to_string())?;
+    w("client/main.ffx", CLIENT.replace("{name}", name))?;
     w("public/index.html", INDEX.replace("{name}", name))?;
     w(
-        "tests/model.firefly",
+        "tests/model.ffx",
         "import \"../shared/model\"\n\nvoid test_round_trip() {\n    Todo t = Todo(1, \"x\", true)\n    assert(Todo::from_json(to_json(t)).unwrap() == t, \"JSON round trip\")\n}\n".to_string(),
     )?;
     w(".gitignore", ".firefly/\nbuild/\ndist/\npublic/app.js\npublic/app.wasm\n*.db\n".to_string())?;

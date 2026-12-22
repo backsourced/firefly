@@ -1,5 +1,5 @@
 // CPU-bound work split over 2 workers with parallel_for, versus the same work sequentially.
-// Usage: firefly run bench/parallel_sum.firefly   (or build it; prints times and the speedup)
+// Usage: firefly run bench/parallel_sum.ffx   (or build it; prints times and the speedup)
 float work(int lo, int hi) {
     float s = 0.0
     for i in lo..hi {

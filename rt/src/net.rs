@@ -1,4 +1,4 @@
-//! TCP sockets, HTTP/1.1 message framing and an HTTP(S) client, for `std/http.firefly`.
+//! TCP sockets, HTTP/1.1 message framing and an HTTP(S) client, for `std/http.ffx`.
 //!
 //! Sockets are integer handles into a runtime-side table. Every operation that can block
 //! (accept, connect, DNS, read, write) runs inside `crate::thread::blocking`, so other Firefly

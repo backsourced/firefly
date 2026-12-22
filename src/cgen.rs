@@ -197,7 +197,7 @@ fn first_line(body: &[TStmt]) -> Option<u32> {
 /// What the generated C carries for debuggers and stack traces.
 #[derive(Clone, Copy, Default)]
 pub struct CgOpts {
-    /// `#line` directives mapping the C code to the `.firefly` sources
+    /// `#line` directives mapping the C code to the `.ffx` sources
     pub lines: bool,
     /// readable names: functions `fn_<name>`, locals `<name>` (else `ff_<n>` / `v<n>`)
     pub names: bool,
@@ -1500,7 +1500,7 @@ pub fn build_c(prog: &Program, out: &Path, rt_lib: &[u8], native: bool, emit_c: 
     } else {
         cmd.arg("-O3");
         if crate::debuginfo::trace_on() {
-            // line tables only (no run-time cost): stack traces map back to .firefly lines
+            // line tables only (no run-time cost): stack traces map back to .ffx lines
             cmd.arg("-g1");
         }
     }

@@ -1,6 +1,6 @@
 # Firefly UI runtime protocol
 
-Firefly has one immediate-mode UI API (`src/std/ui.firefly`: `ui_app`, `Ui`, `Canvas`, `rgb`).
+Firefly has one immediate-mode UI API (`src/std/ui.ffx`: `ui_app`, `Ui`, `Canvas`, `rgb`).
 That library is a thin layer over the `__ui_*` builtins below; a backend implements exactly
 this list. The desktop backend lives in `rt/src/gui/` (core: `mod.rs`, window: `desktop.rs`,
 rasteriser: `paint.rs`). A browser backend implements the same list against the DOM.

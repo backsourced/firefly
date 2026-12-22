@@ -1,7 +1,7 @@
 //! Portable single-file programs.
 //!
-//! * `.ffx`  – a bundle of every source file of the program (it carries **source code**, not
-//!   machine code); runs anywhere Firefly is installed (`firefly app.ffx`, or `./app.ffx` on
+//! * `.ffb`  – a bundle of every source file of the program (it carries **source code**, not
+//!   machine code); runs anywhere Firefly is installed (`firefly app.ffb`, or `./app.ffb` on
 //!   Unix thanks to the `#!/usr/bin/env firefly` line). Format `FFX2`: a SHA-256 of the
 //!   payload is checked before running, so a truncated or corrupted file is refused (this is
 //!   integrity, not authenticity: anyone can edit a bundle and recompute the hash).
@@ -250,6 +250,17 @@ fn serialize_body(b: &Bundle) -> Vec<u8> {
         out.push(b'\n');
     }
     out
+}
+
+/// Does this file hold a bundle (recognised by its header, whatever the file is called)?
+pub fn is_bundle(mut data: &[u8]) -> bool {
+    if data.starts_with(b"#!") {
+        match data.iter().position(|&c| c == b'\n') {
+            Some(nl) => data = &data[nl + 1..],
+            None => return false,
+        }
+    }
+    data.starts_with(MAGIC) || data.starts_with(MAGIC_V1)
 }
 
 pub fn parse(mut data: &[u8]) -> Result<Bundle, String> {

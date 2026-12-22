@@ -540,7 +540,7 @@ impl Server {
 fn std_file() -> (String, String) {
     let dir = std::env::temp_dir().join("firefly-lsp");
     let _ = std::fs::create_dir_all(&dir);
-    let p = dir.join(format!("std-{}.firefly", driver::VERSION));
+    let p = dir.join(format!("std-{}.ffx", driver::VERSION));
     let _ = std::fs::write(&p, driver::PRELUDE);
     let ps = driver::display_path(&p);
     (path_to_uri(&ps), ps)

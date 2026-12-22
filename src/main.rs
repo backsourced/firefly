@@ -37,20 +37,20 @@ usage: firefly <command> [options]
 running
   run [file] [args...]      compile in memory (JIT) and run; without a file, runs the project's main
         --target wasm           build for WebAssembly and run it under Node.js
-  <file.firefly|.ffx> ...   same as `run`
+  <file.ffx|.ffb> ...       same as `run` (.ffx = source, .ffb = bundle)
   repl                      interactive session
 building
   build [file] [-o out]     native executable (default backend: C via gcc/clang -O3)
         --backend c|cranelift   choose the code generator
         --native                tune for this CPU (C: -march=native; Cranelift: AVX/BMI/FMA... as detected)
         --no-bounds-checks      drop array/list bounds checks in hot code (faster, unsafe)
-        --debug                 for gdb/lldb: -O0, full debug info mapped to .firefly lines (C backend)
+        --debug                 for gdb/lldb: -O0, full debug info mapped to .ffx lines (C backend)
         --no-trace              no stack traces on runtime errors (no -g1 line tables / frame pointers)
         --target wasm           WebAssembly: out.wasm + out.js (ES module) + out.html (needs zig)
         --target <os-arch>      cross-compile (needs zig): linux-x64-static, linux-arm64,
                                 windows-x64 (.exe), windows-arm64, macos-x64, macos-arm64
         --export f,g            (wasm) export these functions to JavaScript (or mark them `// @export`)
-  bundle [file] [-o out]    portable single file (.ffx, carries checksummed source): runs on any OS with Firefly
+  bundle [file] [-o out]    portable single file (.ffb, carries checksummed source): runs on any OS with Firefly
         --strip                 drop comments, doc comments and indentation from the sources
         --exe                   native executable compiled by the C backend (small; nothing else needed)
         --embed-compiler        executable = the Firefly compiler + your source (used automatically without a C compiler)
@@ -65,7 +65,7 @@ projects
   add <name> [path|git:url[#rev]]  add a dependency (name alone: look it up in the registry)
   install                   fetch dependencies (honours firefly.lock)   update [name]   move to newest versions
   search <term>             search the package registry (FIREFLY_REGISTRY)
-  test [files]              run tests/*.firefly (and every `void test_*()` function)
+  test [files]              run tests/*.ffx (and every `void test_*()` function)
   clean                     remove build output
 tools
   fmt [--check] <files>     format source code      doc <files> [-o out.md]   API docs from /// comments
@@ -95,8 +95,14 @@ fn entry(arg: Option<&String>) -> Result<PathBuf, String> {
 
 fn run_file(path: &Path, args: Vec<String>, timing: bool) -> ExitCode {
     let t0 = std::time::Instant::now();
-    if path.extension().map(|e| e == "ffx").unwrap_or(false) {
-        return match std::fs::read(path).map_err(|e| format!("cannot read '{}': {e}", path.display())).and_then(|d| bundle::run(&d, args)) {
+    // a bundle is recognised by its header (bundles made before 0.4.1 were named .ffx)
+    let head = std::fs::read(path).ok().filter(|d| bundle::is_bundle(d));
+    if path.extension().map(|e| e == "ffb").unwrap_or(false) || head.is_some() {
+        let data = match head {
+            Some(d) => Ok(d),
+            None => std::fs::read(path).map_err(|e| format!("cannot read '{}': {e}", path.display())),
+        };
+        return match data.and_then(|d| bundle::run(&d, args)) {
             Ok(code) => ExitCode::from(code as u8),
             Err(e) => fail(e),
         };
@@ -206,7 +212,7 @@ fn default_out(input: &Path, ext: &str) -> PathBuf {
     let stem = input.file_stem().map(|s| s.to_os_string()).unwrap_or_default();
     let mut dir = PathBuf::new();
     if let Some((root, m)) = project::find_project(input) {
-        if input.file_name().map(|n| n == "main.firefly").unwrap_or(false) {
+        if input.file_name().map(|n| n == "main.ffx").unwrap_or(false) {
             dir = root.join("build");
             let _ = std::fs::create_dir_all(&dir);
             return dir.join(format!("{}{ext}", m.name));
@@ -319,7 +325,7 @@ fn main() -> ExitCode {
                     Err(e) => fail(e),
                 },
                 "bundle" => {
-                    let out = o.out.clone().unwrap_or_else(|| if o.exe { driver::exe_path(default_out(&input, "")) } else { default_out(&input, ".ffx") });
+                    let out = o.out.clone().unwrap_or_else(|| if o.exe { driver::exe_path(default_out(&input, "")) } else { default_out(&input, ".ffb") });
                     let embed = o.exe && (o.embed_compiler || driver::find_cc().is_none());
                     if o.exe && !o.embed_compiler && embed {
                         eprintln!("note: no C compiler found, so the executable embeds the Firefly compiler and compiles the program at startup (install gcc or clang for a small native executable)");
@@ -546,7 +552,7 @@ fn main() -> ExitCode {
             tools::repl();
             ExitCode::SUCCESS
         }
-        f if (f.ends_with(".ffx") || f.ends_with(".firefly")) && Path::new(f).is_file() => run_file(Path::new(f), rest.to_vec(), false),
+        f if (f.ends_with(".ffx") || f.ends_with(".ffb") || f.ends_with(".firefly")) && Path::new(f).is_file() => run_file(Path::new(f), rest.to_vec(), false),
         _ => usage(),
     }
 }

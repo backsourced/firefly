@@ -1,7 +1,7 @@
 // expect: uncaught ValueError: negative
-// expect: at check (rt_trace_exception.firefly:9)
-// expect: at sum_checked (rt_trace_exception.firefly:15)
-// expect: at main (rt_trace_exception.firefly:19)
+// expect: at check (rt_trace_exception.ffx:9)
+// expect: at sum_checked (rt_trace_exception.ffx:15)
+// expect: at main (rt_trace_exception.ffx:19)
 // an uncaught exception shows where it was thrown, not where it surfaced
 
 int check(int v) throws {

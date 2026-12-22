@@ -1,6 +1,6 @@
 // posix-only: uses setenv, gmtime_r and timegm, which the Windows C library lacks
 // Richer C FFI against libc/libm only: strings, pointers, C-layout structs, callbacks
-// (runs on the JIT, Cranelift AOT and C back ends; variadics are in ffi_variadic.firefly).
+// (runs on the JIT, Cranelift AOT and C back ends; variadics are in ffi_variadic.ffx).
 link "m"
 
 extern int strlen(string s)

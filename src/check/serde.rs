@@ -2,7 +2,7 @@
 //!
 //! For every concrete type that is converted the checker synthesises one encoder
 //! `(T) -> Json` and one decoder `(__JsonDec, Json, string path) -> T` (cached per type, so
-//! recursive types work). Containers call the generic helpers in `std/serde.firefly` with a
+//! recursive types work). Containers call the generic helpers in `std/serde.ffx` with a
 //! closure over the element's encoder/decoder. Decoders never fail early: the first error is
 //! recorded (with its JSON path) in the `__JsonDec` state and a zero value is produced;
 //! `__jd_finish` turns the state into `Result<T, string>`.

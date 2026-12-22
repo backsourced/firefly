@@ -8,7 +8,7 @@ firefly new --web todo      # scaffold a project
 cd todo
 firefly dev                 # build the client, run the server on :8080, rebuild on changes
 firefly build               # deployable dist/: native server executable + public/
-firefly test                # tests/*.firefly (e.g. JSON round trips of the shared model)
+firefly test                # tests/*.ffx (e.g. JSON round trips of the shared model)
 ```
 
 ## Project layout
@@ -16,9 +16,9 @@ firefly test                # tests/*.firefly (e.g. JSON round trips of the shar
 ```
 todo/
   firefly.toml          [package] + [web] (below)
-  shared/model.firefly  types used by both sides: struct Todo { int id, string title, bool done }
-  server/main.firefly   HTTP API (std Server) + static files from public/
-  client/main.firefly   ui_app(...) UI that calls the API with fetch_json/post_json
+  shared/model.ffx  types used by both sides: struct Todo { int id, string title, bool done }
+  server/main.ffx   HTTP API (std Server) + static files from public/
+  client/main.ffx   ui_app(...) UI that calls the API with fetch_json/post_json
   public/index.html     the page; loads app.js (the built client)
   tests/
 ```
@@ -26,11 +26,11 @@ todo/
 ```toml
 [package]
 name = "todo"
-main = "server/main.firefly"     # what `firefly run` runs
+main = "server/main.ffx"     # what `firefly run` runs
 
 [web]
-client = "client/main.firefly"   # built to <public>/app.wasm + app.js
-server = "server/main.firefly"
+client = "client/main.ffx"   # built to <public>/app.wasm + app.js
+server = "server/main.ffx"
 public = "public"
 port = 8080                      # given to the server as the PORT environment variable
 ```
@@ -40,8 +40,8 @@ what makes `dev` and argument-less `build` treat the project as a web project.
 
 * **`firefly dev [--port N] [--once]`** builds the client into `public/` (the first build
   compiles the wasm runtime, about 30 s; later builds take well under a second), starts the
-  server with the JIT (`firefly run server/main.firefly`, working directory = project root,
-  `PORT` and `FIREFLY_DEV=1` set) and prints the URL. It polls the project's `.firefly` files
+  server with the JIT (`firefly run server/main.ffx`, working directory = project root,
+  `PORT` and `FIREFLY_DEV=1` set) and prints the URL. It polls the project's `.ffx` files
   and `firefly.toml`; on a change it rebuilds the client and restarts the server — reload the
   page. A client that fails to compile prints the error and keeps the previous build. `--once`
   builds and serves without watching.
@@ -88,7 +88,7 @@ instance (`Page<Todo>`); `List<T>::from_json` is not valid syntax, use the expec
 
 ## Non-blocking HTTP: `fetch`
 
-The same API in the browser and natively (std/web.firefly):
+The same API in the browser and natively (std/web.ffx):
 
 ```firefly
 fetch_json("/api/todos", resp -> {                  // GET, Accept: application/json
@@ -120,7 +120,7 @@ response arrived: connection refused, DNS, CORS, ...).
   before `fetch` returns. This keeps command-line clients and tests simple and deterministic.
 
 So the client of a full-stack app can also run as a native desktop app (`fetch_base(...)`, then
-`firefly run client/main.firefly`), and the same code can be tested natively.
+`firefly run client/main.ffx`), and the same code can be tested natively.
 
 **Implementation.** Callbacks live in a Firefly map keyed by request id (so the GC keeps them
 alive); the runtime only sees `__fetch_start(method, url, headers, body, deliver, background)`
@@ -137,8 +137,8 @@ that never touch Firefly values; results wait in a queue for the program's threa
 for deployment, checks its JSON API with curl, drives the page in headless Chrome when Chrome
 and playwright-core are available (add two to-dos, toggle one, delete one, reload, check that
 the state persisted in SQLite; `tests/fullstack/browser.mjs`) and checks `firefly dev --once`.
-`tests/programs/json_derive.firefly` (all backends, wasm included) and
-`tests/programs/fetch_native.firefly` (native) are golden tests.
+`tests/programs/json_derive.ffx` (all backends, wasm included) and
+`tests/programs/fetch_native.ffx` (native) are golden tests.
 
 ## Limitations
 

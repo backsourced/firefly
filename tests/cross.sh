@@ -1,6 +1,6 @@
 #!/bin/bash
 # Usage: tests/cross.sh [targets...]   (after `cargo build --release`; needs zig, see docs)
-# Cross-compiles every tests/programs/*.firefly (and, where runnable, examples/) for
+# Cross-compiles every tests/programs/*.ffx (and, where runnable, examples/) for
 # each target (default: linux-x64-static linux-arm64 windows-x64 macos-x64 macos-arm64) and
 #   - checks the executable format and architecture with `file`;
 #   - runs it where possible and compares stdout byte for byte with the .expected file:
@@ -42,10 +42,10 @@ for t in "${TARGETS[@]}"; do
   R=$(runner $t); P=$(fmt $t)
   built[$t]=0; ran[$t]=0; skipped[$t]=0
   [ "$R" = none ] && echo "== $t: build + format check only (no way to run it here)" || echo "== $t: build + run${R:+ via ${R##* }}"
-  progs=(tests/programs/*.firefly)
-  [ "$R" != none ] && progs+=(examples/*.firefly)
+  progs=(tests/programs/*.ffx)
+  [ "$R" != none ] && progs+=(examples/*.ffx)
   for f in "${progs[@]}"; do
-    b=$(basename $f .firefly); exp=${f%.firefly}.expected; merge=
+    b=$(basename $f .ffx); exp=${f%.ffx}.expected; merge=
     if [[ $f == examples/* ]]; then
       grep -q "^// no-autorun" $f && continue
       b=ex_$b; exp=$OUT/$b.ref; merge=1

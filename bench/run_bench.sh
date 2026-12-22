@@ -7,7 +7,7 @@ OUT=$(mktemp -d)
 best() { sort -n | head -1; }
 printf "%-8s %12s %12s %8s   %s\n" bench "firefly (ms)" "rust (ms)" ratio "outputs match"
 for n in fib matmul sieve mandel; do
-  $FIREFLY build $n.firefly -o $OUT/ff_$n >/dev/null || exit 1
+  $FIREFLY build $n.ffx -o $OUT/ff_$n >/dev/null || exit 1
   rustc -C opt-level=3 -o $OUT/rs_$n $n.rs 2>/dev/null || exit 1
   rt=(); rs=()
   for i in 1 2 3 4 5; do

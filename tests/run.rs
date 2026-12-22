@@ -12,7 +12,7 @@ fn programs_match_expected_output() {
     let mut n = 0;
     for entry in fs::read_dir(&dir).unwrap() {
         let p = entry.unwrap().path();
-        if p.extension().map_or(false, |e| e == "firefly") {
+        if p.extension().map_or(false, |e| e == "ffx") {
             let expected = fs::read_to_string(p.with_extension("expected")).unwrap();
             let out = firefly(&p);
             let stdout = String::from_utf8_lossy(&out.stdout);
@@ -30,7 +30,7 @@ fn errors_are_reported() {
     let mut n = 0;
     for entry in fs::read_dir(&dir).unwrap() {
         let p = entry.unwrap().path();
-        if p.extension().map_or(false, |e| e == "firefly") {
+        if p.extension().map_or(false, |e| e == "ffx") {
             let src = fs::read_to_string(&p).unwrap();
             // one or more leading `// expect: <substring>` lines (several errors in one file)
             let wants: Vec<String> = src.lines().take_while(|l| l.starts_with("// expect:")).map(|l| l.trim_start_matches("// expect:").trim().to_string()).collect();
@@ -55,7 +55,7 @@ fn compiled_executables_match_expected_output() {
     let mut n = 0;
     for entry in fs::read_dir(&dir).unwrap() {
         let p = entry.unwrap().path();
-        if p.extension().map_or(false, |e| e == "firefly") {
+        if p.extension().map_or(false, |e| e == "ffx") {
             let exe = tmp.join(p.file_stem().unwrap());
             let b = Command::new(env!("CARGO_BIN_EXE_firefly")).arg("build").arg(&p).arg("-o").arg(&exe).output().unwrap();
             assert!(b.status.success(), "build of {} failed: {}", p.display(), String::from_utf8_lossy(&b.stderr));
@@ -77,7 +77,7 @@ fn stack_traces_in_executables() {
     let tmp = std::env::temp_dir().join(format!("firefly-trace-test-{}", std::process::id()));
     fs::create_dir_all(&tmp).unwrap();
     for name in ["rt_trace", "rt_trace_exception"] {
-        let src = dir.join(format!("{name}.firefly"));
+        let src = dir.join(format!("{name}.ffx"));
         let text = fs::read_to_string(&src).unwrap();
         let wants: Vec<&str> = text.lines().take_while(|l| l.starts_with("// expect:")).map(|l| l.trim_start_matches("// expect:").trim()).collect();
         for (backend, extra) in [("c", None), ("cranelift", None), ("c", Some("--no-trace"))] {
@@ -112,7 +112,7 @@ fn debugger_maps_to_firefly_sources() {
         eprintln!("gdb not installed: skipped");
         return;
     }
-    let tmp = std::env::temp_dir().join(format!("firefly-debug-test-{}.firefly", std::process::id()));
+    let tmp = std::env::temp_dir().join(format!("firefly-debug-test-{}.ffx", std::process::id()));
     fs::write(&tmp, "int fib(int n) {\n    if n < 2 { return n }\n    int a = fib(n - 1)\n    int b = fib(n - 2)\n    return a + b\n}\nprint(fib(5))\n").unwrap();
     let file = tmp.file_name().unwrap().to_string_lossy().into_owned();
     let out = Command::new(env!("CARGO_BIN_EXE_firefly")).arg("debug").arg(&tmp).arg("--break").arg(format!("{file}:5")).arg("--batch").output().unwrap();

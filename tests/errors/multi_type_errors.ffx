@@ -1,7 +1,7 @@
-// expect: firefly:9:13
+// expect: ffx:9:13
 // expect: expected int, found string
 // expect: expected string, found int
-// expect: firefly:13:12
+// expect: ffx:13:12
 // expect: undefined function 'mystery'
 // expect: type 'List<int>' has no method 'lenn'
 // expect: 4 errors found

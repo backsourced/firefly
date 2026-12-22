@@ -1,10 +1,10 @@
 # Cross-compiling
 
 ```
-firefly build --target windows-x64 prog.firefly -o prog       # prog.exe
-firefly build --target linux-arm64 prog.firefly -o prog-arm64
-firefly build --target macos-arm64 prog.firefly -o prog-mac
-firefly build --target linux-x64-static prog.firefly           # portable static Linux binary
+firefly build --target windows-x64 prog.ffx -o prog       # prog.exe
+firefly build --target linux-arm64 prog.ffx -o prog-arm64
+firefly build --target macos-arm64 prog.ffx -o prog-mac
+firefly build --target linux-x64-static prog.ffx           # portable static Linux binary
 firefly info                                                   # lists the targets, says whether zig was found
 ```
 

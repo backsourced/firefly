@@ -1,4 +1,4 @@
-/* JSON support for std/json.firefly and the text helpers of the web libraries (a port of
+/* JSON support for std/json.ffx and the text helpers of the web libraries (a port of
  * rt/src/json.rs with identical output and error messages).
  * Tape: 0 null | 1 false | 2 true | 3 int, value | 4 float, bits | 5 string, index
  *       6 array, count, items... | 7 object, count, (key index, value)... */

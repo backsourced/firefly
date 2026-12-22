@@ -129,7 +129,7 @@ class Ui {
 // Set FIREFLY_UI_SNAPSHOT=out.png to render offscreen instead (no window) and save a PNG.
 void ui_app(string title, int width, int height, fn(Ui) -> void view) {
     Ui ui = new Ui()
-    // responses of `fetch` (std/web.firefly) are delivered at the start of a frame; while
+    // responses of `fetch` (std/web.ffx) are delivered at the start of a frame; while
     // requests are running natively the view keeps polling (about 60 times a second)
     __Fetch.ui_depth += 1
     __ui_run(title, width, height, () -> {

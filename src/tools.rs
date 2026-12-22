@@ -332,7 +332,7 @@ pub fn is_file(p: &str) -> bool {
 
 // ------------------------------------------------------------------ debugger
 
-/// `firefly debug prog.firefly [--break file:line|function]... [--lldb] [--batch] [-- args]`:
+/// `firefly debug prog.ffx [--break file:line|function]... [--lldb] [--batch] [-- args]`:
 /// build with the C backend in debug mode (`-O0 -g3`, `#line` directives, readable names)
 /// and start gdb (or lldb when gdb is missing or `--lldb` is given) with the breakpoints set.
 /// `--batch` runs non-interactively: stops at each breakpoint, prints the backtrace and the

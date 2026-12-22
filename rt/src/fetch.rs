@@ -1,4 +1,4 @@
-//! The non-blocking HTTP client behind `fetch` (src/std/web.firefly), native side.
+//! The non-blocking HTTP client behind `fetch` (src/std/web.ffx), native side.
 //!
 //! `firefly_fetch_start` either performs the request at once (`background == 0`: the program
 //! then delivers the result itself before `fetch` returns) or on a plain OS thread

@@ -85,7 +85,7 @@ if wait_http "http://127.0.0.1:$PORT/api/todos" && curl -s "http://127.0.0.1:$PO
 else
   bad "firefly dev"; cat $OUT/dev.log
 fi
-pkill -f "$OUT/todo/server/main.firefly" 2>/dev/null
+pkill -f "$OUT/todo/server/main.ffx" 2>/dev/null
 
 if [ $fail = 0 ]; then echo "fullstack: all passed"; else echo "fullstack: FAILED"; fi
 exit $fail

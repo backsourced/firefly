@@ -1,4 +1,4 @@
-/* Non-blocking HTTP client (`fetch`, src/std/web.firefly) on the wasm target.
+/* Non-blocking HTTP client (`fetch`, src/std/web.ffx) on the wasm target.
  *
  * firefly_fetch_start hands the request to JavaScript (web/glue.js, `fetch`) together with the
  * program's deliver closure, which stays pinned (a GC root) until JavaScript has called it.

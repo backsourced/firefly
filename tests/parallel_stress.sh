@@ -7,13 +7,13 @@ FIREFLY=${FIREFLY:-target/release/firefly}
 OUT=$(mktemp -d)
 fail=0
 for p in ${PROGRAMS:-threads async_await parallel parallel_gc http exceptions}; do
-  $FIREFLY build tests/programs/$p.firefly -o $OUT/$p --backend c >/dev/null || { echo "BUILD FAIL $p"; fail=1; continue; }
+  $FIREFLY build tests/programs/$p.ffx -o $OUT/$p --backend c >/dev/null || { echo "BUILD FAIL $p"; fail=1; continue; }
   for th in 4096 1; do
     for mode in jit c; do
       bad=0
       for i in $(seq $N); do
         if [ $mode = jit ]; then
-          FIREFLY_GC_THRESHOLD=$th timeout 300 $FIREFLY run tests/programs/$p.firefly >$OUT/out 2>$OUT/err
+          FIREFLY_GC_THRESHOLD=$th timeout 300 $FIREFLY run tests/programs/$p.ffx >$OUT/out 2>$OUT/err
         else
           FIREFLY_GC_THRESHOLD=$th timeout 300 $OUT/$p >$OUT/out 2>$OUT/err
         fi

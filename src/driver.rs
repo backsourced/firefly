@@ -9,20 +9,20 @@ use std::process::Command;
 /// The standard library: every file in `src/std/`, compiled into the binary as one prelude.
 /// (Add new library files to this list.)
 pub const PRELUDE: &str = concat!(
-    include_str!("std/core.firefly"),
+    include_str!("std/core.ffx"),
     "\n",
     // == std files (one line each) ==
-    include_str!("std/autodiff.firefly"),
+    include_str!("std/autodiff.ffx"),
     "\n",
-    include_str!("std/exceptions.firefly"), "\n",
-    include_str!("std/ui.firefly"),
+    include_str!("std/exceptions.ffx"), "\n",
+    include_str!("std/ui.ffx"),
     "\n",
-    include_str!("std/json.firefly"), "\n",
-    include_str!("std/db.firefly"), "\n",
-    include_str!("std/http.firefly"), "\n",
-    include_str!("std/html.firefly"), "\n",
-    include_str!("std/serde.firefly"), "\n",
-    include_str!("std/web.firefly"), "\n",
+    include_str!("std/json.ffx"), "\n",
+    include_str!("std/db.ffx"), "\n",
+    include_str!("std/http.ffx"), "\n",
+    include_str!("std/html.ffx"), "\n",
+    include_str!("std/serde.ffx"), "\n",
+    include_str!("std/web.ffx"), "\n",
 );
 pub const RT_LIB: &[u8] = include_bytes!(env!("FIREFLY_RT_LIB"));
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -43,7 +43,7 @@ pub struct DiskSource {
 fn with_ext(imp: &str) -> PathBuf {
     let mut p = PathBuf::from(imp);
     if p.extension().is_none() {
-        p.set_extension("firefly");
+        p.set_extension("ffx");
     }
     p
 }

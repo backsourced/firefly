@@ -9,17 +9,17 @@ and [Cranelift](https://cranelift.dev) — a WebAssembly target, and cross-compi
 Linux, Windows and macOS.
 
 ```
-firefly run    prog.firefly [args]     compile in memory and run (JIT)
-firefly build  prog.firefly -o prog    compile to one native executable
-firefly bundle prog.firefly -o app     one portable source file (.ffx), or --exe for a native binary
+firefly run    prog.ffx [args]     compile in memory and run (JIT)
+firefly build  prog.ffx -o prog    compile to one native executable
+firefly bundle prog.ffx -o app     one portable source file (.ffb), or --exe for a native binary
 firefly new    myapp                    start a project        firefly test    run tests/
 firefly repl                            interactive session    firefly fmt     format source
-firefly doc *.firefly -o api.md         API docs               firefly check   type-check only
-firefly emit-c prog.firefly             show the generated C   firefly info    toolchain & platform
-firefly debug  prog.firefly --break prog.firefly:12          debug build, opened in gdb (or lldb)
-firefly build --target wasm prog.firefly -o web/app   WebAssembly: app.wasm + app.js + app.html
+firefly doc *.ffx -o api.md         API docs               firefly check   type-check only
+firefly emit-c prog.ffx             show the generated C   firefly info    toolchain & platform
+firefly debug  prog.ffx --break prog.ffx:12          debug build, opened in gdb (or lldb)
+firefly build --target wasm prog.ffx -o web/app   WebAssembly: app.wasm + app.js + app.html
 firefly new --web app                   full-stack project      firefly dev     client + server, rebuilt on change
-firefly build --target windows-x64 app.firefly          cross-compile (also linux-arm64, macos-arm64, ...)
+firefly build --target windows-x64 app.ffx          cross-compile (also linux-arm64, macos-arm64, ...)
 firefly lsp                             language server (VS Code extension in editors/vscode)
 ```
 
@@ -33,7 +33,7 @@ cargo test --release           # programs, error messages, native executables, G
 ```
 
 Runs on Linux, macOS and Windows (x86-64 or ARM64). `firefly build` produces a binary for the
-machine it runs on; the portable `.ffx` bundle runs anywhere Firefly is installed. See
+machine it runs on; the portable `.ffb` bundle runs anywhere Firefly is installed. See
 [Platforms](#platforms) for what is tested.
 
 ## The language in one page
@@ -258,7 +258,7 @@ Widgets: `heading text button checkbox slider text_input select radio progress s
 spacer canvas`, `row`/`column` groups, `dark_mode`, `request_redraw` (animation), `close`.
 A real window (winit + softbuffer, X11/Wayland/Windows; software-rendered, own font) or
 headless: `FIREFLY_UI_SNAPSHOT=out.png` renders offscreen to a PNG and `FIREFLY_UI_SCRIPT=
-"click:+1;type:name=Ada"` drives the UI for tests. See `examples/gui_*.firefly` and
+"click:+1;type:name=Ada"` drives the UI for tests. See `examples/gui_*.ffx` and
 [`docs/ui-protocol.md`](docs/ui-protocol.md) (the runtime contract, also for a future web backend).
 ### Back-end services: HTTP, JSON, SQLite, HTML
 
@@ -287,7 +287,7 @@ Response r = http_get("http://localhost:8080/notes/1").unwrap()  // also http_po
 Json j = json_parse(r.body).unwrap()                    // j["a"][0].as_int(), j.pretty(), Json.object().set(...)
 ```
 
-`examples/todo_server.firefly` is a complete JSON + HTML to-do service. Middleware: `app.before`,
+`examples/todo_server.ffx` is a complete JSON + HTML to-do service. Middleware: `app.before`,
 `app.after`; cookies, query/form parsing; `render_template(tpl, vars)` fills `{{name}}` (escaped) and
 `{{{name}}}` (raw) placeholders (inside a string literal write them as `\{\{name\}\}`).
 
@@ -368,16 +368,16 @@ bool
 ## Full-stack: one language for the browser and the server
 
 ```
-firefly new --web todo   # shared/model.firefly, server/main.firefly, client/main.firefly, public/
+firefly new --web todo   # shared/model.ffx, server/main.ffx, client/main.ffx, public/
 cd todo && firefly dev   # client -> WebAssembly in public/, server on http://localhost:8080, rebuilt on change
 firefly build            # dist/: native server executable + public/ with the client
 ```
 
 ```firefly
-// shared/model.firefly — imported by both sides
+// shared/model.ffx — imported by both sides
 struct Todo { int id, string title, bool done }
 
-// server/main.firefly
+// server/main.ffx
 import "shared/model"
 app.get("/api/todos", req -> Response.json(to_json(todos)))
 app.post("/api/todos", req -> match NewTodo::from_json(req.body) {
@@ -385,7 +385,7 @@ app.post("/api/todos", req -> match NewTodo::from_json(req.body) {
     Err(e) => Response.bad_request(e)            // "$.title: expected a string, found null"
 })
 
-// client/main.firefly — runs in the browser
+// client/main.ffx — runs in the browser
 import "shared/model"
 fetch_json("/api/todos", resp -> {               // non-blocking; the UI redraws after the callback
     Result<List<Todo>, string> r = from_json(resp.body)
@@ -407,7 +407,7 @@ post_json("/api/todos", to_json(NewTodo(draft)), resp -> reload())
 ## Projects
 
 ```
-firefly new myapp        # scaffolds firefly.toml, src/main.firefly, src/lib.firefly, tests/
+firefly new myapp        # scaffolds firefly.toml, src/main.ffx, src/lib.ffx, tests/
 cd myapp
 firefly run              # runs the project's main
 firefly add mylib ../mylib          # or  git:https://host/mylib.git#v1.2  (tag, branch or commit)
@@ -415,18 +415,18 @@ firefly add mathx        # a name alone is looked up in the package registry
 firefly search plot      # search the registry
 firefly install          # fetch dependencies, pinned to the commits in firefly.lock
 firefly update [name]    # move git dependencies to their newest commit and rewrite firefly.lock
-firefly test             # runs tests/*.firefly and every `void test_*()` function
+firefly test             # runs tests/*.ffx and every `void test_*()` function
 firefly build -o myapp   # native build (writes build/myapp)
 firefly bundle --exe     # native executable from the C backend (no compiler inside)
-firefly bundle --strip   # .ffx without comments / doc comments / indentation
+firefly bundle --strip   # .ffb without comments / doc comments / indentation
 ```
 
-A `.ffx` bundle **carries source code** (every file of the program, plus a SHA-256 checksum
+A `.ffb` bundle **carries source code** (every file of the program, plus a SHA-256 checksum
 that is verified before running, so a truncated or corrupted bundle is refused — integrity, not
 secrecy or authenticity). It runs on any OS with Firefly installed. `--strip` removes comments,
 doc comments and indentation but renames nothing and keeps line breaks (error line numbers stay
 right); it is light minification, not obfuscation. `bundle --exe` compiles a native executable
-with the default C backend (e.g. 6.3 MB for `examples/physics.firefly`, 0.45 MB after `strip`,
+with the default C backend (e.g. 6.3 MB for `examples/physics.ffx`, 0.45 MB after `strip`,
 versus 77 MB for the old compiler-plus-source form). Without a C compiler it falls back to that
 old form automatically and says so; `--embed-compiler` asks for it explicitly.
 
@@ -438,7 +438,7 @@ or `registry = "<url>"` in `~/.firefly/config`. There is no central hosted regis
 first —, hover with signatures and `///` docs, completion, go to definition including into the
 standard library, document outline, formatting). `editors/vscode` is a VS Code extension using
 it (syntax highlighting, commands to run/build the current file); install the packaged
-`firefly-lang-0.4.0.vsix` with `code --install-extension`. `firefly fmt` fixes indentation,
+`firefly-lang-0.4.1.vsix` with `code --install-extension`. `firefly fmt` fixes indentation,
 blank lines and spacing inside lines (strings, chars and comments are left as written).
 
 `import "name"` pulls in another file; the importing file's directory, the project `src/`,
@@ -455,10 +455,10 @@ reported again. The language server (`firefly lsp`) shows the same list.
 
 ```
 error: expected int, found string
- --> app.firefly:2:13
+ --> app.ffx:2:13
 ...
 error: undefined function 'mystery'
- --> app.firefly:9:9
+ --> app.ffx:9:9
 ...
 2 errors found
 ```
@@ -470,11 +470,11 @@ library frames show as `(std)`:
 
 ```
 runtime error (line 12): index 5 is out of bounds for length 3
-  at boom (app.firefly:12)
-  at middle (app.firefly:15)
-  at main.<lambda> (app.firefly:19)
+  at boom (app.ffx:12)
+  at middle (app.ffx:15)
+  at main.<lambda> (app.ffx:19)
   at List.map (std)
-  at main (app.firefly:19)
+  at main (app.ffx:19)
 ```
 
 Nothing is recorded while the program runs: the stack is walked only when the error ends the
@@ -487,21 +487,21 @@ silences traces at run time. A runtime error caught by the HTTP server (turned i
 prints nothing. The WebAssembly target prints the message only.
 
 **Debuggers**: `firefly build --debug` (C backend) compiles with `-O0 -g3`; the debug info maps
-to the `.firefly` sources, functions are named `fn_<name>` (`fn_Point_norm`, the entry point is
+to the `.ffx` sources, functions are named `fn_<name>` (`fn_Point_norm`, the entry point is
 `firefly_user_main`) and locals keep their Firefly names. `firefly debug` builds that way and
 starts gdb (lldb if there is no gdb, or with `--lldb`):
 
 ```
-firefly debug app.firefly --break app.firefly:12 --break fib -- arg1 arg2
-firefly debug app.firefly --break app.firefly:5 --batch   # stop, print bt + locals, continue
+firefly debug app.ffx --break app.ffx:12 --break fib -- arg1 arg2
+firefly debug app.ffx --break app.ffx:5 --batch   # stop, print bt + locals, continue
 ```
 
 ```
-Thread 2 "app" hit Breakpoint 1, fn_fib (n=2) at app.firefly:5
+Thread 2 "app" hit Breakpoint 1, fn_fib (n=2) at app.ffx:5
 5	    return a + b
-#0  fn_fib (n=2) at app.firefly:5
-#1  fn_fib (n=3) at app.firefly:3
-#2  firefly_user_main () at app.firefly:10
+#0  fn_fib (n=2) at app.ffx:5
+#1  fn_fib (n=3) at app.ffx:3
+#2  firefly_user_main () at app.ffx:10
 (gdb) print a
 $1 = 1
 ```
@@ -593,9 +593,9 @@ in `src/driver.rs` (`link_libs`) rather than the language itself.
 
 ## WebAssembly
 
-`firefly build --target wasm prog.firefly -o out` writes `out.wasm`, `out.js` (an ES module
+`firefly build --target wasm prog.ffx -o out` writes `out.wasm`, `out.js` (an ES module
 that runs it in browsers and Node.js) and `out.html` (a page with a console panel);
-`firefly run --target wasm prog.firefly` runs it under Node. It needs zig as the C-to-Wasm
+`firefly run --target wasm prog.ffx` runs it under Node. It needs zig as the C-to-Wasm
 compiler (`zig` on PATH, `pip install ziglang`, or `FIREFLY_ZIG`). Output is byte-identical
 to native builds for every test program that does not use threads, sockets or SQLite (those
 are rejected with a clear error); JSON works, and GUI programs (`ui_app`) run in the page on
@@ -608,10 +608,10 @@ limitations: [docs/wasm.md](docs/wasm.md). Tests: `tests/wasm.sh`; benchmarks:
 ## Cross-compiling
 
 ```
-firefly build --target windows-x64 app.firefly -o app      # app.exe
-firefly build --target linux-arm64 app.firefly -o app-arm64
-firefly build --target macos-arm64 app.firefly -o app-mac   # also macos-x64, windows-arm64
-firefly build --target linux-x64-static app.firefly        # fully static, runs on any x86-64 Linux
+firefly build --target windows-x64 app.ffx -o app      # app.exe
+firefly build --target linux-arm64 app.ffx -o app-arm64
+firefly build --target macos-arm64 app.ffx -o app-mac   # also macos-x64, windows-arm64
+firefly build --target linux-x64-static app.ffx        # fully static, runs on any x86-64 Linux
 ```
 
 zig (`zig` on PATH, `pip install ziglang`, or `FIREFLY_ZIG`) is the cross C compiler, linker
@@ -681,7 +681,7 @@ Details: [docs/cross.md](docs/cross.md).
 src/            compiler: lexer, macros, parser, checker (src/check/), HIR, codegen.rs (Cranelift), cgen.rs (C)
 rt/             runtime: GC, threads, collections, strings, I/O (linked into every native binary)
 rt-c/           the runtime in C (wasm and cross targets)     web/  JS glue, page template, DOM UI backend
-src/std/*.firefly     standard library written in Firefly (collections, units, autodiff, concurrency, GUI, HTTP, JSON, SQL, HTML)
+src/std/*.ffx     standard library written in Firefly (collections, units, autodiff, concurrency, GUI, HTTP, JSON, SQL, HTML)
 editors/vscode/ VS Code extension      docs/  ui-protocol, wasm, cross, fullstack
 examples/       sample programs      tests/programs/  golden-output tests      tests/errors/  expected errors
 bench/          benchmarks vs Rust

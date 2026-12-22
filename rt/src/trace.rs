@@ -3,8 +3,8 @@
 //!
 //! ```text
 //! runtime error (line 9): index 5 is out of bounds for length 3
-//!   at boom (prog.firefly:9)
-//!   at main (prog.firefly:17)
+//!   at boom (prog.ffx:9)
+//!   at main (prog.ffx:17)
 //! ```
 //!
 //! Nothing is recorded while the program runs (zero cost on the hot path); the stack is walked
@@ -15,7 +15,7 @@
 //!   registers each function's address range, name and call-site line table (`register_code`,
 //!   or `firefly_trace_init` with a table in the executable). The walk starts with the system
 //!   unwinder (through the runtime's Rust frames) and continues along the frame-pointer chain.
-//! * C-backend executables carry DWARF line tables that map to the `.firefly` sources
+//! * C-backend executables carry DWARF line tables that map to the `.ffx` sources
 //!   (`#line` directives, `-g1`): the standard library's backtrace symbolizer resolves them and
 //!   `firefly_trace_names` maps C symbol names back to Firefly names.
 //!
@@ -209,7 +209,7 @@ fn capture() -> Captured {
 }
 
 /// Frames of a backtrace taken by the standard library (C backend): keep those whose source
-/// is a `.firefly` file, innermost first.
+/// is a `.ffx` file, innermost first.
 fn std_frames(bt: &std::backtrace::Backtrace) -> Vec<Frame> {
     let text = format!("{bt}");
     let t = TABLES.read().unwrap_or_else(|e| e.into_inner());
@@ -229,7 +229,7 @@ fn std_frames(bt: &std::backtrace::Backtrace) -> Vec<Frame> {
                 _ => continue,
             };
             let std_lib = path == "<std>" || path.ends_with("/<std>");
-            if !path.ends_with(".firefly") && !std_lib {
+            if !(path.ends_with(".ffx") || path.ends_with(".firefly")) && !std_lib {
                 continue;
             }
             let shown = match t.cnames.as_ref().and_then(|m| m.get(&n)) {

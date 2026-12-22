@@ -5,8 +5,8 @@
 5 42
 -1 17
 9
-[macros_hygiene.firefly:47] hello 1 2.5
-[macros_hygiene.firefly:48]
+[macros_hygiene.ffx:47] hello 1 2.5
+[macros_hygiene.ffx:48]
 3 1
 12 caller's e
 -1 caller's e

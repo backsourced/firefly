@@ -1,8 +1,8 @@
 # WebAssembly target
 
 ```
-firefly build --target wasm prog.firefly -o out     # out.wasm + out.js + out.html
-firefly run   --target wasm prog.firefly [args...]  # build to a temp dir and run under Node.js
+firefly build --target wasm prog.ffx -o out     # out.wasm + out.js + out.html
+firefly run   --target wasm prog.ffx [args...]  # build to a temp dir and run under Node.js
 firefly info                                        # shows whether the wasm toolchain was found
 ```
 
@@ -118,7 +118,7 @@ reads one, `app.pin(p)` / `app.unpin(p)` keep a value alive while JavaScript hol
 
 ## GUI programs in the browser
 
-The UI library (`src/std/ui.firefly`, protocol in docs/ui-protocol.md) runs unchanged; the
+The UI library (`src/std/ui.ffx`, protocol in docs/ui-protocol.md) runs unchanged; the
 three GUI examples were tested in headless Chrome by clicking, typing, selecting and sliding
 (`tests/wasm/gui_browser.mjs`). The backend is `web/ui.js`, embedded into `out.js` when a
 program uses the library; the runtime's 35 `__ui_*` builtins (`rt-c/ui.c`) are imports from

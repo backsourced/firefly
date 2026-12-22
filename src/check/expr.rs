@@ -57,7 +57,7 @@ impl Checker {
                 return Ok(mk(TK::Call(FnRef::Pending(decl, targs), vec![arg]), r, line));
             }
         }
-        // plain values (and lists of them) convert to `Json` (std/json.firefly)
+        // plain values (and lists of them) convert to `Json` (std/json.ffx)
         if matches!(&t, Ty::Adt(n, a) if n == "Json" && a.is_empty()) {
             let conv = match &from {
                 Ty::Int => Some("__json_from_int"),

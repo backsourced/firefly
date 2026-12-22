@@ -29,7 +29,7 @@ pub fn strip_comment(line: &str) -> &str {
 }
 
 pub fn parse_manifest(text: &str) -> Result<Manifest, String> {
-    let mut m = Manifest { main: "src/main.firefly".into(), version: "0.1.0".into(), ..Default::default() };
+    let mut m = Manifest { main: "src/main.ffx".into(), version: "0.1.0".into(), ..Default::default() };
     let mut section = String::new();
     for (n, raw) in text.lines().enumerate() {
         let line = strip_comment(raw).trim();
@@ -137,10 +137,10 @@ pub fn scaffold(dir: &Path, name: &str) -> Result<(), String> {
         std::fs::create_dir_all(dir.join(sub)).map_err(|e| e.to_string())?;
     }
     let w = |p: &str, c: String| std::fs::write(dir.join(p), c).map_err(|e| e.to_string());
-    w("firefly.toml", format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nmain = \"src/main.firefly\"\n\n[dependencies]\n# mylib = \"../mylib\"\n# other = \"git:https://example.com/other.git\"\n"))?;
-    w("src/main.firefly", "import \"lib\"\n\nprint(greet(\"world\"))\n".to_string())?;
-    w("src/lib.firefly", LIB_TEMPLATE.to_string())?;
-    w("tests/basic.firefly", TEST_TEMPLATE.to_string())?;
+    w("firefly.toml", format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nmain = \"src/main.ffx\"\n\n[dependencies]\n# mylib = \"../mylib\"\n# other = \"git:https://example.com/other.git\"\n"))?;
+    w("src/main.ffx", "import \"lib\"\n\nprint(greet(\"world\"))\n".to_string())?;
+    w("src/lib.ffx", LIB_TEMPLATE.to_string())?;
+    w("tests/basic.ffx", TEST_TEMPLATE.to_string())?;
     w(".gitignore", ".firefly/\nbuild/\n".to_string())?;
     let _ = MAIN_TEMPLATE;
     Ok(())
@@ -358,7 +358,7 @@ pub fn run_tests(files: &[PathBuf]) -> bool {
         } else {
             let abs = f.canonicalize().unwrap_or_else(|_| f.clone());
             for t in fns {
-                let runner = tmp.join(format!("{t}.firefly"));
+                let runner = tmp.join(format!("{t}.ffx"));
                 let _ = std::fs::write(&runner, format!("import \"{}\"\n{t}()\n", driver::display_path(&abs)));
                 let r = match run_child(&runner) {
                     Ok((0, _, _)) => Outcome { ok: true, detail: String::new() },
@@ -388,7 +388,7 @@ pub fn run_tests(files: &[PathBuf]) -> bool {
 
 pub fn discover_tests(root: &Path) -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = std::fs::read_dir(root.join("tests"))
-        .map(|rd| rd.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.extension().map(|x| x == "firefly").unwrap_or(false)).collect())
+        .map(|rd| rd.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.extension().map(|x| x == "ffx").unwrap_or(false)).collect())
         .unwrap_or_default();
     v.sort();
     v

@@ -1,7 +1,7 @@
 // Interactive physics plot: a damped harmonic oscillator, x(t) = e^(-ζωt) cos(ω_d t).
 // Drag the sliders to change damping and frequency; tick "Animate" to watch the mass move.
-//   firefly run examples/gui_plot.firefly
-//   FIREFLY_UI_SNAPSHOT=plot.png firefly run examples/gui_plot.firefly
+//   firefly run examples/gui_plot.ffx
+//   FIREFLY_UI_SNAPSHOT=plot.png firefly run examples/gui_plot.ffx
 
 float zeta = 0.15
 float omega = 6.0

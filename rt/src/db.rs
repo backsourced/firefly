@@ -1,4 +1,4 @@
-//! SQLite (bundled through `rusqlite`) for `std/db.firefly`.
+//! SQLite (bundled through `rusqlite`) for `std/db.ffx`.
 //!
 //! Connections are integer handles. Parameters arrive as three parallel lists (kinds, int/float
 //! bits, strings); query results go back as a tape of ints plus a list of strings:

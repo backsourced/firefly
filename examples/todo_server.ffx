@@ -1,7 +1,7 @@
 // no-autorun (starts a server)
 // A to-do service: JSON REST API on SQLite plus a server-rendered HTML page.
 //
-//   firefly run examples/todo_server.firefly          (PORT and TODO_DB env vars are optional)
+//   firefly run examples/todo_server.ffx          (PORT and TODO_DB env vars are optional)
 //   curl localhost:8080/api/todos
 //   curl -X POST localhost:8080/api/todos -d '{"title": "write docs"}'
 //   curl -X POST localhost:8080/api/todos/1/toggle

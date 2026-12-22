@@ -11,7 +11,7 @@ function fireflyPath() {
 function runInTerminal(args) {
   const ed = vscode.window.activeTextEditor;
   if (!ed || ed.document.languageId !== 'firefly') {
-    vscode.window.showErrorMessage('Open a .firefly file first.');
+    vscode.window.showErrorMessage('Open a .ffx file first.');
     return;
   }
   ed.document.save().then(() => {

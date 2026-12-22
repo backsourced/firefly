@@ -1,4 +1,4 @@
-//! JSON support for `std/json.firefly`, plus small text helpers used by the web libraries
+//! JSON support for `std/json.ffx`, plus small text helpers used by the web libraries
 //! (fast concatenation of many pieces, HTML escaping, URL decoding).
 //!
 //! Parsing produces a flat "tape" (a list of ints) and a list of strings, which the Firefly
