@@ -111,7 +111,7 @@ main{padding:52px 48px 96px;margin:0 auto;width:100%}}
 .pick{display:flex;gap:4px;padding:0 10px;background:var(--side);position:relative}
 .pick button,.route button,.tabs>div:first-child button{font:16px var(--sans);min-height:46px;padding:0 14px;background:none;border:0;border-bottom:2px solid transparent;color:var(--mut);cursor:pointer;transition:color .15s,border-color .25s}
 .pick button:hover,.route button:hover,.tabs>div:first-child button:hover{color:var(--hi)}
-.pick [aria-selected=true],.route [aria-pressed=true],.tabs [aria-pressed=true]{color:var(--gold);border-color:var(--gold)}
+.pick [aria-selected=true],.route [aria-pressed=true],.tabs>div:first-child button[aria-pressed=true]{color:var(--gold);border-color:var(--gold)}
 .show{display:grid;grid-template-columns:minmax(0,1fr)}.show[hidden]{display:none}
 .src>p,.res>p{font-size:15px;color:var(--mut);margin:0;padding:12px 18px 4px;max-width:none}
 .src .code{margin:0}.src pre{max-height:380px;overflow:auto;padding-top:8px;border-radius:0}
