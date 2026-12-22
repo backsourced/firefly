@@ -16,7 +16,7 @@ privately with "Report a vulnerability" on the
 
 Open an issue before you write code. Say what you are trying to do, how you do it today, and show how
 the new code would look. Firefly aims for written-out types, little boilerplate, and code a beginner
-can read. A change that breaks existing programs needs a rule in `firefly upgrade` that converts them.
+can read. A change that breaks existing programs needs a rule in `firefly upgrade <folder>` that converts them.
 
 Good places to start are the [known gaps](README.md#not-included-honest-list) and testing on
 **Windows, macOS and ARM64**, where Firefly does not fully work yet.

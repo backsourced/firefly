@@ -1,4 +1,4 @@
-# Firefly 0.7
+# Firefly 0.8
 
 **[Documentation](https://backsourced.github.io/firefly/)** · [Releases](https://github.com/backsourced/firefly/releases) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
 
@@ -32,6 +32,11 @@ firefly build --target windows-x64 app.ffx          cross-compile (also linux-ar
 firefly lsp                             language server (VS Code extension in editors/vscode)
 ```
 
+## New in 0.8
+
+`firefly upgrade` fetches and installs the newest version from the
+[repository](https://github.com/backsourced/firefly/releases).
+
 ## New in 0.7
 
 0.7 is about reliability. The [changelog](CHANGELOG.md) has the full list and the upgrade steps.
@@ -55,7 +60,8 @@ firefly lsp                             language server (VS Code extension in ed
     replace `struct` + `impl`;
   * `[1, 2, 3]` is a `List`;
   * raw strings `r"..."`;
-  * `firefly upgrade` rewrites older code, including the code blocks in Markdown docs.
+  * `firefly upgrade` installs the newest Firefly; `firefly upgrade <folder>` rewrites older code,
+    including the code blocks in Markdown docs.
 * **Clearer errors:** every common error has a code (`error[E0004]`) with `firefly explain`, and
   suggestions such as "did you mean `total`?" for names, types, fields and methods.
 * **Tools:**
@@ -109,7 +115,7 @@ Get `firefly-linux-x64.tar.gz` from the [latest release](https://github.com/back
 
 ```
 tar xf firefly-linux-x64.tar.gz
-cd firefly-v0.7.1-linux-x64
+cd firefly-v0.8.0-linux-x64
 ./install.sh                   # into ~/.firefly; prints the PATH line to add, if needed
 firefly --version
 ```
@@ -784,7 +790,7 @@ or `registry = "<url>"` in `~/.firefly/config`. There is no central hosted regis
 first —, hover with signatures and `///` docs, completion, go to definition including into the
 standard library, document outline, formatting). `editors/vscode` is a VS Code extension using
 it (syntax highlighting, commands to run/build the current file); install the packaged
-`firefly-lang-0.7.1.vsix` with `code --install-extension`. `firefly fmt` fixes indentation,
+`firefly-lang-0.8.0.vsix` with `code --install-extension`. `firefly fmt` fixes indentation,
 blank lines and spacing inside lines (strings, chars and comments are left as written).
 
 ### Modules
@@ -823,7 +829,8 @@ dependency and `$FIREFLY_HOME/lib`.
 | `firefly watch [run\|test] [file]` | re-run whenever a source file is saved |
 | `firefly lint [--deny]` | warnings: unused variables and imports, unreachable code, empty `catch`, self-comparison, naming, old syntax (`// lint: allow L002` silences one line) |
 | `firefly explain E0004` | the long explanation of an error code, with a wrong and a right example |
-| `firefly upgrade [--check]` | rewrite code (and Markdown code blocks) written for older Firefly versions |
+| `firefly upgrade [--check]` | install the newest Firefly from its repository (`--check`: only say if there is one) |
+| `firefly upgrade [--check] <paths>` | rewrite code (and Markdown code blocks) written for older Firefly versions |
 | `firefly profile [file]` | run an instrumented build and print self time, total time and call counts per function |
 | `firefly package [--targets host,web,ffb,windows-x64]` | ready-to-ship files: Linux `.tar.gz` + `.deb`, macOS `.app` (zipped), Windows zip, a web zip, the `.ffb` |
 | `firefly bundle app.ffx -o app.ffb` | one portable file; the first run builds a native copy into the cache, later runs start it directly |
@@ -832,7 +839,7 @@ dependency and `$FIREFLY_HOME/lib`.
 | `firefly fmt`, `firefly doc`, `firefly repl`, `firefly lsp` | formatter, API docs, interactive session, language server |
 | `firefly debug file.ffx` | a debug build in gdb/lldb; in VS Code, press F5 on a `.ffx` file (type "Firefly") |
 
-The VS Code extension (`editors/vscode`, `firefly-lang-0.7.1.vsix`) provides:
+The VS Code extension (`editors/vscode`, `firefly-lang-0.8.0.vsix`) provides:
 
 * highlighting, completion, hover, go-to-definition, find references, rename;
 * quick fixes, parameter hints, formatting;
@@ -1146,7 +1153,7 @@ Details: [docs/cross.md](docs/cross.md).
   * Arrays (`int[]`) and `List` are two types with the same methods: arrays are fixed-size and
     compact, lists grow. An untyped `[...]` is a `List`; `.to_list()` and `.to_array()` convert.
   * There are no map literals, no `do ... while` and no `a ? b : c`.
-  * `new` is still accepted; `firefly lint` flags it and `firefly upgrade` removes it.
+  * `new` is still accepted; `firefly lint` flags it and `firefly upgrade <folder>` removes it.
 * **Tools**:
   * Rename and find-references in the editor match names, not meanings: two different things
     with the same name in one project are renamed together.

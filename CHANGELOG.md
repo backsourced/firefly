@@ -3,6 +3,28 @@
 All notable changes to Firefly. Versions follow the rules in
 [docs/compatibility.md](docs/compatibility.md).
 
+## 0.8.0 (2026-12-22): updates itself
+
+No change to the language or the standard library. No code needs converting.
+
+### Upgrading
+
+0.7.1 and older cannot update themselves yet. Install 0.8.0 once by hand: unpack
+`firefly-v0.8.0-linux-x64.tar.gz` and run `./install.sh`. From then on, `firefly upgrade` is enough.
+
+### New
+
+* **`firefly upgrade` installs the newest Firefly** from
+  [its repository](https://github.com/backsourced/firefly/releases). It checks the download and that
+  the new program starts before it replaces the old one. `firefly upgrade --check` only tells you if
+  there is a newer version. In a project, it also says if your code needs converting, and does not
+  change it.
+
+### Changed
+
+* **Converting code now needs a path:** `firefly upgrade .` instead of `firefly upgrade`. The rest of
+  that command works as before.
+
 ## 0.7.1 (2026-12-22): easier to install
 
 No change to the language or the standard library. Nothing to convert.

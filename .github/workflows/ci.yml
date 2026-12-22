@@ -43,6 +43,8 @@ jobs:
         run: |
           cargo test --release
           (cd rt && cargo test --release)
+      - name: updating itself
+        run: bash tests/upgrade.sh
       - name: C backend
         run: bash tests/c_backend.sh
       - name: WebAssembly

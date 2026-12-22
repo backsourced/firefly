@@ -12,8 +12,8 @@ Firefly versions are `major.minor.patch`.
 
 ## When something does change
 
-1. **`firefly upgrade` converts your code** wherever the old meaning can be recognised in the text.
-   Running it twice does no harm, and `firefly upgrade --check` only reports.
+1. **`firefly upgrade <folder>` converts your code** wherever the old meaning can be recognised in the text.
+   Running it twice does no harm, and `firefly upgrade --check <folder>` only reports.
 2. What cannot be converted is listed in the changelog with an example of the old and new form.
 3. Where possible, the old form keeps working for at least one minor version, and `firefly lint`
    points it out.
