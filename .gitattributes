@@ -1,0 +1,11 @@
+# Tests compare output byte for byte: keep Unix line endings on Windows too.
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.ttf binary
+*.wasm binary
+*.ffb binary
+*.glb binary
+*.ogg binary
+*.mp3 binary
+*.wav binary

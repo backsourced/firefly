@@ -83,9 +83,11 @@ jobs:
         shell: bash
         run: cd rt && cargo test --release
       - name: golden tests (JIT and native executables)
+        if: ${{ !cancelled() }}
         shell: bash
         run: cargo test --release --test run
       - name: smoke test of the examples
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
           for f in examples/hello.ffx examples/oop_classes.ffx examples/fib.ffx examples/bank.ffx; do
@@ -118,8 +120,10 @@ jobs:
       - name: runtime tests
         run: cd rt && cargo test --release
       - name: golden tests (JIT and native executables)
+        if: ${{ !cancelled() }}
         run: cargo test --release --test run
       - name: smoke test of the examples
+        if: ${{ !cancelled() }}
         run: |
           for f in examples/hello.ffx examples/fib.ffx examples/bank.ffx; do
             ./target/release/firefly "$f" > /dev/null

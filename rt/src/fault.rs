@@ -15,7 +15,8 @@
 //! stack that has just run out. The handler does things a signal handler normally should not
 //! (allocating, taking locks) to print the trace. The process is ending anyway; the essential
 //! message is written first with a plain `write`, and an alarm ends the process if the rest hangs.
-//! Not implemented on Windows, where the system's own message appears.
+//! On Windows a vectored exception handler does the same for stack overflow only, on the part of the
+//! stack the system keeps back for it; other faults show the system's own message.
 
 #[cfg(unix)]
 mod imp {
@@ -78,7 +79,28 @@ mod imp {
         unsafe { libc::write(2, s.as_ptr() as *const libc::c_void, s.len()) };
     }
 
-    extern "C" fn on_fault(sig: i32, info: *mut libc::siginfo_t, _ctx: *mut libc::c_void) {
+    /// Program counter and frame pointer at the fault. macOS cannot unwind out of a signal handler
+    /// into generated code, so the trace starts from these there.
+    fn registers(ctx: *mut libc::c_void) -> Option<(usize, usize)> {
+        #[cfg(target_os = "macos")]
+        unsafe {
+            let m = (*(ctx as *const libc::ucontext_t)).uc_mcontext;
+            if m.is_null() {
+                return None;
+            }
+            #[cfg(target_arch = "aarch64")]
+            return Some(((*m).__ss.__pc as usize, (*m).__ss.__fp as usize));
+            #[cfg(target_arch = "x86_64")]
+            return Some(((*m).__ss.__rip as usize, (*m).__ss.__rbp as usize));
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = ctx;
+            None
+        }
+    }
+
+    extern "C" fn on_fault(sig: i32, info: *mut libc::siginfo_t, ctx: *mut libc::c_void) {
         unsafe {
             // a second fault, in here, takes the default action
             libc::signal(libc::SIGSEGV, libc::SIG_DFL);
@@ -96,7 +118,7 @@ mod imp {
         }
         if lo != 0 {
             crate::sys::flush();
-            crate::trace::print_after_fault();
+            crate::trace::print_after_fault(registers(ctx));
         }
         if overflow {
             unsafe { libc::_exit(1) };
@@ -106,7 +128,65 @@ mod imp {
     }
 }
 
-#[cfg(not(unix))]
+#[cfg(all(windows, target_arch = "x86_64"))]
+mod imp {
+    use std::cell::Cell;
+    use std::ffi::c_void;
+    use std::sync::Once;
+
+    /// Stack kept back for the handler, which prints a symbolized trace.
+    const RESERVE: u32 = 512 << 10;
+    const STACK_OVERFLOW: u32 = 0xC000_00FD;
+
+    #[repr(C)]
+    struct Pointers {
+        record: *const u32, // EXCEPTION_RECORD, which starts with the exception code
+        context: *mut c_void,
+    }
+    extern "system" {
+        fn AddVectoredExceptionHandler(first: u32, handler: extern "system" fn(*mut Pointers) -> i32) -> *mut c_void;
+        fn SetThreadStackGuarantee(size: *mut u32) -> i32;
+        fn ExitProcess(code: u32) -> !;
+    }
+
+    thread_local! {
+        static ACTIVE: Cell<bool> = const { Cell::new(false) };
+    }
+    static INSTALL: Once = Once::new();
+
+    /// Stack overflow on this thread is reported while this lives.
+    pub struct Protected;
+
+    impl Drop for Protected {
+        fn drop(&mut self) {
+            ACTIVE.with(|a| a.set(false));
+        }
+    }
+
+    pub fn protect(_stack_hi: usize, _stack_size: usize) -> Option<Protected> {
+        let mut size = RESERVE;
+        unsafe { SetThreadStackGuarantee(&mut size) };
+        INSTALL.call_once(|| {
+            unsafe { AddVectoredExceptionHandler(1, on_exception) };
+        });
+        ACTIVE.with(|a| a.set(true));
+        Some(Protected)
+    }
+
+    extern "system" fn on_exception(p: *mut Pointers) -> i32 {
+        let code = unsafe { *(*p).record };
+        // `take`: a second overflow, in here, takes the default action
+        if code != STACK_OVERFLOW || !ACTIVE.with(|a| a.take()) {
+            return 0; // EXCEPTION_CONTINUE_SEARCH
+        }
+        eprintln!("runtime error: stack overflow: the program called functions too deeply (is a recursive function missing its stopping case?)");
+        crate::sys::flush();
+        crate::trace::print_after_overflow(unsafe { (*p).context });
+        unsafe { ExitProcess(1) }
+    }
+}
+
+#[cfg(not(any(unix, all(windows, target_arch = "x86_64"))))]
 mod imp {
     pub struct Protected;
     pub fn protect(_stack_hi: usize, _stack_size: usize) -> Option<Protected> {

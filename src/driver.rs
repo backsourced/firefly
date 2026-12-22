@@ -450,6 +450,9 @@ pub fn link_args(links: &[String]) -> Vec<String> {
     let mut v = Vec::new();
     for l in links {
         if !link_is_path(l) {
+            if cfg!(windows) && ["c", "m", "pthread", "dl", "rt", "util"].contains(&l.as_str()) {
+                continue; // part of the C runtime library there
+            }
             v.push(format!("-l{l}"));
             continue;
         }
@@ -565,26 +568,76 @@ pub fn run_program(prog: &hir::Program, args: Vec<String>) -> Result<i32, String
     codegen::jit_run(prog, args)
 }
 
-pub fn link_libs() -> Vec<&'static str> {
-    if cfg!(target_os = "macos") {
-        vec!["-Wl,-dead_strip", "-lpthread", "-lm", "-ldl", "-lc"]
+/// System libraries and linker options for a program linked with the runtime library.
+pub fn link_libs() -> Vec<String> {
+    // what rustc says the runtime needs (see build.rs), e.g. `-framework AppKit -lobjc`
+    let needs = || env!("FIREFLY_RT_LINKS").split_whitespace();
+    let fixed: &[&str] = if cfg!(target_os = "macos") {
+        // leave out runtime parts the program never calls, and then the frameworks only they used
+        let mut v: Vec<String> = needs().map(String::from).collect();
+        v.extend(["-Wl,-dead_strip", "-Wl,-dead_strip_dylibs"].map(String::from));
+        return v;
+    } else if cfg!(target_env = "msvc") {
+        // the runtime library has `main`, so say what kind of program this is; no import library
+        let mut v = vec!["-Wl,/subsystem:console".to_string(), "-Wl,/opt:ref".into()];
+        for l in needs() {
+            if let Some(name) = l.strip_suffix(".lib") {
+                v.push(format!("-l{name}"));
+            } else if l.starts_with('/') {
+                v.push(format!("-Wl,{l}"));
+            }
+        }
+        return v;
     } else if cfg!(windows) {
-        vec!["-lws2_32", "-luserenv", "-lbcrypt", "-lntdll", "-lkernel32", "-lm"]
+        let mut v: Vec<String> = needs().map(String::from).collect();
+        v.push("-Wl,--gc-sections".into());
+        return v;
     } else if cfg!(target_os = "freebsd") || cfg!(target_os = "openbsd") || cfg!(target_os = "netbsd") {
-        vec!["-Wl,--gc-sections", "-lpthread", "-lm", "-lc", "-lutil"]
+        &["-Wl,--gc-sections", "-lpthread", "-lm", "-lc", "-lutil"]
     } else {
         // --gc-sections drops runtime parts the program never calls (GUI, SQLite, TLS, ...)
-        vec!["-Wl,--gc-sections", "-lpthread", "-ldl", "-lm", "-lgcc_s", "-lutil", "-lrt", "-lc"]
-    }
+        &["-Wl,--gc-sections", "-lpthread", "-ldl", "-lm", "-lgcc_s", "-lutil", "-lrt", "-lc"]
+    };
+    fixed.iter().map(|s| s.to_string()).collect()
 }
+
+/// What to install when there is no C compiler.
+pub const NO_CC: &str = if cfg!(target_env = "msvc") {
+    "no C compiler found: install LLVM (clang) and the Visual Studio C++ build tools, or set CC to clang"
+} else if cfg!(target_os = "macos") {
+    "no C compiler found: run `xcode-select --install`, or set CC"
+} else {
+    "no C compiler found (install gcc or clang, or set CC)"
+};
 
 pub fn find_cc() -> Option<String> {
     let mut cands: Vec<String> = Vec::new();
     if let Ok(c) = std::env::var("CC") {
         cands.push(c);
     }
-    cands.extend(["cc", "gcc", "clang"].iter().map(|s| s.to_string()));
+    if cfg!(target_env = "msvc") {
+        // gcc on Windows uses other system libraries than the runtime: only clang links with it
+        cands.push("clang".into());
+        for v in ["ProgramFiles", "LOCALAPPDATA"] {
+            if let Some(d) = std::env::var_os(v) {
+                let d = PathBuf::from(d);
+                let d = if v == "LOCALAPPDATA" { d.join("Programs") } else { d };
+                cands.push(d.join("LLVM").join("bin").join("clang.exe").to_string_lossy().into_owned());
+            }
+        }
+    } else {
+        cands.extend(["cc", "gcc", "clang"].iter().map(|s| s.to_string()));
+    }
     cands.into_iter().find(|c| Command::new(c).arg("--version").output().map(|o| o.status.success()).unwrap_or(false))
+}
+
+/// Options that make clang use the same C runtime library as Rust does with Visual C++.
+pub fn cc_target_flags() -> &'static [&'static str] {
+    if cfg!(target_env = "msvc") {
+        &["-fms-runtime-lib=dll"]
+    } else {
+        &[]
+    }
 }
 
 /// Cranelift ahead-of-time: object file + system linker.
@@ -596,9 +649,9 @@ pub fn build_cranelift(prog: &hir::Program, out: &Path, native: bool) -> Result<
     let lib_path = tmp.join("libfirefly_rt.a");
     std::fs::write(&obj_path, obj).map_err(|e| e.to_string())?;
     write_rt_lib(&lib_path)?;
-    let cc = find_cc().ok_or("no C compiler found (install gcc or clang, or set CC); it is used as the linker")?;
+    let cc = find_cc().ok_or_else(|| format!("{NO_CC}; it is used as the linker"))?;
     let mut cmd = Command::new(&cc);
-    cmd.arg(&obj_path).arg(&lib_path).arg("-o").arg(out);
+    cmd.args(cc_target_flags()).arg(&obj_path).arg(&lib_path).arg("-o").arg(out);
     cmd.args(link_args(&prog.links));
     cmd.args(link_libs());
     let status = cmd.status();

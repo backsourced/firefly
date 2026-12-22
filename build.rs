@@ -11,14 +11,19 @@ fn main() {
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
     let target_dir = out.join("rt-target");
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
-    let status = Command::new(cargo)
-        .args(["build", "--release", "--manifest-path", "rt/Cargo.toml", "--features", "entry", "--target-dir"])
+    let output = Command::new(cargo)
+        .args(["rustc", "--release", "--color", "never", "--manifest-path", "rt/Cargo.toml", "--features", "entry", "--target-dir"])
         .arg(&target_dir)
+        .args(["--crate-type", "staticlib", "--", "--print", "native-static-libs"])
         .env_remove("RUSTFLAGS")
         .env_remove("CARGO_ENCODED_RUSTFLAGS")
-        .status()
+        .output()
         .expect("failed to run cargo to build the Firefly runtime");
-    assert!(status.success(), "building the Firefly runtime library failed");
+    let messages = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "building the Firefly runtime library failed:\n{messages}");
+    // the system libraries (macOS: frameworks) a program must be linked with, as rustc knows them
+    let libs = messages.lines().rev().find_map(|l| l.split_once("native-static-libs: ")).map(|x| x.1.trim()).unwrap_or("");
+    println!("cargo:rustc-env=FIREFLY_RT_LINKS={libs}");
     // library file name differs by toolchain: libfirefly_rt.a (GNU/Unix) or firefly_rt.lib (MSVC)
     let rel = target_dir.join("release");
     let lib = ["libfirefly_rt.a", "firefly_rt.lib"]

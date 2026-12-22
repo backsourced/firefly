@@ -114,6 +114,36 @@ fn lookup(t: &Tables, pc: usize) -> Option<Frame> {
     Some(Frame { name: c.name.clone(), file: file_name(t, line), line: line & 0xF_FFFF })
 }
 
+/// Follow the frame-pointer chain from a Firefly frame (`ip` inside it, its frame pointer `fp`):
+/// the return addresses that lie in Firefly code, innermost first.
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+fn chain(ip: usize, mut fp: usize, is_code: &dyn Fn(usize) -> bool, stack_hi: usize) -> Vec<usize> {
+    let mut out = vec![ip];
+    let mut misses = 0;
+    while out.len() < 100_000 {
+        let limit = if stack_hi > fp { stack_hi } else { fp.saturating_add(1 << 24) };
+        if fp == 0 || fp % 8 != 0 || fp.saturating_add(16) > limit {
+            break;
+        }
+        let (next, ra) = unsafe { (*(fp as *const usize), *((fp + 8) as *const usize)) };
+        if ra > 0 && is_code(ra - 1) {
+            out.push(ra);
+            misses = 0;
+        } else {
+            // a runtime frame between two Firefly frames (e.g. a library call that calls back)
+            misses += 1;
+            if misses > 8 {
+                break;
+            }
+        }
+        if next <= fp {
+            break;
+        }
+        fp = next;
+    }
+    out
+}
+
 #[cfg(all(unix, any(target_arch = "x86_64", target_arch = "aarch64")))]
 mod walk {
     use std::ffi::c_void;
@@ -199,35 +229,94 @@ mod walk {
     pub fn frames(is_code: &dyn Fn(usize) -> bool, stack_hi: usize) -> Vec<usize> {
         let mut st = State { is_code, found: None, n: 0 };
         unsafe { _Unwind_Backtrace(cb, &mut st as *mut State as *mut c_void) };
-        let Some((ip, mut fp)) = st.found else { return vec![] };
-        let mut out = vec![ip];
-        let mut misses = 0;
-        while out.len() < 100_000 {
-            let limit = if stack_hi > fp { stack_hi } else { fp.saturating_add(1 << 24) };
-            if fp == 0 || fp % 8 != 0 || fp.saturating_add(16) > limit {
-                break;
-            }
-            let (next, ra) = unsafe { (*(fp as *const usize), *((fp + 8) as *const usize)) };
-            if ra > 0 && is_code(ra - 1) {
-                out.push(ra);
-                misses = 0;
-            } else {
-                // a runtime frame between two Firefly frames (e.g. a library call that calls back)
-                misses += 1;
-                if misses > 8 {
-                    break;
-                }
-            }
-            if next <= fp {
-                break;
-            }
-            fp = next;
-        }
-        out
+        let Some((ip, fp)) = st.found else { return vec![] };
+        super::chain(ip, fp, is_code, stack_hi)
     }
 }
 
-#[cfg(not(all(unix, any(target_arch = "x86_64", target_arch = "aarch64"))))]
+/// Windows: the runtime's own frames carry unwind tables; Cranelift code does not, but keeps
+/// frame pointers. So unwind to the first Firefly frame and follow the chain from there.
+#[cfg(all(windows, target_arch = "x86_64"))]
+mod walk {
+    use std::ffi::c_void;
+
+    extern "system" {
+        fn RtlCaptureContext(ctx: *mut Context);
+        fn RtlLookupFunctionEntry(pc: u64, base: *mut u64, history: *mut c_void) -> *mut c_void;
+        fn RtlVirtualUnwind(kind: u32, base: u64, pc: u64, entry: *mut c_void, ctx: *mut Context, data: *mut *mut c_void, frame: *mut u64, pointers: *mut c_void) -> *mut c_void;
+    }
+
+    /// The system's CONTEXT record (x86-64): 1232 bytes, only a few registers are used here.
+    #[repr(C, align(16))]
+    #[derive(Clone, Copy)]
+    pub struct Context([u64; 154]);
+
+    impl Context {
+        const RSP: usize = 0x98 / 8;
+        const RBP: usize = 0xA0 / 8;
+        const RIP: usize = 0xF8 / 8;
+        fn pc(&self) -> usize {
+            self.0[Self::RIP] as usize
+        }
+        fn fp(&self) -> usize {
+            self.0[Self::RBP] as usize
+        }
+        /// Go to the calling frame; false at the end of the stack.
+        unsafe fn up(&mut self) -> bool {
+            let mut base = 0u64;
+            let pc = self.0[Self::RIP];
+            let entry = RtlLookupFunctionEntry(pc, &mut base, std::ptr::null_mut());
+            if entry.is_null() {
+                // a function without a table: it has not moved the stack pointer
+                self.0[Self::RIP] = *(self.0[Self::RSP] as *const u64);
+                self.0[Self::RSP] += 8;
+            } else {
+                let (mut data, mut frame) = (std::ptr::null_mut(), 0u64);
+                RtlVirtualUnwind(0, base, pc, entry, self, &mut data, &mut frame, std::ptr::null_mut());
+            }
+            self.0[Self::RIP] != 0
+        }
+    }
+
+    /// End the stack `depth` frames above the fault by clearing a return address, so that a full
+    /// unwind stops there. Only for a process that will not return through these frames.
+    pub unsafe fn cut_stack(at: *mut c_void, depth: usize) {
+        let mut c = *(at as *const Context);
+        for _ in 0..depth {
+            if !c.up() {
+                return;
+            }
+        }
+        let slot = (c.0[Context::RSP] - 8) as *mut u64;
+        if *slot == c.0[Context::RIP] {
+            *slot = 0;
+        }
+    }
+
+    /// Program counter and frame pointer of a CONTEXT record.
+    pub unsafe fn registers(at: *mut c_void) -> (usize, usize) {
+        let c = &*(at as *const Context);
+        (c.pc(), c.fp())
+    }
+
+    pub fn frames(is_code: &dyn Fn(usize) -> bool, stack_hi: usize) -> Vec<usize> {
+        let mut c = Context([0; 154]);
+        unsafe {
+            RtlCaptureContext(&mut c);
+            for _ in 0..256 {
+                if c.pc() > 0 && is_code(c.pc() - 1) {
+                    return super::chain(c.pc(), c.fp(), is_code, stack_hi);
+                }
+                if !c.up() {
+                    break;
+                }
+            }
+        }
+        vec![]
+    }
+}
+
+#[cfg(not(any(all(unix, any(target_arch = "x86_64", target_arch = "aarch64")), all(windows, target_arch = "x86_64"))))]
 mod walk {
     pub fn frames(_is_code: &dyn Fn(usize) -> bool, _stack_hi: usize) -> Vec<usize> {
         vec![]
@@ -255,7 +344,11 @@ fn capture() -> Captured {
 /// Frames of a backtrace taken by the standard library (C backend): keep those whose source
 /// is a `.ffx` file, innermost first.
 fn std_frames(bt: &std::backtrace::Backtrace) -> Vec<Frame> {
-    let text = format!("{bt}");
+    frames_in(&format!("{bt}"))
+}
+
+/// The Firefly frames in the text of a backtrace.
+fn frames_in(text: &str) -> Vec<Frame> {
     let t = TABLES.read().unwrap_or_else(|e| e.into_inner());
     let mut out = Vec::new();
     let mut name: Option<String> = None;
@@ -272,7 +365,7 @@ fn std_frames(bt: &std::backtrace::Backtrace) -> Vec<Frame> {
                 [p, l] => (p.to_string(), *l),
                 _ => continue,
             };
-            let std_lib = path == "<std>" || path.ends_with("/<std>");
+            let std_lib = path == "<std>" || path.ends_with("/<std>") || path.ends_with("\\<std>");
             if !(path.ends_with(".ffx") || path.ends_with(".firefly")) && !std_lib {
                 continue;
             }
@@ -354,16 +447,76 @@ pub fn print_current() {
     }
 }
 
+/// The Firefly (Cranelift) frames from known registers on, innermost first.
+#[cfg(any(windows, target_os = "macos"))]
+fn frames_from(pc: usize, fp: usize) -> Vec<Frame> {
+    let t = TABLES.read().unwrap_or_else(|e| e.into_inner());
+    let is_code = |pc: usize| {
+        let i = t.code.partition_point(|c| c.start <= pc);
+        i > 0 && pc < t.code[i - 1].end
+    };
+    // `pc` is the instruction itself, not a return address behind it
+    let ips = chain(pc + 1, fp, &is_code, crate::gc::stack_hi());
+    ips.iter().filter_map(|&ip| lookup(&t, ip - 1)).collect()
+}
+
+#[cfg(any(unix, windows))]
+fn have_jit_code() -> bool {
+    !TABLES.read().unwrap_or_else(|e| e.into_inner()).code.is_empty()
+}
+
 /// Print the innermost frames after a memory fault (`fault.rs`). The process is about to end.
 /// After runaway recursion the stack holds millions of frames, too many for the standard
-/// library's backtrace, so the stack is first cut off a little way up.
+/// library's backtrace, so the stack is first cut off a little way up. `at`: the program counter
+/// and frame pointer of the fault, on systems that cannot unwind out of the handler.
 #[cfg(unix)]
-pub(crate) fn print_after_fault() {
+pub(crate) fn print_after_fault(at: Option<(usize, usize)>) {
     if !enabled() {
         return;
     }
-    let jit = !TABLES.read().unwrap_or_else(|e| e.into_inner()).code.is_empty();
-    if jit || walk::cut_stack(64) {
+    #[cfg(target_os = "macos")]
+    if let Some((pc, fp)) = at {
+        let fs = if have_jit_code() { frames_from(pc, fp) } else { symbolized(pc, fp) };
+        print_frames(&fs, true);
+        return;
+    }
+    let _ = at;
+    if have_jit_code() || walk::cut_stack(64) {
+        print_frames(&current(), true);
+    }
+}
+
+/// C backend on macOS: the innermost frames from known registers on. Compiled C keeps frame
+/// pointers there, and the debug information next to the program names the source lines.
+#[cfg(target_os = "macos")]
+fn symbolized(pc: usize, fp: usize) -> Vec<Frame> {
+    use std::fmt::Write;
+    let mut ips = chain(pc + 1, fp, &|_| true, fp.saturating_add(1 << 16));
+    ips.truncate(64);
+    // the same text the standard library's backtrace prints, for `std_frames`
+    let mut text = String::new();
+    for ip in ips {
+        backtrace::resolve((ip - 1) as *mut std::ffi::c_void, |s| {
+            let _ = writeln!(text, "{:#}", s.name().unwrap_or(backtrace::SymbolName::new(b"?")));
+            if let (Some(f), Some(l)) = (s.filename(), s.lineno()) {
+                let _ = writeln!(text, "  at {}:{l}", f.display());
+            }
+        });
+    }
+    frames_in(&text)
+}
+
+/// `print_after_fault` for Windows, from the CONTEXT record of the exception.
+#[cfg(all(windows, target_arch = "x86_64"))]
+pub(crate) fn print_after_overflow(at: *mut std::ffi::c_void) {
+    if !enabled() {
+        return;
+    }
+    if have_jit_code() {
+        let (pc, fp) = unsafe { walk::registers(at) };
+        print_frames(&frames_from(pc, fp), true);
+    } else {
+        unsafe { walk::cut_stack(at, 64) };
         print_frames(&current(), true);
     }
 }
