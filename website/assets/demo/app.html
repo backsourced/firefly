@@ -21,7 +21,10 @@ p{padding:24px;margin:0}
 // the page around this frame keeps scrolling
 addEventListener('wheel',e=>e.stopImmediatePropagation(),{capture:true,passive:true});
 const fail=()=>{document.getElementById('ui-root').innerHTML='<p>This browser could not start the program. The game needs WebGL 2.</p>'};
-try{const {load}=await import('./app.js');(await load({args:[],stdout(){},stderr:t=>console.warn(t),stdin:''})).main()}catch(e){console.warn(e);fail()}
+try{const {load}=await import('./app.js');(await load({args:[],stdout(){},stderr:t=>console.warn(t),stdin:''})).main();
+  const c=document.querySelector('canvas'),away=()=>c.dispatchEvent(new PointerEvent('pointermove',{clientX:-9999,clientY:-9999}));
+  if(c){c.addEventListener('pointerleave',away);away()}   // nothing is caught while the pointer is elsewhere
+}catch(e){console.warn(e);fail()}
 </script>
 </body>
 </html>

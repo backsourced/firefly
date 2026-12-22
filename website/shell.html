@@ -24,6 +24,8 @@ aside{background:var(--side)}
 .brand{font-size:22px;color:var(--hi);text-decoration:none;display:flex;align-items:center;gap:10px}
 .brand i{width:8px;height:8px;border-radius:50%;background:var(--gold);box-shadow:0 0 12px var(--gold)}
 .ver{font-size:14px;color:var(--mut);margin-left:auto}
+#sound{width:44px;height:44px;margin:0 -8px 0 -6px;display:grid;place-items:center;background:none;border:0;border-radius:4px;color:var(--gold);cursor:pointer;flex:none}
+#sound:hover{color:var(--hi)}#sound .no{display:none}#sound[aria-pressed=false]{color:var(--mut)}#sound[aria-pressed=false] .wv{display:none}#sound[aria-pressed=false] .no{display:block}
 #menu{font:inherit;font-size:15px;min-height:44px;padding:0 14px;background:none;border:1px solid var(--line);border-radius:4px;color:var(--ink);cursor:pointer}
 .find{padding:0 16px 14px;position:relative}
 #q{width:100%;height:44px;font:16px var(--sans);background:var(--deep);border:1px solid var(--line);border-radius:4px;color:var(--hi);padding:0 12px}
@@ -35,10 +37,12 @@ aside{background:var(--side)}
 #hits small{display:block;color:var(--mut);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #hits p{margin:8px 10px;color:var(--mut)}
 nav.side{padding:0 16px 32px;display:none}
-.open nav.side{display:block}
+.open nav.side,nav.side.sliding{display:block}
 nav.side details{margin-bottom:10px}
 nav.side summary{cursor:pointer;padding:6px 0;color:var(--hi);font-size:16px}
-nav.side summary::marker{color:var(--soft)}
+nav.side summary{list-style:none;display:flex;align-items:center;gap:9px}nav.side summary::-webkit-details-marker{display:none}
+nav.side summary::before{content:"";border:5px solid transparent;border-left:7px solid var(--soft);border-right:0;transition:transform .3s cubic-bezier(.3,.7,.3,1),border-color .2s}
+nav.side details[open]:not(.shut) summary::before{transform:rotate(90deg)}nav.side summary:hover::before{border-left-color:var(--gold)}
 nav.side a{display:block;padding:5px 0 5px 14px;color:var(--mut);text-decoration:none;font-size:15.5px;line-height:1.4;border-left:1px solid var(--line)}
 nav.side a:hover{color:var(--hi)}
 nav.side a[aria-current]{color:var(--gold)}
@@ -97,7 +101,7 @@ ul.api span code{font-size:.86em;color:var(--ink)}
 @media(min-width:960px){
 body{display:grid;grid-template-columns:280px minmax(0,1fr)}
 aside{position:sticky;top:0;height:100vh;overflow-y:auto}
-#menu{display:none}nav.side{display:block}.top{padding-top:28px}
+#menu{display:none}nav.side{display:block}.top{padding-top:28px;position:sticky;top:0;background:var(--side);z-index:3}.find{position:sticky;top:82px;background:var(--side);z-index:4}
 main{padding:52px 48px 96px;margin:0 auto;width:100%}}
 /* front page */
 #home{--w:1120px}
@@ -150,26 +154,44 @@ main{padding:52px 48px 96px;margin:0 auto;width:100%}}
 .tl>li::after{content:"";position:absolute;left:-2px;top:0;bottom:0;width:2px;background:var(--gold);transform:scaleY(var(--f,0));transform-origin:top}
 /* the firefly in the menu: it flies to the page you open */
 nav.side{position:relative}
-#bug{position:absolute;left:13px;top:0;width:7px;height:7px;border-radius:50%;background:var(--gold);box-shadow:0 0 12px 2px rgb(252 196 64/.6);pointer-events:none;opacity:0;z-index:1}
+#bug{position:absolute;left:0;top:0;width:7px;height:7px;border-radius:50%;background:var(--gold);box-shadow:0 0 12px 2px rgb(252 196 64/.6);pointer-events:none;opacity:0;z-index:1;transition:opacity .3s;will-change:transform}
 #bug.on{opacity:1}
+/* the line under the chosen tab glides */
+.bar{position:relative}.bar>.ink{position:absolute;left:0;top:0;height:2px;width:1px;background:var(--gold);transform-origin:0 0;pointer-events:none}
+.pick button,.route button,.tabs>div:first-child button{border-bottom-color:transparent!important}
+.live iframe{opacity:0}.live iframe.up{opacity:1}
+@media print{.wait{opacity:1!important;transform:none!important}}
 @media(prefers-reduced-motion:no-preference){
-#bug.on{transition:top .7s cubic-bezier(.5,-.2,.3,1.2),opacity .3s;animation:hover .7s ease-in-out}
+html{scroll-behavior:smooth}
 .brand i{animation:glow 3.2s ease-in-out infinite}
-.in>*{animation:rise .38s ease-out backwards}
-.in>:nth-child(2){animation-delay:.04s}.in>:nth-child(3){animation-delay:.08s}.in>:nth-child(n+4){animation-delay:.12s}
-.show:not([hidden]) .src pre code,.show:not([hidden]) .term{animation:rise .35s ease-out}
-.ok .tick{animation:pop .45s ease-out}
-.copy.did-copy{animation:pop .3s}
+.wv{transition:opacity .2s}#sound.hum .wv{animation:glow .45s ease-out}
+#home,#page{transition:opacity .13s ease-in,transform .13s ease-in}
+.out-now{opacity:0;transform:translateY(-6px)}
+.in>*{animation:rise .5s cubic-bezier(.2,.7,.2,1) backwards}
+.in>:nth-child(2){animation-delay:.05s}.in>:nth-child(3){animation-delay:.1s}.in>:nth-child(4){animation-delay:.15s}.in>:nth-child(n+5){animation-delay:.2s}
+.wait{opacity:0;transform:translateY(16px)}
+.seen{transition:opacity .55s ease-out,transform .55s cubic-bezier(.2,.7,.2,1)}
+.fresh{animation:rise .4s cubic-bezier(.2,.7,.2,1)}
+.bar>.ink.go{transition:transform .35s cubic-bezier(.3,.8,.3,1)}
+.live iframe{transition:opacity .5s}
+#hits:not([hidden]){animation:drop .2s ease-out}
+.ok .tick{animation:pop .45s ease-out}.tick{transition:background .3s,border-color .3s,box-shadow .3s}
+.copy{transition:opacity .2s,color .15s}.copy.did-copy{animation:pop .3s}
+nav.side a{transition:color .15s,transform .25s cubic-bezier(.2,.7,.2,1)}
+@media(hover:hover){nav.side a:hover,.toc a:hover{transform:translateX(3px)}ul.api li{transition:border-color .2s}ul.api li:hover{border-color:var(--ochre)}}
+.toc a{transition:color .15s,transform .25s}a{transition:color .15s,text-decoration-color .2s}
+#q{transition:border-color .2s}#hits a{transition:background .15s,color .15s}
+button,.act a{transition:color .15s,background .2s,border-color .2s,transform .15s}button:active,.act a:active{transform:scale(.96)}
 }
 @keyframes glow{0%,100%{opacity:1}45%{opacity:.4}}
 @keyframes rise{from{opacity:0;transform:translateY(10px)}}
-@keyframes hover{50%{margin-left:14px}}
+@keyframes drop{from{opacity:0;transform:translateY(-8px)}}
 @keyframes pop{40%{transform:scale(1.22)}}
 </style>
 </head>
 <body>
 <aside id="side">
-  <div class="top"><a class="brand" href="#home"><i></i>Firefly</a><a class="ver" href="#timeline" style="text-decoration:none">v{{VERSION}}</a><button id="menu" aria-expanded="false" aria-controls="nav">Contents</button></div>
+  <div class="top"><a class="brand" href="#home"><i></i>Firefly</a><a class="ver" href="#timeline" style="text-decoration:none">v{{VERSION}}</a><button id="sound" type="button" aria-pressed="true" aria-label="Sounds" title="Turn sounds off"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path class="wv" d="M15.5 9.2a4 4 0 0 1 0 5.6"/><path class="wv" d="M18 6.6a7.6 7.6 0 0 1 0 10.8"/><path class="no" d="M16 9.5l5 5m0-5l-5 5"/></svg></button><button id="menu" aria-expanded="false" aria-controls="nav">Contents</button></div>
   <div class="find"><input id="q" type="search" placeholder="Search everything" aria-label="Search the documentation" autocomplete="off"><ul id="hits" hidden></ul></div>
   <nav class="side" id="nav" aria-label="Contents"><i id="bug"></i>{{NAV}}</nav>
 </aside>
@@ -202,57 +224,143 @@ let P=[],by={},idx=[];
 const still=matchMedia('(prefers-reduced-motion:reduce)').matches,keep={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
 if(!still)document.documentElement.classList.add('motion');
 const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const menu=o=>{side.classList.toggle('open',o);btn.setAttribute('aria-expanded',o);fly()};
-btn.onclick=()=>menu(!side.classList.contains('open'));
-function copies(el){el.querySelectorAll('.code').forEach(d=>{if(d.querySelector('.copy'))return;const b=document.createElement('button');b.className='copy';b.textContent='Copy';b.onclick=async()=>{try{await navigator.clipboard.writeText(d.querySelector('pre').textContent);b.textContent='Copied';b.classList.add('did-copy')}catch(e){b.textContent='Select and copy'}setTimeout(()=>{b.textContent='Copy';b.classList.remove('did-copy')},1500)};d.append(b)})}
+const ease='cubic-bezier(.3,.7,.2,1)';
+let moving=0;                       // how many things are sliding open or closed
+function slide(el,open,show){       // opens or closes el smoothly; can be turned around halfway
+  const busy=el.anim,from=busy?el.offsetHeight:open?0:el.offsetHeight;
+  if(busy){busy.cancel();el.anim=null;moving--}
+  show(true);
+  if(still){show(open);fly();return}
+  el.style.overflow='hidden';const to=open?el.scrollHeight:0;moving++;
+  const a=el.anim=el.animate([{height:from+'px',opacity:open?.2:1},{height:to+'px',opacity:open?1:.2}],{duration:Math.min(420,220+Math.abs(to-from)*.3),easing:ease});
+  a.onfinish=()=>{el.anim=null;moving--;el.style.overflow='';show(open);fly()};fly()}
+function morph(el,change){          // lets el grow or shrink to its new height
+  const from=el.offsetHeight;change();if(still)return;const to=el.offsetHeight;
+  if(Math.abs(to-from)>1)el.animate([{height:from+'px',overflow:'clip'},{height:to+'px',overflow:'clip'}],{duration:320,easing:ease})}
+const fresh=el=>{el.classList.remove('fresh');void el.offsetWidth;el.classList.add('fresh')};
+function ink(bar){                  // the line under the chosen button
+  bar.classList.add('bar');const i=document.createElement('span');i.className='ink';bar.append(i);
+  const put=()=>{const b=bar.querySelector('[aria-selected=true],[aria-pressed=true]');if(b&&b.offsetWidth)i.style.transform=`translate(${b.offsetLeft}px,${b.offsetTop+b.offsetHeight-2}px) scaleX(${b.offsetWidth})`};
+  put();new ResizeObserver(()=>{i.classList.remove('go');put()}).observe(bar);return()=>{i.classList.add('go');put()}}
+const phone=matchMedia('(max-width:959px)');
+// ---- sounds: a deep keyboard "thock", made here; nothing is downloaded
+const sb=$('#sound');let sound=keep.get('firefly-sound')!=='off',ac=null,out,hiss;
+function ready(){if(!ac){const C=window.AudioContext||window.webkitAudioContext;if(!C)return false;
+    ac=new C();const soft=ac.createBiquadFilter();soft.type='lowpass';soft.frequency.value=1500;out=ac.createDynamicsCompressor();out.threshold.value=-14;
+    const level=ac.createGain();level.gain.value=.6;soft.connect(out);out.connect(level);level.connect(ac.destination);out=soft;
+    hiss=ac.createBuffer(1,ac.sampleRate*.06,ac.sampleRate);const d=hiss.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1}
+  if(ac.state!=='running')ac.resume();return true}
+function thock(pitch=1,at=0,vol=1){
+  const t=ac.currentTime+.004+at,k=pitch*(.97+Math.random()*.06);      // no two presses are quite the same
+  const fade=(v,len)=>{const g=ac.createGain();g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(v*vol,t+.002);g.gain.exponentialRampToValueAtTime(.0001,t+len);g.connect(out);return g};
+  const tone=(from,to,len,v)=>{const o=ac.createOscillator();o.frequency.setValueAtTime(from*k,t);o.frequency.exponentialRampToValueAtTime(to*k,t+len*.4);o.connect(fade(v,len));o.start(t);o.stop(t+len+.01)};
+  tone(230,128,.13,.34);              // the key landing: low and round
+  tone(430,335,.055,.13);             // the hollow case around it, so small speakers carry it too
+  const n=ac.createBufferSource(),f=ac.createBiquadFilter();n.buffer=hiss;f.type='bandpass';f.frequency.value=620*k;f.Q.value=1.1;n.connect(f).connect(fade(.3,.028));n.start(t)}
+const plays={
+  press(){thock()},
+  open(){thock(1.12)},
+  close(){thock(.86)},
+  tab(i){thock(1+i%4*.06)},
+  copy(){thock(1.05);thock(1.2,.085,.7)},
+  step(){thock(.95);thock(1.15,.1,.8)},
+  undo(){thock(1.1);thock(.88,.1,.7)},
+  all(){thock(.9);thock(1.05,.1);thock(1.25,.2)}};
+let spoke=false;
+function play(name,x){spoke=true;if(sound&&ready())plays[name](x)}
+// every button and link answers a press; the ones with a sound of their own have already played it
+addEventListener('click',()=>spoke=false,true);
+addEventListener('click',e=>{if(!spoke&&e.target.closest?.('a,button'))play('press')});
+function setSound(on){sound=on;sb.setAttribute('aria-pressed',on);sb.title=on?'Turn sounds off':'Turn sounds on'}
+sb.onclick=()=>{spoke=true;setSound(!sound);keep.set('firefly-sound',sound?'on':'off');if(sound){play('copy');sb.classList.remove('hum');void sb.offsetWidth;sb.classList.add('hum')}};
+setSound(sound);
+const menu=o=>{if(side.classList.contains('open')===o)return;btn.setAttribute('aria-expanded',o);side.classList.toggle('open',o);
+  if(phone.matches)slide(nav,o,v=>nav.classList.toggle('sliding',v));else fly()};
+btn.onclick=()=>{const o=!side.classList.contains('open');play(o?'open':'close');menu(o)};
+function copies(el){el.querySelectorAll('.code').forEach(d=>{if(d.querySelector('.copy'))return;const b=document.createElement('button');b.className='copy';b.textContent='Copy';b.onclick=async()=>{try{await navigator.clipboard.writeText(d.querySelector('pre').textContent);b.textContent='Copied';play('copy');b.classList.add('did-copy')}catch(e){b.textContent='Select and copy'}setTimeout(()=>{b.textContent='Copy';b.classList.remove('did-copy')},1500)};d.append(b)})}
 // front page: pick a program; the game and the app run in a frame, only while they are shown
 const picks=[...document.querySelectorAll('.pick button')];
 function run(panel){const l=panel.querySelector('.live');if(!l||l.firstChild)return;
-  const go=()=>{const f=document.createElement('iframe');f.src=l.dataset.src;f.title=l.dataset.label;l.replaceChildren(f)};
+  const go=()=>{const f=document.createElement('iframe');f.src=l.dataset.src;f.title=l.dataset.label;f.onload=()=>setTimeout(()=>f.classList.add('up'),120);l.replaceChildren(f)};
   if(still){const b=document.createElement('button');b.textContent='Start the program';b.onclick=go;l.replaceChildren(b)}else go()}
 const halt=()=>document.querySelectorAll('.live').forEach(l=>l.replaceChildren());
-function pick(b){halt();picks.forEach(x=>{const on=x===b,p=document.getElementById(x.getAttribute('aria-controls'));x.setAttribute('aria-selected',on);x.tabIndex=on?0:-1;p.hidden=!on;if(on)run(p)})}
+const stage=document.querySelector('.stage'),glide=ink(document.querySelector('.pick'));
+function pick(b){if(b.getAttribute('aria-selected')==='true')return;play('tab',picks.indexOf(b));halt();morph(stage,()=>picks.forEach(x=>{const on=x===b,p=document.getElementById(x.getAttribute('aria-controls'));x.setAttribute('aria-selected',on);x.tabIndex=on?0:-1;p.hidden=!on;if(on){fresh(p);run(p)}}));glide()}
 picks.forEach((b,i)=>{b.onclick=()=>pick(b);b.onkeydown=e=>{const d=e.key==='ArrowRight'?1:e.key==='ArrowLeft'?-1:0;if(d){const n=picks[(i+d+picks.length)%picks.length];n.focus();pick(n)}}});
 // install page: how to install, which system, and steps to tick off
 let online;                         // is the ready-made download on GitHub?
 const release=()=>online??=fetch('https://api.github.com/repos/backsourced/firefly/releases/latest').then(r=>r.status===404?false:r.ok?r.json().then(d=>d.assets.some(a=>a.name==='firefly-linux-x64.tar.gz')):true).catch(()=>true);
-function group(el,names,on){const bs=names.map(n=>{const b=document.createElement('button');b.type='button';b.textContent=n;b.onclick=()=>set(n);return b});
-  const set=n=>{bs.forEach(b=>b.setAttribute('aria-pressed',b.textContent===n));on(n)};el.append(...bs);set(names[0]);return set}
+function group(el,names,on){const bs=names.map((n,i)=>{const b=document.createElement('button');b.type='button';b.textContent=n;b.onclick=()=>{play('tab',i);set(n)};return b});
+  const set=n=>{bs.forEach(b=>b.setAttribute('aria-pressed',b.textContent===n));on(n);go()};el.append(...bs);let go=()=>{};set(names[0]);go=ink(el);return set}
 function guide(){
-  box.querySelectorAll('.tabs').forEach(t=>{const d=document.createElement('div'),cs=[...t.children];t.prepend(d);group(d,cs.map(c=>c.dataset.tab),n=>cs.forEach(c=>c.hidden=c.dataset.tab!==n))});
+  box.querySelectorAll('.tabs').forEach(t=>{const d=document.createElement('div'),cs=[...t.children];t.prepend(d);group(d,cs.map(c=>c.dataset.tab),n=>morph(t,()=>cs.forEach(c=>{const hide=c.dataset.tab!==n;if(c.hidden&&!hide)fresh(c);c.hidden=hide})))});
   const rt=box.querySelector('.route');
-  if(rt){const parts=[...box.querySelectorAll('[data-route]')],set=group(rt,['Download','Build it yourself'],n=>parts.forEach(p=>p.hidden=p.dataset.route!==n));
+  if(rt){const parts=[...box.querySelectorAll('[data-route]')],set=group(rt,['Download','Build it yourself'],n=>morph(parts[0].closest('.step'),()=>parts.forEach(p=>{const hide=p.dataset.route!==n;if(p.hidden&&!hide)fresh(p);p.hidden=hide})));
     release().then(ok=>{if(ok||!rt.isConnected)return;set('Build it yourself');const p=document.createElement('p');p.textContent='The ready-made download is not online yet, so these steps build Firefly on your computer. That works today and gives the same result.';rt.append(p)})}
   const st=[...box.querySelectorAll('.step')];if(!st.length)return;
   const key='firefly-steps',done=new Set((keep.get(key)||'').split(',').filter(Boolean));
   st.forEach((s,i)=>{const n=s.dataset.n,m=document.createElement('span'),b=document.createElement('button');
     m.className='tick';m.style.cssText='display:grid;place-items:center';m.setAttribute('aria-hidden','true');b.className='did';b.type='button';
     const draw=()=>{const ok=done.has(n);s.classList.toggle('ok',ok);m.textContent=ok?'✓':n;b.textContent=ok?'Undo':i===st.length-1?'Finished':'Done, next step';b.setAttribute('aria-label',(ok?'Undo step ':'Mark as done: step ')+n)};
-    b.onclick=()=>{const add=!done.has(n);add?done.add(n):done.delete(n);keep.set(key,[...done].join());draw();if(add&&st[i+1])st[i+1].scrollIntoView({behavior:still?'auto':'smooth',block:'start'})};
+    b.onclick=()=>{const add=!done.has(n);add?done.add(n):done.delete(n);keep.set(key,[...done].join());add?done.size>=st.length?play('all'):play('step',i):play('undo');draw();if(add&&st[i+1])st[i+1].scrollIntoView({behavior:still?'auto':'smooth',block:'start'})};
     s.prepend(m);s.append(b);draw()})}
 // timeline: the line fills with light as you read down
 let tl=[];
 function light(){const mid=innerHeight*.62;tl.forEach(l=>{const r=l.getBoundingClientRect(),f=still?1:Math.min(1,Math.max(0,(mid-r.top)/r.height));l.style.setProperty('--f',f);l.classList.toggle('lit',still||r.top+8<mid)})}
 let due=0;addEventListener('scroll',()=>{if(tl.length&&!due)due=requestAnimationFrame(()=>{due=0;light()})},{passive:true});
 const nav=$('#nav'),bug=$('#bug');
-function fly(){const a=nav.querySelector('a[aria-current]'),on=!!a&&a.offsetParent!==null;bug.classList.toggle('on',on);if(on)bug.style.top=a.getBoundingClientRect().top-nav.getBoundingClientRect().top+a.offsetHeight/2-3.5+'px'}
-nav.addEventListener('toggle',fly,true);addEventListener('resize',()=>{fly();light()});document.fonts?.ready.then(fly);
-let shown='home';
+// It rests beside the open page, or beside the category's name when that category is closed.
+let by0=null,bv=0,bt=0,raf=0;
+function perch(){const a=nav.querySelector('a[aria-current]');if(!a||!nav.offsetHeight)return null;
+  const d=a.closest('details'),shut=!d.open||d.classList.contains('shut'),e=shut?d.querySelector('summary'):a,n=nav.getBoundingClientRect(),r=e.getBoundingClientRect();
+  return{x:shut?4:13,y:r.top-n.top+r.height/2-3.5}}
+let bx=13;
+function fly(){if(!raf){bt=performance.now();raf=requestAnimationFrame(flap)}}
+function flap(t){raf=0;const p=perch();bug.classList.toggle('on',!!p);if(!p){by0=null;return}
+  if(by0===null||still){by0=p.y;bx=p.x;bv=0}
+  let dt=Math.min(.05,(t-bt)/1000);bt=t;
+  for(;dt>0;dt-=.004){const h=Math.min(dt,.004);bv+=((p.y-by0)*110-bv*17)*h;by0+=bv*h;bx+=(p.x-bx)*Math.min(1,12*h)}
+  const rest=Math.abs(p.y-by0)<.2&&Math.abs(bv)<2&&Math.abs(p.x-bx)<.2;if(rest){by0=p.y;bx=p.x;bv=0}
+  const wing=Math.min(1,Math.abs(bv)/700);   // it swings out to the side while it flies
+  bug.style.transform=`translate(${bx+wing*(12+4*Math.sin(t/60))}px,${by0}px)`;
+  if(!rest||moving)raf=requestAnimationFrame(flap)}
+function cat(d,open){if((d.open&&!d.classList.contains('shut'))===open)return;
+  d.classList.toggle('shut',!open);slide(d.querySelector('div'),open,v=>{d.open=v;if(!v)d.classList.remove('shut')})}
+nav.addEventListener('click',e=>{const m=e.target.closest('summary');if(m){e.preventDefault();const d=m.parentElement,o=!d.open||d.classList.contains('shut');play(o?'open':'close');cat(d,o)}});
+addEventListener('resize',()=>{fly();light()});document.fonts?.ready.then(fly);
+// parts further down the page rise into place when they are reached
+const watch=new IntersectionObserver(es=>es.forEach(e=>{if(!e.isIntersecting)return;const l=e.target;watch.unobserve(l);l.classList.add('seen');l.classList.remove('wait');l.addEventListener('transitionend',()=>l.classList.remove('seen'),{once:true})}),{rootMargin:'99999px 0px -4% 0px'});
+function reveal(el){if(still)return;watch.disconnect();document.querySelectorAll('.wait,.seen').forEach(l=>l.classList.remove('wait','seen'));const ls=[...el.querySelectorAll('h2,h3,.code,.out,.scroll,.tabs,ul.api,.go li,.now li,.tl .what')].filter(l=>!l.closest('.stage')&&!l.parentElement.closest('.tabs,.tl .what'));
+  if(ls.length>400)return;const edge=innerHeight,tops=ls.map(l=>l.getBoundingClientRect().top);ls.forEach((l,i)=>{if(tops[i]>edge){l.classList.add('wait');watch.observe(l)}})}
+let shown='',here='',jump=true,timer=0;const spots={};
+history.scrollRestoration='manual';
+addEventListener('scroll',()=>{if(!timer)spots[here]=scrollY},{passive:true});
+document.addEventListener('click',e=>{const l=e.target.closest('a[href^="#"]');if(l&&l.hash!==location.hash)jump=true});
 function route(){
   const h=decodeURIComponent(location.hash.slice(1))||'home',id=h.split('--')[0],p=by[id];
   if(!p&&id!=='home'){if(!P.length){home.hidden=true;box.hidden=false;box.innerHTML='<p>Loading…</p>'}else location.hash='home';return}
-  const same=shown===id;shown=id;home.hidden=!!p;box.hidden=!p;$('#main').classList.toggle('wide',!p);
-  if(p)halt();else if(!same||!home.dataset.on){home.dataset.on=1;run(document.querySelector('.show:not([hidden])'))}
-  if(p&&!(same&&box.dataset.id===id)){
+  const go=jump,first=!shown,same=shown===id;jump=false;shown=id;
+  // back and forward return to where you were; links go to the top or to the heading
+  const place=()=>{here=h;const t=h.includes('--')&&document.getElementById(h);
+    if(!go&&h in spots)scrollTo({top:spots[h],behavior:'instant'});
+    else if(t)t.scrollIntoView({behavior:same?'auto':'instant'});else scrollTo({top:0,behavior:same&&!first?'auto':'instant'});light()};
+  nav.querySelectorAll('a').forEach(l=>{if(l.hash==='#'+id){l.setAttribute('aria-current','page');if(!same)first?l.closest('details').open=true:cat(l.closest('details'),true)}else l.removeAttribute('aria-current')});
+  fly();menu(false);
+  if(same){if(!timer)place();else{clearTimeout(timer);timer=setTimeout(swap,60)}return}
+  const old=home.hidden?box:home;clearTimeout(timer);
+  function swap(){timer=0;[home,box].forEach(x=>x.classList.remove('in','out-now'));
+    home.hidden=!!p;box.hidden=!p;$('#main').classList.toggle('wide',!p);tl=[];const el=p?box:home;
+    if(p){halt();fill(p,id)}
+    void el.offsetWidth;el.classList.add('in');
+    if(!p){run(document.querySelector('.show:not([hidden])'));glide()}
+    place();reveal(el);follow()}
+  if(first||still)swap();else{old.classList.add('out-now');timer=setTimeout(swap,130)}}
+// keep the open page's name in view in the menu
+function follow(){if(phone.matches)return;setTimeout(()=>{const a=nav.querySelector('a[aria-current]');if(!a)return;const r=a.getBoundingClientRect();if(r.top<170||r.bottom>innerHeight-40)side.scrollBy({top:r.top-innerHeight/2,behavior:still?'auto':'smooth'})},450)}
+function fill(p,id){
     const i=P.indexOf(p),a=P[i-1],b=P[i+1];
-    box.dataset.id=id;
     box.innerHTML='<h1>'+esc(p.t)+'</h1><p class="lede">'+esc(p.l).replace(/`([^`]+)`/g,'<code>$1</code>')+'</p>'+(p.toc.length>2&&id!=='timeline'?'<nav class="toc" aria-label="On this page">'+p.toc.map(t=>'<a href="#'+id+'--'+t[0]+'">'+esc(t[1])+'</a>').join('')+'</nav>':'')+p.h+'<nav class="pager" aria-label="Pages">'+(a?'<a href="#'+a.id+'">← '+esc(a.t)+'</a>':'<span></span>')+(b?'<a href="#'+b.id+'">'+esc(b.t)+' →</a>':'<span></span>')+'</nav>';
-    copies(box);guide();tl=[...box.querySelectorAll('.tl>li')];
-    box.classList.remove('in');void box.offsetWidth;box.classList.add('in')}
-  document.querySelectorAll('nav.side a').forEach(l=>{if(l.hash==='#'+id){l.setAttribute('aria-current','page');l.parentElement.open=true}else l.removeAttribute('aria-current')});
-  const t=h.includes('--')&&document.getElementById(h);
-  if(t)t.scrollIntoView();else scrollTo(0,0);
-  menu(false);fly();light()}
+    copies(box);guide();tl=[...box.querySelectorAll('.tl>li')]}
 addEventListener('hashchange',route);
 let sel=-1,res=[];
 function search(){
@@ -267,7 +375,7 @@ q.onkeydown=e=>{const as=hits.querySelectorAll('a');
   if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();if(!as.length)return;as[sel]?.classList.remove('on');sel=(sel+(e.key==='ArrowDown'?1:-1)+as.length)%as.length;as[sel].classList.add('on');as[sel].scrollIntoView({block:'nearest'})}
   else if(e.key==='Enter'&&as.length)as[Math.max(sel,0)].click();
   else if(e.key==='Escape'){hits.hidden=true;q.blur()}};
-hits.onclick=e=>{const a=e.target.closest('a');if(a){hits.hidden=true;q.value='';if(a.hash===location.hash)route()}};
+hits.onclick=e=>{const a=e.target.closest('a');if(a){hits.hidden=true;q.value='';if(a.hash===location.hash){jump=true;route()}}};
 document.addEventListener('click',e=>{if(!e.target.closest('.find'))hits.hidden=true});
 document.addEventListener('keydown',e=>{if(e.key==='/'&&!/INPUT|TEXTAREA/.test(document.activeElement.tagName)){e.preventDefault();q.focus()}});
 copies(home);route();
