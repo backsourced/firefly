@@ -1537,7 +1537,6 @@ fn c_flags(native: bool) -> Vec<String> {
         // names, and inlined functions show up under their caller's name.
         v.push("-gdwarf-4".into());
     }
-    v.extend(crate::driver::cc_target_flags().iter().map(|f| f.to_string()));
     v.extend(["-fwrapv", "-fno-strict-aliasing", "-fno-math-errno", "-ffp-contract=off", "-w"].map(String::from));
     if native {
         v.push("-march=native".into());

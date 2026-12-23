@@ -33,9 +33,9 @@ else
     if command -v curl >/dev/null; then curl -fL --progress-bar -o "$tmp/$asset" "$url" || die "download failed"
     elif command -v wget >/dev/null; then wget -q -O "$tmp/$asset" "$url" || die "download failed"
     else die "need curl or wget"; fi
-    if command -v sha256sum >/dev/null && curl -fsL -o "$tmp/$asset.sha256" "$url.sha256" 2>/dev/null; then
-        (cd "$tmp" && sha256sum -c "$asset.sha256" >/dev/null) || die "checksum mismatch"
-    fi
+    if command -v curl >/dev/null; then want=$(curl -fsL "$url.sha256"); else want=$(wget -q -O - "$url.sha256"); fi || die "cannot read the checksum"
+    if command -v sha256sum >/dev/null; then got=$(sha256sum "$tmp/$asset"); else got=$(shasum -a 256 "$tmp/$asset"); fi
+    [ "${want%% *}" = "${got%% *}" ] || die "the download does not match its checksum; nothing was installed"
     tar -xzf "$tmp/$asset" -C "$tmp"
     # the files are at the top of the archive, or in one folder
     root="$tmp"; [ -d "$tmp/bin" ] || for d in "$tmp"/*/; do if [ -f "$d/bin/firefly" ]; then root="$d"; fi; done

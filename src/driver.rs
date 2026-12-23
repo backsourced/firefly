@@ -581,7 +581,8 @@ mod dl {
         let c = CString::new(name).ok()?;
         let mut all = vec![unsafe { GetModuleHandleA(std::ptr::null()) }];
         all.extend(OPENED.lock().unwrap().iter().map(|&h| h as *mut c_void));
-        all.extend([c"ucrtbase.dll", c"msvcrt.dll", c"kernel32.dll"].map(|n| unsafe { GetModuleHandleA(n.as_ptr()) }));
+        // the C library (part of Windows 10 and newer), then the system
+        all.extend([c"ucrtbase.dll", c"msvcrt.dll", c"kernel32.dll"].map(|n| unsafe { LoadLibraryA(n.as_ptr()) }));
         all.into_iter().filter(|h| !h.is_null()).map(|h| unsafe { GetProcAddress(h, c.as_ptr()) }).find(|p| !p.is_null()).map(|p| p as *const u8)
     }
 }
@@ -628,12 +629,9 @@ pub fn link_libs() -> Vec<String> {
     } else if cfg!(target_env = "msvc") {
         // the runtime library has `main`, so say what kind of program this is; no import library
         let mut v = vec!["-Wl,/subsystem:console".to_string(), "-Wl,/opt:ref".into()];
-        // clang asks for the static C runtime; Rust and the runtime library use the DLL one.
-        // (legacy_stdio_definitions: printf and friends, which are inline in the C headers)
-        for l in ["libcmt", "libucrt", "libvcruntime"] {
-            v.push(format!("-Wl,/nodefaultlib:{l}"));
-        }
-        v.extend(["-lmsvcrt", "-lucrt", "-lvcruntime", "-llegacy_stdio_definitions"].map(String::from));
+        // clang asks for the static C runtime, which the runtime library uses too (.cargo/config.toml).
+        // printf and friends are inline in the C headers; this has them as functions.
+        v.push("-llegacy_stdio_definitions".into());
         for l in needs() {
             if let Some(name) = l.strip_suffix(".lib") {
                 v.push(format!("-l{name}"));
@@ -685,15 +683,6 @@ pub fn find_cc() -> Option<String> {
     cands.into_iter().find(|c| Command::new(c).arg("--version").output().map(|o| o.status.success()).unwrap_or(false))
 }
 
-/// Options that make clang use the same C runtime library as Rust does with Visual C++.
-pub fn cc_target_flags() -> &'static [&'static str] {
-    if cfg!(target_env = "msvc") {
-        &["-fms-runtime-lib=dll"]
-    } else {
-        &[]
-    }
-}
-
 /// Cranelift ahead-of-time: object file + system linker.
 pub fn build_cranelift(prog: &hir::Program, out: &Path, native: bool) -> Result<(), String> {
     let obj = codegen::compile_object(prog, native)?;
@@ -704,7 +693,7 @@ pub fn build_cranelift(prog: &hir::Program, out: &Path, native: bool) -> Result<
     let lib_path = write_rt_lib(&tmp)?;
     let cc = find_cc().ok_or_else(|| format!("{NO_CC}; it is used as the linker"))?;
     let mut cmd = Command::new(&cc);
-    cmd.args(cc_target_flags()).arg(&obj_path).arg(&lib_path).arg(format!("-L{}", tmp.display())).arg("-o").arg(out);
+    cmd.arg(&obj_path).arg(&lib_path).arg(format!("-L{}", tmp.display())).arg("-o").arg(out);
     cmd.args(link_args(&prog.links));
     cmd.args(link_libs());
     let status = cmd.status();

@@ -64,12 +64,15 @@ jobs:
       - name: threads and GC stress
         run: bash tests/parallel_stress.sh 3
 
-  # Windows and macOS: the native toolchain (C backend through the system C compiler, the JIT,
-  # the Rust runtime), the golden tests and the shell-script suites, except the ones about Linux
-  # itself (tests/upgrade.sh, tests/cross.sh).
+  # The other systems: the runtime tests, the golden tests (JIT and native executables) and the
+  # end-to-end suites (tests/suites.sh). Firefly is called "supported" on a system only if its job
+  # here passes (docs/compatibility.md).
   windows:
     runs-on: windows-latest
-    timeout-minutes: 120
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -79,27 +82,14 @@ jobs:
             . -> target
             rt -> rt/target
       - name: build
-        shell: bash
         run: cargo build --release
       - name: runtime tests
-        shell: bash
         run: cd rt && cargo test --release
       - name: golden tests (JIT and native executables)
         if: ${{ !cancelled() }}
-        shell: bash
         run: cargo test --release --test run
-      - name: smoke test of the examples
-        if: ${{ !cancelled() }}
-        shell: bash
-        run: |
-          for f in examples/hello.ffx examples/oop_classes.ffx examples/fib.ffx examples/bank.ffx; do
-            [ -f "$f" ] || continue
-            ./target/release/firefly "$f" > /dev/null || exit 1
-            ./target/release/firefly build "$f" -o build/smoke && ./build/smoke > /dev/null || exit 1
-          done
       - name: tools for the suites (zig, playwright-core; Chrome and PostgreSQL are there)
         if: ${{ !cancelled() }}
-        shell: bash
         run: |
           pip install ziglang
           mkdir -p "$RUNNER_TEMP/pw" && (cd "$RUNNER_TEMP/pw" && npm install playwright-core@1)
@@ -109,48 +99,20 @@ jobs:
             echo "PG_BIN=$(cygpath -m "$PGBIN")"
             echo "MSYS2_ARG_CONV_EXCL=/CN="
           } >> "$GITHUB_ENV"
-      - name: C backend
+      - name: end-to-end suites
         if: ${{ !cancelled() }}
-        shell: bash
-        run: bash tests/c_backend.sh
-      - name: bundles
-        if: ${{ !cancelled() }}
-        shell: bash
-        run: bash tests/bundle.sh
-      - name: server and PostgreSQL
-        if: ${{ !cancelled() }}
-        shell: bash
-        run: bash tests/server.sh
-      - name: full-stack
-        if: ${{ !cancelled() }}
-        shell: bash
-        run: bash tests/fullstack.sh
-      - name: component UI
-        if: ${{ !cancelled() }}
-        shell: bash
-        run: bash tests/ui.sh
-      - name: WebAssembly
-        if: ${{ !cancelled() }}
-        shell: bash
-        run: bash tests/wasm.sh
-      - name: browser games
-        if: ${{ !cancelled() }}
-        shell: bash
-        run: bash tests/web_game.sh
-      - name: threads and GC stress
-        if: ${{ !cancelled() }}
-        shell: bash
-        run: bash tests/parallel_stress.sh 3
-      - name: game engine and component UI, headless (WARP/DX12 or skipped without a GPU)
-        shell: bash
-        continue-on-error: true
-        run: |
-          FIREFLY_GFX_SCRIPT="frames:30" ./target/release/firefly examples/game2d.ffx
-          FIREFLY_UI_SCRIPT="click:Shopping;dump" ./target/release/firefly examples/notes-app/main.ffx
+        run: bash tests/suites.sh
 
   macos:
-    runs-on: macos-latest
-    timeout-minutes: 120
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macos, os: macos-latest }
+          - { name: macos-intel, os: macos-15-intel }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -166,13 +128,6 @@ jobs:
       - name: golden tests (JIT and native executables)
         if: ${{ !cancelled() }}
         run: cargo test --release --test run
-      - name: smoke test of the examples
-        if: ${{ !cancelled() }}
-        run: |
-          for f in examples/hello.ffx examples/fib.ffx examples/bank.ffx; do
-            ./target/release/firefly "$f" > /dev/null
-            ./target/release/firefly build "$f" -o build/smoke && ./build/smoke > /dev/null
-          done
       - name: tools for the suites (timeout, zig, playwright-core, PostgreSQL; Chrome is there)
         if: ${{ !cancelled() }}
         run: |
@@ -186,83 +141,47 @@ jobs:
             echo "CHROME=/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
             echo "PG_BIN=$(brew --prefix postgresql@17)/bin"
           } >> "$GITHUB_ENV"
-      - name: C backend
+      - name: end-to-end suites
         if: ${{ !cancelled() }}
-        run: bash tests/c_backend.sh
-      - name: bundles
-        if: ${{ !cancelled() }}
-        run: bash tests/bundle.sh
-      - name: server and PostgreSQL
-        if: ${{ !cancelled() }}
-        run: bash tests/server.sh
-      - name: full-stack
-        if: ${{ !cancelled() }}
-        run: bash tests/fullstack.sh
-      - name: component UI
-        if: ${{ !cancelled() }}
-        run: bash tests/ui.sh
-      - name: WebAssembly
-        if: ${{ !cancelled() }}
-        run: bash tests/wasm.sh
-      - name: browser games
-        if: ${{ !cancelled() }}
-        run: bash tests/web_game.sh
-      - name: threads and GC stress
-        if: ${{ !cancelled() }}
-        run: bash tests/parallel_stress.sh 3
-      - name: game engine (Metal) and component UI, headless
-        continue-on-error: true
-        run: |
-          FIREFLY_GFX_SNAPSHOT=game.png FIREFLY_GFX_SCRIPT="frames:30" ./target/release/firefly examples/game2d.ffx
-          FIREFLY_UI_SNAPSHOT=notes.png ./target/release/firefly examples/notes-app/main.ffx
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: macos-snapshots
-          path: "*.png"
-          if-no-files-found: ignore
+        run: bash tests/suites.sh
 
-  # Release archives for the installers (packaging/install.sh, install.ps1) on tags v*:
-  # firefly-<os>-<arch>.tar.gz / .zip (+ .sha256) attached to the GitHub release, plus a .deb.
-  release:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux, windows, macos]
-    strategy:
-      matrix:
-        include:
-          - { os: ubuntu-24.04, name: linux-x64, ext: tar.gz }
-          - { os: ubuntu-24.04-arm, name: linux-arm64, ext: tar.gz }
-          - { os: macos-15-intel, name: macos-x64, ext: tar.gz }
-          - { os: macos-latest, name: macos-arm64, ext: tar.gz }
-          - { os: windows-latest, name: windows-x64, ext: zip }
-    runs-on: ${{ matrix.os }}
-    permissions:
-      contents: write
+  linux-arm64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - name: build
-        shell: bash
-        run: |
-          (cd rt && cargo build --release)
-          cargo build --release
-      - name: archive
-        shell: bash
-        run: |
-          mkdir -p pkg/bin
-          if [ "${{ matrix.ext }}" = zip ]; then cp target/release/firefly.exe pkg/bin/; else cp target/release/firefly pkg/bin/ && strip pkg/bin/firefly || true; fi
-          mkdir -p pkg/lib && cp src/std/*.ffx pkg/lib/
-          cp -r README.md CHANGELOG.md LICENSE-MIT LICENSE-APACHE install.sh docs examples pkg/
-          cd pkg
-          if [ "${{ matrix.ext }}" = zip ]; then 7z a ../firefly-${{ matrix.name }}.zip . >/dev/null; else tar -czf ../firefly-${{ matrix.name }}.tar.gz .; fi
-          cd ..
-          f=firefly-${{ matrix.name }}.${{ matrix.ext }}
-          (sha256sum "$f" 2>/dev/null || shasum -a 256 "$f") > "$f.sha256"
-          if [ "${{ matrix.name }}" = linux-x64 ]; then bash packaging/deb/build-deb.sh .; fi
-      - uses: softprops/action-gh-release@v2
+      - uses: Swatinem/rust-cache@v2
         with:
-          files: |
-            firefly-*.tar.gz
-            firefly-*.zip
-            firefly-*.sha256
-            firefly_*.deb
+          workspaces: |
+            . -> target
+            rt -> rt/target
+      - name: tools (software Vulkan, gdb, zig, a browser, PostgreSQL)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mesa-vulkan-drivers xvfb gdb clang postgresql
+          pip install --break-system-packages ziglang
+          mkdir -p /tmp/pw && cd /tmp/pw && npm install playwright-core@1
+          npx playwright-core install --with-deps chromium
+          {
+            echo "PLAYWRIGHT_CORE=/tmp/pw/node_modules/playwright-core"
+            echo "CHROME=$(node -p 'require("playwright-core").chromium.executablePath()')"
+            echo "PG_BIN=$(ls -d /usr/lib/postgresql/*/bin | tail -1)"
+          } >> "$GITHUB_ENV"
+      - name: build
+        run: cargo build --release
+      - name: runtime tests
+        run: cd rt && cargo test --release
+      - name: golden tests (JIT and native executables)
+        if: ${{ !cancelled() }}
+        run: cargo test --release --test run
+      - name: end-to-end suites
+        if: ${{ !cancelled() }}
+        run: bash tests/suites.sh
+
+  # Started by hand: also build the downloads and install them on fresh machines, as a release does.
+  packages:
+    if: github.event_name == 'workflow_dispatch'
+    uses: ./.github/workflows/packages.yml
+    with:
+      ref: ${{ github.sha }}

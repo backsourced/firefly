@@ -1,7 +1,8 @@
-# Publishes a release when a new version reaches main. It runs after the ci workflow: if the Linux
-# tests passed and the version in Cargo.toml has no release yet, it builds the ready-to-run Linux
-# download and the VS Code extension, then makes the tag and the release. The installers and
-# `releases/latest` depend on these file names.
+# Publishes a release when a new version reaches main. It runs after the ci workflow: if the tests
+# passed on every system and the version in Cargo.toml has no release yet, it builds the ready-to-run
+# downloads (packages.yml, which also installs each one on fresh machines) and the VS Code extension,
+# then makes the tag and the release in one step, and installs the published files once more. The
+# installers, `firefly upgrade` and `releases/latest` depend on the file names.
 name: release
 
 on:
@@ -42,62 +43,53 @@ jobs:
         run: |
           version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "bad version '$version'"; exit 1; }
-          linux=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/jobs?per_page=100" --jq '.jobs[] | select(.name == "linux") | .conclusion')
+          passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/jobs?per_page=100" --jq '.jobs[] | select(.conclusion == "success") | .name')
           tags=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')
           publish=true
-          if [ "$linux" != success ]; then echo "the Linux tests did not pass ($linux)"; publish=false; fi
+          for job in linux linux-arm64 windows macos macos-intel; do
+            if ! grep -qxF "$job" <<< "$passed"; then echo "the tests did not pass: $job"; publish=false; fi
+          done
           if grep -qxF "v$version" <<< "$tags"; then echo "v$version is already released"; publish=false; fi
           echo "version $version, publish: $publish"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "publish=$publish" >> "$GITHUB_OUTPUT"
 
-  build:
+  packages:
+    needs: check
+    if: needs.check.outputs.publish == 'true'
+    uses: ./.github/workflows/packages.yml
+    with:
+      ref: ${{ github.event.workflow_run.head_sha }}
+
+  extension:
     needs: check
     if: needs.check.outputs.publish == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 20
     env:
       VERSION: ${{ needs.check.outputs.version }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.SHA }}
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-unknown-linux-gnu
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Linux program
-        run: |
-          pip install cargo-zigbuild ziglang
-          bash packaging/linux-release.sh dist
-      - name: files under the names the installers use
-        run: |
-          mkdir release
-          mv "dist/firefly-v$VERSION-linux-x64.tar.gz" release/firefly-linux-x64.tar.gz
-          (cd release && sha256sum firefly-linux-x64.tar.gz > firefly-linux-x64.tar.gz.sha256)
-          echo "$VERSION" > release/version.txt
-      - name: try it on the oldest supported system (glibc 2.28)
-        run: |
-          mkdir try && tar xzf release/firefly-linux-x64.tar.gz -C try --strip-components=1
-          docker run --rm -v "$PWD/try:/firefly:ro" debian:10 sh -c '/firefly/bin/firefly --version && /firefly/bin/firefly run /firefly/examples/hello.ffx' | tee out.txt
-          grep -qF "firefly $VERSION" out.txt
-          grep -qF "Hello from Firefly!" out.txt
-          ./try/bin/firefly build try/examples/hello.ffx -o hello && ./hello
       - name: VS Code extension
         run: |
+          mkdir release
           cd editors/vscode
           npm ci
           npx --yes @vscode/vsce package --allow-missing-repository -o "$GITHUB_WORKSPACE/release/firefly-lang-$VERSION.vsix"
-      - name: notes from the changelog
+      - name: version and notes from the changelog
         run: |
+          echo "$VERSION" > release/version.txt
           awk -v v="$VERSION" '/^## /{on = ($2 == v); next} on' CHANGELOG.md > notes.md
           grep -q '[^[:space:]]' notes.md || { echo "CHANGELOG.md has no section for $VERSION"; exit 1; }
           awk -v v="$VERSION" '/^## / && $2 == v {sub(/^## [^:]*:? */, ""); print; exit}' CHANGELOG.md > title.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: release
+          name: extension
           path: |
             release/
             notes.md
@@ -105,19 +97,56 @@ jobs:
           overwrite: true
 
   publish:
-    needs: [check, build]
+    needs: [check, packages, extension]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: release
+          name: extension
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: package-*
+          merge-multiple: true
+          path: release
       - env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.check.outputs.version }}
         run: |
+          for f in linux-x64.tar.gz linux-arm64.tar.gz macos-arm64.tar.gz macos-x64.tar.gz windows-x64.tar.gz windows-x64.zip; do
+            (cd release && sha256sum -c "firefly-$f.sha256") || { echo "missing or damaged: $f"; exit 1; }
+          done
           title=$(cat title.txt)
           case "$VERSION" in *-*) pre=--prerelease ;; *) pre= ;; esac
           gh release create "v$VERSION" release/* --repo "$GITHUB_REPOSITORY" --target "$SHA" \
             --title "Firefly $VERSION${title:+: $title}" --notes-file notes.md $pre
+
+  # what a new user does: the one-line installers with the published files
+  installed:
+    name: install the release on ${{ matrix.os }}
+    needs: [check, publish]
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-latest, macos-15-intel, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      FIREFLY_VERSION: v${{ needs.check.outputs.version }}
+      EXPECT: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SHA }}
+          sparse-checkout: packaging
+      - name: install (Linux, macOS)
+        if: runner.os != 'Windows'
+        run: sh < packaging/install.sh
+      - name: install (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: Get-Content -Raw packaging/install.ps1 | Invoke-Expression
+      - name: use it
+        shell: bash
+        run: bash packaging/try.sh

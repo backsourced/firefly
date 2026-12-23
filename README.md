@@ -143,8 +143,8 @@ This downloads and installs the Linux version in one step:
 curl -fsSL https://raw.githubusercontent.com/backsourced/firefly/main/packaging/install.sh | sh
 ```
 
-`packaging/` also holds a `.deb` script and a Homebrew formula. `packaging/linux-release.sh` makes the
-ready-to-run Linux download.
+`packaging/` also holds a `.deb` script and a Homebrew formula. `packaging/release.sh` makes the
+ready-to-run download for the system it runs on.
 
 Supported on Linux x86-64. macOS (ARM64) and Windows pass the language tests on real
 machines but are not supported yet: see [compatibility.md](docs/compatibility.md#platforms). `firefly build` produces a binary for the machine it
