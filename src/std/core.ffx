@@ -216,12 +216,12 @@ impl List<float> {
 
 impl List<string> {
     string join(self, string sep) {
-        string s = ""
+        List<string> parts = List<string>()
         for i, x in self {
-            if i > 0 { s += sep }
-            s += x
+            if i > 0 { parts.push(sep) }
+            parts.push(x)
         }
-        return s
+        return concat_all(parts)   // copies once; adding one by one copies the text so far each time
     }
 }
 
@@ -499,33 +499,35 @@ data class __Value<T> { T v }
 // an `Option<T>` where a `T?` is expected, or left of `??`
 T? __or_null<T>(Option<T> o) { return match o { Some(v) => v, None => null } }
 
+// These collect the parts first: adding to a text one by one copies all of it each time.
 string __repr_list<T>(List<T> l) {
-    string s = "["
+    List<string> parts = ["["]
     for i, x in l {
-        if i > 0 { s += ", " }
-        s += repr(x)
+        if i > 0 { parts.push(", ") }
+        parts.push(repr(x))
     }
-    return s + "]"
+    parts.push("]")
+    return concat_all(parts)
 }
 
 string __repr_arr<T>(T[] a) {
-    string s = "["
+    List<string> parts = ["["]
     for i, x in a {
-        if i > 0 { s += ", " }
-        s += repr(x)
+        if i > 0 { parts.push(", ") }
+        parts.push(repr(x))
     }
-    return s + "]"
+    parts.push("]")
+    return concat_all(parts)
 }
 
 string __repr_map<K, V>(Map<K, V> m) {
-    string s = "\{"
-    int n = 0
+    List<string> parts = ["\{"]
     for k, v in m {
-        if n > 0 { s += ", " }
-        s += repr(k) + ": " + repr(v)
-        n += 1
+        if parts.len() > 1 { parts.push(", ") }
+        parts.push(repr(k) + ": " + repr(v))
     }
-    return s + "\}"
+    parts.push("\}")
+    return concat_all(parts)
 }
 
 bool __eq_list<T>(List<T> a, List<T> b) {
@@ -633,14 +635,13 @@ data class Set<T> {
     }
     bool eq(Set<T> o) { return self.len() == o.len() && self.is_subset(o) }
     string to_string() {
-        string out = "\{"
-        bool first = true
+        List<string> parts = ["\{"]
         for x in self.to_list() {
-            if !first { out += ", " }
-            first = false
-            out += repr(x)
+            if parts.len() > 1 { parts.push(", ") }
+            parts.push(repr(x))
         }
-        return out + "\}"
+        parts.push("\}")
+        return concat_all(parts)
     }
 }
 

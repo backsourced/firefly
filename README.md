@@ -818,7 +818,7 @@ or `registry = "<url>"` in `~/.firefly/config`. There is no central hosted regis
 first —, hover with signatures and `///` docs, completion, go to definition including into the
 standard library, document outline, formatting). `editors/vscode` is a VS Code extension using
 it (syntax highlighting, commands to run/build the current file); install the packaged
-`firefly-lang-0.9.0.vsix` with `code --install-extension`. `firefly fmt` fixes indentation,
+`firefly-lang-0.9.1.vsix` with `code --install-extension`. `firefly fmt` fixes indentation,
 blank lines and spacing inside lines (strings, chars and comments are left as written).
 
 ### Modules
@@ -867,7 +867,7 @@ dependency and `$FIREFLY_HOME/lib`.
 | `firefly fmt`, `firefly doc`, `firefly repl`, `firefly lsp` | formatter, API docs, interactive session, language server |
 | `firefly debug file.ffx` | a debug build in gdb/lldb; in VS Code, press F5 on a `.ffx` file (type "Firefly") |
 
-The VS Code extension (`editors/vscode`, `firefly-lang-0.9.0.vsix`) provides:
+The VS Code extension (`editors/vscode`, `firefly-lang-0.9.1.vsix`) provides:
 
 * highlighting, completion, hover, go-to-definition, find references, rename;
 * quick fixes, parameter hints, formatting;
