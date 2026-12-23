@@ -954,6 +954,43 @@ Thread<bool> go(fn() -> void f) {
     return Thread(id, slot)
 }
 
+/// A function running as a light task, from `spawn_light`.
+class LightTask<T> {
+    int id
+    List<T> slot
+    LightTask(int id, List<T> slot) {
+        this.id = id
+        this.slot = slot
+    }
+    /// Waits for the task and returns its result.
+    T join() {
+        __thread_join(id)
+        return slot[0]
+    }
+    T await() { return join() }
+    bool is_done() { return __thread_done(id) }
+}
+
+/// Runs `f` as a light task: it needs no operating system thread of its own, so a program can
+/// have 100,000 of them waiting. `sleep_ms`, channels, `select`, locks, `join` and sockets let the
+/// other tasks go on meanwhile. For long computations use `spawn`: a light task that computes
+/// without waiting holds up others.
+LightTask<T> spawn_light<T>(fn() -> T f) {
+    List<T> slot = List<T>()
+    int id = __task_spawn(() -> { slot.push(f()) })
+    return LightTask<T>(id, slot)
+}
+
+/// `go` with a light task (see `spawn_light`).
+LightTask<bool> go_light(fn() -> void f) {
+    List<bool> slot = List<bool>()
+    int id = __task_spawn(() -> {
+        f()
+        slot.push(true)
+    })
+    return LightTask<bool>(id, slot)
+}
+
 void join_all<T>(List<Thread<T>> ts) {
     for t in ts { t.join() }
 }
@@ -980,8 +1017,12 @@ data class Condition {
     int[] cell
     static Condition new() { return Condition(__sync_new(2)) }
     void wait(Mutex m) { __condvar_wait(self.cell, m.cell) }
+    /// Like `wait`, but at most `ms` milliseconds: false when the time ran out.
+    bool wait_for(Mutex m, int ms) { return __condvar_wait_ms(self.cell, m.cell, ms) }
+    /// Wakes everyone who waits.
     void notify_all() { __condvar_notify(self.cell) }
-    void notify_one() { __condvar_notify(self.cell) }
+    /// Wakes the one who has waited longest.
+    void notify_one() { __condvar_notify_one(self.cell) }
 }
 
 /// An integer with sequentially consistent atomic operations.
@@ -1005,11 +1046,11 @@ data class Atomic {
 /// A FIFO channel; `bounded(cap)` makes `send` wait while `cap` values are queued.
 /// Any number of threads may send and receive.
 data class Channel<T> {
-    List<T> buf, int head, Mutex m, Condition readable, Condition writable, bool closed, int cap
-    static Channel<T> new() { return Channel(List<T>(), 0, Mutex(), Condition(), Condition(), false, 0) }
+    List<T> buf, int head, Mutex m, Condition readable, Condition writable, bool closed, int cap, List<__Bell> bells
+    static Channel<T> new() { return Channel(List<T>(), 0, Mutex(), Condition(), Condition(), false, 0, List<__Bell>()) }
     static Channel<T> bounded(int cap) {
         if cap < 1 { panic("a bounded channel needs a capacity of at least 1") }
-        return Channel(List<T>(), 0, Mutex(), Condition(), Condition(), false, cap)
+        return Channel(List<T>(), 0, Mutex(), Condition(), Condition(), false, cap, List<__Bell>())
     }
     void send(T v) {
         self.m.lock()
@@ -1019,8 +1060,13 @@ data class Channel<T> {
             panic("send on a closed channel")
         }
         self.buf.push(v)
+        self.ring()
         self.m.unlock()
-        self.readable.notify_all()
+        self.readable.notify_one()
+    }
+    // tell every `select` that watches this channel (the caller holds the lock)
+    void ring() {
+        for b in self.bells { b.ring() }
     }
     // the caller holds the lock and the queue is not empty
     T take() {
@@ -1049,9 +1095,27 @@ data class Channel<T> {
         }
         T v = self.take()
         self.m.unlock()
-        if self.cap > 0 { self.writable.notify_all() }
+        if self.cap > 0 { self.writable.notify_one() }
         return Some(v)
     }
+    /// Like `recv`, but waits at most `ms` milliseconds: `None` when nothing came.
+    Option<T> recv_for(int ms) {
+        int end = now_ms() + ms
+        self.m.lock()
+        while self.buf.len() == self.head {
+            int left = end - now_ms()
+            if self.closed || left <= 0 {
+                self.m.unlock()
+                return None
+            }
+            self.readable.wait_for(self.m, left)
+        }
+        T v = self.take()
+        self.m.unlock()
+        if self.cap > 0 { self.writable.notify_one() }
+        return Some(v)
+    }
+    /// A value if one is there, without waiting.
     Option<T> try_recv() {
         self.m.lock()
         if self.buf.len() == self.head {
@@ -1060,12 +1124,13 @@ data class Channel<T> {
         }
         T v = self.take()
         self.m.unlock()
-        if self.cap > 0 { self.writable.notify_all() }
+        if self.cap > 0 { self.writable.notify_one() }
         return Some(v)
     }
     void close() {
         self.m.lock()
         self.closed = true
+        self.ring()
         self.m.unlock()
         self.readable.notify_all()
         self.writable.notify_all()
@@ -1076,6 +1141,145 @@ data class Channel<T> {
         self.m.unlock()
         return n
     }
+    /// The values until the channel is closed: `for x in channel { ... }`.
+    Iterator<T> iterator() { return __channel_values(self) }
+}
+Iterator<T> __channel_values<T>(Channel<T> c) {
+    while true {
+        match c.recv() {
+            Some(v) => { yield v }
+            None => { return }
+        }
+    }
+}
+
+/// What a waiting `select` sleeps on: a channel it watches rings it when something happens.
+class __Bell {
+    Mutex m
+    Condition c
+    bool rung
+    int id
+    static Atomic ids = Atomic(0)
+    __Bell() {
+        id = __Bell.ids.add(1)
+        m = Mutex()
+        c = Condition()
+        rung = false
+    }
+    void ring() {
+        m.lock()
+        rung = true
+        m.unlock()
+        c.notify_one()
+    }
+    // false when the time (if any, -1: none) ran out
+    bool wait(int ms) {
+        int end = 0
+        if ms >= 0 { end = now_ms() + ms }
+        m.lock()
+        while !rung {
+            if ms < 0 {
+                c.wait(m)
+            } else {
+                int left = end - now_ms()
+                if left <= 0 {
+                    m.unlock()
+                    return false
+                }
+                c.wait_for(m, left)
+            }
+        }
+        rung = false
+        m.unlock()
+        return true
+    }
+}
+
+/// One channel of a `select`.
+interface __Choice {
+    /// 0: nothing there, 1: took a value, 2: closed and empty
+    int attempt()
+    void watch(__Bell b)
+    void unwatch(__Bell b)
+}
+class __ChannelChoice<T> implements __Choice {
+    Channel<T> source
+    List<T> taken
+    __ChannelChoice(Channel<T> source) {
+        this.source = source
+        taken = List<T>()
+    }
+    int attempt() {
+        source.m.lock()
+        if source.buf.len() > source.head {
+            taken.push(source.take())
+            source.m.unlock()
+            if source.cap > 0 { source.writable.notify_one() }
+            return 1
+        }
+        bool closed = source.closed
+        source.m.unlock()
+        return if closed { 2 } else { 0 }
+    }
+    void watch(__Bell b) {
+        source.m.lock()
+        source.bells.push(b)
+        source.m.unlock()
+    }
+    void unwatch(__Bell b) {
+        source.m.lock()
+        for i in 0..source.bells.len() {
+            if source.bells[i].id == b.id {
+                source.bells.remove(i)
+                break
+            }
+        }
+        source.m.unlock()
+    }
+}
+
+/// The compiler turns `select { ... }` into one of these: `on` for every channel, then `pick`.
+class __Selection {
+    List<__Choice> choices
+    static Atomic turn = Atomic(0)
+    __Selection() { choices = List<__Choice>() }
+    // which channel gave a value; -1: `after`, -2: `else`, -3: all are closed
+    int look() {
+        int n = choices.len()
+        int closed = 0
+        // start at another one each time, so that a busy channel does not shut out the rest
+        int first = __Selection.turn.add(1) & 0x3FFFFFFF
+        for k in 0..n {
+            int i = (first + k) % n
+            int r = choices[i].attempt()
+            if r == 1 { return i }
+            if r == 2 { closed += 1 }
+        }
+        return if closed == n { -3 } else { -2 }
+    }
+    int pick(int ms, bool may_wait) {
+        int r = look()
+        if r != -2 || !may_wait { return r }
+        __Bell bell = __Bell()
+        for c in choices { c.watch(bell) }
+        int end = 0
+        if ms >= 0 { end = now_ms() + ms }
+        while true {
+            r = look()
+            if r != -2 { break }
+            if !bell.wait(if ms < 0 { -1 } else { max(0, end - now_ms()) }) {
+                r = -1
+                break
+            }
+        }
+        for c in choices { c.unwatch(bell) }
+        return r
+    }
+}
+__ChannelChoice<T> __select_on<T>(__Selection s, Channel<T> c) {
+    __ChannelChoice<T> choice = __ChannelChoice<T>(c)
+    s.choices.push(choice)
+    return choice
 }
 
 /// Counts outstanding tasks: `add(n)`, `done()` from each task, `wait()` until zero.

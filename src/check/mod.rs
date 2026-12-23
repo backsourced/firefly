@@ -228,7 +228,7 @@ pub struct Checker {
     pub gstatic_globals: HashMap<(String, Vec<Ty>), usize>,
     /// initialisers of per-instantiation statics, run at the start of main
     pub gstatic_inits: Vec<TStmt>,
-    pub boxed_names: HashSet<String>,
+    pub shared_vars: HashSet<crate::astwalk::DeclKey>,
     pub globals: HashMap<String, usize>,
     pub global_tys: Vec<Ty>,
     pub st: State,
@@ -297,7 +297,7 @@ impl Checker {
             gstatics: HashMap::new(),
             gstatic_globals: HashMap::new(),
             gstatic_inits: Vec::new(),
-            boxed_names: HashSet::new(),
+            shared_vars: HashSet::new(),
             globals: HashMap::new(),
             global_tys: Vec::new(),
             st: State::new(HashMap::new()),
@@ -1315,7 +1315,7 @@ fn check_program_with(mut prog: Program_, prior: Option<&[(String, Ty)]>, rs: Op
         c.methods.extend(synth);
     }
     prog.main.splice(0..0, pre);
-    let (mut gnames, bnames) = crate::astwalk::analyse(&prog.items, &prog.main);
+    let (mut gnames, shared) = crate::astwalk::analyse(&prog.items, &prog.main);
     gnames.extend(statics.values().cloned());
     if prior.is_some() {
         // REPL: every top-level variable persists between inputs
@@ -1336,7 +1336,7 @@ fn check_program_with(mut prog: Program_, prior: Option<&[(String, Ty)]>, rs: Op
     ck.statics = statics;
     ck.gstatics = gstatics;
     ck.global_names = gnames;
-    ck.boxed_names = bnames;
+    ck.shared_vars = shared;
 
     if let Some(rs) = rs.as_deref() {
         // stable class ids and slot numbers across REPL inputs

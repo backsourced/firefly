@@ -23,6 +23,7 @@
 
 use crate::sys::rt_error;
 use std::cell::Cell;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicI64, Ordering::*};
 use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::Duration;
@@ -69,12 +70,16 @@ enum Wait {
     No,
     /// address of a mutex word
     Mutex(usize),
-    /// address of a condition generation word and the generation seen
-    Cond(usize, i64),
+    /// Queued in `waitq`; whoever wakes the thread sets this back to `No`.
+    Queued,
+    /// The same with a time limit.
+    Timed,
     Join(i64),
+    /// A carrier of light tasks (its number) with nothing to run.
+    Idle(usize),
 }
 
-struct ThreadInfo {
+pub(crate) struct ThreadInfo {
     id: i64,
     /// Stack pointer recorded when the thread entered its current safe region / stopped.
     sp: usize,
@@ -90,7 +95,13 @@ struct ThreadInfo {
 
 pub(crate) struct Sched {
     threads: Vec<ThreadInfo>,
-    next_tid: i64,
+    /// Shared by threads and light tasks.
+    pub(crate) next_tid: i64,
+    /// Light tasks (see task.rs).
+    pub(crate) light: crate::task::Light,
+    /// Who waits for a notification of a condition (key: address of its cell) or for a mutex
+    /// (light tasks only) or for the end of a thread or task (`join_key`), oldest first.
+    pub(crate) waitq: BTreeMap<usize, VecDeque<i64>>,
     epoch: u64,
     /// the world is (being) stopped
     gc_active: bool,
@@ -102,8 +113,54 @@ impl Sched {
     fn me(&mut self, id: i64) -> Option<&mut ThreadInfo> {
         self.threads.iter_mut().find(|t| t.id == id)
     }
-    fn exists(&self, id: i64) -> bool {
-        self.threads.iter().any(|t| t.id == id)
+    pub(crate) fn exists(&self, id: i64) -> bool {
+        self.light.tasks.contains_key(&id) || self.threads.iter().any(|t| t.id == id)
+    }
+    /// Let the thread or light task `id` go on; false if it was not waiting any more.
+    pub(crate) fn wake(&mut self, id: i64) -> bool {
+        if self.light.wake(id) {
+            return true;
+        }
+        match self.me(id) {
+            Some(t) => {
+                t.wait = Wait::No;
+                thread_slot(id).notify_all();
+                true
+            }
+            None => false,
+        }
+    }
+    /// Wake the first of those queued under `key`, or all of them.
+    pub(crate) fn wake_queued(&mut self, key: usize, all: bool) {
+        while let Some(q) = self.waitq.get_mut(&key) {
+            let id = q.pop_front();
+            if q.is_empty() {
+                self.waitq.remove(&key);
+            }
+            // (a task whose time ran out may still be queued)
+            if id.is_some_and(|id| self.wake(id)) && !all {
+                break;
+            }
+        }
+    }
+    /// `id` stops waiting under `key` without having been woken.
+    pub(crate) fn unqueue(&mut self, key: usize, id: i64) {
+        if let Some(q) = self.waitq.get_mut(&key) {
+            q.retain(|&x| x != id);
+            if q.is_empty() {
+                self.waitq.remove(&key);
+            }
+        }
+    }
+    fn reset(&mut self) {
+        self.epoch += 1;
+        self.threads.clear();
+        self.legacy.clear();
+        self.waitq.clear();
+        self.light.reset();
+        self.next_tid = 1;
+        self.gc_active = false;
+        firefly_safepoint_flag.store(0, SeqCst);
     }
     fn set_wait(&mut self, w: Wait) {
         if let Some(t) = self.me(cur()) {
@@ -113,26 +170,34 @@ impl Sched {
     /// True when every live thread waits for something that has not happened.
     fn deadlocked(&self) -> bool {
         !self.threads.is_empty()
+            && self.light.external == 0
             && self.threads.iter().all(|t| match t.wait {
-                Wait::No => false,
+                Wait::No | Wait::Timed => false,
                 Wait::Mutex(a) => unsafe { &*(a as *const AtomicI64) }.load(SeqCst) != 0,
-                Wait::Cond(a, gen) => unsafe { &*(a as *const AtomicI64) }.load(SeqCst) == gen,
+                Wait::Queued => true,
                 Wait::Join(j) => self.exists(j),
+                Wait::Idle(c) => self.light.nothing_to_do(c),
             })
     }
 }
 
-static SCHED: Mutex<Sched> =
-    Mutex::new(Sched { threads: Vec::new(), next_tid: 1, epoch: 0, gc_active: false, legacy: Vec::new() });
+static SCHED: Mutex<Sched> = Mutex::new(Sched {
+    threads: Vec::new(),
+    next_tid: 1,
+    light: crate::task::Light::new(),
+    waitq: BTreeMap::new(),
+    epoch: 0,
+    gc_active: false,
+    legacy: Vec::new(),
+});
 /// The collector waits here for running threads to stop.
 static STW_CV: Condvar = Condvar::new();
 /// Stopped threads (and threads leaving a safe region) wait here for the collection to end.
 static RESUME_CV: Condvar = Condvar::new();
-/// Joiners wait here for threads to finish.
-static JOIN_CV: Condvar = Condvar::new();
 /// Legacy condition handles.
 static LEGACY_CV: Condvar = Condvar::new();
-/// Mutex and condition waiters park on one of these, chosen by the cell address.
+/// Threads waiting for a mutex park on one of these, chosen by the cell address; those queued in
+/// `waitq` on the one for their id.
 const NPARK: usize = 64;
 static PARK: [Condvar; NPARK] = [const { Condvar::new() }; NPARK];
 /// Only one program at a time; matters for tests that run several.
@@ -146,20 +211,29 @@ thread_local! {
     static IN_SAFE: Cell<bool> = const { Cell::new(false) };
 }
 
-type Guard = MutexGuard<'static, Sched>;
+pub(crate) type Guard = MutexGuard<'static, Sched>;
 /// The stopped world (scheduler lock held), from `stop_world`.
 pub(crate) type World = Guard;
 
-fn lock() -> Guard {
+pub(crate) fn lock() -> Guard {
     SCHED.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn cv_wait(cv: &Condvar, g: Guard) -> Guard {
+pub(crate) fn cv_wait(cv: &Condvar, g: Guard) -> Guard {
     cv.wait(g).unwrap_or_else(|e| e.into_inner())
 }
 
 fn park_slot(addr: usize) -> &'static Condvar {
     &PARK[(addr >> 4) % NPARK]
+}
+
+fn thread_slot(id: i64) -> &'static Condvar {
+    &PARK[id as usize % NPARK]
+}
+
+/// The key under which those who `join` thread or task `id` are queued (cell addresses are even).
+pub(crate) fn join_key(id: i64) -> usize {
+    (id as usize) << 1 | 1
 }
 
 fn park_forever() -> ! {
@@ -168,7 +242,8 @@ fn park_forever() -> ! {
     }
 }
 
-fn cur() -> i64 {
+/// The id of this OS thread (not of the light task on it).
+pub(crate) fn cur() -> i64 {
     TID.with(|t| t.get())
 }
 
@@ -177,7 +252,7 @@ fn my_epoch() -> u64 {
 }
 
 /// A Firefly thread of a program that already ended never runs again.
-fn check_epoch(g: Guard) -> Guard {
+pub(crate) fn check_epoch(g: Guard) -> Guard {
     let e = my_epoch();
     if e != 0 && g.epoch != e {
         drop(g);
@@ -186,14 +261,14 @@ fn check_epoch(g: Guard) -> Guard {
     g
 }
 
-fn deadlock_exit() -> ! {
+pub(crate) fn deadlock_exit() -> ! {
     rt_error(0, "deadlock: all threads are blocked");
 }
 
 /// Run `f` with the callee-saved registers spilled into this frame; `f` gets the stack pointer
 /// below them, which is what a thread records when it stops or enters a safe region.
 #[inline(never)]
-fn parked<R>(f: impl FnOnce(usize) -> R) -> R {
+pub(crate) fn parked<R>(f: impl FnOnce(usize) -> R) -> R {
     let regs = crate::gc::dump_regs();
     std::hint::black_box(&regs);
     let sp = crate::gc::read_sp();
@@ -368,7 +443,31 @@ pub(crate) fn gc_roots(g: &Sched) -> (Vec<(usize, usize)>, Vec<usize>) {
             ranges.push((t.sp, t.hi));
         }
     }
+    g.light.gc_roots(&mut ranges, &mut words);
     (ranges, words)
+}
+
+/// A carrier of light tasks has nothing to run: wait until `ready` says otherwise.
+pub(crate) fn carrier_idle(g: Guard, carrier: usize, cv: &Condvar) {
+    parked(move |sp| {
+        let mut g = g;
+        enter_safe(&mut g, sp);
+        g.set_wait(Wait::Idle(carrier));
+        g.light.set_idle(carrier, true);
+        while g.light.nothing_to_run(carrier) {
+            if g.deadlocked() {
+                deadlock_exit();
+            }
+            g = match g.light.next_timer(carrier) {
+                Some(d) => cv.wait_timeout(g, d).unwrap_or_else(|e| e.into_inner()).0,
+                None => cv_wait(cv, g),
+            };
+            g = check_epoch(g);
+        }
+        g.light.set_idle(carrier, false);
+        g.set_wait(Wait::No);
+        drop(leave_safe(g));
+    })
 }
 
 pub(crate) fn set_current_hi(hi: usize) {
@@ -402,14 +501,9 @@ impl Drop for ProgramEnd {
         // register what the threads allocated (it stays valid memory until the next collection)
         let bufs = local_bufs(&g);
         crate::gc::drain_all(&mut heap, &bufs);
-        g.epoch += 1;
-        g.threads.clear();
-        g.legacy.clear();
-        g.next_tid = 1;
-        g.gc_active = false;
-        firefly_safepoint_flag.store(0, SeqCst);
+        g.reset();
         RESUME_CV.notify_all();
-        JOIN_CV.notify_all();
+        crate::task::notify_carriers();
         LEGACY_CV.notify_all();
         for c in &PARK {
             c.notify_all();
@@ -429,12 +523,7 @@ pub(crate) fn run_main(entry: extern "C" fn()) {
     let base = std::hint::black_box(&marker) as *const usize as usize + 64;
     {
         let mut g = lock();
-        g.epoch += 1;
-        g.threads.clear();
-        g.legacy.clear();
-        g.next_tid = 1;
-        g.gc_active = false;
-        firefly_safepoint_flag.store(0, SeqCst);
+        g.reset();
         let buf = crate::gc::local_buf_enable();
         g.threads.push(ThreadInfo { id: 0, sp: 0, hi: base, closure: 0, buf, state: State::Running, wait: Wait::No });
         TID.with(|t| t.set(0));
@@ -453,7 +542,33 @@ pub(crate) fn run_main(entry: extern "C" fn()) {
 
 // ---------------------------------------------------------------- spawned threads
 
-fn thread_main(id: i64, closure: usize, epoch: u64) {
+/// Start the OS thread for the registered thread `id`.
+fn start_os_thread(id: i64, epoch: u64, body: impl FnOnce() + Send + 'static) {
+    let r = std::thread::Builder::new().stack_size(THREAD_STACK).spawn(move || thread_main(id, epoch, body));
+    if r.is_err() {
+        lock().threads.retain(|t| t.id != id);
+        rt_error(0, "could not start a thread");
+    }
+}
+
+/// Register a thread; it counts as `Safe` until it runs.
+fn register(g: &mut Sched, closure: usize) -> i64 {
+    let id = g.next_tid;
+    g.next_tid += 1;
+    g.threads.push(ThreadInfo { id, sp: 0, hi: 0, closure, buf: 0, state: State::Safe, wait: Wait::No });
+    id
+}
+
+/// Start a thread that runs light tasks (see task.rs).
+pub(crate) fn start_carrier(carrier: usize) {
+    let (id, epoch) = {
+        let mut g = lock();
+        (register(&mut g, 0), g.epoch)
+    };
+    start_os_thread(id, epoch, move || crate::task::carrier_loop(carrier));
+}
+
+fn thread_main(id: i64, epoch: u64, body: impl FnOnce()) {
     TID.with(|t| t.set(id));
     EPOCH.with(|e| e.set(epoch));
     let marker = 0usize;
@@ -469,14 +584,12 @@ fn thread_main(id: i64, closure: usize, epoch: u64) {
         }
         drop(leave_safe(g));
     }
-    // SAFETY: a closure is [fnptr, captures...]; fnptr takes the closure as first argument.
-    let f: extern "C" fn(i64) = unsafe { std::mem::transmute(*(closure as *const usize)) };
-    f(closure as i64);
+    body();
     crate::sys::flush_line();
     crate::gc::local_buf_disable();
     let mut g = check_epoch(lock());
     g.threads.retain(|t| t.id != id);
-    JOIN_CV.notify_all();
+    g.wake_queued(join_key(id), true);
     if g.gc_active {
         STW_CV.notify_all();
     }
@@ -513,22 +626,124 @@ fn park_on_mutex(mut g: Guard, w: &AtomicI64) -> Guard {
     g
 }
 
-fn release_mutex(w: &AtomicI64, g: Option<&Guard>) {
+fn release_mutex(w: &AtomicI64, g: Option<&mut Guard>) {
     match w.swap(0, Release) {
         // never raise an error while holding the scheduler lock (it could be caught)
         0 if g.is_none() => rt_error(0, "unlock of a mutex that is not locked"),
         0 => {}
         1 => {}
+        // Everybody who takes a contended mutex marks it as contended again, so waking one
+        // light task is enough: it wakes the next one when it unlocks.
         _ => {
             let addr = w as *const AtomicI64 as usize;
             match g {
-                Some(_) => park_slot(addr).notify_all(),
-                None => {
-                    let _g = lock();
+                Some(g) => {
                     park_slot(addr).notify_all();
+                    g.wake_queued(addr, false);
+                }
+                None => {
+                    let mut g = lock();
+                    park_slot(addr).notify_all();
+                    g.wake_queued(addr, false);
                 }
             }
         }
+    }
+}
+
+/// Run a closure without parameters and result.
+pub(crate) fn call_closure(closure: i64) {
+    // SAFETY: a closure is [fnptr, captures...]; fnptr takes the closure as first argument.
+    let f: extern "C" fn(i64) = unsafe { std::mem::transmute(*(closure as *const usize)) };
+    f(closure);
+}
+
+/// Take mutex `w` on behalf of a light task that found it locked.
+fn task_mutex_lock(w: &AtomicI64) {
+    loop {
+        let mut g = lock();
+        if w.swap(2, Acquire) == 0 {
+            return;
+        }
+        let me = crate::task::current();
+        g.waitq.entry(w as *const AtomicI64 as usize).or_default().push_back(me);
+        crate::task::suspend(g, None);
+    }
+}
+
+/// Atomically unlock `m`, wait for a notification of `c` (`ms` >= 0: at most that long), lock
+/// `m` again. False when the time ran out.
+fn condvar_wait(c: i64, m: i64, ms: i64) -> bool {
+    let cw = word(c, 0, "condition variable");
+    let waiters = word(c, 1, "condition variable");
+    let mw = word(m, 0, "mutex");
+    let key = cw as *const AtomicI64 as usize;
+    // checked before taking the scheduler lock: a runtime error may be caught (`__catch`)
+    if mw.load(Relaxed) == 0 {
+        rt_error(0, "waiting on a condition requires its mutex to be locked");
+    }
+    let limit = (ms >= 0).then(|| std::time::Instant::now() + Duration::from_millis(ms as u64));
+    let task = crate::task::current();
+    if task != 0 {
+        let mut g = lock();
+        waiters.fetch_add(1, SeqCst);
+        g.waitq.entry(key).or_default().push_back(task);
+        release_mutex(mw, Some(&mut g));
+        let woken = crate::task::suspend(g, limit);
+        if !woken {
+            lock().unqueue(key, task);
+        }
+        waiters.fetch_sub(1, SeqCst);
+        if mw.compare_exchange(0, 1, Acquire, Relaxed).is_err() {
+            task_mutex_lock(mw);
+        }
+        return woken;
+    }
+    parked(|sp| {
+        let mut g = lock();
+        enter_safe(&mut g, sp);
+        let me = cur();
+        waiters.fetch_add(1, SeqCst);
+        g.waitq.entry(key).or_default().push_back(me);
+        release_mutex(mw, Some(&mut g));
+        let wait = if limit.is_some() { Wait::Timed } else { Wait::Queued };
+        g.set_wait(wait);
+        let mut woken = true;
+        while g.me(me).is_some_and(|t| t.wait == wait) {
+            g = match limit {
+                None => {
+                    if g.deadlocked() {
+                        deadlock_exit();
+                    }
+                    cv_wait(thread_slot(me), g)
+                }
+                Some(end) => {
+                    let now = std::time::Instant::now();
+                    if now >= end {
+                        g.unqueue(key, me);
+                        woken = false;
+                        break;
+                    }
+                    thread_slot(me).wait_timeout(g, end - now).unwrap_or_else(|e| e.into_inner()).0
+                }
+            };
+            g = check_epoch(g);
+        }
+        waiters.fetch_sub(1, SeqCst);
+        g.set_wait(Wait::No);
+        if mw.compare_exchange(0, 1, Acquire, Relaxed).is_err() {
+            g = park_on_mutex(g, mw);
+        }
+        drop(leave_safe(g));
+        woken
+    })
+}
+
+/// Wake one waiter of condition `c`, or all.
+fn condvar_notify(c: i64, all: bool) {
+    if word(c, 1, "condition variable").load(SeqCst) > 0 {
+        let key = word(c, 0, "condition variable") as *const AtomicI64 as usize;
+        lock().wake_queued(key, all);
     }
 }
 
@@ -540,24 +755,25 @@ crate::rt_functions! { table_thread;
         firefly_multi.store(1, SeqCst);
         let (id, epoch) = {
             let mut g = lock();
-            let id = g.next_tid;
-            g.next_tid += 1;
-            g.threads.push(ThreadInfo { id, sp: 0, hi: 0, closure: closure as usize, buf: 0, state: State::Safe, wait: Wait::No });
-            (id, g.epoch)
+            (register(&mut g, closure as usize), g.epoch)
         };
-        let c = closure as usize;
-        let r = std::thread::Builder::new()
-            .stack_size(THREAD_STACK)
-            .spawn(move || thread_main(id, c, epoch));
-        if r.is_err() {
-            lock().threads.retain(|t| t.id != id);
-            rt_error(0, "could not start a thread");
-        }
+        start_os_thread(id, epoch, move || call_closure(closure));
         id
     }
     fn firefly_thread_join(id: i64) {
-        if id == cur() {
+        let task = crate::task::current();
+        if id == if task != 0 { task } else { cur() } {
             rt_error(0, "a thread cannot join itself");
+        }
+        if task != 0 {
+            loop {
+                let mut g = lock();
+                if !g.exists(id) {
+                    return;
+                }
+                g.waitq.entry(join_key(id)).or_default().push_back(task);
+                crate::task::suspend(g, None);
+            }
         }
         if !lock().exists(id) {
             return;
@@ -565,12 +781,16 @@ crate::rt_functions! { table_thread;
         parked(|sp| {
             let mut g = lock();
             enter_safe(&mut g, sp);
-            g.set_wait(Wait::Join(id));
+            let me = cur();
+            if g.exists(id) {
+                g.waitq.entry(join_key(id)).or_default().push_back(me);
+                g.set_wait(Wait::Join(id));
+            }
             while g.exists(id) {
                 if g.deadlocked() {
                     deadlock_exit();
                 }
-                g = check_epoch(cv_wait(&JOIN_CV, g));
+                g = check_epoch(cv_wait(thread_slot(me), g));
             }
             g.set_wait(Wait::No);
             drop(leave_safe(g));
@@ -582,13 +802,24 @@ crate::rt_functions! { table_thread;
     }
     fn firefly_thread_yield() {
         poll();
+        if crate::task::current() != 0 {
+            return crate::task::yield_now();
+        }
         std::thread::yield_now();
     }
     fn firefly_thread_sleep_ms(ms: i64) {
-        blocking(|| std::thread::sleep(Duration::from_millis(ms.max(0) as u64)));
+        let time = Duration::from_millis(ms.max(0) as u64);
+        if crate::task::current() != 0 {
+            crate::task::suspend(lock(), Some(std::time::Instant::now() + time));
+            return;
+        }
+        blocking(|| std::thread::sleep(time));
     }
     fn firefly_thread_current() -> i64 {
-        cur()
+        match crate::task::current() {
+            0 => cur(),
+            task => task,
+        }
     }
     fn firefly_safepoint() {
         poll();
@@ -608,6 +839,9 @@ crate::rt_functions! { table_thread;
                 return;
             }
         }
+        if crate::task::current() != 0 {
+            return task_mutex_lock(w);
+        }
         parked(|sp| {
             let mut g = lock();
             enter_safe(&mut g, sp);
@@ -623,43 +857,17 @@ crate::rt_functions! { table_thread;
     }
     // atomically unlock `m`, wait for a notification of `c`, lock `m` again
     fn firefly_condvar_wait(c: i64, m: i64) {
-        let gen_w = word(c, 0, "condition variable");
-        let waiters = word(c, 1, "condition variable");
-        let mw = word(m, 0, "mutex");
-        let addr = gen_w as *const AtomicI64 as usize;
-        // checked before taking the scheduler lock: a runtime error may be caught (`__catch`)
-        if mw.load(Relaxed) == 0 {
-            rt_error(0, "waiting on a condition requires its mutex to be locked");
-        }
-        parked(|sp| {
-            let mut g = lock();
-            enter_safe(&mut g, sp);
-            waiters.fetch_add(1, SeqCst);
-            let gen = gen_w.load(SeqCst);
-            release_mutex(mw, Some(&g));
-            g.set_wait(Wait::Cond(addr, gen));
-            while gen_w.load(SeqCst) == gen {
-                if g.deadlocked() {
-                    deadlock_exit();
-                }
-                g = check_epoch(cv_wait(park_slot(addr), g));
-            }
-            waiters.fetch_sub(1, SeqCst);
-            g.set_wait(Wait::No);
-            if mw.compare_exchange(0, 1, Acquire, Relaxed).is_err() {
-                g = park_on_mutex(g, mw);
-            }
-            drop(leave_safe(g));
-        });
+        condvar_wait(c, m, -1);
     }
-    // wakes every waiter (waiters re-check their condition, so this also serves notify_one)
+    // the same for at most `ms` milliseconds: 0 when the time ran out
+    fn firefly_condvar_wait_ms(c: i64, m: i64, ms: i64) -> i64 {
+        condvar_wait(c, m, ms.max(0)) as i64
+    }
     fn firefly_condvar_notify(c: i64) {
-        let gen_w = word(c, 0, "condition variable");
-        gen_w.fetch_add(1, SeqCst);
-        if word(c, 1, "condition variable").load(SeqCst) > 0 {
-            let _g = lock();
-            park_slot(gen_w as *const AtomicI64 as usize).notify_all();
-        }
+        condvar_notify(c, true);
+    }
+    fn firefly_condvar_notify_one(c: i64) {
+        condvar_notify(c, false);
     }
     fn firefly_atomic_load(a: i64) -> i64 {
         word(a, 0, "atomic").load(SeqCst)

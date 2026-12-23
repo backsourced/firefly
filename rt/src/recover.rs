@@ -209,7 +209,7 @@ std::arch::global_asm!(
 );
 
 #[cfg(any(target_arch = "x86_64", all(target_arch = "aarch64", not(windows))))]
-mod imp {
+pub(crate) mod imp {
     extern "C" {
         pub fn firefly_catch_enter(tramp: extern "C" fn(usize), arg: usize, sp_out: *mut usize) -> i64;
         pub fn firefly_catch_resume(sp: usize) -> !;
@@ -218,7 +218,7 @@ mod imp {
 }
 
 #[cfg(not(any(target_arch = "x86_64", all(target_arch = "aarch64", not(windows)))))]
-mod imp {
+pub(crate) mod imp {
     pub unsafe fn firefly_catch_enter(tramp: extern "C" fn(usize), arg: usize, _sp_out: *mut usize) -> i64 {
         tramp(arg);
         0
@@ -234,6 +234,12 @@ mod imp {
 #[cfg(windows)]
 pub(crate) fn catch_frames() -> Vec<usize> {
     FRAMES.with(|f| f.borrow().clone())
+}
+
+/// Exchange this thread's catch frames and last caught error with those of a light task.
+pub(crate) fn swap_state(frames: &mut Vec<usize>, message: &mut (String, i64)) {
+    FRAMES.with(|f| std::mem::swap(&mut *f.borrow_mut(), frames));
+    MESSAGE.with(|m| std::mem::swap(&mut *m.borrow_mut(), message));
 }
 
 struct Call {

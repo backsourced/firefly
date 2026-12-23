@@ -1160,6 +1160,123 @@ impl Parser {
             && Self::binop_info(self.peek_at(1)).is_none()
     }
 
+    /// Waits for the first of several channels:
+    /// ```text
+    /// select {
+    ///     int n from numbers => print(n)
+    ///     string s from names => { ... }
+    ///     after 500 => print("nothing for half a second")
+    ///     closed => print("all channels are closed")
+    /// }
+    /// ```
+    /// `else => ...` instead of `after` does not wait at all. Becomes calls of `__Selection`
+    /// (core.ffx) and a chain of `if`s.
+    fn parse_select(&mut self) -> Result<Stmt> {
+        let t = self.next();
+        let (line, col) = (t.line, t.col);
+        self.expect(Tok::LBrace, "'{'")?;
+        let ident = |n: &str| Expr { kind: ExprKind::Ident(n.into()), line, col };
+        let int = |n: i64| Expr { kind: ExprKind::Int(n), line, col };
+        let decl = |name: &str, init: Expr| Stmt {
+            kind: StmtKind::Decl { ty: TypeExpr { kind: TyKind::Infer, line, col }, name: name.into(), init: Some(init) },
+            line,
+            col,
+        };
+        let mut before = vec![decl("__select", call_ident("__Selection", vec![], line, col))];
+        let mut arms: Vec<(i64, Vec<Stmt>)> = Vec::new();
+        let (mut channels, mut after, mut closed) = (0i64, None, None);
+        while !self.at(&Tok::RBrace) {
+            if self.at(&Tok::Eof) {
+                return self.err("unexpected end of file in select");
+            }
+            let (l, c) = (self.peek().line, self.peek().col);
+            let word = match &self.peek().tok {
+                Tok::Ident(w) => w.clone(),
+                Tok::KwElse => "else".into(),
+                _ => String::new(),
+            };
+            let takes = matches!(self.peek_at(1), Tok::Ident(w) if w == "from");
+            let known = match word.as_str() {
+                "else" => arms.iter().any(|a| a.0 == -2),
+                "after" => after.is_some(),
+                "closed" => closed.is_some(),
+                _ => false,
+            };
+            if known && !takes {
+                return self.err(&format!("a select has at most one `{word}`"));
+            }
+            if word == "else" || word == "closed" && matches!(self.peek_at(1), Tok::FatArrow) {
+                self.next();
+                let body = self.select_body()?;
+                if word == "else" {
+                    arms.push((-2, body));
+                } else {
+                    closed = Some(body);
+                }
+                continue;
+            }
+            if word == "after" && !takes {
+                self.next();
+                after = Some(self.parse_expr()?);
+                let body = self.select_body()?;
+                arms.push((-1, body));
+                continue;
+            }
+            let ty = if takes { TypeExpr { kind: TyKind::Infer, line: l, col: c } } else { self.parse_type()? };
+            let (name, ..) = self.expect_ident("a name for the value (`int n from numbers => ...`)")?;
+            if !matches!(&self.peek().tok, Tok::Ident(w) if w == "from") {
+                return self.err("expected `from` and a channel (`int n from numbers => ...`)");
+            }
+            self.next();
+            let channel = self.parse_expr()?;
+            let mut body = self.select_body()?;
+            let choice = format!("__choice{channels}");
+            before.push(decl(&choice, call_ident("__select_on", vec![ident("__select"), channel], l, c)));
+            if name != "_" {
+                let taken = Expr { kind: ExprKind::Field(Box::new(ident(&choice)), "taken".into()), line: l, col: c };
+                let value = Expr { kind: ExprKind::Index(Box::new(taken), Box::new(int(0))), line: l, col: c };
+                body.insert(0, Stmt { kind: StmtKind::Decl { ty, name, init: Some(value) }, line: l, col: c });
+            }
+            arms.push((channels, body));
+            channels += 1;
+        }
+        self.next();
+        if channels == 0 {
+            return Err(FireflyError::new(line, col, "a select needs at least one channel (`int n from numbers => ...`)"));
+        }
+        let may_wait = !arms.iter().any(|a| a.0 == -2);
+        if after.is_some() && !may_wait {
+            return Err(FireflyError::new(line, col, "a select has either `after` or `else`: `else` runs at once when no channel has a value"));
+        }
+        let args = [after.unwrap_or(int(-1)), Expr { kind: ExprKind::Bool(may_wait), line, col }];
+        let args = args.into_iter().map(|value| Arg { name: None, value }).collect();
+        before.push(decl("__picked", Expr { kind: ExprKind::MethodCall { recv: Box::new(ident("__select")), name: "pick".into(), args }, line, col }));
+        let text = |s: &str| Expr { kind: ExprKind::Str(s.into()), line, col };
+        let expr = |e: Expr| Stmt { kind: StmtKind::Expr(e), line, col };
+        let mut chain = closed.unwrap_or_else(|| {
+            vec![expr(call_ident("panic", vec![text("select: all channels are closed (say what to do with `closed => ...`)")], line, col))]
+        });
+        for (n, body) in arms.into_iter().rev() {
+            let cond = Expr { kind: ExprKind::Binary(BinOp::Eq, Box::new(ident("__picked")), Box::new(int(n))), line, col };
+            chain = vec![expr(Expr { kind: ExprKind::If { cond: Box::new(cond), then_b: body, else_b: Some(chain) }, line, col })];
+        }
+        before.append(&mut chain);
+        // a block of its own (the `else` tells the checker that it always runs)
+        let never = vec![expr(call_ident("panic", vec![text("")], line, col))];
+        let cond = Box::new(Expr { kind: ExprKind::Bool(true), line, col });
+        Ok(expr(Expr { kind: ExprKind::If { cond, then_b: before, else_b: Some(never) }, line, col }))
+    }
+
+    /// `=> expression` or `=> { ... }` of a select, and an optional comma.
+    fn select_body(&mut self) -> Result<Vec<Stmt>> {
+        self.expect(Tok::FatArrow, "'=>'")?;
+        let body = if self.at(&Tok::LBrace) && !self.is_map_lit() { self.parse_block()? } else { vec![self.parse_stmt()?] };
+        if !self.eat(&Tok::Comma) {
+            self.eat(&Tok::Semi);
+        }
+        Ok(body)
+    }
+
     /// After `at_defer`: the statements that come first, and the ones for the end of the block.
     fn parse_defer(&mut self) -> Result<(Vec<Stmt>, Vec<Stmt>)> {
         let t = self.next();
@@ -1308,6 +1425,7 @@ impl Parser {
                 let inner = self.parse_stmt()?;
                 Ok(mk(StmtKind::Labeled(lbl, Box::new(inner))))
             }
+            Tok::Ident(ref w) if w == "select" && matches!(self.peek_at(1), Tok::LBrace) => self.parse_select(),
             Tok::Ident(ref w) if w == "unsafe" && matches!(self.peek_at(1), Tok::LBrace) => {
                 self.next();
                 let body = self.parse_block()?;

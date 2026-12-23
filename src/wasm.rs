@@ -110,9 +110,9 @@ pub fn implemented() -> HashSet<String> {
 
 fn unsupported_reason(name: &str) -> String {
     let f = name.trim_start_matches("firefly_");
-    let threads = ["thread_", "cond_", "mutex_", "atomic_", "sync_", "condvar_", "safepoint", "chan"];
+    let threads = ["thread_", "cond_", "mutex_", "atomic_", "sync_", "condvar_", "safepoint", "chan", "task_", "in_task"];
     if threads.iter().any(|p| f.starts_with(p)) {
-        "threads are not available on the wasm target yet (go, async/await, Channel, Mutex, Atomic and parallel_for use them)".into()
+        "threads are not available on the wasm target yet (go, async/await, spawn_light, Channel, Mutex, Atomic and parallel_for use them)".into()
     } else if f.starts_with("ui_") || name.starts_with("__ui_") {
         "this UI builtin is not available on the wasm target".into()
     } else if f.starts_with("http") || f.starts_with("net_") {

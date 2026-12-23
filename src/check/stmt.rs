@@ -47,7 +47,7 @@ impl Checker {
             StmtKind::Decl { ty, name, init } => {
                 let t = self.resolve_ty(ty)?;
                 let is_global = self.global_names.contains(name) && self.ctx().is_main && self.ctx().scopes.len() == 1;
-                let is_boxed = !is_global && self.boxed_names.contains(name);
+                let is_boxed = !is_global && self.shared_vars.contains(&(name.clone(), s.line, s.col));
                 if is_global && self.globals.contains_key(name) && !self.repl {
                     return err(s.line, s.col, format!("'{name}' is already declared in this scope"));
                 }
@@ -298,7 +298,7 @@ impl Checker {
                     return err(
                         target.line,
                         target.col,
-                        format!("cannot assign to '{name}' inside a lambda: closures capture variables by value unless the variable is declared as a plain `Type name = ...` statement; this one is a parameter, loop variable or pattern binding (copy it into a local variable first)"),
+                        format!("cannot assign to '{name}' inside a lambda: it is a parameter, loop variable or pattern binding, which closures copy (copy it into a variable of its own first)"),
                     );
                 }
                 // a narrowed `T?` local takes nullable values again (and loses its narrowing)
