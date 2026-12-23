@@ -25,10 +25,7 @@ aside{background:var(--side)}
 .brand img{display:block;width:86px;height:28px;image-rendering:pixelated}   /* drawn on a 43 x 14 grid: only whole multiples stay crisp */
 .ver{font-size:14px;color:var(--mut);margin-left:auto}
 #sound{width:44px;height:44px;margin:0 -8px 0 -6px;display:grid;place-items:center;background:none;border:0;border-radius:4px;color:var(--gold);cursor:pointer;flex:none}
-#sound:hover{color:var(--hi)}#sound .no{display:none}#sound.mute{color:var(--mut)}#sound.mute .wv{display:none}#sound.mute .no{display:block}
-#soundbox{position:absolute;right:16px;top:100%;margin-top:-4px;display:flex;gap:6px;padding:10px 10px 12px;background:var(--deep);border:1px solid var(--soft);border-radius:6px;z-index:9;flex-wrap:wrap;max-width:calc(100% - 32px)}#soundbox[hidden]{display:none}
-#soundbox button{font:14.5px var(--sans);min-height:38px;padding:0 11px;border-radius:5px;border:1px solid var(--soft);border-bottom-width:4px;background:var(--bg);color:var(--ink);cursor:pointer}
-#soundbox p{flex-basis:100%;margin:2px 0 0;font-size:13px;line-height:1.4;color:var(--mut)}#soundbox button:hover{color:var(--hi);border-color:var(--ochre)}#soundbox button[aria-pressed=true]{background:var(--gold);border-color:#a87a1c;color:#292521}
+#sound:hover{color:var(--hi)}#sound .no{display:none}#sound[aria-pressed=false]{color:var(--mut)}#sound[aria-pressed=false] .wv{display:none}#sound[aria-pressed=false] .no{display:block}
 #menu{font:inherit;font-size:15px;min-height:44px;padding:0 14px;background:none;border:1px solid var(--line);border-radius:4px;color:var(--ink);cursor:pointer}
 .find{padding:0 16px 14px;position:relative}
 #q{width:100%;height:44px;font:16px var(--sans);background:var(--deep);border:1px solid var(--line);border-radius:4px;color:var(--hi);padding:0 12px}
@@ -104,7 +101,7 @@ ul.api span code{font-size:.86em;color:var(--ink)}
 @media(min-width:960px){
 body{display:grid;grid-template-columns:280px minmax(0,1fr)}
 aside{position:sticky;top:0;height:100vh;overflow-y:auto}
-#menu{display:none}.brand img{width:129px;height:42px}nav.side{display:block}.top{padding-top:28px;position:sticky;top:0;background:var(--side);z-index:5}#soundbox{left:16px}.find{position:sticky;top:82px;background:var(--side);z-index:4}
+#menu{display:none}.brand img{width:129px;height:42px}nav.side{display:block}.top{padding-top:28px;position:sticky;top:0;background:var(--side);z-index:5}.find{position:sticky;top:82px;background:var(--side);z-index:4}
 main{padding:52px 48px 96px;margin:0 auto;width:100%}}
 /* front page */
 #home{--w:1120px}
@@ -204,8 +201,8 @@ nav.side a{transition:color .15s,transform .25s cubic-bezier(.2,.7,.2,1)}
 button,.act a{transition:color .15s,background .2s,border-color .2s,transform .15s}button:active{transform:scale(.96)}
 /* these go down like a key */
 .act a:first-child{transition:transform .06s,box-shadow .06s,background .15s}.act a:first-child:active{transform:translateY(4px);box-shadow:0 0 0 #a87a1c}
-.did,.bar2 button{transition:transform .06s,border-color .15s,color .15s}#soundbox button{transition:transform .06s,background .15s}#soundbox button:active{transform:translateY(3px);border-bottom-width:1px;margin-bottom:3px}.did:active,.out .bar2 button:active{transform:translateY(2px);border-bottom-width:1px;margin-bottom:2px}
-.k{transition:background .15s,color .15s}#tip:not([hidden]),#soundbox:not([hidden]){animation:drop .18s ease-out}
+.did,.bar2 button{transition:transform .06s,border-color .15s,color .15s}.did:active,.out .bar2 button:active{transform:translateY(2px);border-bottom-width:1px;margin-bottom:2px}
+.k{transition:background .15s,color .15s}#tip:not([hidden]){animation:drop .18s ease-out}
 .out pre .new{animation:lit .9s ease-out}
 .spark{position:absolute;width:6px;height:6px;border-radius:50%;background:var(--gold);box-shadow:0 0 10px 2px rgb(252 196 64/.6);pointer-events:none;z-index:7}
 }
@@ -218,7 +215,7 @@ button,.act a{transition:color .15s,background .2s,border-color .2s,transform .1
 </head>
 <body>
 <aside id="side">
-  <div class="top"><a class="brand" href="#home"><img src="firefly-logo.png" alt="Firefly" width="86" height="28"></a><a class="ver" href="#timeline" style="text-decoration:none">v0.8.0</a><button id="sound" type="button" aria-expanded="false" aria-controls="soundbox" aria-label="Choose the button sound"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path class="wv" d="M15.5 9.2a4 4 0 0 1 0 5.6"/><path class="wv" d="M18 6.6a7.6 7.6 0 0 1 0 10.8"/><path class="no" d="M16 9.5l5 5m0-5l-5 5"/></svg></button><button id="menu" aria-expanded="false" aria-controls="nav">Contents</button><div id="soundbox" role="group" aria-label="Button sound" hidden></div></div>
+  <div class="top"><a class="brand" href="#home"><img src="firefly-logo.png" alt="Firefly" width="86" height="28"></a><a class="ver" href="#timeline" style="text-decoration:none">v0.8.0</a><button id="sound" type="button" aria-pressed="true" aria-label="Sounds"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path class="wv" d="M15.5 9.2a4 4 0 0 1 0 5.6"/><path class="wv" d="M18 6.6a7.6 7.6 0 0 1 0 10.8"/><path class="no" d="M16 9.5l5 5m0-5l-5 5"/></svg></button><button id="menu" aria-expanded="false" aria-controls="nav">Contents</button></div>
   <div class="find"><input id="q" type="search" placeholder="Search everything" aria-label="Search the documentation" autocomplete="off"><ul id="hits" hidden></ul></div>
   <nav class="side" id="nav" aria-label="Contents"><i id="bug"></i><details open><summary>Start</summary><div><a href="#install">Install</a><a href="#first-program">Your first program</a><a href="#contribute">Contribute</a></div></details><details open><summary>Language</summary><div><a href="#syntax">Syntax basics</a><a href="#types">Variables and types</a><a href="#operators">Operators</a><a href="#strings">Strings and text</a><a href="#output">Output and input</a><a href="#control-flow">Choices: if and match</a><a href="#loops">Loops</a><a href="#functions">Functions</a><a href="#classes">Classes</a><a href="#collections">Collections</a><a href="#generics">Generics</a><a href="#null-safety">Null safety</a><a href="#errors">Errors</a><a href="#concurrency">Concurrency</a><a href="#modules">Modules and projects</a><a href="#units">Units of measure</a><a href="#autodiff">Automatic differentiation</a><a href="#reflection">Reflection and macros</a><a href="#c-interop">C libraries and raw memory</a><a href="#old-syntax">Older syntax</a></div></details><details><summary>Guides</summary><div><a href="#guide-ui">Apps and websites</a><a href="#guide-window">Simple windows</a><a href="#guide-games">Games</a><a href="#guide-gfx">Game engine</a><a href="#guide-services">Servers and databases</a><a href="#guide-server">Server limits and speed</a><a href="#guide-fullstack">Full-stack websites</a><a href="#guide-wasm">In the browser</a><a href="#cross-compiling">Cross-compiling</a><a href="#debugging">Debugging</a><a href="#repl">Trying things out</a><a href="#performance">Speed</a><a href="#memory">Memory</a></div></details><details><summary>Library</summary><div><a href="#lib-builtins">Built-in functions</a><a href="#lib-core">Text, lists and maps</a><a href="#lib-exceptions">Exceptions</a><a href="#lib-time">Dates and times</a><a href="#lib-regex">Regular expressions</a><a href="#lib-json">JSON</a><a href="#lib-csv">CSV</a><a href="#lib-compress">Compression</a><a href="#lib-cli">Command-line tools</a><a href="#lib-http">HTTP server and client</a><a href="#lib-websocket">WebSockets</a><a href="#lib-web">Web requests from apps</a><a href="#lib-db">Databases</a><a href="#lib-auth">Logins and security</a><a href="#lib-html">HTML</a><a href="#lib-app">App components</a><a href="#lib-components">Widgets</a><a href="#lib-style">Styles and themes</a><a href="#lib-ui">Simple windows</a><a href="#lib-gfx">Game engine</a><a href="#lib-game">Game kit</a><a href="#lib-physics2d">Physics in 2D</a><a href="#lib-physics3d">Physics in 3D</a><a href="#lib-model">3D models</a><a href="#lib-audio">Sound</a><a href="#lib-assets">Game files</a><a href="#lib-math3d">Vectors and matrices</a><a href="#lib-autodiff">Automatic differentiation</a><a href="#lib-gc">Memory control</a></div></details><details><summary>Reference</summary><div><a href="#cli">Command line</a><a href="#error-codes">Error codes</a><a href="#lint">Lint rules</a><a href="#environment">Environment variables</a><a href="#platforms">Platforms and limits</a><a href="#versions">Versions and upgrades</a></div></details><details open><summary>Versions</summary><div><a href="#timeline">Timeline</a></div></details></nav>
 </aside>
@@ -522,16 +519,15 @@ function ink(bar){                  // the line under the chosen button
   const put=()=>{const b=bar.querySelector('[aria-selected=true],[aria-pressed=true]');if(b&&b.offsetWidth)i.style.transform=`translate(${b.offsetLeft}px,${b.offsetTop+b.offsetHeight-2}px) scaleX(${b.offsetWidth})`};
   put();new ResizeObserver(()=>{i.classList.remove('go');put()}).observe(bar);return()=>{i.classList.add('go');put()}}
 const phone=matchMedia('(max-width:959px)');
-// ---- sounds: recordings of real keyboards (assets/keys/CREDITS.txt). Each file holds 8 presses, then 6 releases, 0.16 s apart.
-const keysets=['Topre','Oreo','Red','Purple'],sb=$('#sound'),sbox=$('#soundbox');let sound=keep.get('firefly-sound')||'Topre',ac=null,made={},last=[0,0];
-if(sound!=='off'&&!keysets.includes(sound))sound='Topre';
-const fetchKeys=n=>made[n]??=fetch('keys/'+n+'.flac').then(r=>{if(!r.ok)throw 0;return r.arrayBuffer()}).then(b=>new OfflineAudioContext(1,1,44100).decodeAudioData(b)).then(b=>made[n]=b).catch(()=>{delete made[n]});
+// ---- sounds: recordings of real keyboards (assets/keys/CREDITS.txt). The file holds 8 presses, then 6 releases, 0.24 s apart.
+const sb=$('#sound');let sound=keep.get('firefly-sound')!=='off',ac=null,keys=null,last=[0,0];
+const fetchKeys=()=>keys??=fetch('keys/thock.flac').then(r=>{if(!r.ok)throw 0;return r.arrayBuffer()}).then(b=>new OfflineAudioContext(1,1,44100).decodeAudioData(b)).then(b=>keys=b).catch(()=>{keys=null});
 function key(up,vol=1){
-  if(sound==='off')return;if(!ac){const C=window.AudioContext||window.webkitAudioContext;if(!C)return;ac=new C({latencyHint:'interactive'})}
+  if(!sound)return;if(!ac){const C=window.AudioContext||window.webkitAudioContext;if(!C)return;ac=new C({latencyHint:'interactive'})}
   if(ac.state!=='running')ac.resume();
-  const b=made[sound];if(!(b instanceof AudioBuffer)){fetchKeys(sound).then(ok=>ok&&key(up,vol));return}
+  if(!(keys instanceof AudioBuffer)){fetchKeys().then(ok=>ok&&key(up,vol));return}
   const n=up?6:8,i=last[+up]=(last[+up]+1+Math.floor(Math.random()*(n-1)))%n;      // never the same recording twice in a row
-  const s=ac.createBufferSource(),g=ac.createGain();s.buffer=b;s.playbackRate.value=.98+Math.random()*.04;g.gain.value=vol*(.9+Math.random()*.1);s.connect(g).connect(ac.destination);s.start(0,(up?8+i:i)*.16,.156)}
+  const s=ac.createBufferSource(),g=ac.createGain();s.buffer=keys;s.playbackRate.value=.98+Math.random()*.04;g.gain.value=vol*(.9+Math.random()*.1);s.connect(g).connect(ac.destination);s.start(0,(up?8+i:i)*.24,.235)}
 const tap=vol=>{key(false,vol);setTimeout(()=>key(true,vol),85)};
 // it sounds when a button goes down, and again when it comes up
 const keyish=e=>e.target.closest?.('a,button,summary,.k,.w');let down=false,finger=false;
@@ -539,16 +535,12 @@ addEventListener('pointerdown',e=>{finger=e.pointerType==='touch';if(finger||e.b
 for(const ev of ['pointerup','pointercancel'])addEventListener(ev,()=>{if(down){down=false;key(true)}},true);
 addEventListener('click',e=>{if((finger||!e.detail)&&e.isTrusted&&keyish(e)&&!e.target.closest('.k'))tap()},true);      // fingers and the keyboard
 for(const[ev,up]of[['keydown',false],['keyup',true]])addEventListener(ev,e=>{if(e.target.matches?.('input')&&!e.repeat&&(e.key.length===1||e.key==='Backspace')&&!e.ctrlKey&&!e.metaKey)key(up,.7)},true);   // typing in a field
-const tell=()=>document.querySelectorAll('.live iframe').forEach(f=>f.contentWindow?.postMessage({sound:sound!=='off'},location.origin));
+const tell=()=>document.querySelectorAll('.live iframe').forEach(f=>f.contentWindow?.postMessage({sound},location.origin));
 for(const ev of ['pointerup','keydown'])addEventListener(ev,tell,{once:true});   // browsers allow sound only after the first press
 addEventListener('message',e=>{if(e.origin===location.origin&&e.data?.press)tap()});
-// the speaker button opens the choice of sounds
-const names=['off',...keysets].map(n=>{const b=document.createElement('button');b.type='button';b.textContent=n==='off'?'Off':n;b.onclick=()=>setSound(n);b.dataset.n=n;return b});sbox.append(...names);sbox.insertAdjacentHTML('beforeend','<p>Real keyboards, recorded by <a href="https://mechvibes.com">Mechvibes</a> (<a href="keys/CREDITS.txt">CC BY 4.0</a>)</p>');
-function setSound(n){const was=sound;sound=n;keep.set('firefly-sound',n);names.forEach(b=>b.setAttribute('aria-pressed',b.dataset.n===n));sb.classList.toggle('mute',n==='off');sb.title=n==='off'?'Sounds are off':'Sound: '+n;tell();if(n!=='off')fetchKeys(n);if(was!==n&&n!=='off'){tap();sb.classList.remove('hum');void sb.offsetWidth;sb.classList.add('hum')}}
-const showBox=o=>{if(o)keysets.forEach(fetchKeys);sbox.hidden=!o;sb.setAttribute('aria-expanded',o)};
-sb.onclick=()=>showBox(sbox.hidden);
-document.addEventListener('click',e=>{if(!e.target.closest('#sound,#soundbox'))showBox(false)});
-addEventListener('keydown',e=>{if(e.key==='Escape'&&!sbox.hidden){showBox(false);sb.focus()}});
+// the speaker button turns sounds on and off
+function setSound(on){sound=on;keep.set('firefly-sound',on?'on':'off');sb.setAttribute('aria-pressed',on);sb.title=on?'Turn sounds off':'Turn sounds on';tell();if(on)fetchKeys()}
+sb.onclick=()=>{setSound(!sound);if(sound){tap();sb.classList.remove('hum');void sb.offsetWidth;sb.classList.add('hum')}};
 setSound(sound);
 const menu=o=>{if(side.classList.contains('open')===o)return;btn.setAttribute('aria-expanded',o);side.classList.toggle('open',o);
   if(phone.matches)slide(nav,o,v=>nav.classList.toggle('sliding',v));else fly()};

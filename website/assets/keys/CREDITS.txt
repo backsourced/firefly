@@ -3,10 +3,9 @@ Recorded by Hai Nguyen. Copyright (c) Hai Nguyen.
 Licensed under CC BY 4.0: https://creativecommons.org/licenses/by/4.0/
 Source: https://github.com/hainguyents13/mechvibes, folder soundpacks/keyboard
 
-  Topre.flac    topre-purple-hybrid-pbt    (also content/demos/thock.wav, used by the game and blocks demos)
-  Oreo.flac     eg-oreo
-  Red.flac      cherrymx-red-abs
-  Purple.flac   eg-crystal-purple
+thock.flac (and content/demos/thock.wav, used by the game and blocks demos) is made from the
+packs topre-purple-hybrid-pbt and eg-oreo.
 
-Changes: single presses and releases were cut out, made mono, evened out in loudness and
-made a little warmer (website/keys.py). These files are not covered by Firefly's own licence.
+Changes: single presses and releases were cut out, two keys were layered for each press, and the
+tone, loudness and a little room sound were added (website/keys.py). These files are not covered
+by Firefly's own licence.
