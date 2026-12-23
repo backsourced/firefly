@@ -1,0 +1,66 @@
+class Blocks extends Game {
+    World2D world = World2D()
+    Body2D? held = null
+    Sound thock = Sound.from_samples(knock(), 1, 44100)
+    Color[] colours = [Color::hex(0xFCC440), Color::hex(0xD9A07A), Color::hex(0x8A7060), Color::hex(0xE6D8CC)]
+
+    void add_block(Vec2 at) {
+        Body2D b = world.add_box(at, Vec2(46.0, 46.0), Body2D.DYNAMIC)
+        b.tag = world.bodies.len() % 4
+        b.friction = 0.7
+    }
+    void start() {
+        world.gravity = Vec2(0.0, 900.0)
+        world.add_box(Vec2(240.0, 420.0), Vec2(900.0, 80.0), Body2D.STATIC)     // floor
+        world.add_box(Vec2(-20.0, 0.0), Vec2(40.0, 2000.0), Body2D.STATIC)      // walls
+        world.add_box(Vec2(500.0, 0.0), Vec2(40.0, 2000.0), Body2D.STATIC)
+        for row in 0..4 {
+            for i in 0..(4 - row) {
+                add_block(Vec2(171.0 + float(row) * 23.0 + float(i) * 46.5, 356.0 - float(row) * 46.5))
+            }
+        }
+        world.on_begin(c -> {
+            float speed = (c.a.velocity - c.b.velocity).length()
+            if speed > 60.0 { thock.play(min(speed / 450.0, 1.0), 0.85 + rand() * 0.25) }
+        })
+    }
+    void update(float dt) {
+        Vec2 at = mouse.position()
+        if mouse.clicked() {
+            for b in world.query_point(at) { if b.is_dynamic() { held = b } }
+            if held == null { add_block(at) }
+        }
+        if !mouse.left() { held = null }
+        if let b = held {
+            b.velocity = (at - b.position) * 14.0        // follow the pointer
+            b.angular_velocity *= 0.9
+        }
+        world.step(dt)
+    }
+    void draw(Renderer r) {
+        r.clear(Color::hex(0x211D1A))
+        r.rect(0.0, 380.0, 480.0, 20.0, Color::hex(0x4F4A35))
+        for b in world.bodies {
+            if b.is_dynamic() {
+                r.rect_rotated(b.position, Vec2(44.0, 44.0), b.angle, colours[b.tag])
+            }
+        }
+    }
+
+    // a short, low knock: two sine waves that fade out
+    float[] knock() {
+        float[] wave = new float[12000]
+        for i in 0..12000 {
+            float t = float(i) / 44100.0
+            wave[i] = 0.8 * sin(t * 680.0) * exp(-t * 24.0) + 0.4 * sin(t * 1500.0) * exp(-t * 60.0)
+        }
+        return wave
+    }
+}
+
+Blocks game = Blocks()
+game.width = 960
+game.height = 800
+game.virtual_width = 480
+game.virtual_height = 400
+run_game(game)

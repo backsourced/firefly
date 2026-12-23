@@ -1,0 +1,54 @@
+abstract|A class that is only meant to be extended, or a method every subclass must write.|classes
+as|Turns a value into another type.|types
+async|Marks a function that runs on its own thread when called.|concurrency
+await|Waits for the result of an async function.|concurrency
+break|Leaves the loop.|loops
+catch|Runs when the code in try fails.|errors
+class|A type with its own fields and methods.|classes
+const|A value that can never change.|types
+continue|Skips to the next round of the loop.|loops
+data|data class: a class made for holding values. It prints, compares and copies by itself.|classes
+else|Runs when the if before it does not.|control-flow
+enum|A type that is one of a few named choices, each with its own values.|classes
+extends|Builds a class on top of another one.|classes
+extern|A function that comes from a C library.|c-interop
+fn|The type of a function, such as fn(int) -> int.|functions
+for|Repeats for every number in a range or every item in a collection.|loops
+if|Runs code only when something is true. It can also give a value.|control-flow
+impl|The older way to add methods to a type.|old-syntax
+implements|Promises that a class has the methods of an interface.|classes
+import|Brings in code from another file or package.|modules
+in|Names what a loop goes through.|loops
+interface|A list of methods that different classes can share.|classes
+let|Used in if let and while let: takes a value out when there is one.|control-flow
+link|Names a C library to use.|c-interop
+macro|Code that is pasted in where you use it.|reflection
+match|Picks a branch by the shape of a value.|control-flow
+new|Makes a fixed-size array, as in new int[10].|types
+override|Replaces a method of the parent class.|classes
+private|Only usable inside the class or file.|classes
+protected|Only usable inside the class and its subclasses.|classes
+public|Usable from everywhere.|classes
+return|Ends the function and gives back a value.|functions
+static|Belongs to the class itself, not to each object.|classes
+step|The distance between numbers in a range.|loops
+super|The parent class.|classes
+this|The object the method was called on.|classes
+throw|Reports an error to the nearest catch.|errors
+throws|Says that a function can fail.|errors
+try|Runs code that may fail.|errors
+unit|Makes a new unit of measure.|units
+unsafe|Allows direct access to memory.|c-interop
+value|value class: a small type that is copied instead of shared.|classes
+var|Lets Firefly work out the type.|types
+void|The function gives nothing back.|functions
+while|Repeats as long as something is true.|loops
+int|A whole number.|types
+float|A number with decimals.|types
+bool|true or false.|types
+string|Text.|strings
+char|One character.|types
+u8|A whole number from 0 to 255.|types
+i32|A 32-bit whole number.|types
+f32|A smaller, less precise decimal number.|types
+ptr|A raw memory address.|c-interop

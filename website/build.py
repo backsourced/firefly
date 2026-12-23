@@ -8,17 +8,21 @@ S=lambda p:open(os.path.join(root,p),encoding='utf8').read()
 esc=lambda s:html.escape(s,quote=False)
 rel=json.loads(R('releases.json')); VER=rel['current']
 subprocess.check_call([sys.executable,'-I',here+'/api.py',root,here+'/api.raw.json'],stdout=subprocess.DEVNULL)
-api=json.loads(R('api.raw.json')); ex=json.loads(R('examples.json'))
+api=json.loads(R('api.raw.json')); ex=json.loads(R('examples.json')); play=json.loads(R('play.json')); assert play['version']==VER,'run play.py with this version first'
 
 # ---------------------------------------------------------------- code colours
 KW='abstract as async await break catch class const continue data else enum extends extern final finally fn for if impl implements import in interface is let link macro match new override private protected public return static step struct super this self throw throws trait try unit unsafe value var while and or'.split()
 KW.remove('and');KW.remove('or')
 TY='int float bool string char void i8 i16 i32 i64 u8 u16 u32 u64 f32 f64 byte ptr'.split()
-TOK=re.compile(r'(?P<c>//[^\n]*|/\*.*?\*/)|(?P<s>r#".*?"#|r"[^"]*"|"(?:\\.|\{[^{}\n]*\}|[^"\\])*"|\'(?:\\.|[^\'\\])\')|(?P<n>\b\d[\w]*(?:\.\d+)?(?:e-?\d+)?)|(?P<w>[A-Za-z_]\w*)|(?P<o>.)',re.S)
-def hl(code):
-    out=[]
-    for m in TOK.finditer(code):
+sys.path.insert(0,here)
+from code_tokens import TOK
+def hl(code,knobs=()):
+    out=[]; kn={k[0]:(n,k[1],k[2:]==[1]) for n,k in enumerate(knobs)}
+    for n,m in enumerate(TOK.finditer(code)):
         t=m.group(0); k=m.lastgroup; e=esc(t)
+        if n in kn:     # a value the reader can change
+            i,ty,lv=kn[n]; at=f'class="k" data-i="{i}" data-t="{ty}"'+(' data-live="1"' if lv else '')
+            out.append(f'<s>"<span {at}>{e[1:-1]}</span>"</s>' if ty=='str' else f'<b {at}>{e}</b>'); continue
         if k=='c': out.append(f'<i>{e}</i>')
         elif k=='s': out.append(f'<s>{e}</s>')
         elif k=='n' or t in('true','false','null','None'): out.append(f'<b>{e}</b>')
@@ -26,11 +30,11 @@ def hl(code):
         elif k=='w' and (t in TY or t[0].isupper()): out.append(f'<u>{e}</u>')
         else: out.append(e)
     return ''.join(out)
-def codeblock(code,lang,out=None,info=''):
+def codeblock(code,lang,out=None,info='',knobs=None,run=''):
     at=''.join(f' data-{k}="{html.escape(v)}"' for k,v in re.findall(r'(route|tab)="([^"]*)"',info))
     if lang=='out': return f'<div class="out"{at}><span>You should see</span><pre>{esc(code.rstrip())}</pre></div>'
-    c=hl(code.rstrip('\n')) if lang=='firefly' else esc(code.rstrip('\n'))
-    h=f'<div class="code{" sh" if lang=="sh" else ""}"{at}><pre><code>{c}</code></pre></div>'
+    c=hl(code.rstrip('\n'),knobs or ()) if lang=='firefly' else esc(code.rstrip('\n'))
+    h=f'<div class="code{" sh" if lang=="sh" else " ff" if lang=="firefly" else ""}"{at}{run}><pre><code>{c}</code></pre></div>'
     if out and out.strip(): h+=f'<div class="out"><span>Output</span><pre>{esc(out.rstrip())}</pre></div>'
     return h
 def md(txt):
@@ -39,11 +43,11 @@ def md(txt):
         ind,info,code=m.group(1),m.group(2).strip(),m.group(3)
         if ind: code=re.sub('(?m)^'+ind,'',code)
         lang=(info.split() or ['text'])[0]
-        o=None
+        o=None;kn=None;run=''
         if lang=='firefly' and 'norun' not in info:
             k=hashlib.sha1(code.encode()).hexdigest()[:12]
-            if k in ex: o=ex[k]['out']
-        keep.append(codeblock(code,lang,o,info)); return f'\n\n{ind}@@K{len(keep)-1}@@\n\n'
+            if k in ex: o=ex[k]['out']; kn=play['examples'].get(k); run=f' data-run="{k}"' if kn is not None else ''
+        keep.append(codeblock(code,lang,o,info,kn,run)); return f'\n\n{ind}@@K{len(keep)-1}@@\n\n'
     txt=re.sub(r'(?ms)^( *)```([^\n]*)\n(.*?)^ *```[ \t]*$',fence,txt)
     # 2-space nested lists to 4
     txt=re.sub(r'(?m)^( +)(?=[*-] )',lambda m:' '*(len(m.group(1))*2),txt)
@@ -328,22 +332,29 @@ for p in pages:
     if not nav or nav[-1][0]!=p['g']: nav.append([p['g'],[]])
     nav[-1][1].append((p['id'],p['t']))
 navh=''.join(f'<details{" open" if g in("Start","Language","Versions") else ""}><summary>{g}</summary><div>'+''.join(f'<a href="#{i}">{esc(t)}</a>' for i,t in ps)+'</div></details>' for g,ps in nav)
-json.dump({'version':VER,'pages':pages},open(here+'/dist/pages.json','w'),ensure_ascii=False,separators=(',',':'))
+words=[l.split('|') for l in R('words.txt').split('\n') if l.strip()]
+for w in words: assert w[2] in ids,w
+json.dump({'version':VER,'words':words,'pages':pages},open(here+'/dist/pages.json','w'),ensure_ascii=False,separators=(',',':'))
 last=[r for r in rel['releases'] if not r.get('next')]
 mini=''.join(f'<li><a href="#timeline"><strong>{r["v"]}</strong> {esc(r["title"])}</a><span>{r["date"]}</span></li>' for r in last)
 # front page: four small programs; the game and the app run in the page (compiled by demos.sh)
 script=re.search(r'```firefly home\n(.*?)```',R('content/00-home.md'),re.S).group(1)
 sout=ex[hashlib.sha1(script.encode()).hexdigest()[:12]]['out']
+home_k=hashlib.sha1(script.encode()).hexdigest()[:12]
+demo=lambda f:{'shopping.ffx':'app'}.get(f,f[:-4]) if {'shopping.ffx':'app'}.get(f,f[:-4]) in play['demos'] else ''
+HINT='<em>Drag an underlined value</em>'
 live=lambda n,label:f'<div class="live" data-src="demo/{n}.html" data-label="{label}"></div>'
 term=lambda s:'<pre class="term">'+s+'</pre>'
 curl=[('curl localhost:8080/notes','[{"id":1,"text":"Water the plants"}]'),('curl -d "Buy milk" localhost:8080/notes','saved'),('curl localhost:8080/notes/2','{"id":2,"text":"Buy milk"}'),('curl localhost:8080/notes/9','Not Found')]
-SHOW=[('Game','game.ffx',R('content/demos/game.ffx'),live('game','Fireflies, a small game'),'This is the program, running in your browser. Catch the fireflies with your pointer.'),
- ('App','shopping.ffx',R('content/demos/app.ffx'),live('app','A shopping list app'),'This is the program, running in your browser. The same code opens a window on the desktop.'),
+SHOW=[('Game','game.ffx',R('content/demos/game.ffx'),live('game','Fireflies, a small game'),'The program, running in your browser. Catch the fireflies with your pointer.'),
+ ('Blocks','blocks.ffx',R('content/demos/blocks.ffx'),live('blocks','Blocks to stack and throw'),'Drag a block to throw it. Press an empty spot to add one.'),
+ ('Beats','beat.ffx',R('content/demos/beat.ffx'),live('beat','A beat maker'),'Press squares to build a beat, then press Play. Every sound is made by the code.'),
+ ('App','shopping.ffx',R('content/demos/app.ffx'),live('app','A shopping list app'),'The program, running in your browser. The same code opens a window on the desktop.'),
  ('Server','notes.ffx',R('content/demos/server.ffx'),term(''.join(f'<b>$ {esc(c)}</b>\n{esc(o)}\n\n' for c,o in curl).rstrip()),'What the server answers.'),
  ('Script','tasks.ffx',script,term(esc(sout.rstrip())),'What it prints.')]
 stage='<div class="stage"><div class="pick" role="tablist" aria-label="Kind of program">'+''.join(f'<button role="tab" id="tab-{k.lower()}" aria-controls="show-{k.lower()}" aria-selected="{"true" if i==0 else "false"}" tabindex="{0 if i==0 else -1}">{k}</button>' for i,(k,*_) in enumerate(SHOW))+'</div>'
 for i,(k,f,c,o,n) in enumerate(SHOW):
-    stage+=f'<div class="show" role="tabpanel" id="show-{k.lower()}" aria-labelledby="tab-{k.lower()}"{"" if i==0 else " hidden"}><div class="src"><p>{f}</p>{codeblock(c,"firefly")}</div><div class="res">{o}<p>{n}</p></div></div>'
+    stage+=f'<div class="show" role="tabpanel" id="show-{k.lower()}" aria-labelledby="tab-{k.lower()}"{"" if i==0 else " hidden"}><div class="src"><p>{f}{HINT if demo(f) else ""}</p>{codeblock(c,"firefly",knobs=play["demos"].get(demo(f)) or (play["examples"].get(home_k) if k=="Script" else None),run=f' data-demo="{demo(f)}"' if demo(f) else f' data-run="{home_k}"' if k=="Script" else "")}</div><div class="res">{o}<p>{n}</p></div></div>'
 stage+='</div>'
 import shutil
 shutil.copytree(here+'/assets',here+'/dist',dirs_exist_ok=True)

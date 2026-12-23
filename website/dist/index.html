@@ -109,14 +109,32 @@ main{padding:52px 48px 96px;margin:0 auto;width:100%}}
 .hero h1{font-size:clamp(36px,5.4vw,58px);line-height:1.05;margin-bottom:14px}
 .act{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:center;margin:0 0 36px}
 .act a{min-height:44px;display:inline-flex;align-items:center}
-.act a:first-child{background:var(--gold);color:#292521;text-decoration:none;font-weight:600;padding:0 22px;border-radius:4px;transition:background .15s}
+.act a:first-child{box-shadow:0 4px 0 #a87a1c;background:var(--gold);color:#292521;text-decoration:none;font-weight:600;padding:0 22px;border-radius:4px;transition:background .15s}
 .act a:first-child:hover{background:#ffd77a}
 .stage{background:var(--deep);border-radius:6px;margin:0 0 44px;overflow:hidden;container-type:inline-size}
-.pick{display:flex;gap:4px;padding:0 10px;background:var(--side);position:relative}
+.pick{overflow-x:auto;scrollbar-width:none;display:flex;gap:4px;padding:0 10px;background:var(--side);position:relative}
 .pick button,.route button,.tabs>div:first-child button{font:16px var(--sans);min-height:46px;padding:0 14px;background:none;border:0;border-bottom:2px solid transparent;color:var(--mut);cursor:pointer;transition:color .15s,border-color .25s}
 .pick button:hover,.route button:hover,.tabs>div:first-child button:hover{color:var(--hi)}
 .pick [aria-selected=true],.route [aria-pressed=true],.tabs>div:first-child button[aria-pressed=true]{color:var(--gold);border-color:var(--gold)}
 .show{display:grid;grid-template-columns:minmax(0,1fr)}.show[hidden]{display:none}
+.out .bar2{display:flex;align-items:center;gap:8px;min-height:32px;margin-bottom:4px}.out .bar2 span:nth-child(2){flex:1;color:var(--gold)}
+.out .bar2 button{font:14px var(--sans);min-height:30px;padding:0 12px;border-radius:4px;border:1px solid var(--soft);border-bottom-width:3px;background:var(--bg);color:var(--ink);cursor:pointer}
+.out .bar2 button:hover{border-color:var(--gold);color:var(--gold)}
+.out pre div{min-height:1.5em;margin:0 -8px;padding:0 8px;border-radius:3px}.out .err{color:#ffb28a}
+/* values you can change */
+.k{cursor:ew-resize;touch-action:pan-y;border-bottom:1.5px dashed var(--ochre);border-radius:2px;outline-offset:2px;-webkit-user-select:none;user-select:none}
+.k:hover,.k.on{background:var(--gold);color:#292521;border-color:var(--gold)}.k.mod{border-bottom-style:solid;border-color:var(--gold)}
+.k[data-t=str],.k[data-t=bool],.k[data-t=color]{cursor:pointer}
+.k[data-t=color]::before{content:"";display:inline-block;width:.75em;height:.75em;border-radius:2px;margin-right:.35em;background:var(--c);vertical-align:-.05em;box-shadow:0 0 0 1px var(--soft)}
+.k input{font:inherit;color:#292521;background:var(--gold);border:0;border-radius:2px;padding:0;margin:0;outline:0;min-width:1ch}
+.k input[type=color]{position:absolute;width:1px;height:1px;opacity:0}
+.dragging,.dragging *{cursor:ew-resize!important}
+.src>p em{font-style:normal;color:var(--gold);float:right}
+.src .reset{font:14px var(--sans);float:right;background:none;border:0;padding:0;color:var(--gold);cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+/* words you can look up */
+.w{cursor:pointer;border-radius:2px}.w:hover,.w.on{background:var(--line);color:var(--hi)}
+#tip{position:absolute;z-index:8;width:max-content;max-width:min(420px,calc(100vw - 32px));background:var(--deep);border:1px solid var(--soft);border-radius:6px;padding:12px 16px;font-size:15.5px;line-height:1.45;box-shadow:0 10px 30px rgb(0 0 0/.35)}
+#tip[hidden]{display:none}#tip p{margin:0 0 8px}#tip>code{display:block;background:none;padding:0;font-size:13.5px;margin-bottom:4px;overflow-wrap:anywhere;color:var(--hi)}#tip a{display:inline-block;padding:2px 0}
 .src>p,.res>p{font-size:15px;color:var(--mut);margin:0;padding:12px 18px 4px;max-width:none}
 .src .code{margin:0}.src pre{max-height:380px;overflow:auto;padding-top:8px;border-radius:0}
 .res{order:-1;background:#211d1a;display:flex;flex-direction:column}
@@ -143,7 +161,7 @@ main{padding:52px 48px 96px;margin:0 auto;width:100%}}
 .step h2{margin:0 0 12px;padding-top:1px}
 .tick{position:absolute;left:0;top:0;width:32px;height:32px;border-radius:50%;border:2px solid var(--soft);background:var(--bg);color:var(--ink);font:16px/1 var(--sans);font-variant-numeric:lining-nums;padding:0;z-index:1}
 .ok .tick{background:var(--gold);border-color:var(--gold);color:#292521;font-weight:600;box-shadow:0 0 18px rgb(252 196 64/.5)}
-.did{font:15px var(--sans);min-height:40px;padding:0 16px;background:none;border:1px solid var(--soft);border-radius:4px;color:var(--ink);cursor:pointer;transition:border-color .15s,color .15s}
+.did{font:15px var(--sans);min-height:42px;padding:0 16px;background:none;border:1px solid var(--soft);border-bottom-width:4px;border-radius:4px;color:var(--ink);cursor:pointer;transition:border-color .15s,color .15s}
 .did:hover{border-color:var(--gold);color:var(--gold)}
 [data-route][hidden]{display:none}
 /* timeline light */
@@ -181,10 +199,17 @@ nav.side a{transition:color .15s,transform .25s cubic-bezier(.2,.7,.2,1)}
 @media(hover:hover){nav.side a:hover,.toc a:hover{transform:translateX(3px)}ul.api li{transition:border-color .2s}ul.api li:hover{border-color:var(--ochre)}}
 .toc a{transition:color .15s,transform .25s}a{transition:color .15s,text-decoration-color .2s}
 #q{transition:border-color .2s}#hits a{transition:background .15s,color .15s}
-button,.act a{transition:color .15s,background .2s,border-color .2s,transform .15s}button:active,.act a:active{transform:scale(.96)}
+button,.act a{transition:color .15s,background .2s,border-color .2s,transform .15s}button:active{transform:scale(.96)}
+/* these go down like a key */
+.act a:first-child{transition:transform .06s,box-shadow .06s,background .15s}.act a:first-child:active{transform:translateY(4px);box-shadow:0 0 0 #a87a1c}
+.did,.bar2 button{transition:transform .06s,border-color .15s,color .15s}.did:active,.out .bar2 button:active{transform:translateY(2px);border-bottom-width:1px;margin-bottom:2px}
+.k{transition:background .15s,color .15s}#tip:not([hidden]){animation:drop .18s ease-out}
+.out pre .new{animation:lit .9s ease-out}
+.spark{position:absolute;width:6px;height:6px;border-radius:50%;background:var(--gold);box-shadow:0 0 10px 2px rgb(252 196 64/.6);pointer-events:none;z-index:7}
 }
 @keyframes glow{0%,100%{opacity:1}45%{opacity:.4}}
 @keyframes rise{from{opacity:0;transform:translateY(10px)}}
+@keyframes lit{from{background:rgb(252 196 64/.3)}}
 @keyframes drop{from{opacity:0;transform:translateY(-8px)}}
 @keyframes pop{40%{transform:scale(1.22)}}
 </style>
@@ -202,45 +227,55 @@ button,.act a{transition:color .15s,background .2s,border-color .2s,transform .1
   <p class="lede">Firefly is an all-in-one, object-oriented programming language for every use case. It is fast, and easy to learn and use.</p>
   <p class="act"><a href="#install">Install Firefly</a><a href="#syntax">Learn the language</a><a href="https://github.com/backsourced/firefly">Source code</a></p>
   </div>
-  <div class="stage"><div class="pick" role="tablist" aria-label="Kind of program"><button role="tab" id="tab-game" aria-controls="show-game" aria-selected="true" tabindex="0">Game</button><button role="tab" id="tab-app" aria-controls="show-app" aria-selected="false" tabindex="-1">App</button><button role="tab" id="tab-server" aria-controls="show-server" aria-selected="false" tabindex="-1">Server</button><button role="tab" id="tab-script" aria-controls="show-script" aria-selected="false" tabindex="-1">Script</button></div><div class="show" role="tabpanel" id="show-game" aria-labelledby="tab-game"><div class="src"><p>game.ffx</p><div class="code"><pre><code><em>class</em> <u>Fireflies</u> <em>extends</em> <u>Game</u> {
+  <div class="stage"><div class="pick" role="tablist" aria-label="Kind of program"><button role="tab" id="tab-game" aria-controls="show-game" aria-selected="true" tabindex="0">Game</button><button role="tab" id="tab-blocks" aria-controls="show-blocks" aria-selected="false" tabindex="-1">Blocks</button><button role="tab" id="tab-beats" aria-controls="show-beats" aria-selected="false" tabindex="-1">Beats</button><button role="tab" id="tab-app" aria-controls="show-app" aria-selected="false" tabindex="-1">App</button><button role="tab" id="tab-server" aria-controls="show-server" aria-selected="false" tabindex="-1">Server</button><button role="tab" id="tab-script" aria-controls="show-script" aria-selected="false" tabindex="-1">Script</button></div><div class="show" role="tabpanel" id="show-game" aria-labelledby="tab-game"><div class="src"><p>game.ffx<em>Drag an underlined value</em></p><div class="code ff" data-demo="game"><pre><code><em>class</em> <u>Fireflies</u> <em>extends</em> <u>Game</u> {
     <u>Vec2</u>[] flies = <em>new</em> <u>Vec2</u>[<b>40</b>]
     <u>int</u> caught = <b>0</b>
+    <u>Sound</u> thock = knock()
+    <u>float</u>[] notes = [<b class="k" data-i="0" data-t="float">1.0</b>, <b class="k" data-i="1" data-t="float">1.125</b>, <b class="k" data-i="2" data-t="float">1.25</b>, <b class="k" data-i="3" data-t="float">1.5</b>, <b class="k" data-i="4" data-t="float">1.667</b>]
 
     <u>Vec2</u> somewhere() {
-        <em>return</em> <u>Vec2</u>(rand() * <b>480.0</b>, rand() * <b>330.0</b>)
+        <em>return</em> <u>Vec2</u>(rand() * <b class="k" data-i="5" data-t="float">480.0</b>, rand() * <b class="k" data-i="6" data-t="float">330.0</b>)
     }
-
     <u>void</u> start() {
         <em>for</em> i <em>in</em> <b>0</b>..<b>40</b> { flies[i] = somewhere() }
     }
     <u>void</u> update(<u>float</u> dt) {
         <em>for</em> i, fly <em>in</em> flies {
-            <u>float</u> a = time() * <b>0.7</b> + <u>float</u>(i) * <b>2.4</b>
-            <u>Vec2</u> way = <u>Vec2</u>(cos(a), sin(a * <b>1.3</b>))
-            flies[i] = fly + way * <b>28.0</b> * dt
-            <em>if</em> fly.distance(mouse.position()) &lt; <b>22.0</b> {
+            <u>float</u> a = time() * <b class="k" data-i="7" data-t="float" data-live="1">0.7</b> + <u>float</u>(i) * <b class="k" data-i="8" data-t="float" data-live="1">2.4</b>
+            <u>Vec2</u> way = <u>Vec2</u>(cos(a), sin(a * <b class="k" data-i="9" data-t="float" data-live="1">1.3</b>))
+            flies[i] = fly + way * <b class="k" data-i="10" data-t="float" data-live="1">28.0</b> * dt
+            <em>if</em> fly.distance(mouse.position()) &lt; <b class="k" data-i="11" data-t="float" data-live="1">22.0</b> {
                 caught += <b>1</b>
+                thock.play(<b class="k" data-i="12" data-t="float" data-live="1">0.5</b>, notes[caught % <b>5</b>])
                 flies[i] = somewhere()
             }
         }
     }
     <u>void</u> draw(<u>Renderer</u> r) {
-        r.clear(<u>Color</u>::hex(<b>0x211D1A</b>))
+        r.clear(<u>Color</u>::hex(<b class="k" data-i="13" data-t="color" data-live="1">0x211D1A</b>))
         <em>for</em> i, fly <em>in</em> flies {
-            <u>float</u> glow = <b>0.55</b> + <b>0.45</b> * sin(time() * <b>1.8</b> + <u>float</u>(i))
-            <em>for</em> size <em>in</em> [<b>14.0</b>, <b>9.0</b>, <b>5.0</b>, <b>2.0</b>] {
-                <u>float</u> light = glow * <b>0.7</b> / size
-                r.circle(fly, size, <u>Color</u>(<b>0.99</b>, <b>0.77</b>, <b>0.25</b>, light))
+            <u>float</u> glow = <b class="k" data-i="14" data-t="float" data-live="1">0.55</b> + <b class="k" data-i="15" data-t="float" data-live="1">0.45</b> * sin(time() * <b class="k" data-i="16" data-t="float" data-live="1">1.8</b> + <u>float</u>(i))
+            <em>for</em> size <em>in</em> [<b class="k" data-i="17" data-t="float" data-live="1">14.0</b>, <b class="k" data-i="18" data-t="float" data-live="1">9.0</b>, <b class="k" data-i="19" data-t="float" data-live="1">5.0</b>, <b class="k" data-i="20" data-t="float" data-live="1">2.0</b>] {
+                <u>float</u> light = glow * <b class="k" data-i="21" data-t="float" data-live="1">0.7</b> / size
+                r.circle(fly, size, <u>Color</u>(<b class="k" data-i="22" data-t="float" data-live="1">0.99</b>, <b class="k" data-i="23" data-t="float" data-live="1">0.77</b>, <b class="k" data-i="24" data-t="float" data-live="1">0.25</b>, light))
             }
         }
-        <u>Color</u> green = <u>Color</u>::hex(<b>0x4F4A35</b>)     <i>// grass</i>
+        <u>Color</u> green = <u>Color</u>::hex(<b class="k" data-i="25" data-t="color" data-live="1">0x4F4A35</b>)     <i>// grass</i>
         <em>for</em> i <em>in</em> <b>0</b>..<b>61</b> {
-            <u>float</u> x = <u>float</u>(i) * <b>8.0</b>
-            <u>float</u> bend = sin(time() + x * <b>0.02</b>) * <b>6.0</b>
-            <u>float</u> top = <b>358.0</b> - sin(x * <b>1.7</b>) * <b>22.0</b>
-            r.line(x, <b>404.0</b>, x + bend, top, <b>3.0</b>, green)
+            <u>float</u> x = <u>float</u>(i) * <b class="k" data-i="26" data-t="float" data-live="1">8.0</b>
+            <u>float</u> bend = sin(time() + x * <b class="k" data-i="27" data-t="float" data-live="1">0.02</b>) * <b class="k" data-i="28" data-t="float" data-live="1">6.0</b>
+            <u>float</u> top = <b class="k" data-i="29" data-t="float" data-live="1">358.0</b> - sin(x * <b class="k" data-i="30" data-t="float" data-live="1">1.7</b>) * <b class="k" data-i="31" data-t="float" data-live="1">22.0</b>
+            r.line(x, <b class="k" data-i="32" data-t="float" data-live="1">404.0</b>, x + bend, top, <b class="k" data-i="33" data-t="float" data-live="1">3.0</b>, green)
         }
-        r.text(<s>"{caught} caught"</s>, <b>16.0</b>, <b>14.0</b>, <b>18.0</b>, <u>Color</u>::hex(<b>0xE6D8CC</b>))
+        r.text(<s>"{caught} caught"</s>, <b class="k" data-i="34" data-t="float" data-live="1">16.0</b>, <b class="k" data-i="35" data-t="float" data-live="1">14.0</b>, <b class="k" data-i="36" data-t="float" data-live="1">18.0</b>, <u>Color</u>::hex(<b class="k" data-i="37" data-t="color" data-live="1">0xE6D8CC</b>))
+    }
+    <u>Sound</u> knock() {                           <i>// low and short, like wood</i>
+        <u>float</u>[] wave = <em>new</em> <u>float</u>[<b>12000</b>]
+        <em>for</em> i <em>in</em> <b>0</b>..<b>12000</b> {
+            <u>float</u> t = <u>float</u>(i) / <b class="k" data-i="38" data-t="float">44100.0</b>
+            wave[i] = <b class="k" data-i="39" data-t="float">0.7</b> * sin(t * <b class="k" data-i="40" data-t="float">820.0</b>) * exp(-t * <b class="k" data-i="41" data-t="float">26.0</b>) + <b class="k" data-i="42" data-t="float">0.3</b> * sin(t * <b class="k" data-i="43" data-t="float">1750.0</b>) * exp(-t * <b class="k" data-i="44" data-t="float">60.0</b>)
+        }
+        <em>return</em> <u>Sound</u>.from_samples(wave, <b>1</b>, <b>44100</b>)
     }
 }
 
@@ -249,8 +284,145 @@ game.width = <b>960</b>
 game.height = <b>800</b>
 game.virtual_width = <b>480</b>
 game.virtual_height = <b>400</b>
-run_game(game)</code></pre></div></div><div class="res"><div class="live" data-src="demo/game.html" data-label="Fireflies, a small game"></div><p>This is the program, running in your browser. Catch the fireflies with your pointer.</p></div></div><div class="show" role="tabpanel" id="show-app" aria-labelledby="tab-app" hidden><div class="src"><p>shopping.ffx</p><div class="code"><pre><code><em>class</em> <u>Shopping</u> <em>extends</em> <u>Component</u> {
-    <u>State</u>&lt;<u>List</u>&lt;<u>string</u>&gt;&gt; items = state([<s>"Bread"</s>, <s>"Apples"</s>])
+run_game(game)</code></pre></div></div><div class="res"><div class="live" data-src="demo/game.html" data-label="Fireflies, a small game"></div><p>The program, running in your browser. Catch the fireflies with your pointer.</p></div></div><div class="show" role="tabpanel" id="show-blocks" aria-labelledby="tab-blocks" hidden><div class="src"><p>blocks.ffx<em>Drag an underlined value</em></p><div class="code ff" data-demo="blocks"><pre><code><em>class</em> <u>Blocks</u> <em>extends</em> <u>Game</u> {
+    <u>World2D</u> world = <u>World2D</u>()
+    <u>Body2D</u>? held = <b>null</b>
+    <u>Sound</u> thock = <u>Sound</u>.from_samples(knock(), <b>1</b>, <b>44100</b>)
+    <u>Color</u>[] colours = [<u>Color</u>::hex(<b class="k" data-i="0" data-t="color">0xFCC440</b>), <u>Color</u>::hex(<b class="k" data-i="1" data-t="color">0xD9A07A</b>), <u>Color</u>::hex(<b class="k" data-i="2" data-t="color">0x8A7060</b>), <u>Color</u>::hex(<b class="k" data-i="3" data-t="color">0xE6D8CC</b>)]
+
+    <u>void</u> add_block(<u>Vec2</u> at) {
+        <u>Body2D</u> b = world.add_box(at, <u>Vec2</u>(<b class="k" data-i="4" data-t="float">46.0</b>, <b class="k" data-i="5" data-t="float">46.0</b>), <u>Body2D</u>.<u>DYNAMIC</u>)
+        b.tag = world.bodies.len() % <b>4</b>
+        b.friction = <b class="k" data-i="6" data-t="float">0.7</b>
+    }
+    <u>void</u> start() {
+        world.gravity = <u>Vec2</u>(<b>0.0</b>, <b class="k" data-i="7" data-t="float">900.0</b>)
+        world.add_box(<u>Vec2</u>(<b class="k" data-i="8" data-t="float">240.0</b>, <b class="k" data-i="9" data-t="float">420.0</b>), <u>Vec2</u>(<b class="k" data-i="10" data-t="float">900.0</b>, <b class="k" data-i="11" data-t="float">80.0</b>), <u>Body2D</u>.<u>STATIC</u>)     <i>// floor</i>
+        world.add_box(<u>Vec2</u>(-<b class="k" data-i="12" data-t="float">20.0</b>, <b>0.0</b>), <u>Vec2</u>(<b class="k" data-i="13" data-t="float">40.0</b>, <b class="k" data-i="14" data-t="float">2000.0</b>), <u>Body2D</u>.<u>STATIC</u>)      <i>// walls</i>
+        world.add_box(<u>Vec2</u>(<b class="k" data-i="15" data-t="float">500.0</b>, <b>0.0</b>), <u>Vec2</u>(<b class="k" data-i="16" data-t="float">40.0</b>, <b class="k" data-i="17" data-t="float">2000.0</b>), <u>Body2D</u>.<u>STATIC</u>)
+        <em>for</em> row <em>in</em> <b>0</b>..<b>4</b> {
+            <em>for</em> i <em>in</em> <b>0</b>..(<b>4</b> - row) {
+                add_block(<u>Vec2</u>(<b class="k" data-i="18" data-t="float">171.0</b> + <u>float</u>(row) * <b class="k" data-i="19" data-t="float">23.0</b> + <u>float</u>(i) * <b class="k" data-i="20" data-t="float">46.5</b>, <b class="k" data-i="21" data-t="float">356.0</b> - <u>float</u>(row) * <b class="k" data-i="22" data-t="float">46.5</b>))
+            }
+        }
+        world.on_begin(c -&gt; {
+            <u>float</u> speed = (c.a.velocity - c.b.velocity).length()
+            <em>if</em> speed &gt; <b class="k" data-i="23" data-t="float">60.0</b> { thock.play(min(speed / <b class="k" data-i="24" data-t="float">450.0</b>, <b class="k" data-i="25" data-t="float">1.0</b>), <b class="k" data-i="26" data-t="float">0.85</b> + rand() * <b class="k" data-i="27" data-t="float">0.25</b>) }
+        })
+    }
+    <u>void</u> update(<u>float</u> dt) {
+        <u>Vec2</u> at = mouse.position()
+        <em>if</em> mouse.clicked() {
+            <em>for</em> b <em>in</em> world.query_point(at) { <em>if</em> b.is_dynamic() { held = b } }
+            <em>if</em> held == <b>null</b> { add_block(at) }
+        }
+        <em>if</em> !mouse.left() { held = <b>null</b> }
+        <em>if</em> <em>let</em> b = held {
+            b.velocity = (at - b.position) * <b class="k" data-i="28" data-t="float" data-live="1">14.0</b>        <i>// follow the pointer</i>
+            b.angular_velocity *= <b class="k" data-i="29" data-t="float" data-live="1">0.9</b>
+        }
+        world.<em>step</em>(dt)
+    }
+    <u>void</u> draw(<u>Renderer</u> r) {
+        r.clear(<u>Color</u>::hex(<b class="k" data-i="30" data-t="color" data-live="1">0x211D1A</b>))
+        r.rect(<b>0.0</b>, <b class="k" data-i="31" data-t="float" data-live="1">380.0</b>, <b class="k" data-i="32" data-t="float" data-live="1">480.0</b>, <b class="k" data-i="33" data-t="float" data-live="1">20.0</b>, <u>Color</u>::hex(<b class="k" data-i="34" data-t="color" data-live="1">0x4F4A35</b>))
+        <em>for</em> b <em>in</em> world.bodies {
+            <em>if</em> b.is_dynamic() {
+                r.rect_rotated(b.position, <u>Vec2</u>(<b class="k" data-i="35" data-t="float" data-live="1">44.0</b>, <b class="k" data-i="36" data-t="float" data-live="1">44.0</b>), b.angle, colours[b.tag])
+            }
+        }
+    }
+
+    <i>// a short, low knock: two sine waves that fade out</i>
+    <u>float</u>[] knock() {
+        <u>float</u>[] wave = <em>new</em> <u>float</u>[<b>12000</b>]
+        <em>for</em> i <em>in</em> <b>0</b>..<b>12000</b> {
+            <u>float</u> t = <u>float</u>(i) / <b class="k" data-i="37" data-t="float">44100.0</b>
+            wave[i] = <b class="k" data-i="38" data-t="float">0.8</b> * sin(t * <b class="k" data-i="39" data-t="float">680.0</b>) * exp(-t * <b class="k" data-i="40" data-t="float">24.0</b>) + <b class="k" data-i="41" data-t="float">0.4</b> * sin(t * <b class="k" data-i="42" data-t="float">1500.0</b>) * exp(-t * <b class="k" data-i="43" data-t="float">60.0</b>)
+        }
+        <em>return</em> wave
+    }
+}
+
+<u>Blocks</u> game = <u>Blocks</u>()
+game.width = <b>960</b>
+game.height = <b>800</b>
+game.virtual_width = <b>480</b>
+game.virtual_height = <b>400</b>
+run_game(game)</code></pre></div></div><div class="res"><div class="live" data-src="demo/blocks.html" data-label="Blocks to stack and throw"></div><p>Drag a block to throw it. Press an empty spot to add one.</p></div></div><div class="show" role="tabpanel" id="show-beats" aria-labelledby="tab-beats" hidden><div class="src"><p>beat.ffx<em>Drag an underlined value</em></p><div class="code ff" data-demo="beat"><pre><code><em>class</em> <u>BeatMaker</u> <em>extends</em> <u>Game</u> {
+    <u>bool</u>[] on = <em>new</em> <u>bool</u>[<b>40</b>]                  <i>// five sounds, eight steps</i>
+    <u>Sound</u>[] sounds = [wood(<b class="k" data-i="0" data-t="float">294.0</b>), wood(<b class="k" data-i="1" data-t="float">220.0</b>), wood(<b class="k" data-i="2" data-t="float">165.0</b>), tap(), drum()]
+    <u>Color</u>[] colours = [<u>Color</u>::hex(<b class="k" data-i="3" data-t="color">0xFCC440</b>), <u>Color</u>::hex(<b class="k" data-i="4" data-t="color">0xE0A95A</b>), <u>Color</u>::hex(<b class="k" data-i="5" data-t="color">0xD9A07A</b>), <u>Color</u>::hex(<b class="k" data-i="6" data-t="color">0xB59A86</b>), <u>Color</u>::hex(<b class="k" data-i="7" data-t="color">0x8A7060</b>)]
+    <u>bool</u> playing = <b>false</b>
+    <u>bool</u> painting = <b>true</b>
+    <u>int</u> <em>step</em> = <b>7</b>
+    <u>int</u> last = -<b>1</b>
+    <u>float</u> wait = <b>0.0</b>
+
+    <u>void</u> start() {
+        <em>for</em> i <em>in</em> [<b>0</b>, <b>5</b>, <b>11</b>, <b>14</b>, <b>18</b>, <b>23</b>, <b>26</b>, <b>30</b>, <b>32</b>, <b>36</b>, <b>37</b>] { on[i] = <b>true</b> }
+    }
+    <u>void</u> update(<u>float</u> dt) {
+        <u>float</u> tempo = <b class="k" data-i="8" data-t="float" data-live="1">112.0</b>                   <i>// beats per minute</i>
+        <u>Vec2</u> at = mouse.position()
+        <u>int</u> cell = -<b>1</b>
+        <em>if</em> at.x &gt; <b class="k" data-i="9" data-t="float" data-live="1">20.0</b> &amp;&amp; at.x &lt; <b class="k" data-i="10" data-t="float" data-live="1">460.0</b> &amp;&amp; at.y &gt; <b class="k" data-i="11" data-t="float" data-live="1">20.0</b> &amp;&amp; at.y &lt; <b class="k" data-i="12" data-t="float" data-live="1">320.0</b> {
+            cell = <u>int</u>((at.y - <b class="k" data-i="13" data-t="float" data-live="1">20.0</b>) / <b class="k" data-i="14" data-t="float" data-live="1">60.0</b>) * <b>8</b> + <u>int</u>((at.x - <b class="k" data-i="15" data-t="float" data-live="1">20.0</b>) / <b class="k" data-i="16" data-t="float" data-live="1">55.0</b>)
+        }
+        <em>if</em> mouse.clicked() {
+            <em>if</em> cell &gt;= <b>0</b> { painting = !on[cell] }
+            <em>else</em> <em>if</em> at.y &gt; <b class="k" data-i="17" data-t="float" data-live="1">330.0</b> { playing = !playing; <em>step</em> = <b>7</b>; wait = <b>0.0</b> }
+        }
+        <em>if</em> mouse.left() &amp;&amp; cell &gt;= <b>0</b> &amp;&amp; cell != last &amp;&amp; on[cell] != painting {
+            on[cell] = painting
+            <em>if</em> painting { sounds[cell / <b>8</b>].play(<b class="k" data-i="18" data-t="float" data-live="1">0.6</b>) }
+        }
+        last = <em>if</em> mouse.left() { cell } <em>else</em> { -<b>1</b> }
+
+        <em>if</em> playing {
+            wait -= dt
+            <em>if</em> wait &lt;= <b>0.0</b> {
+                wait += <b class="k" data-i="19" data-t="float" data-live="1">30.0</b> / tempo
+                <em>step</em> = (<em>step</em> + <b>1</b>) % <b>8</b>
+                <em>for</em> row <em>in</em> <b>0</b>..<b>5</b> { <em>if</em> on[row * <b>8</b> + <em>step</em>] { sounds[row].play(<b class="k" data-i="20" data-t="float" data-live="1">0.6</b>) } }
+            }
+        }
+    }
+    <u>void</u> draw(<u>Renderer</u> r) {
+        r.clear(<u>Color</u>::hex(<b class="k" data-i="21" data-t="color" data-live="1">0x211D1A</b>))
+        <em>for</em> i <em>in</em> <b>0</b>..<b>40</b> {
+            <u>float</u> x = <b class="k" data-i="22" data-t="float" data-live="1">20.0</b> + <u>float</u>(i % <b>8</b>) * <b class="k" data-i="23" data-t="float" data-live="1">55.0</b>
+            <u>float</u> y = <b class="k" data-i="24" data-t="float" data-live="1">20.0</b> + <u>float</u>(i / <b>8</b>) * <b class="k" data-i="25" data-t="float" data-live="1">60.0</b>
+            <u>bool</u> now = playing &amp;&amp; i % <b>8</b> == <em>step</em>
+            <u>Color</u> c = <em>if</em> on[i] { colours[i / <b>8</b>] } <em>else</em> <em>if</em> now { <u>Color</u>::hex(<b class="k" data-i="26" data-t="color" data-live="1">0x453C36</b>) } <em>else</em> { <u>Color</u>::hex(<b class="k" data-i="27" data-t="color" data-live="1">0x322C28</b>) }
+            <u>float</u> grow = <em>if</em> now &amp;&amp; on[i] { <b class="k" data-i="28" data-t="float" data-live="1">3.0</b> } <em>else</em> { <b>0.0</b> }
+            r.rect(x + <b class="k" data-i="29" data-t="float" data-live="1">3.0</b> - grow, y + <b class="k" data-i="30" data-t="float" data-live="1">3.0</b> - grow, <b class="k" data-i="31" data-t="float" data-live="1">49.0</b> + grow * <b class="k" data-i="32" data-t="float" data-live="1">2.0</b>, <b class="k" data-i="33" data-t="float" data-live="1">54.0</b> + grow * <b class="k" data-i="34" data-t="float" data-live="1">2.0</b>, c)
+        }
+        r.rect(<b class="k" data-i="35" data-t="float" data-live="1">23.0</b>, <b class="k" data-i="36" data-t="float" data-live="1">340.0</b>, <b class="k" data-i="37" data-t="float" data-live="1">434.0</b>, <b class="k" data-i="38" data-t="float" data-live="1">44.0</b>, <u>Color</u>::hex(<b class="k" data-i="39" data-t="color" data-live="1">0xFCC440</b>))
+        <u>string</u> label = <em>if</em> playing { <s>"<span class="k" data-i="40" data-t="str">Stop</span>"</s> } <em>else</em> { <s>"<span class="k" data-i="41" data-t="str">Play</span>"</s> }
+        r.text(label, <b class="k" data-i="42" data-t="float" data-live="1">240.0</b> - r.text_width(label, <b class="k" data-i="43" data-t="float" data-live="1">20.0</b>) / <b class="k" data-i="44" data-t="float" data-live="1">2.0</b>, <b class="k" data-i="45" data-t="float" data-live="1">350.0</b>, <b class="k" data-i="46" data-t="float" data-live="1">20.0</b>, <u>Color</u>::hex(<b class="k" data-i="47" data-t="color" data-live="1">0x292521</b>))
+    }
+
+    <i>// every sound is made from a formula: t is the time in seconds</i>
+    <u>Sound</u> make(<em>fn</em>(<u>float</u>) -&gt; <u>float</u> wave) {
+        <u>float</u>[] samples = <em>new</em> <u>float</u>[<b>20000</b>]
+        <em>for</em> i <em>in</em> <b>0</b>..<b>20000</b> { samples[i] = wave(<u>float</u>(i) / <b class="k" data-i="48" data-t="float">44100.0</b>) }
+        <em>return</em> <u>Sound</u>.from_samples(samples, <b>1</b>, <b>44100</b>)
+    }
+    <u>Sound</u> wood(<u>float</u> pitch) {
+        <em>return</em> make(t -&gt; <b class="k" data-i="49" data-t="float">0.6</b> * sin(t * pitch * <u>TAU</u>) * exp(-t * <b class="k" data-i="50" data-t="float">17.0</b>) + <b class="k" data-i="51" data-t="float">0.15</b> * sin(t * pitch * <b class="k" data-i="52" data-t="float">2.0</b> * <u>TAU</u>) * exp(-t * <b class="k" data-i="53" data-t="float">45.0</b>))
+    }
+    <u>Sound</u> tap() { <em>return</em> make(t -&gt; <b class="k" data-i="54" data-t="float">0.5</b> * sin(t * <b class="k" data-i="55" data-t="float">2100.0</b>) * exp(-t * <b class="k" data-i="56" data-t="float">70.0</b>) + <b class="k" data-i="57" data-t="float">0.12</b> * (rand() * <b class="k" data-i="58" data-t="float">2.0</b> - <b class="k" data-i="59" data-t="float">1.0</b>) * exp(-t * <b class="k" data-i="60" data-t="float">90.0</b>)) }
+    <u>Sound</u> drum() { <em>return</em> make(t -&gt; <b class="k" data-i="61" data-t="float">0.9</b> * sin(t * <b class="k" data-i="62" data-t="float">380.0</b> + <b class="k" data-i="63" data-t="float">22.0</b> * (<b class="k" data-i="64" data-t="float">1.0</b> - exp(-t * <b class="k" data-i="65" data-t="float">30.0</b>))) * exp(-t * <b class="k" data-i="66" data-t="float">15.0</b>)) }
+}
+
+<u>BeatMaker</u> game = <u>BeatMaker</u>()
+game.width = <b>960</b>
+game.height = <b>800</b>
+game.virtual_width = <b>480</b>
+game.virtual_height = <b>400</b>
+run_game(game)</code></pre></div></div><div class="res"><div class="live" data-src="demo/beat.html" data-label="A beat maker"></div><p>Press squares to build a beat, then press Play. Every sound is made by the code.</p></div></div><div class="show" role="tabpanel" id="show-app" aria-labelledby="tab-app" hidden><div class="src"><p>shopping.ffx<em>Drag an underlined value</em></p><div class="code ff" data-demo="app"><pre><code><em>class</em> <u>Shopping</u> <em>extends</em> <u>Component</u> {
+    <u>State</u>&lt;<u>List</u>&lt;<u>string</u>&gt;&gt; items = state([<s>"<span class="k" data-i="0" data-t="str">Bread</span>"</s>, <s>"<span class="k" data-i="1" data-t="str">Apples</span>"</s>])
     <u>State</u>&lt;<u>string</u>&gt; entry = state(<s>""</s>)
 
     <u>void</u> save() {
@@ -264,26 +436,26 @@ run_game(game)</code></pre></div></div><div class="res"><div class="live" data-s
         items.touch()
     }
     <u>View</u> line(<u>int</u> i, <u>string</u> name) {
-        <u>View</u> done = button(<s>"Got it"</s>, () -&gt; take(i))
-        <em>return</em> row([text(name).grow(), done]).gap(<b>8</b>)
+        <u>View</u> done = button(<s>"<span class="k" data-i="2" data-t="str">Got it</span>"</s>, () -&gt; take(i))
+        <em>return</em> row([text(name).grow(), done]).gap(<b class="k" data-i="3" data-t="int">8</b>)
     }
     <u>View</u> render() {
         <em>var</em> rows = items.get().enumerate().map(p -&gt; line(p.<b>0</b>, p.<b>1</b>))
-        <u>View</u> field = text_input(entry).placeholder(<s>"Something to buy"</s>)
+        <u>View</u> field = text_input(entry).placeholder(<s>"<span class="k" data-i="4" data-t="str">Something to buy</span>"</s>)
         <em>return</em> column([
-            heading(<s>"Shopping list"</s>),
-            column(rows).gap(<b>8</b>),
-            row([field.grow(), primary_button(<s>"Add"</s>, () -&gt; save())]).gap(<b>8</b>)
-        ]).gap(<b>18</b>).padding(<b>24</b>)
+            heading(<s>"<span class="k" data-i="5" data-t="str">Shopping list</span>"</s>),
+            column(rows).gap(<b class="k" data-i="6" data-t="int">8</b>),
+            row([field.grow(), primary_button(<s>"<span class="k" data-i="7" data-t="str">Add</span>"</s>, () -&gt; save())]).gap(<b class="k" data-i="8" data-t="int">8</b>)
+        ]).gap(<b class="k" data-i="9" data-t="int">18</b>).padding(<b class="k" data-i="10" data-t="int">24</b>)
     }
 }
 
 <u>Theme</u> night = <u>Theme</u>.dark_theme()
-night.bg = <u>Color</u>::hex(<b>0x292521</b>)
-night.accent = <u>Color</u>::hex(<b>0xFCC440</b>)
-night.on_accent = <u>Color</u>::hex(<b>0x292521</b>)
+night.bg = <u>Color</u>::hex(<b class="k" data-i="11" data-t="color">0x292521</b>)
+night.accent = <u>Color</u>::hex(<b class="k" data-i="12" data-t="color">0xFCC440</b>)
+night.on_accent = <u>Color</u>::hex(<b class="k" data-i="13" data-t="color">0x292521</b>)
 set_theme(night)
-run_app(<u>Shopping</u>(), title: <s>"Shopping"</s>)</code></pre></div></div><div class="res"><div class="live" data-src="demo/app.html" data-label="A shopping list app"></div><p>This is the program, running in your browser. The same code opens a window on the desktop.</p></div></div><div class="show" role="tabpanel" id="show-server" aria-labelledby="tab-server" hidden><div class="src"><p>notes.ffx</p><div class="code"><pre><code><em>data</em> <em>class</em> <u>Note</u> { <u>int</u> id, <u>string</u> text }
+run_app(<u>Shopping</u>(), title: <s>"Shopping"</s>)</code></pre></div></div><div class="res"><div class="live" data-src="demo/app.html" data-label="A shopping list app"></div><p>The program, running in your browser. The same code opens a window on the desktop.</p></div></div><div class="show" role="tabpanel" id="show-server" aria-labelledby="tab-server" hidden><div class="src"><p>notes.ffx</p><div class="code ff"><pre><code><em>data</em> <em>class</em> <u>Note</u> { <u>int</u> id, <u>string</u> text }
 <u>List</u>&lt;<u>Note</u>&gt; notes = [<u>Note</u>(<b>1</b>, <s>"Water the plants"</s>)]
 <u>Mutex</u> lock = <u>Mutex</u>()
 
@@ -312,12 +484,12 @@ saved
 {"id":2,"text":"Buy milk"}
 
 <b>$ curl localhost:8080/notes/9</b>
-Not Found</pre><p>What the server answers.</p></div></div><div class="show" role="tabpanel" id="show-script" aria-labelledby="tab-script" hidden><div class="src"><p>tasks.ffx</p><div class="code"><pre><code><em>data</em> <em>class</em> <u>Task</u> { <u>string</u> title, <u>bool</u> done }
+Not Found</pre><p>What the server answers.</p></div></div><div class="show" role="tabpanel" id="show-script" aria-labelledby="tab-script" hidden><div class="src"><p>tasks.ffx</p><div class="code ff" data-run="8e03365bf01d"><pre><code><em>data</em> <em>class</em> <u>Task</u> { <u>string</u> title, <u>bool</u> done }
 
-<u>List</u>&lt;<u>Task</u>&gt; tasks = [<u>Task</u>(<s>"write code"</s>, <b>true</b>), <u>Task</u>(<s>"ship it"</s>, <b>false</b>)]
+<u>List</u>&lt;<u>Task</u>&gt; tasks = [<u>Task</u>(<s>"<span class="k" data-i="0" data-t="str">write code</span>"</s>, <b class="k" data-i="1" data-t="bool">true</b>), <u>Task</u>(<s>"<span class="k" data-i="2" data-t="str">ship it</span>"</s>, <b class="k" data-i="3" data-t="bool">false</b>)]
 
 <em>for</em> t <em>in</em> tasks {
-    <u>string</u> mark = <em>if</em> t.done { <s>"x"</s> } <em>else</em> { <s>" "</s> }
+    <u>string</u> mark = <em>if</em> t.done { <s>"<span class="k" data-i="4" data-t="str">x</span>"</s> } <em>else</em> { <s>"<span class="k" data-i="5" data-t="str"> </span>"</s> }
     print(<s>"[{mark}] {t.title}"</s>)
 }
 
@@ -339,6 +511,7 @@ a sprinter runs 37.6 km/h</pre><p>What it prints.</p></div></div></div>
 </div>
 <div id="page" hidden></div>
 </main>
+<div id="tip" role="dialog" aria-label="What this word means" hidden></div>
 <script>
 {
 const $=s=>document.querySelector(s),home=$('#home'),box=$('#page'),q=$('#q'),hits=$('#hits'),side=$('#side'),btn=$('#menu');
@@ -368,7 +541,7 @@ const phone=matchMedia('(max-width:959px)');
 // ---- sounds: a deep keyboard "thock", made here; nothing is downloaded
 const sb=$('#sound');let sound=keep.get('firefly-sound')!=='off',ac=null,out,hiss;
 function ready(){if(!ac){const C=window.AudioContext||window.webkitAudioContext;if(!C)return false;
-    ac=new C();const soft=ac.createBiquadFilter();soft.type='lowpass';soft.frequency.value=1500;out=ac.createDynamicsCompressor();out.threshold.value=-14;
+    ac=new C();const soft=ac.createBiquadFilter();soft.type='lowpass';soft.frequency.value=950;out=ac.createDynamicsCompressor();out.threshold.value=-14;
     const level=ac.createGain();level.gain.value=.6;soft.connect(out);out.connect(level);level.connect(ac.destination);out=soft;
     hiss=ac.createBuffer(1,ac.sampleRate*.06,ac.sampleRate);const d=hiss.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1}
   if(ac.state!=='running')ac.resume();return true}
@@ -376,39 +549,138 @@ function thock(pitch=1,at=0,vol=1){
   const t=ac.currentTime+.004+at,k=pitch*(.97+Math.random()*.06);      // no two presses are quite the same
   const fade=(v,len)=>{const g=ac.createGain();g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(v*vol,t+.002);g.gain.exponentialRampToValueAtTime(.0001,t+len);g.connect(out);return g};
   const tone=(from,to,len,v)=>{const o=ac.createOscillator();o.frequency.setValueAtTime(from*k,t);o.frequency.exponentialRampToValueAtTime(to*k,t+len*.4);o.connect(fade(v,len));o.start(t);o.stop(t+len+.01)};
-  tone(230,128,.13,.34);              // the key landing: low and round
-  tone(430,335,.055,.13);             // the hollow case around it, so small speakers carry it too
-  const n=ac.createBufferSource(),f=ac.createBiquadFilter();n.buffer=hiss;f.type='bandpass';f.frequency.value=620*k;f.Q.value=1.1;n.connect(f).connect(fade(.3,.028));n.start(t)}
+  tone(168,86,.21,.46);               // the key landing: deep and round
+  tone(305,205,.095,.24);             // the hollow case around it, so small speakers carry it too
+  const n=ac.createBufferSource(),f=ac.createBiquadFilter();n.buffer=hiss;f.type='bandpass';f.frequency.value=360*k;f.Q.value=1.1;n.connect(f).connect(fade(.34,.03));n.start(t)}
 const plays={
   press(){thock()},
-  open(){thock(1.12)},
-  close(){thock(.86)},
-  tab(i){thock(1+i%4*.06)},
-  copy(){thock(1.05);thock(1.2,.085,.7)},
-  step(){thock(.95);thock(1.15,.1,.8)},
-  undo(){thock(1.1);thock(.88,.1,.7)},
-  all(){thock(.9);thock(1.05,.1);thock(1.25,.2)}};
+  open(){thock(1.08)},
+  close(){thock(.88)},
+  tab(i){thock(.94+i%6*.035)},
+  tick(p){thock(p,0,.6)},
+  type(){thock(1.12,0,.55)},
+  run(){thock(.92);thock(1.06,.09,.7)},
+  copy(){thock(.96);thock(1.1,.1,.7)},
+  step(){thock(.9);thock(1.06,.12,.85)},
+  undo(){thock(1.04);thock(.86,.12,.8)},
+  all(){thock(.86);thock(.98,.13);thock(1.14,.26)}};
 let spoke=false;
 function play(name,x){spoke=true;if(sound&&ready())plays[name](x)}
 // every button and link answers a press; the ones with a sound of their own have already played it
 addEventListener('click',()=>spoke=false,true);
 addEventListener('click',e=>{if(!spoke&&e.target.closest?.('a,button'))play('press')});
-function setSound(on){sound=on;sb.setAttribute('aria-pressed',on);sb.title=on?'Turn sounds off':'Turn sounds on'}
+const tell=()=>document.querySelectorAll('.live iframe').forEach(f=>f.contentWindow?.postMessage({sound},location.origin));
+for(const ev of ['pointerup','keydown'])addEventListener(ev,tell,{once:true});   // browsers allow sound only after the first press
+addEventListener('message',e=>{if(e.origin===location.origin&&e.data?.press)play('press')});
+function setSound(on){sound=on;tell();sb.setAttribute('aria-pressed',on);sb.title=on?'Turn sounds off':'Turn sounds on'}
 sb.onclick=()=>{spoke=true;setSound(!sound);keep.set('firefly-sound',sound?'on':'off');if(sound){play('copy');sb.classList.remove('hum');void sb.offsetWidth;sb.classList.add('hum')}};
 setSound(sound);
 const menu=o=>{if(side.classList.contains('open')===o)return;btn.setAttribute('aria-expanded',o);side.classList.toggle('open',o);
   if(phone.matches)slide(nav,o,v=>nav.classList.toggle('sliding',v));else fly()};
 btn.onclick=()=>{const o=!side.classList.contains('open');play(o?'open':'close');menu(o)};
-function copies(el){el.querySelectorAll('.code').forEach(d=>{if(d.querySelector('.copy'))return;const b=document.createElement('button');b.className='copy';b.textContent='Copy';b.onclick=async()=>{try{await navigator.clipboard.writeText(d.querySelector('pre').textContent);b.textContent='Copied';play('copy');b.classList.add('did-copy')}catch(e){b.textContent='Select and copy'}setTimeout(()=>{b.textContent='Copy';b.classList.remove('did-copy')},1500)};d.append(b)})}
+function copies(el){el.querySelectorAll('.code').forEach(d=>{if(d.querySelector('.copy'))return;const b=document.createElement('button');b.className='copy';b.textContent='Copy';b.onclick=async()=>{try{await navigator.clipboard.writeText(d.querySelector('pre').innerText.replace(/\n$/,''));b.textContent='Copied';play('copy');b.classList.add('did-copy')}catch(e){b.textContent='Select and copy'}setTimeout(()=>{b.textContent='Copy';b.classList.remove('did-copy')},1500)};d.append(b)})}
 // front page: pick a program; the game and the app run in a frame, only while they are shown
 const picks=[...document.querySelectorAll('.pick button')];
 function run(panel){const l=panel.querySelector('.live');if(!l||l.firstChild)return;
-  const go=()=>{const f=document.createElement('iframe');f.src=l.dataset.src;f.title=l.dataset.label;f.onload=()=>setTimeout(()=>f.classList.add('up'),120);l.replaceChildren(f)};
+  const go=()=>{const f=document.createElement('iframe');f.src=l.dataset.src+(l.args?'#'+encodeURIComponent(JSON.stringify(l.args)):'');f.title=l.dataset.label;f.onload=()=>{tell();setTimeout(()=>f.classList.add('up'),120)};l.replaceChildren(f)};
   if(still){const b=document.createElement('button');b.textContent='Start the program';b.onclick=go;l.replaceChildren(b)}else go()}
 const halt=()=>document.querySelectorAll('.live').forEach(l=>l.replaceChildren());
 const stage=document.querySelector('.stage'),glide=ink(document.querySelector('.pick'));
 function pick(b){if(b.getAttribute('aria-selected')==='true')return;play('tab',picks.indexOf(b));halt();morph(stage,()=>picks.forEach(x=>{const on=x===b,p=document.getElementById(x.getAttribute('aria-controls'));x.setAttribute('aria-selected',on);x.tabIndex=on?0:-1;p.hidden=!on;if(on){fresh(p);run(p)}}));glide()}
 picks.forEach((b,i)=>{b.onclick=()=>pick(b);b.onkeydown=e=>{const d=e.key==='ArrowRight'?1:e.key==='ArrowLeft'?-1:0;if(d){const n=picks[(i+d+picks.length)%picks.length];n.focus();pick(n)}}});
+// ---- values in the code that can be changed. Examples are compiled programs that take these values and run again;
+// the programs on the front page take them while they run.
+let worker=null,job=0,busy=null,next=null;
+function exec(key,args,done){next={key,args,done};if(!busy)pump()}
+function pump(){if(!next)return;busy=next;next=null;busy.id=++job;
+  if(!worker){worker=new Worker('run/worker.js',{type:'module'});worker.onerror=()=>finish({out:'',err:'This browser could not run the example.'});
+    worker.onmessage=({data:d})=>{if(!busy||d.id!==busy.id)return;
+      if(d.started)busy.stop=setTimeout(()=>{worker.terminate();worker=null;finish({out:'',err:'Stopped: with these values it runs for more than 2 seconds.'})},2000);else finish(d)}}
+  worker.postMessage({id:busy.id,key:busy.key,args:busy.args})}
+function finish(d){const b=busy;clearTimeout(b.stop);busy=null;if(!next||next.done!==b.done)b.done(d);else if(!d.err)b.done(d);pump()}
+const vals=c=>[...c.querySelectorAll('.k')].map(k=>k.val);
+const shape=(k,v)=>k.dataset.t==='str'?v.replace(/[\\"{]/g,'\\$&'):k.dataset.t==='bool'?(v==='1'?'true':'false'):k.dataset.t==='color'?'0x'+(+v).toString(16).toUpperCase().padStart(6,'0'):v;
+function setVal(k,v,quiet){v=String(v);if(v===k.val)return false;k.val=v;k.textContent=shape(k,v);if(k.dataset.t==='color')k.style.setProperty('--c','#'+(+v).toString(16).padStart(6,'0'));
+  if(k.hasAttribute('role'))k.setAttribute('aria-valuenow',v);k.classList.toggle('mod',v!==k.was);if(!quiet)k.changed();return true}
+function nudge(k,n){                // n steps up or down from where the drag began
+  const t=k.dataset.t,d=(k.was.split('.')[1]||'').length,size=Math.abs(+k.was),mag=size?10**(Math.floor(Math.log10(size))-1):0;
+  const by=t==='int'?Math.max(1,mag):Math.max(10**-d,mag),dec=Math.max(d,by<1?Math.round(-Math.log10(by)):0);
+  let v=+k.from+n*by;if(v<0&&k.low)v=0;return setVal(k,t==='int'?Math.round(v):v.toFixed(dec))}
+let lastTick=0;const tick=k=>{const n=performance.now();if(n-lastTick<38)return;lastTick=n;const w=Math.abs(+k.was)||1;play('tick',.86+.34*Math.min(1,Math.max(0,+k.val/(w*2))))};
+function typeIn(k){if(k.firstElementChild)return;const t=k.dataset.t,i=document.createElement('input');
+  if(t==='color'){i.type='color';i.value='#'+(+k.val).toString(16).padStart(6,'0');k.append(i);i.oninput=()=>{const v=parseInt(i.value.slice(1),16);k.val=String(v);k.firstChild.data=shape(k,k.val);k.style.setProperty('--c',i.value);k.classList.toggle('mod',k.val!==k.was);k.changed()};
+    i.onchange=i.onblur=()=>i.remove();try{i.showPicker()}catch(e){i.click()}return}
+  const old=k.val;i.value=old;i.setAttribute('aria-label','New value');if(t!=='str')i.inputMode=t==='int'?'numeric':'decimal';i.spellcheck=false;i.autocapitalize='off';
+  const wide=()=>i.style.width=Math.max(1,i.value.length+.3)+'ch';wide();k.classList.add('on');k.textContent='';k.append(i);i.focus();i.select();
+  const good=()=>t==='str'?true:(t==='int'?/^-?\d{1,15}$/:/^-?\d{1,15}(\.\d+)?$/).test(i.value.trim())&&!(k.low&&+i.value<0);
+  i.oninput=()=>{wide();play('type');if(good()){k.val=t==='str'?i.value:t==='float'&&!i.value.includes('.')?i.value.trim()+'.0':i.value.trim();k.changed()}};
+  let over=false;const end=keepIt=>{if(over)return;over=true;const v=keepIt?k.val:old,was=k.val;k.val=null;k.classList.remove('on');setVal(k,v,true);if(was!==v)k.changed()};
+  i.onblur=()=>end(true);i.onkeydown=e=>{e.stopPropagation();if(e.key==='Enter'||e.key==='Escape'){e.preventDefault();end(e.key==='Enter');k.focus()}}}
+function knobs(c,first){
+  const ks=[...c.querySelectorAll('.k')],key=c.dataset.run,demo=c.dataset.demo;let o=null,pre,note,reset,timer,base;
+  const text=c.querySelector('code').textContent;
+  const dirty=()=>ks.some(k=>k.val!==k.was);
+  const print=(d,all)=>{const was=[...pre.children].map(x=>x.textContent),ls=d.out.replace(/\n$/,'').split('\n');pre.style.minHeight=pre.style.minHeight||pre.offsetHeight+'px';
+    pre.replaceChildren(...ls.filter((l,i)=>i||l||!d.err).map((l,i)=>{const x=document.createElement('div');x.textContent=l;if(all||l!==was[i]){x.className='new';if(all&&!still)x.style.animationDelay=i*45+'ms'}return x}));
+    if(d.err){const x=document.createElement('div');x.className='err new';x.textContent=d.err.replace(/ \(line \d+\): */,': ').replace(/\n+/g,' ').trim();pre.append(x)}};
+  const go=()=>exec(key,vals(c),d=>print(d));
+  if(key){o=c.nextElementSibling?.classList.contains('out')?c.nextElementSibling:c.closest('.show')?.querySelector('.term');if(!o)return;
+    pre=o.matches('.term')?o:o.querySelector('pre');pre.replaceChildren(...pre.textContent.split('\n').map(l=>{const x=document.createElement('div');x.textContent=l;return x}));
+    const bar=document.createElement('div'),b=document.createElement('button');bar.className='bar2';b.type=(reset=document.createElement('button')).type='button';b.textContent='Run';reset.textContent='Reset';reset.hidden=true;note=document.createElement('span');
+    const name=document.createElement('span');name.textContent='Output';if(first&&ks.length)note.textContent='Change an underlined value';bar.append(name,note,reset,b);
+    if(o.matches('.out'))o.querySelector('span').replaceWith(bar);else{const w=document.createElement('div');w.className='out';w.style.margin='0';o.before(w);w.append(bar,o)}
+    b.onclick=()=>{play('run');exec(key,vals(c),d=>print(d,true))};
+  }else{reset=document.createElement('button');reset.type='button';reset.className='reset';reset.textContent='Reset';reset.hidden=true;c.parentElement.querySelector('p').append(reset)}
+  reset.onclick=()=>{play('undo');ks.forEach(k=>{setVal(k,k.was,true);if(demo&&live[k.dataset.i])send(k)});reset.hidden=true;if(key)go();else again(0)};
+  const panel=c.closest('.show')?.querySelector('.live'),live=ks.map(k=>k.dataset.live==='1');
+  const send=k=>{try{panel.querySelector('iframe').contentWindow.setKnob(+k.dataset.i,+k.val)}catch(e){}};
+  const again=ms=>{clearTimeout(timer);timer=setTimeout(()=>{panel.args=vals(c);if(panel.firstChild){panel.replaceChildren();run(panel.closest('.show'))}},ms)};
+  ks.forEach((k,i)=>{const t=k.dataset.t,num=t==='int'||t==='float';
+    k.was=k.val=t==='bool'?(k.textContent==='true'?'1':'0'):t==='color'?String(parseInt(k.textContent,16)):k.textContent;k.low=!!demo||/[-.]\s*$/.test(before(c,k));
+    if(t==='color')k.style.setProperty('--c','#'+(+k.val).toString(16).padStart(6,'0'));
+    k.tabIndex=i?-1:0;k.setAttribute('role',num?'spinbutton':'button');if(num)k.setAttribute('aria-valuenow',k.val);k.title=num?'Drag, or click to type':t==='bool'?'Click to switch':'Click to change';
+    k.changed=()=>{if(note)note.textContent='';const h=c.parentElement.querySelector(':scope>p em');if(h)h.remove();reset.hidden=!dirty();if(key)go();else if(k.dataset.live==='1'){panel.args=vals(c);send(k)}else again(260)};
+    const press=()=>{if(t==='bool'){play('press');setVal(k,k.val==='1'?'0':'1')}else{play('press');typeIn(k)}};
+    let x0=null,moved=false;
+    k.onpointerdown=e=>{if(e.button||k.firstElementChild)return;x0=e.clientX;moved=false;k.from=k.val;if(e.pointerType==='mouse')e.preventDefault();if(num)k.setPointerCapture(e.pointerId)};
+    k.onpointermove=e=>{if(x0===null||!num)return;const d=e.clientX-x0;if(!moved&&Math.abs(d)<5)return;if(!moved){moved=true;k.classList.add('on');document.documentElement.classList.add('dragging')}
+      if(nudge(k,Math.round(d/7)))tick(k)};
+    const up=()=>{x0=null;k.classList.remove('on');document.documentElement.classList.remove('dragging')};
+    k.onpointerup=e=>{if(x0===null)return;const m=moved;up();if(!m)press()};k.onpointercancel=up;
+    k.onclick=e=>e.stopPropagation();
+    k.onkeydown=e=>{if(k.firstElementChild)return;const d={ArrowUp:1,ArrowDown:-1}[e.key],s={ArrowRight:1,ArrowLeft:-1}[e.key];
+      if(d&&num){e.preventDefault();k.from=k.val;if(nudge(k,d))tick(k)}
+      else if(s){e.preventDefault();const n=ks[(i+s+ks.length)%ks.length];k.tabIndex=-1;n.tabIndex=0;n.focus()}
+      else if(e.key==='Enter'||e.key===' '){e.preventDefault();press()}}})}
+const before=(c,k)=>{const r=document.createRange();r.setStart(c,0);r.setEndBefore(k);return r.toString().slice(-3)};
+// ---- words in the code that can be looked up
+const tip=$('#tip');let W={},tipOn=null;
+function look(name,dot){            // [title, text, page] for a word, or nothing
+  if(!dot&&W[name])return[[name,W[name][1],W[name][2]]];
+  const kind=e=>['List','string','Map','Set','T','Renderer','Mouse','Vec2','World2D'].indexOf(e.n.match(/^\w*/)[0]),es=((dot?E['.'+name]:E[name])||[]).slice().sort((a,b)=>(kind(a)+99)%99-(kind(b)+99)%99),known=es.filter(e=>kind(e)>=0);
+  return(known.length?known:es).slice(0,2).map(e=>[e.s,'',e.u,e.n])}
+let E={};
+function words(root){if(!P.length)return;root.querySelectorAll('.code.ff code').forEach(c=>{if(c.seen)return;c.seen=true;const all=c.textContent;
+  const own=n=>new RegExp('(?:class|enum|interface|struct|unit|macro|trait)\\s+'+n+'\\b|[\\w>\\]?)]\\s+'+n+'\\s*(?:<[^>\\n]*>)?\\([^)]*\\)[^\\n]*\\{').test(all);
+  const tw=document.createTreeWalker(c,NodeFilter.SHOW_TEXT,{acceptNode:n=>n.parentElement.closest('i,s,b,.k')?NodeFilter.FILTER_REJECT:NodeFilter.FILTER_ACCEPT}),ns=[];while(tw.nextNode())ns.push(tw.currentNode);
+  let prev='';ns.forEach(n=>{const t=n.data,parts=[];let at=0;
+    for(const m of t.matchAll(/[A-Za-z_]\w*/g)){const dot=/(\.|::)$/.test(t.slice(0,m.index)||prev),call=/^\s*[(<]/.test(t.slice(m.index+m[0].length)||(n.parentElement.nextSibling?.textContent||''))||/^[A-Z]/.test(m[0])||W[m[0]];
+      if(!(dot||call)||own(m[0])||!look(m[0],dot).length)continue;
+      const w=document.createElement('span');w.className='w';w.textContent=m[0];w.dataset.dot=dot?1:'';parts.push(t.slice(at,m.index),w);at=m.index+m[0].length}
+    prev=t;if(parts.length){parts.push(t.slice(at));n.replaceWith(...parts)}})})}
+const shut=()=>{if(!tipOn)return;tipOn.classList.remove('on');tipOn=null;tip.hidden=true};
+document.addEventListener('click',e=>{const w=e.target.closest('.w');if(e.target.closest('#tip')){if(e.target.closest('a'))shut();return}
+  const same=w&&w===tipOn;shut();if(!w||same||String(getSelection()))return;
+  const r=look(w.textContent,!!w.dataset.dot);if(!r.length)return;play('tab',2);tipOn=w;w.classList.add('on');
+  tip.innerHTML=r.map(([a,b,u,n])=>{if(n&&!b){const pg=by[u.split('--')[0]],i=pg.h.indexOf('><code>'),d=pg.h.split('<li><code>').find(x=>x.replace(/<\/code>.*/s,'').replace(/<[^>]+>/g,'')===esc(a));b=d?(d.match(/<span>(.*?)<\/span><\/li>/s)||[])[1]||'':''}else b=esc(b);
+    return'<code>'+esc(a)+'</code>'+(b?'<p>'+b+'</p>':'')+'<p><a href="#'+u+'">'+(n&&n.includes('.')?esc(n.split('.')[0])+' in the docs':'Read more')+'</a></p>'}).join('');
+  tip.hidden=false;const b=w.getBoundingClientRect(),tw=tip.offsetWidth,th=tip.offsetHeight,up=b.bottom+th+14>innerHeight&&b.top>th+14;
+  tip.style.left=Math.max(16,Math.min(innerWidth-tw-16,b.left-14))+scrollX+'px';tip.style.top=(up?b.top-th-8:b.bottom+8)+scrollY+'px'});
+addEventListener('keydown',e=>{if(e.key==='Escape')shut()});
+// a few fireflies fly up from el
+function sparks(el,n=6){if(still)return;const r=el.getBoundingClientRect();for(let i=0;i<n;i++){const s=document.createElement('i');s.className='spark';s.style.left=r.left+r.width/2-3+scrollX+'px';s.style.top=r.top+r.height/2-3+scrollY+'px';document.body.append(s);
+  const a=-Math.PI/2+(i/(n-1||1)-.5)*2.6,d=40+Math.random()*40;s.animate([{transform:'none',opacity:1},{transform:`translate(${Math.cos(a)*d}px,${Math.sin(a)*d}px)`,opacity:1,offset:.5},{transform:`translate(${Math.cos(a)*d*1.3+Math.random()*20-10}px,${Math.sin(a)*d-40}px)`,opacity:0}],{duration:900+Math.random()*500,easing:'cubic-bezier(.2,.7,.3,1)'}).onfinish=()=>s.remove()}}
+const wire=el=>{let f=!el.querySelector('.code[data-run] .bar2');el.querySelectorAll('.code[data-run],.code[data-demo]').forEach(c=>{const h=!!c.dataset.run&&f&&!!c.querySelector('.k');knobs(c,h);if(h)f=false})};
 // install page: how to install, which system, and steps to tick off
 let online;                         // is the ready-made download on GitHub?
 const release=()=>online??=fetch('https://api.github.com/repos/backsourced/firefly/releases/latest').then(r=>r.status===404?false:r.ok?r.json().then(d=>d.assets.some(a=>a.name==='firefly-linux-x64.tar.gz')):true).catch(()=>true);
@@ -424,7 +696,7 @@ function guide(){
   st.forEach((s,i)=>{const n=s.dataset.n,m=document.createElement('span'),b=document.createElement('button');
     m.className='tick';m.style.cssText='display:grid;place-items:center';m.setAttribute('aria-hidden','true');b.className='did';b.type='button';
     const draw=()=>{const ok=done.has(n);s.classList.toggle('ok',ok);m.textContent=ok?'✓':n;b.textContent=ok?'Undo':i===st.length-1?'Finished':'Done, next step';b.setAttribute('aria-label',(ok?'Undo step ':'Mark as done: step ')+n)};
-    b.onclick=()=>{const add=!done.has(n);add?done.add(n):done.delete(n);keep.set(key,[...done].join());add?done.size>=st.length?play('all'):play('step',i):play('undo');draw();if(add&&st[i+1])st[i+1].scrollIntoView({behavior:still?'auto':'smooth',block:'start'})};
+    b.onclick=()=>{const add=!done.has(n);add?done.add(n):done.delete(n);keep.set(key,[...done].join());add?done.size>=st.length?play('all'):play('step',i):play('undo');if(add)sparks(m,done.size>=st.length?14:6);draw();if(add&&st[i+1])st[i+1].scrollIntoView({behavior:still?'auto':'smooth',block:'start'})};
     s.prepend(m);s.append(b);draw()})}
 // timeline: the line fills with light as you read down
 let tl=[];
@@ -467,7 +739,7 @@ function route(){
     if(!go&&h in spots)scrollTo({top:spots[h],behavior:'instant'});
     else if(t)t.scrollIntoView({behavior:same?'auto':'instant'});else scrollTo({top:0,behavior:same&&!first?'auto':'instant'});light()};
   nav.querySelectorAll('a').forEach(l=>{if(l.hash==='#'+id){l.setAttribute('aria-current','page');if(!same)first?l.closest('details').open=true:cat(l.closest('details'),true)}else l.removeAttribute('aria-current')});
-  fly();menu(false);
+  fly();menu(false);shut();
   if(same){if(!timer)place();else{clearTimeout(timer);timer=setTimeout(swap,60)}return}
   const old=home.hidden?box:home;clearTimeout(timer);
   function swap(){timer=0;[home,box].forEach(x=>x.classList.remove('in','out-now'));
@@ -482,7 +754,7 @@ function follow(){if(phone.matches)return;setTimeout(()=>{const a=nav.querySelec
 function fill(p,id){
     const i=P.indexOf(p),a=P[i-1],b=P[i+1];
     box.innerHTML='<h1>'+esc(p.t)+'</h1><p class="lede">'+esc(p.l).replace(/`([^`]+)`/g,'<code>$1</code>')+'</p>'+(p.toc.length>2&&id!=='timeline'?'<nav class="toc" aria-label="On this page">'+p.toc.map(t=>'<a href="#'+id+'--'+t[0]+'">'+esc(t[1])+'</a>').join('')+'</nav>':'')+p.h+'<nav class="pager" aria-label="Pages">'+(a?'<a href="#'+a.id+'">← '+esc(a.t)+'</a>':'<span></span>')+(b?'<a href="#'+b.id+'">'+esc(b.t)+' →</a>':'<span></span>')+'</nav>';
-    copies(box);guide();tl=[...box.querySelectorAll('.tl>li')]}
+    copies(box);wire(box);words(box);guide();tl=[...box.querySelectorAll('.tl>li')]}
 addEventListener('hashchange',route);
 let sel=-1,res=[];
 function search(){
@@ -500,14 +772,14 @@ q.onkeydown=e=>{const as=hits.querySelectorAll('a');
 hits.onclick=e=>{const a=e.target.closest('a');if(a){hits.hidden=true;q.value='';if(a.hash===location.hash){jump=true;route()}}};
 document.addEventListener('click',e=>{if(!e.target.closest('.find'))hits.hidden=true});
 document.addEventListener('keydown',e=>{if(e.key==='/'&&!/INPUT|TEXTAREA/.test(document.activeElement.tagName)){e.preventDefault();q.focus()}});
-copies(home);route();
+copies(home);wire(home);route();
 fetch('pages.json').then(r=>{if(!r.ok)throw 0;return r.json()}).then(d=>{
-  P=d.pages;P.forEach(p=>{by[p.id]=p;
+  P=d.pages;d.words.forEach(w=>W[w[0]]=w);P.forEach(p=>{by[p.id]=p;
     const add=(t,s,u,x,b)=>{const n=t.toLowerCase();idx.push({t,s,u,n,last:n.split('.').pop(),x:(n+' '+x).toLowerCase(),b})};
     add(p.t,p.g,p.id,p.l+' '+p.h.replace(/<[^>]+>/g,' '),6);
     if(p.g!=='Library')p.toc.forEach(t=>add(t[1],p.t,p.id+'--'+t[0],'',3));
-    p.e.forEach(e=>{const o=e[0].split('.')[0],t=p.toc.find(t=>t[1]===o);add(e[0],e[1]+'  ·  '+p.t,p.id+(t?'--'+t[0]:''),e[1],0)})});
-  route()}).catch(()=>{box.innerHTML='<p>The documentation could not be loaded. Reload the page to try again.</p>'});
+    p.e.forEach(e=>{const o=e[0].split('.')[0],t=p.toc.find(t=>t[1]===o),x={n:e[0],s:e[1],u:p.id+(t?'--'+t[0]:'')};(E[e[0]]??=[]).push(x);if(e[0].includes('.'))(E['.'+e[0].split('.').pop()]??=[]).push(x);add(e[0],e[1]+'  ·  '+p.t,p.id+(t?'--'+t[0]:''),e[1],0)})});
+  words(home);route()}).catch(()=>{box.innerHTML='<p>The documentation could not be loaded. Reload the page to try again.</p>'});
 }
 </script>
 </body>

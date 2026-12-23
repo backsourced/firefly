@@ -1,4 +1,6 @@
 === syntax | Language | Syntax basics | How a Firefly program is laid out.
+The examples on these pages are real programs that run in your browser. Drag an underlined number, or click an underlined value to type a new one, and the output follows. Click a word in the code to see what it means.
+
 A Firefly program is a text file ending in `.ffx`. The code at the top level runs from top to bottom. There is no `main` function and no wrapper class.
 
 ```firefly
