@@ -61,7 +61,7 @@ cd firefly
 ```
 
 ```out route="Build it yourself"
-Installed firefly 0.8.0 in /home/you/.firefly/bin/firefly
+Installed firefly 0.8.1 in /home/you/.firefly/bin/firefly
 Add this line to ~/.bashrc (or ~/.zshrc), then open a new terminal:
     export PATH="/home/you/.firefly/bin:$PATH"
 ```
@@ -89,7 +89,7 @@ firefly --version
 ```
 
 ```out
-firefly 0.8.0
+firefly 0.8.1
 ```
 
 ## Step: Run your first program
@@ -124,7 +124,7 @@ Hello, world!
 
 ## Step: Set up your editor
 
-In VS Code, open Extensions, choose "Install from VSIX" in the "…" menu, and pick the file `firefly-lang-0.8.0.vsix` from the [releases](https://github.com/backsourced/firefly/releases). You get colours, errors while you type, completion, rename, formatting and a debugger (F5).
+In VS Code, open Extensions, choose "Install from VSIX" in the "…" menu, and pick the file `firefly-lang-0.8.1.vsix` from the [releases](https://github.com/backsourced/firefly/releases). You get colours, errors while you type, completion, rename, formatting and a debugger (F5).
 
 Any other editor that supports language servers can use `firefly lsp`.
 
@@ -153,7 +153,7 @@ firefly upgrade
 
 This installs the newest Firefly. It checks the download, and that the new program starts, before it replaces the old one. `firefly upgrade --check` only tells you if there is a newer version. Your projects are not touched.
 
-**On 0.7.1 or older?** Those versions cannot update themselves. Do step 2 once more to get 0.8.0. From then on, `firefly upgrade` is enough.
+**On 0.7.1 or older?** Those versions cannot update themselves. Do step 2 once more to get the newest version. From then on, `firefly upgrade` is enough.
 
 To convert a project written for an older Firefly, give its folder: `firefly upgrade .` See [Versions and upgrades](#versions).
 
@@ -165,8 +165,7 @@ rm -r ~/.firefly ~/.cache/firefly
 
 ## Windows and Mac
 
-- **Windows:** on a real machine Firefly could be built from source and `firefly run` worked, but `firefly build` could not make programs.
-- **Mac with Apple silicon:** on a real Mac `firefly run` and `firefly build` worked, but not every test has passed.
+- **Windows and Macs with Apple silicon:** close. On real machines every language test program passes, with `firefly run` and `firefly build`. The server, database, full-stack and bundle tests have not run there, and nobody has opened a window.
 - **Mac with Intel, and Linux on ARM:** nobody has tested them.
 
 There is no ready-made download for these. Details are under [Platforms and limits](#platforms).

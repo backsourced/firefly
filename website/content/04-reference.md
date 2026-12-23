@@ -120,14 +120,14 @@ Silence one line with a comment `// lint: allow L002`, or the whole file with `/
 === platforms | Reference | Platforms and limits | What has been tested, and what Firefly cannot do yet.
 A system counts as supported only after every test has run on a real machine of that kind.
 
-| System | Status in 0.8.0 |
+| System | Status in 0.8.1 |
 |---|---|
 | Linux x86-64 | supported: every test was run for this release |
 | Browser and Node (WebAssembly) | tested in Chrome and Node, on Linux |
 | Firefox and Safari | untested |
 | Linux ARM64 | untested; earlier versions ran only in an emulator |
-| Windows x64 | not supported yet: on a real machine Firefly builds and `firefly run` works, but `firefly build` could not make programs |
-| macOS, Apple silicon | not supported yet: on a real Mac `firefly run` and `firefly build` work, but not every test has passed |
+| Windows x64 | not supported yet, but close: the runtime tests and all language test programs pass on a real machine, with `firefly run` and `firefly build`. The server, database, full-stack and bundle tests have not run there, and no window has been opened |
+| macOS, Apple silicon | not supported yet, but close: the runtime tests and all language test programs pass on a real machine, with `firefly run` and `firefly build`. The server, database, full-stack and bundle tests have not run there, and no window has been opened |
 | macOS, Intel | untested |
 | Phones | not supported |
 

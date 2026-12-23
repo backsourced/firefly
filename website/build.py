@@ -124,7 +124,7 @@ def fill(name):
         return o
     if name=='limits':
         t=S('README.md'); t=t[t.index('## Not included'):]; t=t[t.index('\n')+1:t.index('\n## ')]
-        t=t.replace('runs on real Windows and macOS machines.','runs on real Windows and macOS machines: on Windows `firefly build` could not make programs in the last test, and on a Mac not every test has passed.').replace('nothing has been run on a Mac yet','no game has been run on a Mac yet')
+        t=t.replace('runs on real Windows and macOS machines.','runs on real Windows and macOS machines: there the language tests pass, but the other test suites have not run.').replace('nothing has been run on a Mac yet','no game has been run on a Mac yet')
         return '## What is missing or limited\n\nThis list comes from the '+VER+' release notes.\n'+cleanmd(t)
 def cleanmd(t):
     t=re.sub(r'(?<![\w`])new (?=[A-Z]\w*(?:<[\w, ]+>)?\()','',t); t=re.sub(r'`new (?=[A-Z]\w*(?:<[\w, ]+>)?\()','`',t)
