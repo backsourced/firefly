@@ -6,7 +6,8 @@
 <title>Firefly programming language</title>
 <meta name="description" content="Documentation for Firefly, an all-in-one programming language for every use case that stays fast and easy to use. Covers installation, the whole language, guides for apps, websites, servers and games, the complete standard library, commands, error codes and a version timeline. Searchable, dark earth colours, like a language reference or wiki.">
 <meta name="theme-color" content="#2b2723">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23292521'/%3E%3Ccircle cx='16' cy='16' r='11' fill='%23fcc440' opacity='.25'/%3E%3Ccircle cx='16' cy='16' r='6' fill='%23fcc440'/%3E%3C/svg%3E">
+<link rel="icon" href="favicon.ico" sizes="32x32">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Cpath fill='%23fcc440' d='M0 9h4v3h-4zM0 12h5v2h-5z'/%3E%3Cpath fill='%236d8f57' d='M11 2h1v1h-1zM14 2h1v1h-1zM10 3h1v2h-1zM13 3h1v2h-1zM7 5h7v2h-7zM4 7h6v2h-6zM11 7h1v2h-1zM13 7h1v2h-1zM4 9h10v2h-10zM4 11h6v1h-6z'/%3E%3Cpath fill='%23c3d3a8' d='M2 2h4v2h-4zM2 4h5v1h-5zM4 5h3v2h-3z'/%3E%3Cpath fill='%231f2419' d='M10 7h1v2h-1zM12 7h1v2h-1z'/%3E%3C/svg%3E">
 <style>
 /* Base2Tone Earth, dark */
 @font-face{font-family:Vollkorn;src:url(fonts/vollkorn-latin-wght-normal.woff2) format("woff2");font-weight:400 900;font-display:swap}
@@ -21,8 +22,8 @@ a{color:var(--gold);text-decoration-color:var(--soft);text-underline-offset:3px}
 :focus-visible{outline:2px solid var(--gold);outline-offset:2px}
 aside{background:var(--side)}
 .top{display:flex;align-items:center;gap:12px;padding:14px 16px}
-.brand{font-size:22px;color:var(--hi);text-decoration:none;display:flex;align-items:center;gap:10px}
-.brand i{width:8px;height:8px;border-radius:50%;background:var(--gold);box-shadow:0 0 12px var(--gold)}
+.brand{font-size:22px;color:var(--hi);text-decoration:none;display:flex;align-items:center;gap:8px}
+.brand svg{flex:none}
 .ver{font-size:14px;color:var(--mut);margin-left:auto}
 #sound{width:44px;height:44px;margin:0 -8px 0 -6px;display:grid;place-items:center;background:none;border:0;border-radius:4px;color:var(--gold);cursor:pointer;flex:none}
 #sound:hover{color:var(--hi)}#sound .no{display:none}#sound[aria-pressed=false]{color:var(--mut)}#sound[aria-pressed=false] .wv{display:none}#sound[aria-pressed=false] .no{display:block}
@@ -181,7 +182,7 @@ nav.side{position:relative}
 @media print{.wait{opacity:1!important;transform:none!important}}
 @media(prefers-reduced-motion:no-preference){
 html{scroll-behavior:smooth}
-.brand i{animation:glow 3.2s ease-in-out infinite}
+.brand:hover svg{animation:hop .5s steps(1)}
 .wv{transition:opacity .2s}#sound.hum .wv{animation:glow .45s ease-out}
 #home,#page{transition:opacity .13s ease-in,transform .13s ease-in}
 .out-now{opacity:0;transform:translateY(-6px)}
@@ -210,13 +211,14 @@ button,.act a{transition:color .15s,background .2s,border-color .2s,transform .1
 @keyframes glow{0%,100%{opacity:1}45%{opacity:.4}}
 @keyframes rise{from{opacity:0;transform:translateY(10px)}}
 @keyframes lit{from{background:rgb(252 196 64/.3)}}
+@keyframes hop{0%,40%{transform:translateY(-2px)}20%{transform:translateY(-4px)}60%{transform:none}}
 @keyframes drop{from{opacity:0;transform:translateY(-8px)}}
 @keyframes pop{40%{transform:scale(1.22)}}
 </style>
 </head>
 <body>
 <aside id="side">
-  <div class="top"><a class="brand" href="#home"><i></i>Firefly</a><a class="ver" href="#timeline" style="text-decoration:none">v{{VERSION}}</a><button id="sound" type="button" aria-pressed="true" aria-label="Sounds" title="Turn sounds off"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path class="wv" d="M15.5 9.2a4 4 0 0 1 0 5.6"/><path class="wv" d="M18 6.6a7.6 7.6 0 0 1 0 10.8"/><path class="no" d="M16 9.5l5 5m0-5l-5 5"/></svg></button><button id="menu" aria-expanded="false" aria-controls="nav">Contents</button></div>
+  <div class="top"><a class="brand" href="#home"><svg viewBox="0 0 16 16" width="32" height="32" shape-rendering="crispEdges" aria-hidden="true"><path fill="#fcc440" d="M0 9h4v3h-4zM0 12h5v2h-5z"/><path fill="#6d8f57" d="M11 2h1v1h-1zM14 2h1v1h-1zM10 3h1v2h-1zM13 3h1v2h-1zM7 5h7v2h-7zM4 7h6v2h-6zM11 7h1v2h-1zM13 7h1v2h-1zM4 9h10v2h-10zM4 11h6v1h-6z"/><path fill="#c3d3a8" d="M2 2h4v2h-4zM2 4h5v1h-5zM4 5h3v2h-3z"/><path fill="#1f2419" d="M10 7h1v2h-1zM12 7h1v2h-1z"/></svg>Firefly</a><a class="ver" href="#timeline" style="text-decoration:none">v{{VERSION}}</a><button id="sound" type="button" aria-pressed="true" aria-label="Sounds" title="Turn sounds off"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path class="wv" d="M15.5 9.2a4 4 0 0 1 0 5.6"/><path class="wv" d="M18 6.6a7.6 7.6 0 0 1 0 10.8"/><path class="no" d="M16 9.5l5 5m0-5l-5 5"/></svg></button><button id="menu" aria-expanded="false" aria-controls="nav">Contents</button></div>
   <div class="find"><input id="q" type="search" placeholder="Search everything" aria-label="Search the documentation" autocomplete="off"><ul id="hits" hidden></ul></div>
   <nav class="side" id="nav" aria-label="Contents"><i id="bug"></i>{{NAV}}</nav>
 </aside>
