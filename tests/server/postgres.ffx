@@ -1,5 +1,5 @@
 // PostgreSQL end to end (run by tests/server.sh when FIREFLY_PG_URL points at a server).
-Pg pg = Pg.connect(env("FIREFLY_PG_URL"), 4)
+Db pg = Db.open(env("FIREFLY_PG_URL"), 4)
 pg.exec_script("DROP TABLE IF EXISTS ff_users; CREATE TABLE ff_users (id SERIAL PRIMARY KEY, name TEXT NOT NULL, age INT, score DOUBLE PRECISION, admin BOOLEAN, bio TEXT)")
 print(pg.exec("INSERT INTO ff_users (name, age, score, admin, bio) VALUES (?, ?, ?, ?, ?)", ["Ada", 36, 9.5, true, "it's \"quoted\"; DROP TABLE x"]))
 Row r = pg.query_one("INSERT INTO ff_users (name, age, admin) VALUES ($1, $2, $3) RETURNING id", ["Bob", 41, false]).unwrap()
@@ -45,8 +45,24 @@ for i in 0..16 {
 int total = 0
 for t in ts { total += t.join() }
 print("parallel total", total, "pool", pg.pool_stats()[0] <= 4)
+// exact numbers, times, dates and a missing value as parameters; encrypted unless `disable`
+DateTime at = DateTime.parse("2026-12-23T10:20:30.125Z")
+int? none = null
+Row v = pg.query_one("SELECT ?::timestamptz AS t, ?::numeric + 0.1 AS d, ?::date AS day, ?::int IS NULL AS n", [at, Decimal("12345678901234567890.0123456789"), Date(2026, 1, 2), none]).unwrap()
+print(v.get_time("t") == at, v.get_decimal("d"), v.get_date("day"), v.get_bool("n"))
+// 500 light tasks share the connections
+List<LightTask<int>> lts = []
+for i in 0..500 { lts.push(spawn_light(() -> pg.query_one("SELECT ?::int AS v, pg_sleep(0.001)", [i]).unwrap().get_int("v"))) }
+int got = 0
+for t in lts { got += t.join() }
+print("light tasks", got, pg.pool_stats()[0] <= 4)
+try { pg.transaction(tx -> { tx.exec("SELECT 1/0") }) } catch (DbError e) { print(e.code, e.message) }
+try { pg.exec("INSERT INTO ff_users (id, name) VALUES (1, 'again')") } catch (DbError e) { print(e.kind, e.code) }
+print(pg.migrate(["CREATE TABLE ff_m (x INT)", "INSERT INTO ff_m VALUES (1); INSERT INTO ff_m VALUES (2)"]))
+print(pg.migrate(["CREATE TABLE ff_m (x INT)", "INSERT INTO ff_m VALUES (1); INSERT INTO ff_m VALUES (2)", "DELETE FROM ff_m WHERE x = 1"]), pg.query("SELECT * FROM ff_m").len())
+pg.exec_script("DROP TABLE ff_m; DROP TABLE firefly_migrations")
 // a bad password
-match attempt(() -> Pg.connect(env("FIREFLY_PG_URL").replace("ffpass", "wrong"))) {
+match attempt(() -> Db.open(env("FIREFLY_PG_URL").replace("ffpass", "wrong"))) {
     Ok(_) => print("?"),
     Err(e) => print("bad login:", e.contains("password authentication failed"))
 }

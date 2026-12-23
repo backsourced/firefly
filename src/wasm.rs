@@ -117,10 +117,14 @@ fn unsupported_reason(name: &str) -> String {
         "this UI builtin is not available on the wasm target".into()
     } else if f.starts_with("http") || f.starts_with("net_") {
         "networking (sockets, the HTTP server and client) is not available on the wasm target".into()
+    } else if f.starts_with("file_") || f.starts_with("fs_") {
+        "files and folders are not available on the wasm target (use web_storage, or load over HTTP)".into()
+    } else if f.starts_with("proc_") {
+        "a web page can't start other programs".into()
     } else if f.starts_with("re_") || matches!(f, "gzip" | "gunzip" | "deflate" | "inflate") {
         "regular expressions and gzip/deflate are not available on the wasm target yet".to_string()
-    } else if f.starts_with("db_pg_") {
-        "PostgreSQL is not available on the wasm target (talk to a server that uses it)".into()
+    } else if f.starts_with("sql_") {
+        "databases are not available on the wasm target (talk to a server that uses them)".into()
     } else if f.starts_with("crypto_") {
         "the crypto/auth helpers (hashing, passwords, random tokens) are not available on the wasm target".into()
     } else if f.starts_with("db_") {

@@ -110,5 +110,15 @@ else
   echo "skip PostgreSQL: set PG_BIN, or FIREFLY_PG_URL=postgres://user:password@host/db"
 fi
 
+# 6. MySQL or MariaDB: several addresses may be given, separated by spaces
+for url in $FIREFLY_MYSQL_URL; do
+  if r=$(FIREFLY_MYSQL_URL=$url timeout 120 $FIREFLY run tests/server/mysql.ffx 2>&1) && [ "$r" = "$(cat tests/server/mysql.expected)" ]; then
+    ok "MySQL (${url##*@}): queries, types, transactions, pool from 16 threads, login"
+  else
+    bad "MySQL (${url##*@})"; diff <(echo "$r") tests/server/mysql.expected
+  fi
+done
+[ -n "$FIREFLY_MYSQL_URL" ] || echo "skip MySQL: set FIREFLY_MYSQL_URL=mysql://user:password@host/db"
+
 if [ $fail = 0 ]; then echo "server: all passed"; else echo "server: FAILED"; fi
 exit $fail

@@ -93,6 +93,17 @@ impl Checker {
                 let (targs, _, r) = self.decl_sig(decl, vec![])?;
                 return Ok(mk(TK::Call(FnRef::Pending(decl, targs), vec![e]), r, line));
             }
+            // a class that says itself what it is in JSON (Decimal, DateTime, Set...)
+            if matches!(&from, Ty::Adt(..)) && !super::zonk::has_var(&self.deep(&from)) && self.own_to_json(&from).is_some() {
+                return self.serde_to_json(e, line, col);
+            }
+            // null, or a value that converts
+            if let Some(inner) = self.nullable_inner(&from) {
+                let own = matches!(&inner, Ty::Adt(..)) && !super::zonk::has_var(&self.deep(&inner)) && self.own_to_json(&inner).is_some();
+                if own || matches!(inner, Ty::Int | Ty::Float | Ty::Str | Ty::Bool) {
+                    return self.serde_to_json(e, line, col);
+                }
+            }
         }
         // lossless widening
         let widen = match (&from, &t) {

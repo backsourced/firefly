@@ -11,7 +11,19 @@ class Exception {
 class ValueError extends Exception { ValueError(string message) { super(message) } }
 class ParseError extends ValueError { ParseError(string message) { super(message) } }
 class IOError extends Exception { IOError(string message) { super(message) } }
-class DbError extends Exception { DbError(string message) { super(message) } }
+/// An error of a database. `kind` says what went wrong in the same words for every database:
+/// "unique", "foreign_key", "not_null" or "check" (the row breaks that rule), "retry" (another
+/// transaction was in the way), "login", "connection", "sql", or "" for anything else. `code` is
+/// the database's own code.
+class DbError extends Exception {
+    string kind
+    string code
+    DbError(string message, string kind = "", string code = "") {
+        super(message)
+        this.kind = kind
+        this.code = code
+    }
+}
 class IndexError extends Exception { IndexError(string message) { super(message) } }
 class KeyError extends Exception { KeyError(string message) { super(message) } }
 class StateError extends Exception { StateError(string message) { super(message) } }

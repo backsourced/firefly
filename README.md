@@ -659,14 +659,14 @@ app.use_cors(["https://app.example.com"])
 string h = hash_password("hunter2")                     // argon2id; verify_password(pw, h)
 print(sha256("abc"), hmac_sha256(key, msg), base64_encode(s), random_token(), uuid())
 
-Pg pg = Pg.connect("postgres://app:secret@localhost/app")   // pooled, thread-safe
-for row in pg.query("SELECT * FROM users WHERE age > ?", [30]) { print(row.get_str("name")) }
-pg.transaction(tx -> { tx.exec("UPDATE ..."); return })
+Db db = Db.open("postgres://app:secret@localhost/app")  // or "mysql://...", or "app.db" (SQLite)
+for row in db.query("SELECT * FROM users WHERE age > ?", [30]) { print(row.get_str("name")) }
+List<User> users = db.select("SELECT * FROM users")     // rows as objects, by field name
+db.transaction(tx -> { tx.exec("UPDATE ...") })
 ```
 
-PostgreSQL speaks the wire protocol directly (SCRAM-SHA-256/MD5/cleartext auth, parameters always
-sent separately, `?` or `$1` placeholders) and returns the same `Row` as SQLite, with ints,
-floats, bools and NULL typed. Benchmarks and details: [docs/server.md](docs/server.md).
+One class, `Db`, for SQLite, PostgreSQL and MySQL/MariaDB: see [docs/databases.md](docs/databases.md).
+Server benchmarks and details: [docs/server.md](docs/server.md).
 
 ### C FFI
 
@@ -1252,7 +1252,7 @@ Details: [docs/cross.md](docs/cross.md).
   connection (fine for clients, not for thousands of outgoing sockets).
 * **Auth/DB**: sessions are signed cookies (not encrypted: do not store secrets in them; no
   server-side revocation except changing the secret); the rate limiter is per process and in
-  memory; PostgreSQL has no TLS to the database, no LISTEN/NOTIFY, COPY or binary format, and
+  memory; the databases have no LISTEN/NOTIFY, COPY or streamed results, and
   date/time/JSON/array columns arrive as text.
 * **FFI**: no structs by value (returned or passed), no nested structs/arrays in `extern struct`,
   no capturing closures as C callbacks, variadic calls only through the C backend, pointer-carrying

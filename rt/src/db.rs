@@ -3,12 +3,12 @@
 //! Connections are integer handles. Parameters arrive as three parallel lists (kinds, int/float
 //! bits, strings); query results go back as a tape of ints plus a list of strings:
 //!   [ncols, nrows, (kind, payload) per cell...]   kinds: 0 null, 1 int, 2 float (bits), 3 text (string index)
-//! The string list starts with the column names. Database calls run inside
-//! `crate::thread::blocking`. Not available on wasm32.
+//! The string list starts with the column names. Database calls run through
+//! `crate::wait::offload`. Not available on wasm32.
 
 use crate::coll::{firefly_list_new, firefly_list_push};
 use crate::text::{bytes, mk_str, mk_string, text};
-use crate::thread::blocking;
+use crate::wait::offload;
 use rusqlite::types::{Value, ValueRef};
 use rusqlite::Connection;
 use std::cell::RefCell;
@@ -24,6 +24,25 @@ thread_local! {
 
 fn set_err(s: impl Into<String>) {
     DB_ERR.with(|e| *e.borrow_mut() = s.into());
+}
+
+/// `kind, code, message` (see backend/sql.rs)
+fn show(e: &rusqlite::Error) -> String {
+    let (code, text) = match e {
+        rusqlite::Error::SqliteFailure(c, t) => (c.extended_code, t.clone().unwrap_or_else(|| e.to_string())),
+        rusqlite::Error::SqlInputError { error, msg, .. } => (error.extended_code, msg.clone()),
+        _ => (0, e.to_string()),
+    };
+    let kind = match code {
+        2067 | 1555 | 2579 => "unique",
+        787 => "foreign_key",
+        1299 => "not_null",
+        275 => "check",
+        c if matches!(c & 255, 5 | 6) => "retry",
+        1 => "sql",
+        _ => "",
+    };
+    format!("{kind}\u{1}{code}\u{1}{text}")
 }
 
 type Handle = Arc<Mutex<Connection>>;
@@ -61,7 +80,7 @@ fn params(kinds: i64, vals: i64, strs: i64) -> Vec<Value> {
     k.iter()
         .zip(v.iter())
         .map(|(&k, &v)| match k {
-            1 => Value::Integer(v),
+            1 | 4 => Value::Integer(v),
             2 => Value::Real(f64::from_bits(v as u64)),
             3 => {
                 let b = s.get(v as usize).map(|&p| bytes(p).to_vec()).unwrap_or_default();
@@ -111,9 +130,10 @@ crate::rt_functions! { table_db;
     // Open (or create) a database file; ":memory:" for a private in-memory database. -1 on error.
     fn firefly_db_open(path: i64) -> i64 {
         let p = text(path).into_owned();
-        let r = blocking(|| {
+        let r = offload(move || {
             let c = if p == ":memory:" { Connection::open_in_memory() } else { Connection::open(&p) }?;
             c.busy_timeout(std::time::Duration::from_secs(5))?;
+            c.execute_batch("PRAGMA foreign_keys = ON")?;
             Ok::<_, rusqlite::Error>(c)
         });
         match r {
@@ -139,7 +159,7 @@ crate::rt_functions! { table_db;
         let Some(db) = get(h) else { return -1 };
         let q = text(sql).into_owned();
         let ps = params(kinds, vals, strs);
-        let r: rusqlite::Result<(usize, i64)> = blocking(|| {
+        let r: rusqlite::Result<(usize, i64)> = offload(move || {
             let c = lock(&db);
             let mut st = c.prepare_cached(&q)?;
             if st.readonly() && st.column_count() > 0 {
@@ -157,7 +177,7 @@ crate::rt_functions! { table_db;
                 n as i64
             }
             Err(e) => {
-                set_err(e.to_string());
+                set_err(show(&e));
                 -1
             }
         }
@@ -166,10 +186,10 @@ crate::rt_functions! { table_db;
     fn firefly_db_exec_batch(h: i64, sql: i64) -> i64 {
         let Some(db) = get(h) else { return 0 };
         let q = text(sql).into_owned();
-        match blocking(|| lock(&db).execute_batch(&q)) {
+        match offload(move || lock(&db).execute_batch(&q)) {
             Ok(()) => 1,
             Err(e) => {
-                set_err(e.to_string());
+                set_err(show(&e));
                 0
             }
         }
@@ -180,7 +200,7 @@ crate::rt_functions! { table_db;
         let Some(db) = get(h) else { return tape };
         let q = text(sql).into_owned();
         let ps = params(kinds, vals, strs);
-        let r = blocking(|| run_query(&lock(&db), &q, &ps));
+        let r = offload(move || run_query(&lock(&db), &q, &ps));
         match r {
             Ok(rows) => {
                 let n = rows.cols.len();
@@ -222,7 +242,7 @@ crate::rt_functions! { table_db;
                     }
                 }
             }
-            Err(e) => set_err(e.to_string()),
+            Err(e) => set_err(show(&e)),
         }
         tape
     }

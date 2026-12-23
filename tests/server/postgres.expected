@@ -4,10 +4,16 @@ new id 2
 2 Bob 41 0.0 false true 
 [{"name":"Ada","admin":true,"score":9.5},{"name":"Bob","admin":false,"score":null}]
 2 2
-error: ERROR 42P01: relation "no_such_table" does not exist
+error: relation "no_such_table" does not exist
 inside: true
 Err("changed my mind")
 true
 Ada,Bob,Cy
 parallel total 486080 pool true
+true 12345678901234567890.1123456789 2026-01-02 true
+light tasks 124750 true
+22012 division by zero
+unique 23505
+2
+1 1
 bad login: true

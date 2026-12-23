@@ -78,6 +78,17 @@ impl Conn {
         })
     }
 
+    /// For a connection on which nothing is expected: false when the other side has closed it, or
+    /// has sent something after all.
+    pub(crate) fn still_open(&self) -> bool {
+        if self.stream.set_nonblocking(true).is_err() {
+            return false;
+        }
+        let r = self.stream.peek(&mut [0]);
+        let _ = self.stream.set_nonblocking(false);
+        matches!(r, Err(e) if e.kind() == ErrorKind::WouldBlock)
+    }
+
     pub(crate) fn set_timeout(&self, ms: i64) {
         self.timeout_ms.store(ms.max(0), SeqCst);
         let t = (ms > 0).then(|| Duration::from_millis(ms as u64));

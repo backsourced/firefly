@@ -56,6 +56,9 @@ jobs:
         env: { PLAYWRIGHT_CORE: /tmp/pw/node_modules/playwright-core, CHROME: /usr/bin/google-chrome }
         run: |
           bash tests/fullstack.sh
+          sudo systemctl start mysql
+          sudo mysql -uroot -proot -e "CREATE DATABASE fftest; CREATE USER 'ff'@'%' IDENTIFIED BY 'ffpass'; GRANT ALL ON fftest.* TO 'ff'@'%'"
+          export FIREFLY_MYSQL_URL=mysql://ff:ffpass@127.0.0.1:3306/fftest
           PG_BIN=$(ls -d /usr/lib/postgresql/*/bin | tail -1) bash tests/server.sh
           bash tests/web_game.sh
           bash tests/ui.sh

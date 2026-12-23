@@ -289,7 +289,19 @@ fn token_rewrites(src: &str) -> Result<(String, usize), String> {
     let lines: Vec<Vec<char>> = src.split('\n').map(|l| l.chars().collect()).collect();
     let mut edits: Vec<Edit> = Vec::new();
     let pos = |t: &crate::lexer::Token| ((t.line & 0xFFFFF) as usize - 1, t.col as usize - 1);
+    let is = |i: usize, w: &str| matches!(toks.get(i).map(|t| &t.tok), Some(Tok::Ident(x)) if x == w);
+    let own_pg = (0..toks.len()).any(|i| is(i, "class") && is(i + 1, "Pg"));
     for (i, t) in toks.iter().enumerate() {
+        // `Pg.connect(url)` -> `Db.open(url)`, and the type `Pg` -> `Db`
+        if !own_pg && is(i, "Pg") && !(i > 0 && toks[i - 1].tok == Tok::Dot) {
+            let (l, c) = pos(t);
+            edits.push(Edit { line: l, start: c, end: c + 2, with: "Db".into() });
+            if toks.get(i + 1).is_some_and(|t| t.tok == Tok::Dot) && is(i + 2, "connect") {
+                let (l, c) = pos(&toks[i + 2]);
+                edits.push(Edit { line: l, start: c, end: c + 7, with: "open".into() });
+            }
+            continue;
+        }
         // `struct Name` -> `data class Name`; `value struct` -> `value class`
         if t.tok == Tok::KwStruct && matches!(toks.get(i + 1).map(|t| &t.tok), Some(Tok::Ident(_))) {
             let prev = if i > 0 { toks.get(i - 1).map(|p| &p.tok) } else { None };
@@ -461,6 +473,14 @@ mod tests {
         let (out, n) = upgrade_source(src).unwrap();
         assert_eq!((out.as_str(), n), (want, 3));
         assert_eq!(upgrade_source(&out).unwrap().1, 0);
+    }
+
+    #[test]
+    fn postgres_class() {
+        let src = "Pg pg = Pg.connect(url, 5) // Pg\nvoid f(Pg tx) { print(\"Pg\") }\n";
+        assert_eq!(upgrade_source(src).unwrap().0, "Db pg = Db.open(url, 5) // Pg\nvoid f(Db tx) { print(\"Pg\") }\n");
+        let own = "class Pg { }\nPg p = Pg()\n";
+        assert_eq!(upgrade_source(own).unwrap().0, own);
     }
 
     #[test]

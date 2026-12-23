@@ -10,7 +10,7 @@ true
 Ok(2)
 Ok(1)
 Err("no such table: nowhere")
-Err("near \"SELEC\": syntax error in SELEC 1 at offset 0")
+Err("near \"SELEC\": syntax error")
 Err("NOT NULL constraint failed: users.name")
 Ok(true) true true false
 ["Ada", "Grace", "Linus", "Ken"]

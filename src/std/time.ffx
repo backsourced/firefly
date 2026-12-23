@@ -514,7 +514,7 @@ data class DateTime {
             off = 0
         } else if rest.len() > 0 {
             string sign = rest.char_at(0)
-            string digits = rest.slice_from(1).replace(":", "")
+            string digits = rest.slice_from(1).replace(":", "") + (if rest.len() == 3 { "00" } else { "" })
             if (sign != "+" && sign != "-") || digits.len() != 4 { throw ParseError("invalid time zone '{rest}' in '{s0}'") }
             off = parse_int(digits.substr(0, 2)).unwrap_or(0) * 60 + parse_int(digits.substr(2, 4)).unwrap_or(0)
             if sign == "-" { off = -off }

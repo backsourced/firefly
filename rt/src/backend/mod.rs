@@ -4,11 +4,13 @@
 //! * `wsclient` — the native WebSocket client behind `ws_connect`
 //! * `crypto`   — SHA-256, HMAC, base64, secure random tokens, UUIDs, argon2id passwords,
 //!                signed values, rate limiting
-//! * `pg`       — a PostgreSQL client (wire protocol v3, text format) with a connection pool
+//! * `sql`      — database servers: the pool of connections; `pg` and `mysql` are the protocols
 
 pub mod crypto;
-pub mod pg;
+mod mysql;
+mod pg;
 pub mod server;
+pub mod sql;
 pub mod ws;
 pub mod wsclient;
 
@@ -17,6 +19,6 @@ pub fn table() -> Vec<crate::RtFn> {
     v.extend(server::table_server());
     v.extend(crypto::table_crypto());
     v.extend(wsclient::table_wsclient());
-    v.extend(pg::table_pg());
+    v.extend(sql::table_sql());
     v
 }
