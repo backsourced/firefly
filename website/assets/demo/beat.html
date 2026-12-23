@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>beat.ffx</title>
+<style>
+:root{color-scheme:dark}
+html,body{margin:0;height:100%;background:#211d1a;color:#e6d8cc;font:16px/1.5 sans-serif}
+#ui-root{height:100%}
+body.app{background:#292521}
+body:not(.app){display:grid;place-items:end center;overflow:hidden}body:not(.app) #ui-root{height:auto}
+#ui-root canvas{width:min(100vw,120vh)!important;height:min(100vh,83.34vw)!important;touch-action:none!important;outline:none;cursor:pointer}
+.game #ui-root canvas{touch-action:pan-y!important;cursor:default}
+p{padding:24px;margin:0}
+</style>
+</head>
+<body class="beat">
+<div id="ui-root"></div>
+<script type="module">
+// the page around this frame keeps scrolling
+addEventListener('wheel',e=>e.stopImmediatePropagation(),{capture:true,passive:true});
+// sound follows the button on the page around this frame, and stays off until that page says so
+let wanted=false;const outs=[];
+const level=o=>o.gain.gain.setTargetAtTime(wanted&&o.ready?1:0,o.ctx.currentTime,.02);
+if(window.AudioContext){const Real=AudioContext;window.AudioContext=class extends Real{constructor(...a){super(...a);const gain=this.createGain(),o={ctx:this,gain,ready:false};gain.gain.value=0;gain.connect(super.destination);
+  Object.defineProperty(this,'destination',{value:gain});outs.push(o);
+  // the game can catch something before the browser allows sound: drop that instead of ringing all at once
+  const ready=()=>{if(this.state==='running')setTimeout(()=>{o.ready=true;level(o)},'beat'==='game'?500:0)};this.addEventListener('statechange',ready);ready()}}}
+addEventListener('message',e=>{if(e.source!==parent||typeof e.data?.sound!=='boolean')return;wanted=e.data.sound;outs.forEach(o=>{if(wanted)o.ctx.resume();level(o)})});
+document.addEventListener('click',e=>{if(e.target.closest('button'))parent.postMessage({press:true},location.origin)});
+const fail=()=>{document.getElementById('ui-root').innerHTML='<p>This browser could not start the program. The games need WebGL 2.</p>'};
+let args=["294.0", "220.0", "165.0", "16565312", "14723418", "14262394", "11901574", "9072736", "112.0", "20.0", "460.0", "20.0", "320.0", "20.0", "60.0", "20.0", "55.0", "330.0", "0.6", "30.0", "0.6", "2170138", "20.0", "55.0", "20.0", "60.0", "4537398", "3288104", "3.0", "3.0", "3.0", "49.0", "2.0", "54.0", "2.0", "23.0", "340.0", "434.0", "44.0", "16565312", "Stop", "Play", "240.0", "20.0", "2.0", "350.0", "20.0", "2696481", "44100.0", "0.6", "17.0", "0.15", "2.0", "45.0", "0.5", "2100.0", "70.0", "0.12", "2.0", "1.0", "90.0", "0.9", "380.0", "22.0", "1.0", "30.0", "15.0"];try{const h=JSON.parse(decodeURIComponent(location.hash.slice(1)));if(h.length===args.length)args=h}catch(e){}
+try{const {load}=await import('./beat.js'),app=await load({args,stdout(){},stderr:t=>console.warn(t),stdin:''});app.main();
+  window.setKnob=(i,v)=>app.exports.set_knob?.(i,v);
+  const c=document.querySelector('canvas'),away=()=>c.dispatchEvent(new PointerEvent('pointermove',{clientX:-9999,clientY:-9999}));
+  if(c){c.addEventListener('pointerleave',away);away()}   // nothing is caught while the pointer is elsewhere
+}catch(e){console.warn(e);fail()}
+</script>
+</body>
+</html>

@@ -60,7 +60,8 @@ A `.ffb` file contains your source code.
 | `firefly fmt [--check] <files>` | tidies the layout of source files |
 | `firefly lint [--deny] [paths]` | warns about likely bugs. See [Lint rules](#lint). |
 | `firefly explain [code]` | explains an error. See [Error codes](#error-codes). |
-| `firefly upgrade [--check] [paths]` | rewrites older code to the current syntax |
+| `firefly upgrade [--check]` | installs the newest Firefly; `--check` only says if there is one |
+| `firefly upgrade [--check] <paths>` | rewrites older code in these files or folders to the current syntax; `--check` only lists what would change |
 | `firefly profile [file] [-- args]` | shows the time spent in each function |
 | `firefly debug <file> [--break file:line]` | opens the program in gdb or lldb |
 | `firefly doc <files> [-o out.md]` | makes documentation from `///` comments |
@@ -87,7 +88,7 @@ A `.ffb` file contains your source code.
 | L007 | old type syntax: `struct`, and `impl` blocks next to their class |
 | L008 | code after `return`, `break`, `continue` or `throw`, which never runs |
 
-Silence one line with a comment `// lint: allow L002`, or the whole file with `// lint: allow-file L002`. `firefly lint --deny` makes warnings fail the command, for automatic checks. `firefly upgrade` fixes L001 and L007.
+Silence one line with a comment `// lint: allow L002`, or the whole file with `// lint: allow-file L002`. `firefly lint --deny` makes warnings fail the command, for automatic checks. `firefly upgrade <folder>` fixes L001 and L007.
 
 === environment | Reference | Environment variables | Settings read from the environment.
 | Variable | What it does |
@@ -113,19 +114,20 @@ Silence one line with a comment `// lint: allow L002`, or the whole file with `/
 | `FIREFLY_GFX_SCRIPT` | plays a game from a script |
 | `FIREFLY_GFX_FRAMES`, `FIREFLY_GFX_SCALE` | number of frames and screen scale for snapshots |
 | `FIREFLY_AUDIO_OUT` | records a game's sound to a WAV file |
+| `FIREFLY_UPGRADE_URL` | another address for `firefly upgrade` to fetch new versions from |
 | `FIREFLY_CA_FILE` | certificates to trust for HTTPS |
 
 === platforms | Reference | Platforms and limits | What has been tested, and what Firefly cannot do yet.
 A system counts as supported only after every test has run on a real machine of that kind.
 
-| System | Status in 0.7.1 |
+| System | Status in 0.8.0 |
 |---|---|
 | Linux x86-64 | supported: every test was run for this release |
 | Browser and Node (WebAssembly) | tested in Chrome and Node, on Linux |
 | Firefox and Safari | untested |
 | Linux ARM64 | untested; earlier versions ran only in an emulator |
-| Windows x64 | does not work yet: 0.7.0 failed to build on a real machine |
-| macOS, Apple silicon | not supported yet: 0.7.0 built on a real Mac, but `firefly build` could not make programs |
+| Windows x64 | not supported yet: on a real machine Firefly builds and `firefly run` works, but `firefly build` could not make programs |
+| macOS, Apple silicon | not supported yet: on a real Mac `firefly run` and `firefly build` work, but not every test has passed |
 | macOS, Intel | untested |
 | Phones | not supported |
 
@@ -140,14 +142,25 @@ Versions are written `major.minor.patch`.
 | **Minor**, 0.7 to 0.8 | may change the language; every change is in the [timeline](#timeline) with what to do | only adds things |
 | **Major**, 1 to 2 | | may change the language |
 
-## Upgrading
+## Getting the newest Firefly
 
 ```text
-firefly upgrade --check     only list what would change
-firefly upgrade             rewrite the project's code
+firefly upgrade --check     only say if there is a newer version
+firefly upgrade             install it
 ```
 
-- `firefly upgrade` converts old code wherever its meaning is clear from the text. Running it twice does no harm.
+The new version comes from [GitHub](https://github.com/backsourced/firefly/releases). Its checksum is checked, and it has to start, before it replaces the old one. If a step fails, nothing is changed. This works from 0.8.0 on; an older Firefly has to be [updated by hand](#install--update-or-remove) once.
+
+## Converting older code
+
+```text
+firefly upgrade --check .   only list what would change in this folder
+firefly upgrade .           rewrite the code in this folder
+```
+
+Before 0.8.0 this command took no path. Now it needs one: a file or a folder.
+
+- `firefly upgrade <folder>` converts old code wherever its meaning is clear from the text. Running it twice does no harm.
 - What it cannot convert is listed for that version in the [timeline](#timeline).
 - Where possible, an old form keeps working for at least one more minor version, and `firefly lint` points it out.
 

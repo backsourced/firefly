@@ -10,8 +10,9 @@
 html,body{margin:0;height:100%;background:#211d1a;color:#e6d8cc;font:16px/1.5 sans-serif}
 #ui-root{height:100%}
 body.app{background:#292521}
-body.game{display:grid;place-items:end center;overflow:hidden}.game #ui-root{height:auto}
-#ui-root canvas{width:min(100vw,120vh)!important;height:min(100vh,83.34vw)!important;touch-action:pan-y!important;outline:none}
+body:not(.app){display:grid;place-items:end center;overflow:hidden}body:not(.app) #ui-root{height:auto}
+#ui-root canvas{width:min(100vw,120vh)!important;height:min(100vh,83.34vw)!important;touch-action:none!important;outline:none;cursor:pointer}
+.game #ui-root canvas{touch-action:pan-y!important;cursor:default}
 p{padding:24px;margin:0}
 </style>
 </head>
@@ -20,8 +21,19 @@ p{padding:24px;margin:0}
 <script type="module">
 // the page around this frame keeps scrolling
 addEventListener('wheel',e=>e.stopImmediatePropagation(),{capture:true,passive:true});
-const fail=()=>{document.getElementById('ui-root').innerHTML='<p>This browser could not start the program. The game needs WebGL 2.</p>'};
-try{const {load}=await import('./@NAME@.js');(await load({args:[],stdout(){},stderr:t=>console.warn(t),stdin:''})).main();
+// sound follows the button on the page around this frame, and stays off until that page says so
+let wanted=false;const outs=[];
+const level=o=>o.gain.gain.setTargetAtTime(wanted&&o.ready?1:0,o.ctx.currentTime,.02);
+if(window.AudioContext){const Real=AudioContext;window.AudioContext=class extends Real{constructor(...a){super(...a);const gain=this.createGain(),o={ctx:this,gain,ready:false};gain.gain.value=0;gain.connect(super.destination);
+  Object.defineProperty(this,'destination',{value:gain});outs.push(o);
+  // the game can catch something before the browser allows sound: drop that instead of ringing all at once
+  const ready=()=>{if(this.state==='running')setTimeout(()=>{o.ready=true;level(o)},'@NAME@'==='game'?500:0)};this.addEventListener('statechange',ready);ready()}}}
+addEventListener('message',e=>{if(e.source!==parent||typeof e.data?.sound!=='boolean')return;wanted=e.data.sound;outs.forEach(o=>{if(wanted)o.ctx.resume();level(o)})});
+document.addEventListener('click',e=>{if(e.target.closest('button'))parent.postMessage({press:true},location.origin)});
+const fail=()=>{document.getElementById('ui-root').innerHTML='<p>This browser could not start the program. The games need WebGL 2.</p>'};
+let args=@VALUES@;try{const h=JSON.parse(decodeURIComponent(location.hash.slice(1)));if(h.length===args.length)args=h}catch(e){}
+try{const {load}=await import('./@NAME@.js'),app=await load({args,stdout(){},stderr:t=>console.warn(t),stdin:''});app.main();
+  window.setKnob=(i,v)=>app.exports.set_knob?.(i,v);
   const c=document.querySelector('canvas'),away=()=>c.dispatchEvent(new PointerEvent('pointermove',{clientX:-9999,clientY:-9999}));
   if(c){c.addEventListener('pointerleave',away);away()}   // nothing is caught while the pointer is elsewhere
 }catch(e){console.warn(e);fail()}
