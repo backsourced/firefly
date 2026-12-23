@@ -1,7 +1,7 @@
 class BeatMaker extends Game {
     bool[] on = new bool[40]                  // five sounds, eight steps
     Sound[] sounds = [wood(294.0), wood(220.0), wood(165.0), tap(), drum()]
-    Color[] colours = [Color::hex(0xFCC440), Color::hex(0xE0A95A), Color::hex(0xD9A07A), Color::hex(0xB59A86), Color::hex(0x8A7060)]
+    Color[] colours = [Color.hex(0xFCC440), Color.hex(0xE0A95A), Color.hex(0xD9A07A), Color.hex(0xB59A86), Color.hex(0x8A7060)]
     bool playing = false
     bool painting = true
     int step = 7
@@ -38,18 +38,18 @@ class BeatMaker extends Game {
         }
     }
     void draw(Renderer r) {
-        r.clear(Color::hex(0x211D1A))
+        r.clear(Color.hex(0x211D1A))
         for i in 0..40 {
             float x = 20.0 + float(i % 8) * 55.0
             float y = 20.0 + float(i / 8) * 60.0
             bool now = playing && i % 8 == step
-            Color c = if on[i] { colours[i / 8] } else if now { Color::hex(0x453C36) } else { Color::hex(0x322C28) }
+            Color c = if on[i] { colours[i / 8] } else if now { Color.hex(0x453C36) } else { Color.hex(0x322C28) }
             float grow = if now && on[i] { 3.0 } else { 0.0 }
             r.rect(x + 3.0 - grow, y + 3.0 - grow, 49.0 + grow * 2.0, 54.0 + grow * 2.0, c)
         }
-        r.rect(23.0, 340.0, 434.0, 44.0, Color::hex(0xFCC440))
+        r.rect(23.0, 340.0, 434.0, 44.0, Color.hex(0xFCC440))
         string label = if playing { "Stop" } else { "Play" }
-        r.text(label, 240.0 - r.text_width(label, 20.0) / 2.0, 350.0, 20.0, Color::hex(0x292521))
+        r.text(label, 240.0 - r.text_width(label, 20.0) / 2.0, 350.0, 20.0, Color.hex(0x292521))
     }
 
     // every sound is made from a formula: t is the time in seconds
@@ -61,7 +61,7 @@ class BeatMaker extends Game {
     Sound wood(float pitch) {
         return make(t -> 0.6 * sin(t * pitch * TAU) * exp(-t * 17.0) + 0.3 * sin(t * pitch * 3.9 * TAU) * exp(-t * 70.0))
     }
-    Sound tap() { return make(t -> 0.5 * sin(t * 2100.0) * exp(-t * 70.0) + 0.12 * (rand() * 2.0 - 1.0) * exp(-t * 90.0)) }
+    Sound tap() { return make(t -> 0.5 * sin(t * 2100.0) * exp(-t * 70.0) + 0.12 * (random_float() * 2.0 - 1.0) * exp(-t * 90.0)) }
     Sound drum() { return make(t -> 0.9 * sin(t * 380.0 + 22.0 * (1.0 - exp(-t * 30.0))) * exp(-t * 15.0)) }
 }
 

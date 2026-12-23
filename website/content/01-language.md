@@ -15,7 +15,7 @@ print("Hello, {name}")
 - **Semicolons are optional.** End a line to end a statement. Use `;` to put two statements on one line.
 - **Conditions need no parentheses,** but every block needs braces: `if x > 3 { ... }`.
 - **Functions, classes and other definitions can go anywhere in the file,** also after the code that uses them.
-- **To continue a long expression on the next line,** end the first line with the operator. A line that starts with `(` or `[` begins a new statement.
+- **To continue a long expression on the next line,** end the first line with an operator, or start the next one with an operator or a `.`. A line that starts with `(` or `[` begins a new statement.
 - **Names** use letters, digits and `_`. By convention types start with a capital letter, and functions and variables start with a small one.
 
 ## Doc comments
@@ -49,7 +49,12 @@ print(area(2.0))
 | `interface Shape { float area() }` | say what a class can do |
 | `enum Light { Red, Green }` | define a fixed set of choices |
 | `try { } catch e { } finally { }` | handle errors |
-| `import game.physics` | use another file |
+| `using File f = File.open(p)` | close it at the end of the block |
+| `defer print("bye")` | run a line at the end of the block |
+| `yield x` | give the next value of an [iterator](#functions--iterators) |
+| `select { ... }` | wait for several [channels](#concurrency) |
+| `test "adds up" { }` | define a [test](#testing) |
+| `import shop.cart` | use another file |
 
 ## Keywords
 
@@ -115,11 +120,24 @@ u8 b = 0xFF
 i32 x = -5
 f32 f = 1.5
 char c = 'A'
-print(b, x, f, c, c.code(), u8::MAX, i32::MIN)
+print(b, x, f, c, c.code(), u8.MAX, i32.MIN)
 print(300 as u8, 65 as char, x as int)
 ```
 
-Sized numbers wrap around: a `u8` holding 255 plus 1 becomes 0. `u8::MAX`, `u8::MIN` and `u8::BITS` give the limits.
+A result that does not fit is an [error](#operators--numbers-that-grow-too-large). `u8.MAX`, `u8.MIN` and `u8.BITS` give the limits. `x as u8` cuts a number down to the low bits.
+
+## Numbers without rounding or limits
+
+`float` cannot hold 0.1 exactly, and `int` ends at about 9 quintillion. Two types from the library go further.
+
+```firefly
+Decimal price = Decimal("19.99")
+print(price * 3, (price * Decimal("0.19")).round(2))
+print(0.1 + 0.2, Decimal("0.1") + Decimal("0.2"))
+print(BigInt(2) ** 100)
+```
+
+Use `Decimal` for money. Both are listed under [Exact numbers](#lib-numbers).
 
 ## Collections
 
@@ -128,8 +146,9 @@ Sized numbers wrap around: a `u8` holding 255 plus 1 becomes 0. `u8::MAX`, `u8::
 | `List<T>` | elements in order; grows and shrinks | `[1, 2, 3]`, `List<int>()` |
 | `T[]` | a fixed number of elements, packed tightly | `new int[100]` |
 | `T[][]` | a table | `matrix(3, 4)` for `float[][]` |
-| `Map<K, V>` | values looked up by key | `Map<string, int>()` |
-| `Set<T>` | elements without duplicates | `Set<int>()` |
+| `Map<K, V>` | values looked up by key | `{"Ada": 36}`, or `{}` for an empty one |
+| `Set<T>` | elements without duplicates | `{1, 2, 3}`, `Set<int>()` |
+| `Deque<T>`, `PriorityQueue<T>`, `SortedMap<K, V>` | see [More collections](#lib-collections) | `Deque<int>()` |
 | `(A, B)` | a tuple: a few values together | `("Ada", 36)` |
 
 ```firefly
@@ -137,11 +156,10 @@ List<int> nums = [1, 2, 3]
 nums.push(4)
 int[] fixed = [10, 20, 30]
 float[][] grid = matrix(2, 3)
-Map<string, int> ages = Map<string, int>()
-ages["Ada"] = 36
-Set<int> seen = Set<int>()
-seen.add(5)
-seen.add(5)
+Map<string, int> ages = {"Ada": 36}
+ages["Bob"] = 41
+Set<int> seen = {5, 5, 7}
+seen.add(9)
 (string, int) pair = ("Ada", 36)
 print(nums, fixed, grid, ages, seen.len(), pair.0, pair.1)
 ```
@@ -165,6 +183,17 @@ fn(int, int) -> int combine = (a, b) -> a * b
 print(combine(6, 7))
 ```
 
+## Json
+
+Where a `Json` is expected, braces and brackets write JSON directly.
+
+```firefly
+Json user = {"name": "Ada", "tags": ["maths", 1, true, null]}
+print(user, user["tags"][0].as_string())
+```
+
+More under [JSON](#lib-json).
+
 ## Types with a unit
 
 `float<m>` is a length and `float<m/s>` a speed. See [Units of measure](#units).
@@ -179,8 +208,8 @@ print(combine(6, 7))
 |---|---|
 | `PI`, `TAU`, `E` | 3.14159…, 6.28318…, 2.71828… |
 | `INF`, `NAN` | infinity, "not a number" |
-| `INT_MAX`, `INT_MIN` | the largest and smallest `int` |
-| `u8::MAX`, `i32::MIN`, … | the limits of each sized type |
+| `int.MAX`, `int.MIN` | the largest and smallest `int` |
+| `u8.MAX`, `i32.MIN`, … | the limits of each sized type |
 
 ## Converting
 
@@ -189,8 +218,8 @@ print(combine(6, 7))
 | number | `int` / `float` | `int(x)` / `float(x)` |
 | number | a sized type or `char` | `x as u8`, `65 as char` |
 | anything | `string` | `"{x}"` or `str(x)` |
-| `string` | `int` | `parse_int(s)`, an `Option<int>` |
-| `string` | `float` | `parse_float(s)`, an `Option<float>` |
+| `string` | `int` | `s.to_int()`, which throws, or `parse_int(s)`, an `Option<int>` |
+| `string` | `float` | `s.to_float()`, or `parse_float(s)`, an `Option<float>` |
 | object | a more specific class | `shape as Circle` |
 
 === operators | Language | Operators | Everything you can put between two values.
@@ -198,6 +227,7 @@ print(combine(6, 7))
 |---|---|
 | `+` `-` `*` `/` `%` | add, subtract, multiply, divide, remainder |
 | `**` | power |
+| `+%` `-%` `*%` | add, subtract, multiply and wrap around when the number gets too large |
 | `==` `!=` `<` `<=` `>` `>=` | compare |
 | `&&` `\|\|` `!` | and, or, not |
 | `&` `\|` `^` `~` `<<` `>>` | bitwise and, or, xor, not, shift |
@@ -209,6 +239,7 @@ print(combine(6, 7))
 | `x as int` | convert or cast |
 | `x?.f`, `x ?? y`, `x!!` | safe access, default, "surely not null" |
 | `x?` | unwrap an `Option` or `Result`, or return early |
+| `try f() ?? y` | `y` when `f` throws |
 
 ```firefly
 print(7 / 2, 7.0 / 2, 7 % 3, 2 ** 10)
@@ -221,6 +252,20 @@ print("a" + 5, "ab" == "ab")
 ```
 
 There is no `++`, `--` or `a ? b : c`: write `x += 1` and `if a { b } else { c }`. Dividing two `int`s gives an `int`. Dividing an `int` by zero is a [runtime error](#errors).
+
+## Numbers that grow too large
+
+A whole number that does not fit its type stops the program with an error you can catch. It never turns negative without a word. Where wrapping around is wanted, as in a hash, write `+%`, `-%` or `*%`.
+
+```firefly
+int most = int.MAX
+try { print(most + 1) } catch (RuntimeError e) { print(e.message) }
+print(most +% 1)
+
+int hash = 17
+for c in "firefly" { hash = hash *% 31 +% c.code(0) }
+print(hash)
+```
 
 ## Maths on whole arrays
 
@@ -239,22 +284,23 @@ Give a class a method with the right name, and the operator works.
 | Method | Operator | Method | Operator |
 |---|---|---|---|
 | `add` | `a + b` | `neg` | `-a` |
-| `sub` | `a - b` | `eq` | `a == b` |
+| `sub` | `a - b` | `equals` | `a == b` for a `class` |
 | `mul` | `a * b` | `cmp` | `<` `<=` `>` `>=` |
 | `div` | `a / b` | `rem` | `a % b` |
 | `pow` | `a ** b` | `index` | `a[i]` |
 | `to_string` | what `print` shows | `to_list` | `for x in a` |
 
-A plain `class` compares with `==` by identity unless it has `bool equals(T other)`.
+A plain `class` compares with `==` by identity unless it has `bool equals(T other)`. An operator can have several versions, one for each type on its right. `x[i] = v` calls `index_set`.
 
 ```firefly
 data class Money {
     int cents
     Money add(Money o) { return Money(cents + o.cents) }
+    Money mul(int times) { return Money(cents * times) }
     int cmp(Money o) { return cents - o.cents }
-    string to_string() { return "${cents / 100}.{str(cents % 100).pad_left(2, "0")}" }
+    string to_string() { return "${cents / 100}.{cents % 100:02}" }
 }
-print(Money(250) + Money(199), Money(5) < Money(7))
+print(Money(250) + Money(199), Money(250) * 3, Money(5) < Money(7))
 ```
 
 === strings | Language | Strings and text | Writing text, filling in values, and working with it.
@@ -270,22 +316,45 @@ print(r"raw: C:\new\{folder}")                 // r"..." takes everything litera
 | In a string | Gives |
 |---|---|
 | `{expression}` | the value |
-| `{x:.2}` | a number with 2 decimals |
+| `{x:.2}` | a number with 2 decimals. See [Formats](#strings--formats). |
 | `\n` `\t` `\r` | new line, tab, carriage return |
 | `\"` `\\` | a quote, a backslash |
 | `\{` `\}` | braces |
 | `r"..."` | a raw string: no escapes and no `{...}` |
 | `r#"..."#` | a raw string that may contain quotes |
 
+## Formats
+
+After a colon you say how a value looks.
+
+```firefly
+float price = 1234.5
+int n = 42
+print("{price:.2} {price:,.2} {price:>12.1}|")
+print("{n:05} {n:x} {n:b} {n:+} {0.256:.1%}")
+print("[{"left":<8}] [{"right":>8}] [{"mid":^8}] [{"fill":*^10}]")
+```
+
+| Format | Gives |
+|---|---|
+| `.2` | 2 digits after the point |
+| `,` | commas between thousands |
+| `+` | a sign in front of positive numbers too |
+| `<8` `>8` `^8` | at least 8 wide: left, right or in the middle. A character in front of the arrow fills the space. |
+| `05` | zeros in front, 5 wide |
+| `x` `X` `b` `o` | base 16, 2 or 8 |
+| `%` | a percentage |
+| `e` | as in `1.5e3` |
+
 ## Working with text
 
 ```firefly
 string s = "  Firefly is fast  "
 string t = s.trim()
-print(t.upper(), t.len(), t.contains("fast"), t.find("is"))
+print(t.to_upper(), t.len(), t.contains("fast"), t.find("is"))
 print(t.split(" "), t.replace("fast", "fun"))
 print(t[0..7], t.starts_with("Fire"), "ab".repeat(3))
-print(["a", "b", "c"].join("-"), "7".pad_left(3, "0"))
+print(["a", "b", "c"].join("-"), "one two".words(), "x=42".split_once("="))
 for c in "abc" { write(c, "") }
 print()
 ```
@@ -344,43 +413,65 @@ flush()
 if let Some(name) = read_line() {
     print("Hello, {name}")
 }
-int age = parse_int(read_line().unwrap_or("0")).unwrap_or(0)
+for line in stdin_lines() { print(line.len()) }    // everything that is typed or piped in
 ```
 
 ## Files
 
 ```firefly
-write_file("/tmp/notes.txt", "first\n").unwrap()
-append_file("/tmp/notes.txt", "second\n").unwrap()
-match read_file("/tmp/notes.txt") {
-    Ok(text) => print(text.lines()),
-    Err(why) => print("could not read it: {why}")
-}
-print(file_exists("/tmp/missing.txt"))
+string dir = create_temp_dir()
+string path = join_path(dir, "notes.txt")
+write_file(path, "first\n")
+append_file(path, "second\n")
+print(read_file(path).lines(), file_exists(dir + "/missing.txt"))
+
+try { read_file(dir + "/missing.txt") } catch (IOError e) { print("could not read it") }
+print(try read_file(dir + "/missing.txt") ?? "nothing there")
+
+using File f = File.open(path)                 // closed at the end of the block
+print(f.read_line())
 ```
 
-## Windows, web pages and games
+For a big file, `for line in read_lines(path)` keeps only one line in memory. Folders, file dates and everything else are under [Files and folders](#lib-files).
+
+## Other programs
+
+```firefly norun
+ProcessResult r = run_program("git", ["status", "--short"])
+if r.ok() { print(r.output) } else { print("git failed:", r.errors) }
+```
+
+No shell takes the arguments apart, so a space or a quote in them does no harm. More under [Other programs](#lib-process).
+
+## Web pages and windows
 
 These draw their own output instead of printing.
 
 | Kind of program | Start it with | Show things with |
 |---|---|---|
+| Web server | `Server().listen(port)` | [`Response.html`, `Response.json`, `Response.file`](#guide-service) |
 | App or website | `run_app(component)` | [text, buttons, images, tables](#guide-ui) |
 | Simple window | `ui_app(title, width, height, view)` | [`ui.text`, `ui.button`, `ui.canvas`](#lib-ui) |
 | Game | `run_game(game)` | [the `Renderer`](#guide-gfx): sprites, shapes, text, 3D |
-| Web server | `Server().listen(port)` | [`Response.html`, `Response.json`, `Response.file`](#guide-server) |
 
 ## Command-line arguments
 
 `args()` is the list of arguments. [ArgParser](#lib-cli) reads options such as `--width 640` and prints help for you.
 
 ```firefly
-ArgParser p = ArgParser("resize", "Resize images")
-p.option("width", "w", "640", "new width")
-p.flag("verbose", "v", "print every file")
-Args a = p.parse(["--width", "800", "-v"])
-print(a.get_int("width"), a.flag("verbose"))
+ArgParser p = ArgParser("notes", "Keep notes")
+p.flag("verbose", "v", "say more")
+p.command("add", "write a note").positional("text", "the note")
+p.command("list", "show notes").option("max", "n", "10", "how many")
+
+Args a = p.parse(["-v", "list", "-n", "5"])      // normally p.parse(args())
+match a.command {
+    "add" => print("adding", a.get("text")),
+    _ => print("at most", a.get_int("max"), a.flag("verbose"))
+}
 ```
+
+A wrong option or a missing argument ends the program with a message.
 
 === control-flow | Language | Choices: if and match | Running code only when it should.
 ## if
@@ -462,9 +553,7 @@ for x in ["a", "b"] { write("{x} ") }         // every element
 for i, x in ["a", "b"] { write("{i}={x} ") }  // position and element
 print()
 
-Map<string, int> ages = Map<string, int>()
-ages["Ada"] = 36
-ages["Bob"] = 41
+Map<string, int> ages = {"Ada": 36, "Bob": 41}
 for name, age in ages { print(name, age) }    // key and value
 
 for (left, right) in [(1, "one"), (2, "two")] { print(left, right) }   // unpack tuples
@@ -488,8 +577,9 @@ print(n)
 | `while true` | repeating until `break` |
 | `xs.each(x -> ...)` | calling a function for every element |
 | `parallel_for(a, b, i -> ...)` | counting on all processor cores at once |
+| `for x in numbers()` | the values of an [iterator](#functions--iterators), one at a time |
 
-Your own types work in a `for` loop when they have a `to_list` method. There is no `do ... while` and no `for (int i = 0; ...)`.
+Your own types work in a `for` loop when they have a method `iterator()` or `to_list()`. There is no `do ... while` and no `for (int i = 0; ...)`.
 
 ## Leaving a loop early
 
@@ -536,6 +626,7 @@ print(lo, hi)
 | Several results | `(int, int) min_max(...)`, then `var (lo, hi) = ...` |
 | Generic | `T first<T>(List<T> xs)`. See [Generics](#generics). |
 | May throw | `int parse(string s) throws`. See [Errors](#errors). |
+| Gives many values | `Iterator<int> evens()` with `yield`. See [Iterators](#functions--iterators). |
 | Runs in the background | `async int load()`. See [Concurrency](#concurrency). |
 | From a C library | `extern float cbrt(float x)`. See [C libraries](#c-interop). |
 | Only for this file | `private int helper()` |
@@ -563,6 +654,25 @@ print(adder(10)(5))
 Give the parameters types when Firefly cannot work them out: `var join = (string a, string b) -> a + b`.
 
 A function can also be passed by its name: `nums.map(double)`.
+
+## Iterators
+
+A function with `yield` gives its values one at a time. It runs only when the next value is asked for, so it can go on forever and needs no memory for the values.
+
+```firefly
+Iterator<int> evens(int from) {
+    int n = from
+    while true { yield n; n += 2 }
+}
+for n in evens(10) {
+    if n > 14 { break }
+    write(n, "")
+}
+print()
+print(evens(0).map(n -> n * n).filter(n -> n > 10).take(3).to_list())
+```
+
+A class works in a `for` loop when it has a method `iterator()`, or implements `Iterator<T>` with `has_next()` and `next()`.
 
 ## Overloading
 
@@ -653,6 +763,8 @@ print(d.name)
 | `override` | replaces a method of the parent |
 | `this`, `super` | the object itself, its parent class |
 
+Inside a class, its static methods can be called by their bare name.
+
 ## interface
 
 A class can extend one class and implement any number of interfaces. An interface can bring default methods.
@@ -702,8 +814,13 @@ data class Point {
 }
 Point p = Point(3.0, 4.0)
 print(p, p.length(), p == Point(3.0, 4.0))
-print(Point(x: 1.0, y: 2.0))
+print(Point(x: 1.0, y: 2.0), p.with(y: 0.0))
+
+data class Host { string name, int port = 8080 }     // a field with a default
+print(Host("example.com"), Host("example.com", port: 443))
 ```
+
+`p.with(y: 0.0)` is a copy with that field changed.
 
 ## value class
 
@@ -740,7 +857,26 @@ string show(Message m) {
         Say(text) => "say {text}"
     }
 }
-print(show(Move(3, 4)), show(Message::Quit), Say("hi"))
+print(show(Move(3, 4)), show(Message.Quit), Say("hi"))
+```
+
+Write `Message.Quit` when two enums share the name of a case. An enum can have methods, static methods and interfaces, like a class:
+
+```firefly
+interface HasArea { float area() }
+enum Shape implements HasArea {
+    Circle(float), Rect(float, float)
+
+    static Shape square(float side) { return Rect(side, side) }
+    float area() {
+        return match this {
+            Circle(r) => PI * r ** 2,
+            Rect(w, h) => w * h
+        }
+    }
+}
+Shape s = Shape.square(3.0)
+print(s.area(), s is Shape.Rect)
 ```
 
 === collections | Language | Collections | Lists, arrays, maps, sets and tuples in use.
@@ -757,6 +893,17 @@ print(xs[1..3], xs[-1..])         // parts; negative counts from the end
 xs.sort()
 print(xs, xs.contains(8), xs.index_of(50))
 print(xs.map(x -> x * 2), xs.filter(x -> x > 8), xs.sum())
+```
+
+Lists of objects can be sorted, grouped and added up in one line:
+
+```firefly
+data class Sale { string city, int amount }
+List<Sale> sales = [Sale("Oslo", 3), Sale("Rome", 1), Sale("Oslo", 2)]
+print(sales.sum_by(s -> s.amount), sales.count_by(s -> s.city))
+print(sales.group_by(s -> s.city)["Oslo"].len())
+print(sales.sorted_by_key(s -> (s.city, s.amount)).map(s -> s.amount))
+print([1, 2, 3, 4, 5].windows(2), [1, 2, 3, 4, 5].chunks(2))
 ```
 
 ## Array
@@ -777,23 +924,24 @@ Arrays have the same methods as lists, except those that change the length, such
 ## Map
 
 ```firefly
-Map<string, int> stock = Map<string, int>()
-stock["apple"] = 3
-stock["pear"] = 5
+Map<string, int> stock = {"apple": 3, "pear": 5}
+stock["fig"] = 1
+stock.add("apple")                                  // count one more
+stock.update("pear", 0, n -> n * 2)                 // 0 if it is missing
+stock.remove("fig")
 print(stock["apple"], stock.has("fig"), stock.get_or("fig", 0))
 stock.remove("pear")
 print(stock, stock.keys(), stock.values())
 if let Some(n) = stock.find("apple") { print("have {n}") }
 ```
 
-Reading a missing key with `stock["fig"]` is a `KeyError`. Use `has`, `find` or `get_or` when you are not sure.
+Reading a missing key with `stock["fig"]` is a `KeyError`. Use `has`, `find` or `get_or` when you are not sure. A map keeps the order in which keys were added. A key can be anything that `==` compares: text, whole numbers, tuples, data classes, enums, and objects with `equals` and `hash`.
 
 ## Set
 
 ```firefly
-Set<string> a = Set<string>()
-for w in "red green red".split(" ") { a.add(w) }
-print(a, a.len(), a.has("red"))
+Set<string> a = {"red", "green", "red"}
+print(a, a.len(), a.has("red"), a.union({"blue"}))
 ```
 
 ## Tuple
@@ -805,7 +953,7 @@ var (name, age) = person
 print(name, age)
 ```
 
-Every method is listed under [Text, lists and maps](#lib-core).
+Every method is listed under [Text, lists and maps](#lib-core) and [More collections](#lib-collections), with the double-ended `Deque`, `PriorityQueue` and `SortedMap`.
 
 === generics | Language | Generics | Code that works for many types.
 ```firefly
@@ -901,14 +1049,16 @@ User? nobody = null
 print(nobody?.age, nobody?.name ?? "nobody")
 ```
 
-=== errors | Language | Errors | Exceptions, runtime errors, Option and Result.
+=== errors | Language | Errors | Exceptions, runtime errors, and values that may be missing.
+Exceptions are the one way Firefly reports that something failed, in your code and in the library.
+
 ## Exceptions
 
 ```firefly
 class TooYoung extends ValueError { TooYoung(string m) { super(m) } }
 
 int check_age(string text) throws {              // `throws`: this function can fail
-    int age = parse_int_or_throw(text)
+    int age = text.to_int()
     if age < 18 { throw TooYoung("{age} is too young") }
     return age
 }
@@ -928,21 +1078,54 @@ for text in ["20", "7", "abc"] {
 ```
 
 - A function that can throw is marked `throws`. Calling it needs a `try`, or a caller that is also marked `throws`. Code at the top level may call it directly.
-- The built-in kinds are `Exception`, `ValueError`, `ParseError`, `IOError`, `IndexError`, `KeyError`, `StateError` and `RuntimeError`. Extend one to make your own.
+- `catch (ValueError | IOError e)` takes either of two kinds.
+- The built-in kinds are listed under [Exceptions](#lib-exceptions). Extend one to make your own.
 - An exception that nothing catches ends the program and shows where it was thrown.
+
+## In one line
+
+```firefly
+int size(string s) throws {
+    if s == "" { throw ValueError("empty") }
+    return s.len()
+}
+print(try size("") ?? -1, try size("abc") ?? -1)       // another value when it throws
+
+match attempt(() -> size("")) {                        // the value or the error, to look at
+    Ok(n) => print(n),
+    Err(e) => print("failed:", e)
+}
+
+Map<string, int> ages = {"Ada": 36}
+int age(string name) throws { return ages.find(name) ?? throw KeyError("nobody called {name}") }
+try { age("Bob") } catch (KeyError e) { print(e.message) }
+```
+
+## Cleaning up
+
+`using` calls `close()` at the end of the block, and `defer` runs a line there. Both also happen after an error or a `return`. The last one runs first.
+
+```firefly
+class Door {
+    string name
+    Door(string name) { this.name = name; print("open", name) }
+    void close() { print("close", name) }
+}
+void visit() {
+    using Door d = Door("front")
+    defer print("goodbye")
+    print("inside")
+}
+visit()
+```
 
 ## Option and Result
 
-Library functions that often fail return a value you can look at instead of throwing.
+For answers that are missing as a normal part of the work, a value is handier than an exception.
 
 ```firefly
 Option<int> a = parse_int("42")
 print(a, parse_int("x"), a.unwrap_or(0))
-Result<string, string> file = read_file("/no/such/file")
-match file {
-    Ok(text) => print(text),
-    Err(why) => print("failed:", why)
-}
 
 Result<int, string> half(int n) {
     if n % 2 != 0 { return Err("{n} is odd") }
@@ -955,15 +1138,13 @@ Result<int, string> quarter(int n) {
 print(quarter(12), quarter(6))
 ```
 
-`x.unwrap_or_throw("message")` turns an `Option` into an exception, and `try_result(() -> f())` turns an exception into a `Result`.
-
 ## Runtime errors
 
 Some mistakes only show while the program runs. They need no `throws`, and any `try` around them can catch them.
 
 ```firefly
 List<int> xs = [1, 2, 3]
-Map<string, int> ages = Map<string, int>()
+Map<string, int> ages = {}
 int zero = 0
 try { print(xs[5]) } catch (IndexError e) { print("index:", e.message) }
 try { print(ages["Ada"]) } catch (KeyError e) { print("key:", e.message) }
@@ -975,7 +1156,7 @@ try { panic("my own") } catch e { print(e.name(), e.message) }
 |---|---|
 | a position outside a list, array or string | `IndexError` |
 | a missing map key | `KeyError` |
-| dividing an `int` by zero, a wrong cast, `!!` on null, `unwrap()` on nothing, `panic(...)` | `RuntimeError` |
+| dividing an `int` by zero, a whole number that grows too large, a wrong cast, `!!` on null, `unwrap()` on nothing, `panic(...)` | `RuntimeError` |
 
 `catch e` takes these too. If you only expect one kind of error, name it: `catch (IOError e)`.
 
@@ -1008,10 +1189,20 @@ print(await slow_double(21))
 print(parallel_map([1, 2, 3], x -> x * x))     // on all cores, order kept
 ```
 
+## Light tasks
+
+A thread costs the system something. A light task costs a few kilobytes, so there can be 100,000 of them. Use them for work that mostly waits: connections, timers, other programs.
+
+```firefly
+List<LightTask<int>> tasks = []
+for i in 0..1000 { tasks.push(spawn_light(() -> { sleep_ms(5); return i })) }
+print(tasks.map(t -> t.join()).sum())
+```
+
 ## Passing values between threads
 
 ```firefly
-Channel<int> ch = Channel::bounded(4)
+Channel<int> ch = Channel.bounded(4)
 go(() -> {
     for i in 1..=5 { ch.send(i * i) }
     ch.close()
@@ -1019,6 +1210,25 @@ go(() -> {
 while let Some(x) = ch.recv() { write(x, "") }
 print()
 ```
+
+`select` waits for several channels and takes whatever is ready first:
+
+```firefly
+Channel<int> numbers = Channel<int>()
+Channel<string> names = Channel<string>()
+go_light(() -> { numbers.send(42); names.send("Ada") })
+int got = 0
+while got < 2 {
+    select {
+        int n from numbers => { got += 1; numbers.close() }
+        name from names => { got += 1; names.close() }
+        after 5000 => throw StateError("nothing came")
+    }
+}
+print("both arrived")
+```
+
+`after 5000` runs when nothing came for 5 seconds, `else` when nothing is ready now, and `closed` when every channel is closed.
 
 ## Sharing data
 
@@ -1043,25 +1253,26 @@ print(shared.sorted(), hits.get())
 |---|---|
 | `spawn(f)` | running a function that returns something |
 | `go(f)` | running a function that returns nothing |
+| `spawn_light(f)`, `go_light(f)` | the same as light tasks, for thousands of them |
 | `async` / `await` | writing the same as ordinary functions |
 | `parallel_for`, `parallel_map` | splitting a loop over all cores |
-| `Channel` | sending values from one thread to another |
+| `Channel`, `select` | sending values from one thread to another |
 | `Mutex`, `with_lock` | one thread at a time |
 | `RwLock` | many readers or one writer |
 | `Atomic` | a shared counter |
 | `Condition`, `WaitGroup` | waiting for something to happen |
 
-Each `async` call is one thread of the operating system. Threads do not work in the browser or in [cross-compiled](#cross-compiling) programs. All of these are listed under [Text, lists and maps](#lib-core).
+Each `async` call is one thread of the operating system. Threads and light tasks do not work in the browser or in [cross-compiled](#cross-compiling) programs. All of these are listed under [Text, lists and maps](#lib-core).
 
 === modules | Language | Modules and projects | Splitting a program over files and using packages.
-Every `.ffx` file is a module, named after its path: `src/game/physics.ffx` is `game.physics`.
+Every `.ffx` file is a module, named after its path: `src/shop/cart.ffx` is `shop.cart`.
 
 ```firefly norun
-import game.physics                   // physics.step(w), physics.Body
-import game.physics as phys           // phys.Body
-import game.physics.{World, Body}     // these names directly
-import game.physics.{Body as PBody}   // under another name
-import game.physics.*                 // everything, directly
+import shop.cart                      // cart.total(c), cart.Item
+import shop.cart as basket            // basket.Item
+import shop.cart.{Cart, Item}         // these names directly
+import shop.cart.{Item as Product}    // under another name
+import shop.cart.*                    // everything, directly
 import "lib/util"                     // by file path, everything directly
 
 private float helper(float x) { return x }   // hidden from other files
@@ -1095,13 +1306,12 @@ main = "src/main.ffx"
 ## Packages
 
 ```text
-firefly add mathx ../mathx                            a folder on this computer
-firefly add mathx git:https://host/mathx.git#v1.2     a git repository, at a tag, branch or commit
-firefly install                                       fetch everything firefly.toml lists
-firefly update                                        move to the newest versions
+firefly add money                                     from the public package list
+firefly add tools ../tools                            a folder on this computer
+firefly add tools git:https://host/tools.git#v1.2     a git repository, at a tag, branch or commit
 ```
 
-`firefly.lock` records the exact commits, so every computer gets the same code. There is no central package website. A name alone, such as `firefly add mathx`, is looked up in a registry: any git repository with an `index.txt`, set with `FIREFLY_REGISTRY`.
+`firefly.toml` says which versions you accept, and `firefly.lock` records exactly what was chosen, so every computer gets the same code. More in [Packages](#packages).
 
 === units | Language | Units of measure | Metres stay metres. Mistakes are found before the program runs.
 ```firefly
@@ -1234,7 +1444,22 @@ print(r)
 ```
 
 === old-syntax | Language | Older syntax | What earlier versions wrote, and what it is now.
-Code from before 0.6 still compiles. `firefly upgrade .` rewrites the code in the current folder for you, also inside Markdown files, and `firefly upgrade --check .` only lists what would change.
+`firefly upgrade .` rewrites the code in the current folder for you, also inside Markdown files, and `firefly upgrade --check .` only lists what would change. What it cannot convert is a compile error that says what to write.
+
+## Before 1.0
+
+| Before | Now |
+|---|---|
+| `trait Named { ... }` | `interface Named { ... }` |
+| `Color::Red`, `u8::MAX`, `Channel::bounded(4)` | `Color.Red`, `u8.MAX`, `Channel.bounded(4)` |
+| `s.upper()`, `s.lower()` | `s.to_upper()`, `s.to_lower()` |
+| `json_parse(s)`, `csv_parse(s)` | `parse_json(s)`, `parse_csv(s)` |
+| `json.as_str()` | `json.as_string()` |
+| `rand()`, `seed(n)` | `random_float()`, `random_seed(n)` |
+| `read_file(p).unwrap()` | `read_file(p)`, which throws |
+| `Pg` | `Db` |
+
+## Before 0.6
 
 | Before | Now |
 |---|---|
@@ -1247,4 +1472,4 @@ Code from before 0.6 still compiles. `firefly upgrade .` rewrites the code in th
 | files ending in `.firefly` (before 0.4.1) | files ending in `.ffx` |
 | bundles ending in `.ffx` (before 0.4.1) | bundles ending in `.ffb` |
 
-`trait` still exists for limits on generic data classes. `new` is still the way to create an empty array: `new int[100]`.
+`new` is still the way to create an empty array: `new int[100]`.

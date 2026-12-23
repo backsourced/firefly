@@ -28,8 +28,8 @@ class Shopping extends Component {
 }
 
 Theme night = Theme.dark_theme()
-night.bg = Color::hex(0x292521)
-night.accent = Color::hex(0xFCC440)
-night.on_accent = Color::hex(0x292521)
+night.bg = Color.hex(0x292521)
+night.accent = Color.hex(0xFCC440)
+night.on_accent = Color.hex(0x292521)
 set_theme(night)
 run_app(Shopping(), title: "Shopping")

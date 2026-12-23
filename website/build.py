@@ -6,6 +6,7 @@ root,ff=sys.argv[1:3]; here=os.path.dirname(os.path.abspath(__file__))
 R=lambda p:open(os.path.join(here,p),encoding='utf8').read()
 S=lambda p:open(os.path.join(root,p),encoding='utf8').read()
 esc=lambda s:html.escape(s,quote=False)
+inl=lambda s:re.sub(r'`([^`]+)`',lambda m:f'<code>{m.group(1)}</code>',esc(s))
 rel=json.loads(R('releases.json')); VER=rel['current']
 subprocess.check_call([sys.executable,'-I',here+'/api.py',root,here+'/api.raw.json'],stdout=subprocess.DEVNULL)
 api=json.loads(R('api.raw.json')); ex=json.loads(R('examples.json')); play=json.loads(R('play.json')); assert play['version']==VER,'run play.py with this version first'
@@ -44,6 +45,9 @@ def md(txt):
         if ind: code=re.sub('(?m)^'+ind,'',code)
         lang=(info.split() or ['text'])[0]
         o=None;kn=None;run=''
+        if lang=='firefly':     # notes for the documentation's own tests; what follows `prints:` is checked by them
+            code=re.sub(r'(?m)^// (skip|posix-only)\b.*\n','',code); code,_,said=code.partition('// prints:\n')
+            if said: o=re.sub(r'(?m)^// ?','',said)
         if lang=='firefly' and 'norun' not in info:
             k=hashlib.sha1(code.encode()).hexdigest()[:12]
             if k in ex: o=ex[k]['out']; kn=play['examples'].get(k); run=f' data-run="{k}"' if kn is not None else ''
@@ -61,15 +65,21 @@ def md(txt):
     # neighbouring blocks with a tab name become one block with a switch
     h=re.sub(r'(?:<div class="code[^"]*"[^>]* data-tab="[^"]*"><pre>.*?</pre></div>\s*){2,}',lambda m:'<div class="tabs"'+(re.search(r' data-route="[^"]*"',m.group(0)) or [''])[0]+'>'+re.sub(r' data-route="[^"]*"','',m.group(0))+'</div>',h,flags=re.S)
     return h
+PERF=S('docs/performance.md')
+RACES=dict(json='JSON',fib='Calls',intmap='Number keys',sieve='Sorting out',shapes='Interfaces',mandel='Picture',sorts='Sorting',words='Counting words',objects='Objects',matmul='Tables',trees='Small objects',nbody='Planets',text='Text',closures='Lists')
+WHAT_RUNS=dict(json='Reads and writes a text with 200,000 records, three times.',fib='A function calls itself hundreds of millions of times.',intmap='Looks up ten million numbers in a map.',sieve='Finds the prime numbers in a big array.',shapes='Calls a method through an interface 50 million times.',mandel='Works out every dot of a detailed picture.',sorts='Sorts two million numbers and half a million objects.',words='Counts three million words in a map.',objects='Moves 10,000 objects through 5,000 steps.',matmul='Multiplies two big tables of numbers.',trees='Makes and drops millions of small objects.',nbody='Moves the planets of the solar system.',text='Makes a million short texts, joins them and splits them again.',closures='Runs `map`, `filter` and `sum` over lists of a million numbers.')
 def race():
-    s=json.load(open(here+'/speed.json')); rows=''
-    for n,name,what in (('fib','Calls','A function calls itself 330 million times.'),('mandel','Picture','Works out every dot of a detailed picture.'),('sieve','Sorting out','Crosses numbers off a list of 30 million.'),('matmul','Tables','Multiplies two big tables of numbers.'),('nbody','Planets','Moves five planets, 5 million times.')):
-        f,r=s['ms'][n]; d=f/r; v='Too close to call.' if .9<d<1.1 else f'Firefly is {(r/f):.1f} times as fast.' if d<=.7 else f'Firefly is {round((1-d)*100)}% quicker.' if d<1 else f'Firefly takes {d:.1f} times as long.'
-        rows+=f'<li data-f="{f}" data-r="{r}" data-v="{v}"><div><strong>{name}</strong><span>{what}</span></div><button type="button">Race</button><div class="lane"><span>Firefly</span><i></i><b></b></div><div class="lane"><span>Rust</span><i></i><b></b></div><p></p></li>'
-    return f'<ul class="race">{rows}</ul>'
+    """the 14 programs of docs/performance.md, in its order (Firefly's best result first)"""
+    res=re.findall(r'^\| `(\w+)` \| [^|]* \| (\d+) ms \| (\d+) ms \| [\d.]+ × \|$',PERF,re.M); assert {n for n,*_ in res}==set(RACES)==set(WHAT_RUNS),res
+    part=[('Firefly is quicker',[]),('Too close to call',[]),('Rust is quicker',[])]
+    for n,r,f in res:
+        f,r=int(f),int(r); d=f/r; k=0 if d<=.9 else 1 if d<1.1 else 2
+        v=['Firefly is %.1f times as fast.'%(r/f) if d<=.75 else f'Firefly is {round((1-d)*100)}% quicker.','Too close to call.','Firefly takes %.1f times as long.'%d][k]
+        part[k][1].append(f'<li data-f="{f}" data-r="{r}" data-v="{v}"><div><strong>{RACES[n]}</strong><span>{inl(WHAT_RUNS[n])}</span></div><button type="button">Race</button><div class="lane"><span>Firefly</span><i></i><b></b></div><div class="lane"><span>Rust</span><i></i><b></b></div><p></p></li>')
+    return ''.join(f'<h2>{h}</h2><ul class="race">{"".join(l)}</ul>' for h,l in part if l)
 def measured():
-    s=json.load(open(here+'/speed.json')); d=s['date']
-    return f"<p>The times come from real runs of Firefly {s['version']} and Rust {s['rust']} (with <code>opt-level=3</code>) on {d}, on a Linux cloud computer with {s['cores']} cores ({esc(re.sub(r'[(](R|TM)[)]','',s['cpu']))}). Each program ran 15 times and the best time counts. Both versions print the same result. The bars move four times slower than the programs ran, because otherwise they would be over before you could see them.</p>"
+    t=PERF[PERF.index('\n')+1:]; a=t.index('## Where Firefly is slower')
+    return cleanmd('## All the numbers\n'+t[:a].replace('The programs are in [`bench/`]','The bars above move four times slower than the programs ran, because otherwise most would be over before you could see them.\n\nThe programs are in [`bench/`]')+t[a:])
 def steps(h):
     '''every `## Step: ...` section becomes a step that can be ticked off'''
     n=0;o=[]
@@ -123,21 +133,26 @@ def fill(name):
             o+=flush(buf)
         return o
     if name=='limits':
-        t=S('README.md'); t=t[t.index('## Not included'):]; t=t[t.index('\n')+1:t.index('\n## ')]
-        return '## What is missing or limited\n\nThis list comes from the '+VER+' release notes.\n'+cleanmd(t)
+        t=S('docs/limits.md'); t=t[t.index('\n## '):]
+        return '## What is missing\n\nEverything here is left out on purpose or not done yet.\n'+cleanmd(re.sub(r'(?m)^## ','### ',t))
 def cleanmd(t):
     t=re.sub(r'(?<![\w`])new (?=[A-Z]\w*(?:<[\w, ]+>)?\()','',t); t=re.sub(r'`new (?=[A-Z]\w*(?:<[\w, ]+>)?\()','`',t)
-    links={'gfx.md':'#guide-gfx','games.md':'#guide-games','ui.md':'#guide-ui','fullstack.md':'#guide-fullstack','modules.md':'#modules','server.md':'#guide-server','wasm.md':'#guide-wasm','cross.md':'#cross-compiling','ui-protocol.md':'#guide-window'}
+    links={'gfx.md':('guide-gfx','Game engine'),'games.md':('guide-games','Games'),'ui.md':('guide-ui','Apps and websites'),'fullstack.md':('guide-fullstack','Full-stack websites'),'modules.md':('modules','Modules and projects'),'server.md':('guide-server','How the server works'),'wasm.md':('guide-wasm','In the browser'),'cross.md':('cross-compiling','Cross-compiling'),'ui-protocol.md':('guide-window','Simple windows'),'ui-simple.md':('guide-window','Simple windows'),
+     'http.md':('guide-http','HTTP'),'databases.md':('guide-databases','Databases'),'web-service.md':('guide-service','A web service from start to server'),'testing.md':('testing','Tests and benchmarks'),'packages.md':('packages','Packages'),'performance.md':('speed','Speed'),'ffi.md':('c-interop','C libraries'),'language.md':('syntax','The language'),'library.md':('lib-builtins','The library'),'start.md':('first-program','Your first program'),'coming-from.md':('coming-from','Coming from another language'),'compatibility.md':('versions','Versions and upgrades'),'advanced.md':('syntax','The language'),'CHANGELOG.md':('timeline','Timeline'),'tools.md':('cli','Command line'),'limits.md':('platforms','Platforms and limits')}
+    # links into a section of a page that is split up here
+    parts_={'language.md#12-threads':'concurrency','language.md#11-errors':'errors','language.md#9-functions':'functions','library.md#threads-and-channels':'concurrency','library.md#programs-that-run-in-a-terminal':'lib-cli'}
     def ln(m):
         u=m.group(2)
-        if u.startswith('http'): return m.group(0)
-        b=u.split('/')[-1]; txt=m.group(1).strip('`'); txt={'gfx.md':'Game engine','docs/gfx.md':'Game engine'}.get(txt,txt)
-        if b in links:
-            nm={'#guide-gfx':'Game engine','#guide-games':'Games','#guide-ui':'Apps and websites','#guide-fullstack':'Full-stack websites','#modules':'Modules and projects','#guide-server':'Servers','#guide-wasm':'In the browser','#cross-compiling':'Cross-compiling','#guide-window':'Simple windows'}[links[b]]
-            return f'[{nm if txt.endswith(".md") else txt}]({links[b]})'
+        if u.startswith(('http','#')): return m.group(0)
+        b=u.split('/')[-1]; txt=m.group(1); f=b.split('#')[0]
+        if '/examples/' in u: return f'[{txt}](https://github.com/backsourced/firefly/blob/main/examples/{u.split("/examples/")[1]})'
+        if f in links:
+            nm=links[f][1] if txt.strip('`').endswith('.md') else txt
+            return f'[{nm}](#{parts_.get(b,links[f][0])})'
         return m.group(1)
     t=re.sub(r'\[([^\]\n]+)\]\(([^)\s]+)\)',ln,t)
-    for b,l in links.items():
+    for b,(l,_) in links.items():
+        l='#'+l
         t=re.sub(r'(?:see |See )?\(?`?docs/'+re.escape(b)+r'`?\)?',lambda m:f'see [the guide]({l})' if 'ee ' in m.group(0) else f'[the guide]({l})',t); t=re.sub(r'\bsee '+re.escape(b),f'see [the guide]({l})',t)
     t=re.sub(r'where (?:Java/C#|Java) habits apply: ','',t)
     parts=re.split(r'(`[^`\n]*`)',t)
@@ -157,8 +172,7 @@ def sections(t,drop):
         if not sk: out.append(l)
     t='\n'.join(out); t=re.sub(r'(?m)^## \d+\. ','## ',t); return re.sub(r'(?m)^###+ ','### ',t)
 # shown first on a guide whose test results or timings are older than this release: update or empty at each release
-OLDER={'cross-compiling':'The test results on this page are from earlier versions. Programs built on one system for another have not been tested again since.',
- 'performance':'These times were measured with 0.6.0. They have not been measured again since.'}
+OLDER={'cross-compiling':'The test results on this page are from earlier versions. Programs built on one system for another have not been tested again since.'}
 def guide(id,title,lede,f,drop=(),start=None,end=None):
     t=S(f)
     if start: i=t.index(start); t=t[i+len(start):]; t=t[t.index('\n'):]; 
@@ -168,17 +182,20 @@ def guide(id,title,lede,f,drop=(),start=None,end=None):
 DEV=['Implementation','How it works','Architecture','Tests','What was tested']
 
 hand('content/02-start.md'); hand('content/01-language.md')
+guide('guide-service','A web service from start to server','A small service with accounts, a database, tests and HTTPS, from the first line to a running server.','docs/web-service.md')
+guide('guide-http','HTTP','Large uploads, live events, HTTP/2, and asking other servers.','docs/http.md')
+guide('guide-databases','Databases','SQLite, PostgreSQL and MySQL through one class.','docs/databases.md')
+guide('guide-server','How the server works','Connections, workers and limits, and what you can tune.','docs/server.md',drop=['Tests','Benchmarks'])
 guide('guide-ui','Apps and websites','One set of components for desktop windows, web pages and server-made HTML.','docs/ui.md')
-guide('guide-window','Simple windows','A small window in a few lines, drawn again on every frame.','README.md',start='### Desktop GUI (immediate mode)',end='### Games: GPU engine')
-guide('guide-services','Servers and databases','HTTP, WebSockets, JSON, SQLite, PostgreSQL and logins.','README.md',start='### Back-end services',end='### C FFI')
-guide('guide-server','Server limits and speed','How the server behaves under load, and what you can tune.','docs/server.md',drop=['Tests'])
 guide('guide-fullstack','Full-stack websites','The browser, the server and the data they share, in one project.','docs/fullstack.md',drop=['Testing'])
+guide('guide-window','Simple windows','A small window in a few lines, drawn again on every frame.','docs/ui-simple.md')
 guide('guide-wasm','In the browser','Firefly programs as WebAssembly, and talking to JavaScript.','docs/wasm.md',drop=DEV)
+guide('testing','Tests, benchmarks and profiles','Check that a program is right, and find out where its time goes.','docs/testing.md')
+guide('packages','Packages','Use what others made, share your own, and check for known security holes.','docs/packages.md')
+guide('debugging','Debugging','Error messages, call stacks, and stepping through a program.','docs/tools.md',start='## Errors and debugging',end='## REPL')
+guide('repl','Trying things out','The interactive session: type a line, see the result.','docs/tools.md',start='## REPL',end='## Bundles')
 guide('cross-compiling','Cross-compiling','Programs for Windows, macOS and Linux ARM from one computer.','docs/cross.md',drop=['How it works'])
-guide('debugging','Debugging','Error messages, call stacks, and stepping through a program.','README.md',start='## Errors and debugging',end='## How it works')
-guide('repl','Trying things out','The interactive session: type a line, see the result.','README.md',start='### REPL',end='## Full-stack')
-guide('performance','Speed','Measured against Rust, with what is slower.','README.md',start='## Performance',end='## Memory and GC')
-guide('memory','Memory','How memory is cleaned up without long pauses.','README.md',start='## Memory and GC',end='## Platforms')
+guide('memory','Memory','How memory is cleaned up without long pauses.','docs/internals.md',start='## Memory and GC',end='## Repository layout')
 guide('guide-games','Games','Sound, physics, animation, tilemaps and everything else around the engine.','docs/games.md')
 guide('guide-gfx','Game engine','The window, the game loop, input, and drawing in 2D and 3D.','docs/gfx.md',drop=['.*[Ii]mplementation.*','.*[Rr]untime (boundary|contract|protocol).*','.*[Bb]uiltins.*','.*[Aa]rchitecture.*'])
 
@@ -197,7 +214,6 @@ def desc(own,nm):
         if own and fnmatch.fnmatchcase(k.replace('[','('),p.replace('[','(')): return v
     if own and nm==own.split('<')[0]: return f'Creates a `{own}`.'
     return ''
-inl=lambda s:re.sub(r'`([^`]+)`',lambda m:f'<code>{m.group(1)}</code>',esc(s))
 def docfmt(d):
     """doc comment: prose, with indented lines as code"""
     o='';code=[];p=[]
@@ -217,7 +233,7 @@ def docfmt(d):
             p.append(l.strip())
     fl(); return o
 def tidy(d):
-    d=re.sub(r'rt/src/\S+|\(?(?:see )?src/\S+\)?|\(?std/\w+\.ffx\)?|\(?docs/\S+\.md\S*\)?','',d); d=re.sub(r'\bnew ([A-Z]\w*\()',r'\1',d); d=re.sub(r'\(\s*:?\s+','(',d); return d.replace(' — ',', ')
+    d=re.sub(r'rt/src/\S+|\(?(?:see )?src/[\w/]+\.(?:rs|ffx)\)?|\(?std/\w+\.ffx\)?|\(?docs/\S+\.md\S*\)?','',d); d=re.sub(r'\bnew ([A-Z]\w*\()',r'\1',d); d=re.sub(r'\(\s*:?\s+','(',d); return d.replace(' — ',', ')
 def signame(s): return re.sub(r'\s+',' ',s.replace('(self, ','(').replace('(self)','()')).strip()
 UND=[]
 stats=dict(entries=0,described=0)
@@ -266,13 +282,13 @@ def libpage(id,title,lede,mods,intro=True):
                     if y[0]!='c': ent.append([f'{nm}.{y[1]}',sg])
                 o+='</ul>'
     page(id,'Library',title,lede,o,ent)
-NAMES=dict(components='widgets',style='styles',app='components and pages',time='dates',csv='CSV',regex='regular expressions',exceptions='throwing versions')
+NAMES=dict(components='widgets',style='styles',app='components and pages',time='dates',csv='CSV',regex='regular expressions',exceptions='throwing versions',toml='TOML',yaml='YAML')
 # built-ins
 order=['output','text','numbers','collections','program','time','threads','memory','security','raw memory']
 T=dict(output='Output',text='Text',numbers='Numbers',collections='Collections',program='Program and files',time='Time',threads='Threads',memory='Memory',security='Security')
 T['raw memory']='Raw memory (inside unsafe)'
 extra=[('Looking at values',[('string type_name(x)','The name of its class.'),('List<string> fields(x)','The names of its fields.'),('List<string> methods(x)','The names of its methods.'),('string field_value(x, string name)','A field as text.'),('get_field(x, string name)','A field with its own type, taken from where the result goes.'),('void set_field(x, string name, value)','Changes a field.'),('bool is_instance(x, string name)','Checks the class by name.'),('string debug(x)','All fields as text.'),('Map<string, string> x.to_map()','All fields as a map of text.')]),
-('JSON',[('Json to_json(x)','Any value as JSON. `x.to_json()` does the same.'),('Result<T, string> from_json(json)','A value from JSON text or a `Json`. The type comes from where the result goes.'),('Result<T, string> T::from_json(json)','The same for a class you name.')]),
+('JSON',[('Json to_json(x)','Any value as JSON. `x.to_json()` does the same.'),('T from_json(json) throws','A value from JSON text or a `Json`. The type comes from where the result goes.'),('T T.from_json(json) throws','The same for a class you name.')]),
 ('Units',[('float q.to(unit)','A quantity as a number in another unit.'),('string q.show(unit)','A quantity as text in another unit.')]),
 ('Assembly',[('asm(string code)','Machine instructions. C backend only.'),('int asm_int(string code, ...)','Instructions that give an `int`.'),('float asm_float(string code, ...)','Instructions that give a `float`.')])]
 o='<p>These are part of the compiler and need no import. Methods of strings, lists, maps and arrays are on <a href="#lib-core">Text, lists and maps</a>.</p>';ent=[]
@@ -287,17 +303,24 @@ for t,rs in extra:
     o+='</ul>'
 page('lib-builtins','Library','Built-in functions','Functions that are always there.',o,ent)
 libpage('lib-core','Text, lists and maps','Strings, collections, Option and Result, files, threads and basic maths.',['core'],intro=False)
-libpage('lib-exceptions','Exceptions','The built-in kinds of exception and the functions that throw them.',['exceptions'],intro=False)
+libpage('lib-collections','More collections','Double-ended queues, priority queues, sorted maps, and more methods for lists and maps.',['collections'])
+libpage('lib-numbers','Exact numbers','Decimal for money, BigInt for numbers without a limit.',['numbers'])
+libpage('lib-files','Files and folders','Folders, file information, and files read piece by piece.',['files'])
+libpage('lib-process','Other programs','Starting programs and talking to them.',['process'])
+libpage('lib-exceptions','Exceptions','The built-in kinds of exception.',['exceptions'],intro=False)
 libpage('lib-time','Dates and times','Moments, durations and calendars.',['time'])
 libpage('lib-regex','Regular expressions','Searching text by pattern.',['regex'])
 libpage('lib-json','JSON','Reading and writing JSON.',['json'])
 libpage('lib-csv','CSV','Reading and writing tables as text.',['csv'])
+libpage('lib-settings','TOML and YAML','Settings files, read into your own classes.',['toml','yaml'])
+libpage('lib-xml','XML','Reading and writing XML.',['xml'])
 libpage('lib-compress','Compression','gzip and deflate.',['compress'])
 libpage('lib-cli','Command-line tools','Options, help texts and logging.',['cli'])
 libpage('lib-http','HTTP server and client','Serving and fetching over HTTP.',['http'])
 libpage('lib-websocket','WebSockets','Connections that stay open.',['websocket'])
+libpage('lib-net','Network connections','TCP, TLS and UDP.',['net'])
 libpage('lib-web','Web requests from apps','Requests that do not block, in the browser and on the desktop.',['web'])
-libpage('lib-db','Databases','SQLite and PostgreSQL.',['db'])
+libpage('lib-db','Databases','SQLite, PostgreSQL and MySQL.',['db'])
 libpage('lib-auth','Logins and security','Passwords, sessions, tokens and checksums.',['auth'])
 libpage('lib-html','HTML','Building web pages in code.',['html'])
 libpage('lib-app','App components','Components, state, views, pages and windows.',['app'])
@@ -313,16 +336,18 @@ libpage('lib-audio','Sound','Effects, music and the mixer.',['audio'])
 libpage('lib-assets','Game files','Loading images, sounds and models once.',['assets'])
 libpage('lib-math3d','Vectors and matrices','Vec2, Vec3, Vec4, Quat, Mat4 and Color.',['math3d'])
 libpage('lib-autodiff','Automatic differentiation','Exact derivatives. The one-input functions are under Text, lists and maps.',['autodiff'])
+libpage('lib-testing','Tests','What a test can check.',['testing'])
 libpage('lib-gc','Memory control','Tuning and measuring the garbage collector.',['gc'])
 hand('content/04-reference.md')
 
 # ---------------------------------------------------------------- timeline
+rich=lambda s:re.sub(r'\[([^\]]+)\]\((#[\w-]+)\)',r'<a href="\2">\1</a>',re.sub(r'\*\*(.+?)\*\*',r'<strong>\1</strong>',inl(s)))
 o='<ol class="tl">'
 for r in rel['releases']:
-    o+=f'<li{" class=next" if r.get("next") else ""}><div class="when"><strong>{r["v"]}</strong><span>{r["date"]}</span></div><div class="what"><h2>{esc(r["title"])}</h2><p>{inl(r["text"])}</p>'
+    o+=f'<li{" class=next" if r.get("next") else ""}><div class="when"><strong>{r["v"]}</strong><span>{r["date"]}</span></div><div class="what"><h2>{esc(r["title"])}</h2><p>{rich(r["text"])}</p>'
     for k,l in (('added','Planned' if r.get('next') else 'New'),('changed','Changed'),('fixed','Fixes' if not r.get('next') else 'Being fixed'),('removed','Removed')):
-        if r.get(k): o+=f'<h3>{l}</h3><ul>'+''.join(f'<li>{inl(x)}</li>' for x in r[k])+'</ul>'
-    if r.get('upgrade'): o+=f'<h3>Upgrading</h3><p>{inl(r["upgrade"])}</p>'
+        if r.get(k): o+=f'<h3>{l}</h3><ul>'+''.join(f'<li>{rich(x)}</li>' for x in r[k])+'</ul>'
+    if r.get('upgrade'): o+=f'<h3>Upgrading</h3><p>{rich(r["upgrade"])}</p>'
     o+='</div></li>'
 page('timeline','Versions','Timeline','Every version of Firefly and what changed in it.',o+'</ol>')
 

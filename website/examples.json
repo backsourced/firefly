@@ -19,45 +19,65 @@
   "page": "types",
   "out": "21 3.5 Ada true 40 3\n"
  },
- "95564a323888": {
+ "54dcfbf43893": {
   "ok": true,
   "page": "types",
   "out": "255 -5 1.5 A 65 255 -2147483648\n44 A -5\n"
  },
- "d910f7ca57ec": {
+ "210dc5ae9d00": {
   "ok": true,
   "page": "types",
-  "out": "[1, 2, 3, 4] [10, 20, 30] [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0]] {\"Ada\": 36} 1 Ada 36\n"
+  "out": "59.97 3.80\n0.30000000000000004 0.3\n1267650600228229401496703205376\n"
+ },
+ "105ace2a14d4": {
+  "ok": true,
+  "page": "types",
+  "out": "[1, 2, 3, 4] [10, 20, 30] [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0]] {\"Ada\": 36, \"Bob\": 41} 3 Ada 36\n"
  },
  "7e869a7b8586": {
   "ok": true,
   "page": "types",
   "out": "42\n"
  },
+ "8c2f775374b3": {
+  "ok": true,
+  "page": "types",
+  "out": "{\"name\":\"Ada\",\"tags\":[\"maths\",1,true,null]} maths\n"
+ },
  "fe2d61972b87": {
   "ok": true,
   "page": "operators",
   "out": "3 3.5 1 1024\n1 7 6 -6 16 4\n30 true\na5 true\n"
+ },
+ "65fe2d2b3e5a": {
+  "ok": true,
+  "page": "operators",
+  "out": "integer overflow: 9223372036854775807 + 1 does not fit in int (`+%` wraps around instead)\n-9223372036854775808\n561354267980\n"
  },
  "b5bcd90a5138": {
   "ok": true,
   "page": "operators",
   "out": "[12.0, 24.0, 36.0] 6.0 140.0\n"
  },
- "e19573656ed1": {
+ "7c7f4dc6c42c": {
   "ok": true,
   "page": "operators",
-  "out": "$4.49 true\n"
+  "out": "$4.49 $7.50 true\n"
  },
  "fb8c066017cd": {
   "ok": true,
   "page": "strings",
   "out": "Hello, Ada! Score: 97.5\n1 + 2 = 3\ntab\there, quote \" and braces { }\nraw: C:\\new\\{folder}\n"
  },
- "838fb5c91351": {
+ "a0809563b0b6": {
   "ok": true,
   "page": "strings",
-  "out": "FIREFLY IS FAST 15 true 8\n[\"Firefly\", \"is\", \"fast\"] Firefly is fun\nFirefly true ababab\na-b-c 007\na b c \n"
+  "out": "1234.50 1,234.50       1234.5|\n00042 2a 101010 +42 25.6%\n[left    ] [   right] [  mid   ] [***fill***]\n"
+ },
+ "17789e1f3e49": {
+  "ok": true,
+  "page": "strings",
+  "out": "FIREFLY IS FAST 15 true 8\n[\"Firefly\", \"is\", \"fast\"] Firefly is fun\nFirefly true ababab\na-b-c [\"one\", \"two\"] Some((\"x\", \"42\"))\na b c \n"
  },
  "3a38fdb2633d": {
   "ok": true,
@@ -69,15 +89,15 @@
   "page": "output",
   "out": "one 2 3.0 true\nno new line, then the rest\n3.142 \"text\" [1, 2] Point { x: 3, y: 4 }\naligned:     7\n"
  },
- "b23074204552": {
+ "019f3f5d832d": {
   "ok": true,
   "page": "output",
-  "out": "[\"first\", \"second\", \"\"]\nfalse\n"
+  "out": "[\"first\", \"second\"] false\ncould not read it\nnothing there\nfirst\n"
  },
- "5fa7a01fa9d1": {
+ "49c1582ac48c": {
   "ok": true,
   "page": "output",
-  "out": "800 true\n"
+  "out": "at most 5 true\n"
  },
  "3e07b79e8a82": {
   "ok": true,
@@ -94,7 +114,7 @@
   "page": "control-flow",
   "out": "found 8\n3 2 1 \n"
  },
- "dcfcd2c833b6": {
+ "2e65125f27fa": {
   "ok": true,
   "page": "loops",
   "out": "0 1 2 1 2 3 0 3 6 9 3 2 1 \na b 0=a 1=b \nAda 36\nBob 41\n1 one\n2 two\n0\n"
@@ -113,6 +133,11 @@
   "ok": true,
   "page": "functions",
   "out": "[4, 16, 36]\n21\n2\n15\n"
+ },
+ "10c90ec015ae": {
+  "ok": true,
+  "page": "functions",
+  "out": "10 12 14 \n[16, 36, 64]\n"
  },
  "c5ae4685ea74": {
   "ok": true,
@@ -139,40 +164,50 @@
   "page": "classes",
   "out": "6.00\n3.14\n"
  },
- "e6063d7633f3": {
+ "c90b1c961fd9": {
   "ok": true,
   "page": "classes",
-  "out": "Point { x: 3.0, y: 4.0 } 5.0 true\nPoint { x: 1.0, y: 2.0 }\n"
+  "out": "Point { x: 3.0, y: 4.0 } 5.0 true\nPoint { x: 1.0, y: 2.0 } Point { x: 3.0, y: 0.0 }\nHost { name: \"example.com\", port: 8080 } Host { name: \"example.com\", port: 443 }\n"
  },
  "14849ee91d0a": {
   "ok": true,
   "page": "classes",
   "out": "Pixel { r: 255, g: 0, b: 0 } Pixel { r: 255, g: 128, b: 0 }\nPixel { r: 9, g: 0, b: 0 }\n"
  },
- "6d2117fcd363": {
+ "b8c1c356dbc3": {
   "ok": true,
   "page": "classes",
   "out": "move to 3,4 bye Say(\"hi\")\n"
+ },
+ "eeac2186e894": {
+  "ok": true,
+  "page": "classes",
+  "out": "9.0 true\n"
  },
  "1d34789376fa": {
   "ok": true,
   "page": "collections",
   "out": "[9, 50, 3, 8] 1 4 9\n[50, 3] [8]\n[3, 8, 9, 50] true 3\n[6, 16, 18, 100] [9, 50] 70\n"
  },
+ "29647c206ae3": {
+  "ok": true,
+  "page": "collections",
+  "out": "6 {\"Oslo\": 2, \"Rome\": 1}\n2\n[2, 3, 1]\n[[1, 2], [2, 3], [3, 4], [4, 5]] [[1, 2], [3, 4], [5]]\n"
+ },
  "28293c700cbc": {
   "ok": true,
   "page": "collections",
   "out": "[1, 2, 3] 3 [0.0, 0.0, 0.0, 0.0]\n[1, 2, 3] [1, 2]\n[2, 3] [3, 2, 1] Some(1) 6\n"
  },
- "a281db4ff42e": {
+ "43aa9f2b825d": {
   "ok": true,
   "page": "collections",
-  "out": "3 false 0\n{\"apple\": 3} [\"apple\"] [3]\nhave 3\n"
+  "out": "4 false 0\n{\"apple\": 4} [\"apple\"] [4]\nhave 4\n"
  },
- "c0da42058c6a": {
+ "dc9af6dc7c61": {
   "ok": true,
   "page": "collections",
-  "out": "{\"red\", \"green\"} 2 true\n"
+  "out": "{\"red\", \"green\"} 2 true {\"red\", \"green\", \"blue\"}\n"
  },
  "8f545c02c424": {
   "ok": true,
@@ -199,30 +234,50 @@
   "page": "null-safety",
   "out": "36 0 true\n43\n-1\nnull nobody\n"
  },
- "5eb3f069306c": {
+ "a7b59d6ab61e": {
   "ok": true,
   "page": "errors",
   "out": "ok 20\nchecked 20\nno: 7 is too young\nchecked 7\nParseError invalid integer: \"abc\"\nchecked abc\n"
  },
- "2e64ab0c0b2e": {
+ "01424e568bac": {
   "ok": true,
   "page": "errors",
-  "out": "Some(42) None 42\nfailed: No such file or directory (os error 2)\nOk(3) Err(\"3 is odd\")\n"
+  "out": "-1 3\nfailed: empty\nnobody called Bob\n"
  },
- "5f63444248ca": {
+ "3b76fa54a996": {
   "ok": true,
   "page": "errors",
-  "out": "index: index 5 is out of bounds for length 3\nkey: key not found in map\nother: integer division by zero\nRuntimeError my own\n"
+  "out": "open front\ninside\ngoodbye\nclose front\n"
+ },
+ "59fb4566dc0e": {
+  "ok": true,
+  "page": "errors",
+  "out": "Some(42) None 42\nOk(3) Err(\"3 is odd\")\n"
+ },
+ "c28540a60148": {
+  "ok": true,
+  "page": "errors",
+  "out": "index: index 5 is out of bounds for length 3\nkey: key not found in map: \"Ada\"\nother: integer division by zero\nRuntimeError my own\n"
  },
  "1989c22f5dce": {
   "ok": true,
   "page": "concurrency",
   "out": "42\n42\n[1, 4, 9]\n"
  },
- "17a9774015d7": {
+ "0830f96b7c30": {
+  "ok": true,
+  "page": "concurrency",
+  "out": "499500\n"
+ },
+ "aa23f6c62bb1": {
   "ok": true,
   "page": "concurrency",
   "out": "1 4 9 16 25 \n"
+ },
+ "bfed56fbcd6c": {
+  "ok": true,
+  "page": "concurrency",
+  "out": "both arrived\n"
  },
  "ef06f4813c3d": {
   "ok": true,
@@ -274,9 +329,14 @@
   "page": "first-program",
   "out": "Hello, Firefly!\n"
  },
- "b881ed073895": {
+ "706f0b656a8a": {
   "ok": true,
   "page": "first-program",
   "out": "the    2\ncat    2\nsaw    1\nother  1\n"
+ },
+ "42ad5b64794e": {
+  "ok": true,
+  "page": "coming-from",
+  "out": "the   3\nand   2\n"
  }
 }

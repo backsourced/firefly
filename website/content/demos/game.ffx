@@ -6,7 +6,7 @@ class Fireflies extends Game {
     Sound tap = Sound.load("tap.wav")
 
     Vec2 somewhere() {
-        return Vec2(rand() * 480.0, rand() * 330.0)
+        return Vec2(random_float() * 480.0, random_float() * 330.0)
     }
     void add(int more) {
         for i in 0..more { flies.push(somewhere()) }
@@ -29,24 +29,24 @@ class Fireflies extends Game {
                 flies[i] = somewhere()
             }
         }
-        if caught > before { tap.play(0.7, 0.95 + rand() * 0.1) }
+        if caught > before { tap.play(0.7, 0.95 + random_float() * 0.1) }
     }
     void draw(Renderer r) {
-        r.clear(Color::hex(0x211D1A))
+        r.clear(Color.hex(0x211D1A))
         for i, fly in flies {
             for size in [14.0, 9.0, 5.0, 2.0] {
                 float light = glows[i % 32] * 0.7 / size
                 r.circle(fly, size, Color(0.99, 0.77, 0.25, light))
             }
         }
-        Color green = Color::hex(0x4F4A35)     // grass
+        Color green = Color.hex(0x4F4A35)     // grass
         for i in 0..61 {
             float x = float(i) * 8.0
             float bend = sin(time() + x * 0.02) * 6.0
             float top = 358.0 - sin(x * 1.7) * 22.0
             r.line(x, 404.0, x + bend, top, 3.0, green)
         }
-        r.text("{caught} caught", 16.0, 14.0, 18.0, Color::hex(0xE6D8CC))
+        r.text("{caught} caught", 16.0, 14.0, 18.0, Color.hex(0xE6D8CC))
     }
 }
 

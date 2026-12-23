@@ -2,7 +2,7 @@ class Blocks extends Game {
     World2D world = World2D()
     Body2D? held = null
     Sound tap = Sound.load("tap.wav")
-    Color[] colours = [Color::hex(0xFCC440), Color::hex(0xD9A07A), Color::hex(0x8A7060), Color::hex(0xE6D8CC)]
+    Color[] colours = [Color.hex(0xFCC440), Color.hex(0xD9A07A), Color.hex(0x8A7060), Color.hex(0xE6D8CC)]
 
     int[] sizes = [44, 14]
 
@@ -13,7 +13,7 @@ class Blocks extends Game {
         b.friction = 0.7
     }
     void add(int more) {
-        for i in 0..more { add_block(Vec2(20.0 + rand() * 440.0, rand() * -300.0), 1) }
+        for i in 0..more { add_block(Vec2(20.0 + random_float() * 440.0, random_float() * -300.0), 1) }
     }
     int size() { return world.bodies.len() - 3 }
 
@@ -29,7 +29,7 @@ class Blocks extends Game {
         }
         world.on_begin(c -> {
             float speed = (c.a.velocity - c.b.velocity).length()
-            if speed > 60.0 { tap.play(min(speed / 250.0, 1.0), 0.85 + rand() * 0.25) }
+            if speed > 60.0 { tap.play(min(speed / 250.0, 1.0), 0.85 + random_float() * 0.25) }
         })
     }
     void update(float dt) {
@@ -46,8 +46,8 @@ class Blocks extends Game {
         world.step(dt)
     }
     void draw(Renderer r) {
-        r.clear(Color::hex(0x211D1A))
-        r.rect(0.0, 380.0, 480.0, 20.0, Color::hex(0x4F4A35))
+        r.clear(Color.hex(0x211D1A))
+        r.rect(0.0, 380.0, 480.0, 20.0, Color.hex(0x4F4A35))
         for b in world.bodies {
             if b.is_dynamic() {
                 float side = float(sizes[b.tag / 4])
