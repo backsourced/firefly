@@ -30,7 +30,7 @@ jobs:
       - name: system packages (software Vulkan for the game engine, Xvfb, Chrome deps)
         run: |
           sudo apt-get update
-          sudo apt-get install -y mesa-vulkan-drivers xvfb gdb clang qemu-user wine64 zenity
+          sudo apt-get install -y mesa-vulkan-drivers xvfb libxkbcommon-x11-0 gdb clang qemu-user wine64 zenity
       - name: zig (wasm and cross targets) and playwright-core (browser tests)
         run: |
           pip install ziglang
@@ -61,6 +61,7 @@ jobs:
           PG_BIN=$(ls -d /usr/lib/postgresql/*/bin | tail -1) bash tests/server.sh
           bash tests/web_game.sh
           bash tests/ui.sh
+          bash tests/window.sh
       - name: threads and GC stress
         run: bash tests/parallel_stress.sh 3
 
@@ -159,7 +160,7 @@ jobs:
       - name: tools (software Vulkan, gdb, zig, a browser, PostgreSQL)
         run: |
           sudo apt-get update
-          sudo apt-get install -y mesa-vulkan-drivers xvfb gdb clang postgresql
+          sudo apt-get install -y mesa-vulkan-drivers xvfb libxkbcommon-x11-0 gdb clang postgresql
           pip install --break-system-packages ziglang
           mkdir -p /tmp/pw && cd /tmp/pw && npm install playwright-core@1
           npx playwright-core install --with-deps chromium

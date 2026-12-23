@@ -46,6 +46,22 @@ fn list_of(items: impl Iterator<Item = i64>) -> i64 {
     l
 }
 
+/// The local time zone's offset at a unix time: what Windows shows as local time, minus UTC.
+#[cfg(windows)]
+fn windows_offset_min(secs: i64) -> Option<i64> {
+    use std::ffi::c_void;
+    extern "system" {
+        fn FileTimeToSystemTime(file: *const u64, out: *mut [u16; 8]) -> i32;
+        fn SystemTimeToFileTime(time: *const [u16; 8], out: *mut u64) -> i32;
+        fn SystemTimeToTzSpecificLocalTime(zone: *const c_void, utc: *const [u16; 8], out: *mut [u16; 8]) -> i32;
+    }
+    // a file time counts 100 ns steps since 1601
+    let utc = u64::try_from(secs.checked_add(11_644_473_600)?.checked_mul(10_000_000)?).ok()?;
+    let (mut a, mut b, mut local) = ([0u16; 8], [0u16; 8], 0u64);
+    let ok = unsafe { FileTimeToSystemTime(&utc, &mut a) != 0 && SystemTimeToTzSpecificLocalTime(std::ptr::null(), &a, &mut b) != 0 && SystemTimeToFileTime(&b, &mut local) != 0 };
+    ok.then(|| (local as i64 - utc as i64).div_euclid(10_000_000) / 60)
+}
+
 crate::rt_functions! { table_stdx;
     // the local time zone's offset from UTC, in minutes, at unix time `secs` (0 where unknown)
     fn firefly_local_offset_min(secs: i64) -> i64 {
@@ -55,7 +71,11 @@ crate::rt_functions! { table_stdx;
             let p = unsafe { localtime_r(&secs, &mut tm) };
             if p.is_null() { 0 } else { (tm.gmtoff as i64) / 60 }
         }
-        #[cfg(not(unix))]
+        #[cfg(windows)]
+        {
+            windows_offset_min(secs).unwrap_or(0)
+        }
+        #[cfg(not(any(unix, windows)))]
         {
             let _ = secs;
             0

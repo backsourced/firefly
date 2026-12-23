@@ -17,7 +17,7 @@ use winit::application::ApplicationHandler;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, StartCause, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::{Key as WKey, NamedKey};
-use winit::platform::pump_events::{EventLoopExtPumpEvents, PumpStatus};
+use winit::platform::pump_events::PumpStatus;
 use winit::window::{Window, WindowId};
 
 #[derive(Debug)]
@@ -138,7 +138,7 @@ fn pump(app: &mut App, timeout: Option<Duration>) -> bool {
     let a = AssertSend(app);
     let r = with_event_loop(move |el| {
         let a = a;
-        matches!(el.pump_app_events(timeout, a.0), PumpStatus::Exit(_))
+        matches!(super::platform::pump(el, timeout, a.0), PumpStatus::Exit(_))
     });
     match r {
         Ok(exit) => exit,

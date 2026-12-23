@@ -1178,9 +1178,9 @@ fn wb_slow(slot: usize) {
 // `firefly_safepoint_preserve` in thread.rs).
 #[cfg(target_arch = "x86_64")]
 std::arch::global_asm!(
-    ".globl firefly_gc_wb_preserve",
+    concat!(".globl ", crate::ff_c_name!("firefly_gc_wb_preserve")),
     ".p2align 4",
-    "firefly_gc_wb_preserve:",
+    concat!(crate::ff_c_name!("firefly_gc_wb_preserve"), ":"),
     "push rbp",
     "mov rbp, rsp",
     "push rax", "push rcx", "push rdx", "push rsi", "push rdi",

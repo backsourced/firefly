@@ -29,9 +29,11 @@ struct Shared {
     server: Option<ThreadId>,
     jobs: VecDeque<Job>,
     stop: bool,
+    /// the main thread is in `pump`, maybe waiting for the window system
+    pumping: bool,
 }
 
-static SHARED: Mutex<Shared> = Mutex::new(Shared { server: None, jobs: VecDeque::new(), stop: false });
+static SHARED: Mutex<Shared> = Mutex::new(Shared { server: None, jobs: VecDeque::new(), stop: false, pumping: false });
 static WAKE: Condvar = Condvar::new();
 
 /// Wraps a value that is only touched while its owner thread waits for the main thread
@@ -108,12 +110,17 @@ pub fn run_on_main<R: Send>(f: impl FnOnce() -> R + Send) -> R {
     });
     // SAFETY: we block below until the job has run, so everything it borrows outlives it.
     let job: Job = unsafe { std::mem::transmute::<Box<dyn FnOnce() + Send + '_>, Job>(job) };
-    {
+    let pumping = {
         let mut s = SHARED.lock().unwrap_or_else(|e| e.into_inner());
         s.jobs.push_back(job);
         WAKE.notify_all();
+        s.pumping
+    };
+    // Only then: a wake-up nobody waits for would end the next wait at once, and a window that has
+    // nothing to do would go round and round instead of sleeping.
+    if pumping {
+        wake_event_loop();
     }
-    wake_event_loop();
     crate::thread::blocking(|| {
         let mut g = slot.0.lock().unwrap_or_else(|e| e.into_inner());
         loop {
@@ -150,6 +157,18 @@ fn make_event_loop() -> Result<EventLoop<()>, String> {
             return Err("macOS only allows windows on the main thread (run the program with `firefly run` or as a built executable)".into());
         }
     }
+    #[cfg(target_os = "linux")]
+    {
+        // winit would abort the process here too
+        extern "C" {
+            fn dlopen(name: *const std::ffi::c_char, flags: i32) -> *mut std::ffi::c_void;
+        }
+        let set = |v: &str| std::env::var_os(v).is_some_and(|v| !v.is_empty());
+        let found = || [c"libxkbcommon-x11.so.0", c"libxkbcommon-x11.so"].iter().any(|n| !unsafe { dlopen(n.as_ptr(), 1) }.is_null());
+        if set("DISPLAY") && !set("WAYLAND_DISPLAY") && !set("WAYLAND_SOCKET") && !found() {
+            return Err("windows on X11 need the library libxkbcommon-x11 (Debian and Ubuntu: `sudo apt install libxkbcommon-x11-0`)".into());
+        }
+    }
     #[allow(unused_mut)]
     let mut b = EventLoop::builder();
     // when no thread serves, the loop is created on the program's (spawned) thread
@@ -165,6 +184,20 @@ fn make_event_loop() -> Result<EventLoop<()>, String> {
     let el = b.build().map_err(|e| e.to_string())?;
     *PROXY.lock().unwrap_or_else(|e| e.into_inner()) = Some(AssertSend(el.create_proxy()));
     Ok(el)
+}
+
+/// Handle window events, waiting up to `timeout` for them (None: until there are some). To be
+/// called inside `with_event_loop`; the wait ends early when another thread queues a job.
+pub fn pump<A: winit::application::ApplicationHandler>(el: &mut EventLoop<()>, timeout: Option<Duration>, app: &mut A) -> winit::platform::pump_events::PumpStatus {
+    use winit::platform::pump_events::EventLoopExtPumpEvents;
+    let waiting = {
+        let mut s = SHARED.lock().unwrap_or_else(|e| e.into_inner());
+        s.pumping = true;
+        !s.jobs.is_empty()
+    };
+    let r = el.pump_app_events(if waiting { Some(Duration::ZERO) } else { timeout }, app);
+    SHARED.lock().unwrap_or_else(|e| e.into_inner()).pumping = false;
+    r
 }
 
 /// Run `f` with the process's event loop on the main thread (creating the loop on first use).

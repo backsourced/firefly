@@ -16,7 +16,7 @@ build examples/game2d.ffx game2d
 build examples/game3d.ffx game3d
 build examples/character3d.ffx character3d
 build examples/platformer/main.ffx platformer
-(cd "$OUT" && exec python3 -m http.server $PORT >/dev/null 2>&1) & SRV=$!
+(cd "$OUT" && exec python3 -m http.server $PORT --bind 127.0.0.1 >/dev/null 2>&1) & SRV=$!
 trap 'kill $SRV 2>/dev/null; rm -rf "$OUT"' EXIT
 sleep 1
 shot() { # name script

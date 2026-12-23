@@ -11,7 +11,7 @@ mod imp {
     use std::time::{Duration, Instant};
 
     extern "C" {
-        fn open(path: *const i8, flags: i32, ...) -> i32;
+        fn open(path: *const std::ffi::c_char, flags: i32, ...) -> i32;
         fn close(fd: i32) -> i32;
         fn read(fd: i32, buf: *mut std::ffi::c_void, n: usize) -> isize;
         fn ioctl(fd: i32, req: u64, ...) -> i32;

@@ -268,6 +268,14 @@ fn main() -> ExitCode {
         return usage();
     }
     let rest = &args[2..];
+    // commands that only print stop quietly when their reader does (`firefly info | head -1`)
+    #[cfg(unix)]
+    if matches!(args[1].as_str(), "--version" | "-V" | "version" | "--help" | "-h" | "help" | "info" | "explain" | "emit-c" | "check" | "lint" | "doc" | "search") {
+        extern "C" {
+            fn signal(signal: i32, handler: usize) -> usize;
+        }
+        unsafe { signal(13, 0) }; // SIGPIPE: the default action, which Rust turns off
+    }
     match args[1].as_str() {
         "--version" | "-V" | "version" => {
             println!("firefly {VERSION}");

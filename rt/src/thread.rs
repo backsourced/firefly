@@ -266,9 +266,9 @@ pub fn safepoint_slow() {
 // practically never happens). Saves the caller-saved registers, calls `firefly_safepoint`.
 #[cfg(target_arch = "x86_64")]
 std::arch::global_asm!(
-    ".globl firefly_safepoint_preserve",
+    concat!(".globl ", crate::ff_c_name!("firefly_safepoint_preserve")),
     ".p2align 4",
-    "firefly_safepoint_preserve:",
+    concat!(crate::ff_c_name!("firefly_safepoint_preserve"), ":"),
     "push rbp",
     "mov rbp, rsp",
     "push rax", "push rcx", "push rdx", "push rsi", "push rdi",
