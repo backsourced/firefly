@@ -300,6 +300,40 @@ impl Checker {
         Ok(top.into_iter().next().unwrap())
     }
 
+    /// The method for a binary operator whose right side has type `arg`, chosen among overloads
+    /// such as `add(BigInt)` and `add(int)`.
+    pub fn pick_operator(&mut self, ty: &Ty, name: &str, arg: &Ty) -> Result<Option<(usize, Vec<Ty>)>> {
+        if !self.method_variants.contains_key(name) {
+            return Ok(self.find_method(ty, name));
+        }
+        let mut widened = None;
+        for c in self.method_cands(ty, name) {
+            let snap = self.st.vars.clone();
+            let (_, ps, _) = self.decl_sig(c.0, c.1.clone())?;
+            if ps.len() != 2 {
+                continue;
+            }
+            if self.try_unify(arg, &ps[1]) {
+                self.st.vars = snap;
+                return Ok(Some(c));
+            }
+            self.st.vars = snap;
+            if widened.is_none() && self.widens(arg, &ps[1], false) {
+                widened = Some(c);
+            }
+        }
+        Ok(widened.or_else(|| self.find_method(ty, name)))
+    }
+
+    pub fn operator_takes(&mut self, ty: &Ty, name: &str, arg: &Ty) -> Result<bool> {
+        let Some((decl, vars)) = self.pick_operator(ty, name, arg)? else { return Ok(false) };
+        let snap = self.st.vars.clone();
+        let (_, ps, _) = self.decl_sig(decl, vars)?;
+        let ok = ps.len() == 2 && self.try_unify(arg, &ps[1]);
+        self.st.vars = snap;
+        Ok(ok)
+    }
+
     /// Every overload of method `base` that type `ty` has (own, inherited, interface defaults).
     pub fn method_cands(&mut self, ty: &Ty, base: &str) -> Vec<(usize, Vec<Ty>)> {
         let mut names: Vec<String> = vec![base.to_string()];

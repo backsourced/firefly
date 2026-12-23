@@ -20,7 +20,7 @@ std_parts! {
     "core" "exceptions" "autodiff" "ui" "json" "db" "http" "html"
     "serde" "web" "math3d" "websocket" "auth" "gfx" "game" "assets"
     "audio" "physics2d" "physics3d" "model" "gc" "regex" "compress" "time"
-    "csv" "cli" "style" "app" "components" "files" "process" "net" "collections"
+    "csv" "cli" "style" "app" "components" "files" "process" "net" "collections" "numbers"
 }
 /// The native runtime library, gzip-packed by build.rs. A `static`, not a `const`: rustc copies
 /// a `const` into every place that uses it.

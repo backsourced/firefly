@@ -393,7 +393,7 @@ impl Checker {
     /// Statement-level narrowing: after `if x == null { <exits> }` (no else), `x` is non-null.
     pub fn narrow_after_if(&mut self, s: &Stmt) {
         if let StmtKind::Expr(Expr { kind: ExprKind::If { cond, then_b, else_b: None }, .. }) = &s.kind {
-            if super::exc::ast_exits(then_b) {
+            if super::exc::ast_leaves(then_b) {
                 let (_, f) = self.null_facts(cond);
                 self.narrow(&f);
             }

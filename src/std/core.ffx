@@ -538,6 +538,10 @@ void assert_ne<T>(T left, T right) {
 
 // ----------------------------------------------------------------- math
 
+/// The largest and the smallest int.
+const int MAX_INT = 9223372036854775807
+const int MIN_INT = -9223372036854775807 - 1
+
 float clamp(float x, float lo, float hi) {
     if x < lo { return lo }
     if x > hi { return hi }
@@ -881,6 +885,11 @@ data class Set<T> {
         return true
     }
     bool eq(Set<T> o) { return self.len() == o.len() && self.is_subset(o) }
+    int hash() {
+        int h = 0
+        for x in self.to_list() { h = h ^ __hash_mix(1, hash_of(x)) }
+        return h
+    }
     string to_string() {
         List<string> parts = ["\{"]
         for x in self.to_list() {

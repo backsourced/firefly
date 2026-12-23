@@ -66,8 +66,80 @@ pub struct Arg {
 #[derive(Clone, Debug)]
 pub enum InterpPart {
     Lit(String),
-    /// expression plus optional `:.N` float precision
-    Expr(Expr, Option<i64>),
+    /// expression plus optional `:format`
+    Expr(Expr, Option<Format>),
+}
+
+/// How a value is shown: `[[fill]align][+][0][width][,][.digits][kind]`, as in `"{x:>10.2}"`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Format {
+    pub fill: Option<char>,
+    /// `<`, `>` or `^`
+    pub align: Option<char>,
+    pub plus: bool,
+    pub zero: bool,
+    pub width: i64,
+    /// groups of three digits: 1,234,567
+    pub comma: bool,
+    pub digits: Option<i64>,
+    /// `x X b o` for int, `e %` for float
+    pub kind: Option<char>,
+}
+
+impl Format {
+    pub fn parse(s: &str) -> Option<Format> {
+        let mut f = Format::default();
+        let cs: Vec<char> = s.chars().collect();
+        let mut i = 0;
+        let is_align = |c: Option<&char>| matches!(c, Some('<' | '>' | '^'));
+        if is_align(cs.get(1)) {
+            f.fill = Some(cs[0]);
+            i = 1;
+        }
+        if is_align(cs.get(i)) {
+            f.align = Some(cs[i]);
+            i += 1;
+        }
+        let has = |c: char, i: &mut usize| {
+            let y = cs.get(*i) == Some(&c);
+            *i += y as usize;
+            y
+        };
+        f.plus = has('+', &mut i);
+        f.zero = has('0', &mut i);
+        let number = |i: &mut usize| {
+            let from = *i;
+            while cs.get(*i).is_some_and(|c| c.is_ascii_digit()) {
+                *i += 1;
+            }
+            cs[from..*i].iter().collect::<String>()
+        };
+        let w = number(&mut i);
+        f.width = if w.is_empty() { 0 } else { w.parse().ok().filter(|&w| w <= 10_000)? };
+        f.comma = has(',', &mut i);
+        if has('.', &mut i) {
+            f.digits = Some(number(&mut i).parse().ok().filter(|&d| d <= 100)?);
+        }
+        if let Some(&c) = cs.get(i) {
+            if matches!(c, 'x' | 'X' | 'b' | 'o' | 'e' | '%') {
+                f.kind = Some(c);
+                i += 1;
+            }
+        }
+        (i == cs.len() && !s.is_empty()).then_some(f)
+    }
+
+    /// For `firefly_str_format`: 1 left, 2 right, 3 middle, 4 zeros, 8 plus, 16 groups; the
+    /// fill character is in the bits from 8 on.
+    pub fn flags(&self) -> i64 {
+        let align = match self.align {
+            Some('<') => 1,
+            Some('>') => 2,
+            Some('^') => 3,
+            _ => 0,
+        };
+        align | (self.zero as i64) << 2 | (self.plus as i64) << 3 | (self.comma as i64) << 4 | (self.fill.unwrap_or(' ') as i64) << 8
+    }
 }
 
 #[derive(Clone, Debug)]

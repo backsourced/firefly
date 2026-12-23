@@ -1,0 +1,661 @@
+// ---------------------------------------------------------------- exact numbers
+// BigInt: whole numbers of any size. Decimal: numbers with a fraction that are kept exactly as
+// written, for money and measurements (`0.1 + 0.2` is 0.3).
+//   BigInt f = BigInt(1)
+//   for i in 1..=100 { f = f * i }
+//   Decimal price = Decimal("19.99")
+//   Decimal tax = (price * Decimal("0.19")).round(2)           // 3.80
+//   print(price * 3 + tax)                                     // 63.77
+// Both work with + - * / % ** and comparisons, also together with an int on the right side.
+
+const int __BASE = 1000000000
+
+/// A whole number of any size.
+class BigInt {
+    // digits in base 1,000,000,000, the lowest first, without leading zeros; [] is 0
+    int[] __d
+    bool __neg
+    BigInt(int n) {
+        __neg = n < 0
+        int[] d = []
+        if n != 0 {
+            int a = abs(n % __BASE)
+            int rest = abs(n / __BASE)
+            if rest == 0 {
+                d = [a]
+            } else if rest < __BASE {
+                d = [a, rest]
+            } else {
+                d = [a, rest % __BASE, rest / __BASE]
+            }
+        }
+        __d = d
+    }
+    /// From text: an optional sign and digits (`_` between them is skipped).
+    static BigInt parse(string text) throws {
+        BigInt? r = BigInt.__read(text)
+        if r == null { throw ParseError("not a whole number: '{text}'") }
+        return r
+    }
+    /// From text, like `parse`; text that is no number is a RuntimeError.
+    BigInt(string text) {
+        BigInt? r = BigInt.__read(text)
+        if r == null { panic("not a whole number: '{text}'") }
+        __d = r.__d
+        __neg = r.__neg
+    }
+    static BigInt? __read(string text) {
+        string s = text.trim().replace("_", "")
+        int at = 0
+        bool neg = false
+        if s.starts_with("-") || s.starts_with("+") {
+            neg = s.starts_with("-")
+            at = 1
+        }
+        int n = s.byte_len()
+        if at == n { return null }
+        for i in at..n { if s.byte_at(i) < 48 || s.byte_at(i) > 57 { return null } }
+        int[] d = new int[(n - at + 8) / 9]
+        int end = n
+        for i in 0..d.len() {
+            int v = 0
+            for k in max(at, end - 9)..end { v = v * 10 + s.byte_at(k) - 48 }
+            d[i] = v
+            end -= 9
+        }
+        return BigInt.__of(d, neg)
+    }
+    // takes over `d`
+    static BigInt __of(int[] d, bool neg) {
+        int n = d.len()
+        while n > 0 && d[n - 1] == 0 { n -= 1 }
+        BigInt r = BigInt(0)
+        r.__d = if n == d.len() { d } else { d.slice(0, n) }
+        r.__neg = neg && n > 0
+        return r
+    }
+
+    /// -1, 0 or 1.
+    int sign() { return if __d.len() == 0 { 0 } else if __neg { -1 } else { 1 } }
+    bool is_zero() { return __d.len() == 0 }
+    BigInt neg() { return BigInt.__of(__d, !__neg) }
+    BigInt abs() { return BigInt.__of(__d, false) }
+    int cmp(BigInt o) {
+        if __neg != o.__neg { return if __neg { -1 } else { 1 } }
+        int c = __mag_cmp(__d, o.__d)
+        return if __neg { -c } else { c }
+    }
+    int cmp(int o) { return cmp(BigInt(o)) }
+    bool equals(BigInt o) { return cmp(o) == 0 }
+    int hash() {
+        int h = if __neg { 1 } else { 0 }
+        for x in __d { h = hash_of((h, x)) }
+        return h
+    }
+
+    BigInt add(BigInt o) {
+        if __neg == o.__neg { return BigInt.__of(__mag_add(__d, o.__d), __neg) }
+        int c = __mag_cmp(__d, o.__d)
+        if c == 0 { return BigInt(0) }
+        return if c > 0 { BigInt.__of(__mag_sub(__d, o.__d), __neg) } else { BigInt.__of(__mag_sub(o.__d, __d), o.__neg) }
+    }
+    BigInt sub(BigInt o) { return add(o.neg()) }
+    BigInt mul(BigInt o) { return BigInt.__of(__mag_mul(__d, o.__d), __neg != o.__neg) }
+    /// Division drops the fraction, like that of int.
+    BigInt div(BigInt o) { return div_rem(o).0 }
+    BigInt rem(BigInt o) { return div_rem(o).1 }
+    /// Quotient and remainder in one go.
+    (BigInt, BigInt) div_rem(BigInt o) {
+        if o.is_zero() { panic("division by zero") }
+        if __mag_cmp(__d, o.__d) < 0 { return (BigInt(0), this) }
+        var (q, r) = __mag_div(__d, o.__d)
+        return (BigInt.__of(q, __neg != o.__neg), BigInt.__of(r, __neg))
+    }
+    BigInt add(int o) { return add(BigInt(o)) }
+    BigInt sub(int o) { return sub(BigInt(o)) }
+    BigInt mul(int o) { return mul(BigInt(o)) }
+    BigInt div(int o) { return div(BigInt(o)) }
+    BigInt rem(int o) { return rem(BigInt(o)) }
+    BigInt pow(int e) {
+        if e < 0 { panic("a whole number can't have a negative exponent") }
+        BigInt r = BigInt(1)
+        BigInt b = this
+        int k = e
+        while k > 0 {
+            if k % 2 == 1 { r = r.mul(b) }
+            k = k / 2
+            if k > 0 { b = b.mul(b) }
+        }
+        return r
+    }
+    /// `this ** e % m`, without the huge number in between.
+    BigInt mod_pow(BigInt e, BigInt m) {
+        if e.sign() < 0 { panic("mod_pow: the exponent is negative") }
+        BigInt r = BigInt(1).rem(m)
+        BigInt b = rem(m)
+        BigInt k = e
+        while !k.is_zero() {
+            var (half, odd) = k.div_rem(BigInt(2))
+            if !odd.is_zero() { r = r.mul(b).rem(m) }
+            b = b.mul(b).rem(m)
+            k = half
+        }
+        return if r.sign() < 0 { r.add(m.abs()) } else { r }
+    }
+    /// The greatest common divisor.
+    BigInt gcd(BigInt o) {
+        BigInt a = abs()
+        BigInt b = o.abs()
+        while !b.is_zero() {
+            BigInt r = a.rem(b)
+            a = b
+            b = r
+        }
+        return a
+    }
+    /// The square root without its fraction.
+    BigInt sqrt() {
+        if __neg { panic("the square root of a negative number") }
+        if is_zero() { return this }
+        BigInt x = BigInt(10).pow(digits() / 2 + 1)
+        while true {
+            BigInt y = x.add(div(x)).div(2)
+            if y.cmp(x) >= 0 { return x }
+            x = y
+        }
+    }
+    /// How many decimal digits it has.
+    int digits() {
+        if __d.len() == 0 { return 1 }
+        return "{__d[__d.len() - 1]}".byte_len() + 9 * (__d.len() - 1)
+    }
+    bool fits_int() { return __mag_cmp(__d, BigInt(MAX_INT).__d) <= 0 || (__neg && cmp(BigInt(MIN_INT)) == 0) }
+    /// As an int; a RuntimeError when it is too large.
+    int to_int() {
+        if !fits_int() { panic("the number is too large for an int: {to_string()}") }
+        int r = 0
+        int i = __d.len() - 1
+        while i >= 0 {
+            // (built up on the negative side, which reaches one further)
+            r = r * __BASE - __d[i]
+            i -= 1
+        }
+        return if __neg { r } else { -r }
+    }
+    float to_float() { return parse_float(to_string()).unwrap() }
+    string to_string() {
+        int n = __d.len()
+        if n == 0 { return "0" }
+        List<string> parts = [if __neg { "-" } else { "" }, "{__d[n - 1]}"]
+        int i = n - 2
+        while i >= 0 {
+            parts.push("{__d[i]:09}")
+            i -= 1
+        }
+        return parts.join("")
+    }
+    Json to_json() { return JStr(to_string()) }
+    static BigInt from_json(Json j) throws {
+        return match j {
+            JInt(n) => BigInt(n),
+            JStr(s) => BigInt.parse(s),
+            _ => { throw ParseError("expected a whole number") }
+        }
+    }
+}
+
+int __mag_cmp(int[] a, int[] b) {
+    if a.len() != b.len() { return if a.len() < b.len() { -1 } else { 1 } }
+    int i = a.len() - 1
+    while i >= 0 {
+        if a[i] != b[i] { return if a[i] < b[i] { -1 } else { 1 } }
+        i -= 1
+    }
+    return 0
+}
+
+int[] __mag_add(int[] a, int[] b) {
+    if a.len() < b.len() { return __mag_add(b, a) }
+    int[] r = new int[a.len() + 1]
+    int carry = 0
+    int m = b.len()
+    for i in 0..a.len() {
+        int s = a[i] + carry + (if i < m { b[i] } else { 0 })
+        if s >= __BASE {
+            r[i] = s - __BASE
+            carry = 1
+        } else {
+            r[i] = s
+            carry = 0
+        }
+    }
+    r[a.len()] = carry
+    return r
+}
+
+// a - b, where a >= b
+int[] __mag_sub(int[] a, int[] b) {
+    int[] r = new int[a.len()]
+    int borrow = 0
+    int m = b.len()
+    for i in 0..a.len() {
+        int s = a[i] - borrow - (if i < m { b[i] } else { 0 })
+        if s < 0 {
+            r[i] = s + __BASE
+            borrow = 1
+        } else {
+            r[i] = s
+            borrow = 0
+        }
+    }
+    return r
+}
+
+int[] __mag_trim(int[] a) {
+    int n = a.len()
+    while n > 0 && a[n - 1] == 0 { n -= 1 }
+    return if n == a.len() { a } else { a.slice(0, n) }
+}
+
+int[] __mag_mul(int[] a, int[] b) {
+    int n = a.len()
+    int m = b.len()
+    if n == 0 || m == 0 { return [] }
+    if min(n, m) < 40 {
+        int[] r = new int[n + m]
+        for i in 0..n {
+            int x = a[i]
+            int carry = 0
+            for j in 0..m {
+                int t = r[i + j] + x * b[j] + carry
+                carry = t / __BASE
+                r[i + j] = t - carry * __BASE
+            }
+            r[i + m] = carry
+        }
+        return r
+    }
+    // Karatsuba: three products of half the size instead of four
+    int h = (max(n, m) + 1) / 2
+    int[] a0 = __mag_trim(a.slice(0, min(h, n)))
+    int[] a1 = a.slice(min(h, n), n)
+    int[] b0 = __mag_trim(b.slice(0, min(h, m)))
+    int[] b1 = b.slice(min(h, m), m)
+    int[] low = __mag_mul(a0, b0)
+    int[] high = __mag_mul(a1, b1)
+    int[] mid = __mag_mul(__mag_trim(__mag_add(a0, a1)), __mag_trim(__mag_add(b0, b1)))
+    int[] r = new int[n + m + 1]
+    __mag_into(r, low, 0, 1)
+    __mag_into(r, high, 2 * h, 1)
+    __mag_into(r, mid, h, 1)
+    __mag_into(r, low, h, -1)
+    __mag_into(r, high, h, -1)
+    return r
+}
+
+// r += sign * x * BASE ** at
+void __mag_into(int[] r, int[] x, int at, int sign) {
+    int carry = 0
+    int i = 0
+    while i < x.len() || carry != 0 {
+        if at + i >= r.len() { return }
+        int s = r[at + i] + carry + (if i < x.len() { sign * x[i] } else { 0 })
+        carry = 0
+        if s >= __BASE {
+            s -= __BASE
+            carry = 1
+        } else if s < 0 {
+            s += __BASE
+            carry = -1
+        }
+        r[at + i] = s
+        i += 1
+    }
+}
+
+// quotient and remainder (Knuth, algorithm D); a >= b > 0
+(int[], int[]) __mag_div(int[] a, int[] b) {
+    int n = b.len()
+    int m = a.len() - n
+    if n == 1 {
+        int[] q = new int[a.len()]
+        int r = 0
+        int i = a.len() - 1
+        while i >= 0 {
+            int t = r * __BASE + a[i]
+            q[i] = t / b[0]
+            r = t % b[0]
+            i -= 1
+        }
+        return (q, [r])
+    }
+    int f = __BASE / (b[n - 1] + 1)
+    int[] u = __mag_scale(a, f)
+    int[] v = __mag_scale(b, f)
+    int[] q = new int[m + 1]
+    int top = v[n - 1]
+    int next = v[n - 2]
+    int j = m
+    while j >= 0 {
+        int t = u[j + n] * __BASE + u[j + n - 1]
+        int guess = t / top
+        int rest = t % top
+        while guess >= __BASE || guess * next > rest * __BASE + u[j + n - 2] {
+            guess -= 1
+            rest += top
+            if rest >= __BASE { break }
+        }
+        int borrow = 0
+        for i in 0..n {
+            int s = u[i + j] - guess * v[i] - borrow
+            borrow = 0
+            if s < 0 {
+                borrow = (-s + __BASE - 1) / __BASE
+                s += borrow * __BASE
+            }
+            u[i + j] = s
+        }
+        int s = u[j + n] - borrow
+        u[j + n] = s
+        if s < 0 {
+            // the guess was one too high (rare)
+            guess -= 1
+            int carry = 0
+            for i in 0..n {
+                int w = u[i + j] + v[i] + carry
+                carry = if w >= __BASE { 1 } else { 0 }
+                u[i + j] = w - carry * __BASE
+            }
+            u[j + n] = 0
+        }
+        q[j] = guess
+        j -= 1
+    }
+    int[] r = new int[n]
+    int left = 0
+    int i = n - 1
+    while i >= 0 {
+        int t = left * __BASE + u[i]
+        r[i] = t / f
+        left = t % f
+        i -= 1
+    }
+    return (q, r)
+}
+
+// a * f with one more digit
+int[] __mag_scale(int[] a, int f) {
+    int[] r = new int[a.len() + 1]
+    int carry = 0
+    for i in 0..a.len() {
+        int t = a[i] * f + carry
+        carry = t / __BASE
+        r[i] = t % __BASE
+    }
+    r[a.len()] = carry
+    return r
+}
+
+// ---------------------------------------------------------------- Decimal
+
+/// What happens to the digits that `Decimal.round` cuts off. HalfUp is what is taught in school
+/// (2.5 becomes 3, -2.5 becomes -3), HalfEven the banker's rule (2.5 becomes 2, 3.5 becomes 4).
+/// Down is towards zero, Up away from it, Floor and Ceiling towards the lower and higher number.
+enum Rounding { HalfUp, HalfEven, Down, Up, Floor, Ceiling }
+
+int __pow10(int n) {
+    int r = 1
+    for i in 0..n { r *= 10 }
+    return r
+}
+
+/// A number with a fraction, kept exactly. + - * never round; `/` gives 28 digits.
+class Decimal {
+    // the value is `__u` (or `__big`, when it does not fit) divided by 10 ** scale
+    int __u
+    BigInt? __big
+    /// How many digits it has after the point: 2 for 1.50.
+    int scale
+
+    Decimal(int n) {
+        __u = n
+        __big = null
+        scale = 0
+    }
+    /// From text such as "-12.50" or "1e-7". Text that is no number is a RuntimeError; use
+    /// `parse` for text that comes from elsewhere.
+    Decimal(string text) {
+        Decimal? d = Decimal.__read(text)
+        if d == null { panic("not a decimal number: '{text}'") }
+        __u = d.__u
+        __big = d.__big
+        scale = d.scale
+    }
+    static Decimal parse(string text) throws {
+        Decimal? d = Decimal.__read(text)
+        if d == null { throw ParseError("not a decimal number: '{text}'") }
+        return d
+    }
+    static Decimal zero() { return Decimal(0) }
+    /// The shortest number that stands for `x`: Decimal.from_float(0.1) is 0.1.
+    static Decimal from_float(float x) { return Decimal("{x}") }
+    static Decimal __of(BigInt v, int scale) {
+        Decimal d = Decimal(0)
+        if v.fits_int() { d.__u = v.to_int() } else { d.__big = v }
+        d.scale = scale
+        return d
+    }
+    static Decimal __small(int v, int scale) {
+        Decimal d = Decimal(v)
+        d.scale = scale
+        return d
+    }
+    static Decimal? __read(string text) {
+        string s = text.trim().lower()
+        int exp = 0
+        int e = s.find("e")
+        if e >= 0 {
+            string t = s.slice_from(e + 1)
+            if t.starts_with("+") { t = t.slice_from(1) }
+            if !t.is_int() || t.len() > 5 { return null }
+            exp = t.__to_int()
+            s = s.substr(0, e)
+        }
+        int scale = 0
+        int dot = s.find(".")
+        if dot >= 0 {
+            scale = s.len() - dot - 1
+            s = s.substr(0, dot) + s.slice_from(dot + 1)
+            if s.ends_with("-") || s.ends_with("+") { return null }
+        }
+        if s.contains("_") { return null }
+        BigInt? v = BigInt.__read(s)
+        if v == null { return null }
+        scale -= exp
+        if scale < 0 { return Decimal.__of(v.mul(BigInt(10).pow(-scale)), 0) }
+        return Decimal.__of(v, scale)
+    }
+
+    BigInt __unscaled() { return __big ?? BigInt(__u) }
+    // the unscaled value for a larger scale
+    BigInt __at_scale(int s) {
+        BigInt v = __unscaled()
+        return if s == scale { v } else { v.mul(BigInt(10).pow(s - scale)) }
+    }
+    // the same as an int, when it surely fits
+    int? __small_at(int s) {
+        if __big != null || s - scale > 18 { return null }
+        if s == scale { return if __u > -4000000000000000000 && __u < 4000000000000000000 { __u } else { null } }
+        int f = __pow10(s - scale)
+        int limit = 4000000000000000000 / f
+        return if __u > -limit && __u < limit { __u * f } else { null }
+    }
+
+    int sign() { return if __big != null { __big!!.sign() } else if __u < 0 { -1 } else if __u > 0 { 1 } else { 0 } }
+    bool is_zero() { return sign() == 0 }
+    Decimal neg() { return if __big == null && __u != MIN_INT { Decimal.__small(-__u, scale) } else { Decimal.__of(__unscaled().neg(), scale) } }
+    Decimal abs() { return if sign() < 0 { neg() } else { this } }
+    Decimal add(Decimal o) {
+        int s = max(scale, o.scale)
+        int? a = __small_at(s)
+        int? b = o.__small_at(s)
+        if a != null && b != null { return Decimal.__small(a + b, s) }
+        return Decimal.__of(__at_scale(s).add(o.__at_scale(s)), s)
+    }
+    Decimal sub(Decimal o) { return add(o.neg()) }
+    Decimal mul(Decimal o) {
+        int s = scale + o.scale
+        if __big == null && o.__big == null && __u > -3000000000 && __u < 3000000000 && o.__u > -3000000000 && o.__u < 3000000000 {
+            return Decimal.__small(__u * o.__u, s)
+        }
+        return Decimal.__of(__unscaled().mul(o.__unscaled()), s)
+    }
+    /// The quotient with 28 digits, without zeros at its end. For a fixed number of places after
+    /// the point use `divide`.
+    Decimal div(Decimal o) {
+        if o.is_zero() { panic("division by zero") }
+        if is_zero() { return Decimal(0) }
+        // so many places that 28 digits are sure
+        int places = 28 - (__unscaled().digits() - scale) + (o.__unscaled().digits() - o.scale)
+        Decimal q = divide(o, max(places, 0))
+        int extra = q.__unscaled().digits() - 28
+        if extra > 0 && q.scale > 0 { q = q.round(max(q.scale - extra, 0)) }
+        return q.trimmed()
+    }
+    /// The quotient with `places` digits after the point.
+    Decimal divide(Decimal o, int places, Rounding how = HalfUp) {
+        if o.is_zero() { panic("division by zero") }
+        // this / o = (u1 / 10^s1) / (u2 / 10^s2), times 10^places
+        int e = places + o.scale - scale
+        BigInt a = __unscaled()
+        BigInt b = o.__unscaled()
+        if e >= 0 { a = a.mul(BigInt(10).pow(e)) } else { b = b.mul(BigInt(10).pow(-e)) }
+        return Decimal.__of(__round_div(a, b, how), places)
+    }
+    /// The remainder; it has the sign of this number.
+    Decimal rem(Decimal o) {
+        if o.is_zero() { panic("division by zero") }
+        int s = max(scale, o.scale)
+        return Decimal.__of(__at_scale(s).rem(o.__at_scale(s)), s)
+    }
+    Decimal add(int o) { return add(Decimal(o)) }
+    Decimal sub(int o) { return sub(Decimal(o)) }
+    Decimal mul(int o) { return mul(Decimal(o)) }
+    Decimal div(int o) { return div(Decimal(o)) }
+    Decimal rem(int o) { return rem(Decimal(o)) }
+    Decimal pow(int e) {
+        if e < 0 { return Decimal(1).div(pow(-e)) }
+        return Decimal.__of(__unscaled().pow(e), scale * e)
+    }
+    int cmp(Decimal o) {
+        int s = max(scale, o.scale)
+        int? a = __small_at(s)
+        int? b = o.__small_at(s)
+        if a != null && b != null { return if a < b { -1 } else if a > b { 1 } else { 0 } }
+        return __at_scale(s).cmp(o.__at_scale(s))
+    }
+    int cmp(int o) { return cmp(Decimal(o)) }
+    /// 1.5 and 1.50 are equal.
+    bool equals(Decimal o) { return cmp(o) == 0 }
+    int hash() {
+        Decimal t = trimmed()
+        return hash_of((t.__unscaled(), t.scale))
+    }
+
+    /// Rounded to `places` digits after the point; a number with fewer gets zeros.
+    Decimal round(int places = 0, Rounding how = HalfUp) {
+        if places < 0 { panic("round: the number of places is negative") }
+        if places == scale { return this }
+        if places > scale { return Decimal.__of(__at_scale(places), places) }
+        return Decimal.__of(__round_div(__unscaled(), BigInt(10).pow(scale - places), how), places)
+    }
+    Decimal floor() { return round(0, Floor) }
+    Decimal ceil() { return round(0, Ceiling) }
+    /// Without zeros at the end of the fraction: 1.500 becomes 1.5.
+    Decimal trimmed() {
+        if scale == 0 { return this }
+        if __big == null {
+            int v = __u
+            int s = scale
+            while s > 0 && v % 10 == 0 {
+                v = v / 10
+                s -= 1
+            }
+            return Decimal.__small(v, s)
+        }
+        BigInt v = __unscaled()
+        int s = scale
+        while s > 0 {
+            var (q, r) = v.div_rem(BigInt(10))
+            if !r.is_zero() { break }
+            v = q
+            s -= 1
+        }
+        return Decimal.__of(v, s)
+    }
+    /// The whole part as an int; a RuntimeError when it is too large.
+    int to_int() { return round(0, Down).__unscaled().to_int() }
+    BigInt to_big_int() { return round(0, Down).__unscaled() }
+    /// The nearest float, which is usually not exactly the same number.
+    float to_float() { return parse_float(to_string()).unwrap() }
+    string to_string() {
+        string s = if __big != null { "{__big!!}" } else { "{__u}" }
+        if scale == 0 { return s }
+        string sign = ""
+        if s.starts_with("-") {
+            sign = "-"
+            s = s.byte_slice(1, s.byte_len())
+        }
+        if s.byte_len() <= scale { s = "0".repeat(scale + 1 - s.byte_len()) + s }
+        int cut = s.byte_len() - scale
+        return sign + s.byte_slice(0, cut) + "." + s.byte_slice(cut, s.byte_len())
+    }
+    /// For people: rounded, with groups of three digits. `format(2, ".", ",")` of 1234567.891 is
+    /// "1.234.567,89". (`"{x:,.2}"` gives "1,234,567.89".)
+    string format(int places, string group = ",", string point = ".") {
+        string s = round(places).abs().to_string()
+        int whole = if places == 0 { s.byte_len() } else { s.byte_len() - places - 1 }
+        string out = ""
+        for i in 0..whole {
+            if i > 0 && (whole - i) % 3 == 0 { out = out + group }
+            out = out + s.byte_slice(i, i + 1)
+        }
+        if places > 0 { out = out + point + s.byte_slice(whole + 1, s.byte_len()) }
+        return (if round(places).sign() < 0 { "-" } else { "" }) + out
+    }
+    Json to_json() { return JStr(to_string()) }
+    static Decimal from_json(Json j) throws {
+        return match j {
+            JInt(n) => Decimal(n),
+            JFloat(x) => Decimal.from_float(x),
+            JStr(s) => Decimal.parse(s),
+            _ => { throw ParseError("expected a number") }
+        }
+    }
+}
+
+Decimal __decimal_round(Decimal x, int places) { return x.round(places) }
+
+BigInt __round_div(BigInt a, BigInt b, Rounding how) {
+    var (q, r) = a.div_rem(b)
+    if r.is_zero() { return q }
+    int sign = if a.sign() == b.sign() { 1 } else { -1 }
+    int half = r.abs().mul(2).cmp(b.abs())
+    bool away = match how {
+        HalfUp => half >= 0,
+        HalfEven => half > 0 || (half == 0 && !q.rem(2).is_zero()),
+        Down => false,
+        Up => true,
+        Floor => sign < 0,
+        Ceiling => sign > 0
+    }
+    return if away { q.add(sign) } else { q }
+}
+
+impl List<Decimal> {
+    Decimal sum(self) {
+        Decimal s = Decimal(0)
+        for x in self { s = s + x }
+        return s
+    }
+}

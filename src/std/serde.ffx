@@ -180,4 +180,15 @@ T __jd_finish<T>(__JsonDec d, T v) throws {
     if d.err == "" { return v }
     throw ParseError(d.err)
 }
+// the result of a class's own `from_json`
+T __jd_own<T>(__JsonDec d, string path, __Throws<T> r) {
+    match r {
+        __Val(v) => { return v },
+        __Exc(e) => {
+            if d.err == "" { d.err = "{path}: {e.message}" }
+            T[] none = __arr_alloc(1)
+            return none[0]
+        }
+    }
+}
 bool __jd_is_null(Json j) { return match j { JNull => true, _ => false } }

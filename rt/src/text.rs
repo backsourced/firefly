@@ -420,6 +420,46 @@ crate::rt_functions! { table_text;
     fn firefly_str_from_bool(v: i64) -> i64 {
         mk_string(if v & 1 != 0 { "true" } else { "false" })
     }
+    // 1.5e3 with `digits` digits after the point
+    fn firefly_str_fmt_exp(v: f64, digits: i64) -> i64 {
+        let d = digits.clamp(0, 100) as usize;
+        mk_string(&format!("{v:.d$e}"))
+    }
+    // `base`: 2, 8, 16, or -16 for capital letters
+    fn firefly_str_radix(v: i64, base: i64) -> i64 {
+        let u = v.unsigned_abs();
+        let s = match base {
+            2 => format!("{u:b}"),
+            8 => format!("{u:o}"),
+            16 => format!("{u:x}"),
+            _ => format!("{u:X}"),
+        };
+        mk_string(&if v < 0 { format!("-{s}") } else { s })
+    }
+    // see `Format::flags` in the compiler's ast.rs
+    fn firefly_str_format(s: i64, width: i64, flags: i64) -> i64 {
+        let s = text(s);
+        let (sign, body) = match s.strip_prefix('-') {
+            Some(r) if flags & 28 != 0 => ("-", r),
+            _ if flags & 8 != 0 => ("+", &*s),
+            _ => ("", &*s),
+        };
+        let mut body = body.to_string();
+        if flags & 16 != 0 {
+            let whole = body.bytes().take_while(|b| b.is_ascii_digit()).count();
+            for i in (1..whole).rev().filter(|i| (whole - i) % 3 == 0).collect::<Vec<_>>() {
+                body.insert(i, ',');
+            }
+        }
+        let missing = (width.max(0) as usize).saturating_sub(sign.len() + body.chars().count());
+        let fill = |n: usize| char::from_u32((flags >> 8) as u32).unwrap_or(' ').to_string().repeat(n);
+        mk_string(&match flags & 7 {
+            4..=7 => format!("{sign}{}{body}", "0".repeat(missing)),
+            1 => format!("{sign}{body}{}", fill(missing)),
+            3 => format!("{}{sign}{body}{}", fill(missing / 2), fill(missing - missing / 2)),
+            _ => format!("{}{sign}{body}", fill(missing)),
+        })
+    }
     fn firefly_str_fmt_float(v: f64, digits: i64) -> i64 {
         let d = digits.clamp(0, 30) as usize;
         mk_string(&format!("{v:.d$}"))

@@ -2138,14 +2138,17 @@ impl Parser {
             match p {
                 InterpTok::Lit(s) => out.push(InterpPart::Lit(s)),
                 InterpTok::Expr { src, line, col } => {
-                    // optional `:.N` precision suffix
+                    // optional `:format` at the end
                     let mut text = src.as_str();
-                    let mut digits = None;
-                    if let Some(i) = text.rfind(":.") {
-                        let d = &text[i + 2..];
-                        if !d.is_empty() && d.chars().all(|c| c.is_ascii_digit()) {
-                            digits = d.parse::<i64>().ok();
-                            text = &text[..i];
+                    let mut format = None;
+                    if let Some(i) = text.rfind(':') {
+                        // (`::` belongs to a path, except before a colon as the fill character)
+                        if !text[..i].ends_with(':') || text[i + 1..].starts_with(['<', '>', '^']) {
+                            let at = if text[..i].ends_with(':') { i - 1 } else { i };
+                            format = Format::parse(&text[at + 1..]);
+                            if format.is_some() {
+                                text = &text[..at];
+                            }
                         }
                     }
                     let file = line >> 20;
@@ -2155,7 +2158,7 @@ impl Parser {
                     if !sub.at(&Tok::Eof) {
                         return sub.err("unexpected tokens in string interpolation");
                     }
-                    out.push(InterpPart::Expr(e, digits));
+                    out.push(InterpPart::Expr(e, format));
                 }
             }
         }

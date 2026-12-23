@@ -76,8 +76,19 @@ pub fn ast_exits(stmts: &[Stmt]) -> bool {
             finally.as_deref().map_or(false, ast_exits) || (ast_exits(body) && catches.iter().all(|c| ast_exits(&c.body)))
         }
         StmtKind::Unsafe(b) => ast_exits(b),
+        StmtKind::Expr(e) => ends_program(e),
         _ => false,
     })
+}
+
+/// `panic(..)` and `exit(..)`
+fn ends_program(e: &Expr) -> bool {
+    matches!(&e.kind, ExprKind::Call { callee, .. } if matches!(&callee.kind, ExprKind::Ident(n) if n == "panic" || n == "exit"))
+}
+
+/// Does nothing after these statements in the same block run? (`break` and `continue` count.)
+pub fn ast_leaves(stmts: &[Stmt]) -> bool {
+    ast_exits(stmts) || stmts.iter().any(|s| matches!(s.kind, StmtKind::Break | StmtKind::Continue | StmtKind::BreakTo(_) | StmtKind::ContinueTo(_)))
 }
 
 impl Checker {

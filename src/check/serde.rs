@@ -160,6 +160,10 @@ impl Checker {
                 let f = elem_fn(self, &args[0])?;
                 self.serde_call("__tj_opt", vec![v, f], line)
             }
+            Ty::Adt(..) if self.own_to_json(&t).is_some() => {
+                let target = self.own_to_json(&t).unwrap();
+                Ok(self.build_class_call(target, vec![v], json_ty(), line))
+            }
             Ty::Adt(n, _) if self.is_iface(n) => self.serde_unsupported(&t, line, "convert to"),
             Ty::Adt(n, _) if self.is_struct_like(n) => {
                 let AdtInfo::Struct { fields, .. } = self.adt_info(&t)? else { unreachable!() };
@@ -223,6 +227,26 @@ impl Checker {
             }
             _ => self.serde_unsupported(&t, line, "convert to"),
         }
+    }
+
+    /// `Json to_json()` written in the class itself.
+    pub fn own_to_json(&mut self, t: &Ty) -> Option<(usize, Vec<Ty>)> {
+        self.class_method_target(t, "to_json", json_ty())
+    }
+
+    /// `static T from_json(Json j) throws` written in the class itself.
+    pub fn own_from_json(&mut self, t: &Ty) -> Option<(usize, Vec<Ty>)> {
+        let (decl, vars) = self.find_method(t, "from_json")?;
+        let ps = &self.fns[decl].item.params;
+        if ps.len() != 1 || ps[0].name == "self" {
+            return None;
+        }
+        let (targs, ptys, ret) = self.decl_sig(decl, vars).ok()?;
+        let made = self.is_throws_ty(&ret)?;
+        if self.deep(&ptys[0]) != json_ty() || !self.try_unify(&made, t) {
+            return None;
+        }
+        Some((decl, targs))
     }
 
     fn serde_null(&mut self, line: u32) -> Result<TExpr> {
@@ -325,6 +349,12 @@ impl Checker {
                     vals.push(self.decode(&et, var(0, dec_ty()), elem, path, line)?);
                 }
                 Ok(mk(TK::TupleNew(vals), t.clone(), line))
+            }
+            Ty::Adt(..) if self.own_from_json(t).is_some() => {
+                let (decl, targs) = self.own_from_json(t).unwrap();
+                let (_, _, ret) = self.decl_sig(decl, targs.clone())?;
+                let r = mk(TK::Call(FnRef::Pending(decl, targs), vec![j]), ret, line);
+                self.serde_call("__jd_own", vec![d, p, r], line)
             }
             Ty::Adt(n, _) if self.is_iface(n) => self.serde_unsupported(t, line, "read from"),
             Ty::Adt(n, _) if self.is_struct_like(n) => {

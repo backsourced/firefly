@@ -424,26 +424,7 @@ impl Checker {
         for p in parts {
             let piece = match p {
                 InterpPart::Lit(s) => mk(TK::Str(s.clone()), Ty::Str, line),
-                InterpPart::Expr(x, Some(d)) => {
-                    let probe = self.check_expr(x, Some(&Ty::Float))?;
-                    let (v, label) = match self.shallow(&probe.ty) {
-                        Ty::Unit(dims) => {
-                            let mut p = probe;
-                            p.ty = Ty::Float;
-                            (p, Some(unit_label(&dims)))
-                        }
-                        _ => (self.coerce(probe, &Ty::Float, x.line, x.col)?, None),
-                    };
-                    let s = mk(
-                        TK::Intr(Intr::Rt("firefly_str_fmt_float", false), vec![v, mk(TK::Int(*d), Ty::Int, line)]),
-                        Ty::Str,
-                        line,
-                    );
-                    match label {
-                        Some(l) => concat(s, mk(TK::Str(format!(" {l}")), Ty::Str, line), line),
-                        None => s,
-                    }
-                }
+                InterpPart::Expr(x, Some(f)) => self.check_format(x, f, line)?,
                 InterpPart::Expr(x, None) => {
                     let v = self.check_expr(x, None)?;
                     if matches!(self.shallow(&v.ty), Ty::Void) {
@@ -458,6 +439,82 @@ impl Checker {
             });
         }
         Ok(acc.unwrap_or_else(|| mk(TK::Str(String::new()), Ty::Str, line)))
+    }
+
+    /// `{x:format}` in a text.
+    fn check_format(&mut self, x: &Expr, f: &Format, line: u32) -> Result<TExpr> {
+        let probe = self.check_expr(x, None)?;
+        let int = |v: i64| mk(TK::Int(v), Ty::Int, line);
+        let rt = |name: &'static str, args: Vec<TExpr>| mk(TK::Intr(Intr::Rt(name, false), args), Ty::Str, line);
+        let mut label = None;
+        let mut number = true;
+        let t = self.shallow(&probe.ty);
+        let bad = |what: &str, on: &str| err(x.line, x.col, format!("the format `{what}` is for {on}"));
+        let text = match t {
+            Ty::Int | Ty::Sized(_) if matches!(f.kind, Some('x' | 'X' | 'b' | 'o')) => {
+                if f.digits.is_some() || f.comma {
+                    return bad(".", "numbers in the usual form");
+                }
+                let v = self.coerce(probe, &Ty::Int, x.line, x.col)?;
+                let base = match f.kind {
+                    Some('b') => 2,
+                    Some('o') => 8,
+                    Some('X') => -16,
+                    _ => 16,
+                };
+                rt("firefly_str_radix", vec![v, int(base)])
+            }
+            Ty::Int | Ty::Sized(_) if f.digits.is_none() && f.kind.is_none() => mk(TK::Intr(Intr::ToStr(false), vec![probe]), Ty::Str, line),
+            Ty::Int | Ty::Sized(_) | Ty::Float | Ty::F32 | Ty::Unit(_) => {
+                let v = match &t {
+                    Ty::Unit(dims) => {
+                        label = Some(unit_label(dims));
+                        TExpr { ty: Ty::Float, ..probe }
+                    }
+                    _ => self.coerce(probe, &Ty::Float, x.line, x.col)?,
+                };
+                match f.kind {
+                    Some('%') => {
+                        let v = mk(TK::Bin(BinOp::Mul, bx(v), bx(mk(TK::Float(100.0), Ty::Float, line))), Ty::Float, line);
+                        concat(rt("firefly_str_fmt_float", vec![v, int(f.digits.unwrap_or(0))]), mk(TK::Str("%".into()), Ty::Str, line), line)
+                    }
+                    Some('e') => rt("firefly_str_fmt_exp", vec![v, int(f.digits.unwrap_or(6))]),
+                    Some(k) => return bad(&k.to_string(), "int"),
+                    None => match f.digits {
+                        Some(d) => rt("firefly_str_fmt_float", vec![v, int(d)]),
+                        None => mk(TK::Intr(Intr::ToStr(false), vec![v]), Ty::Str, line),
+                    },
+                }
+            }
+            Ty::Var(_) => return err(x.line, x.col, "the type of this value is not known yet; add a type annotation"),
+            Ty::Adt(n, _) if n == "Decimal" && f.kind.is_none() => {
+                let v = match f.digits {
+                    Some(d) => self.serde_call("__decimal_round", vec![probe, int(d)], line)?,
+                    None => probe,
+                };
+                mk(TK::Intr(Intr::ToStr(false), vec![v]), Ty::Str, line)
+            }
+            t => {
+                number = matches!(&t, Ty::Adt(n, _) if n == "BigInt");
+                if f.digits.is_some() || f.kind.is_some() || (!number && (f.zero || f.comma || f.plus)) {
+                    return err(x.line, x.col, format!("this format is for numbers, not for {}", self.show(&t)));
+                }
+                mk(TK::Intr(Intr::ToStr(false), vec![probe]), Ty::Str, line)
+            }
+        };
+        let text = if f.width == 0 && !f.plus && !f.comma {
+            text
+        } else {
+            let mut flags = f.flags();
+            if flags & 3 == 0 {
+                flags |= if number { 2 } else { 1 };
+            }
+            rt("firefly_str_format", vec![text, int(f.width), int(flags)])
+        };
+        Ok(match label {
+            Some(l) => concat(text, mk(TK::Str(format!(" {l}")), Ty::Str, line), line),
+            None => text,
+        })
     }
 
     // -------------------------------------------------------- identifiers
@@ -811,6 +868,11 @@ impl Checker {
                     if let Some(vi) = self.variant_index(n, &p[1]) {
                         return self.make_variant(&n.clone(), vi, Some(args), hint, e.line, e.col);
                     }
+                }
+                if p[1] == "from_json" && args.len() == 1 && self.own_from_json(&ty).is_some() {
+                    // the class reads a Json; text is parsed first
+                    let v = self.check_expr(&args[0].value, None)?;
+                    return self.serde_from_json(&ty, v, e.line, e.col);
                 }
                 let found = match self.pick_static(&ty, &p[1], args, e.line, e.col)? {
                     Some(x) => Some(x),
@@ -1504,7 +1566,11 @@ impl Checker {
 
     fn operator_method(&mut self, name: &str, l: TExpr, r: Option<TExpr>, line: u32, col: u32) -> Result<TExpr> {
         let lt = self.shallow(&l.ty);
-        let Some((decl, vars)) = self.find_method(&lt, name) else {
+        let found = match &r {
+            Some(r) => self.pick_operator(&lt, name, &r.ty)?,
+            None => self.find_method(&lt, name),
+        };
+        let Some((decl, vars)) = found else {
             return err(line, col, format!("type '{}' does not support this operator (it has no '{name}' method)", self.show(&lt)));
         };
         let (targs, ptys, ret) = self.decl_sig(decl, vars)?;
@@ -1681,6 +1747,11 @@ impl Checker {
                 Ok(mk(TK::Bin(op, bx(c), bx(mk(TK::Int(0), Ty::Int, line))), Ty::Bool, line))
             }
             (Ty::Bool, Ty::Bool) if matches!(op, Eq | Ne) => Ok(mk(TK::Bin(op, bx(l), bx(r)), Ty::Bool, line)),
+            // `big == 5` with a `cmp(int)` method
+            (Ty::Adt(..), Ty::Int | Ty::Float) if matches!(op, Eq | Ne) && self.operator_takes(&lt, "cmp", &rt)? => {
+                let c = self.operator_method("cmp", l, Some(r), line, col)?;
+                Ok(mk(TK::Bin(op, bx(c), bx(mk(TK::Int(0), Ty::Int, line))), Ty::Bool, line))
+            }
             _ if matches!(op, Eq | Ne) => {
                 // `maybe == 3`; a class value and a value of its base class or interface
                 let (mut l, mut r) = (l, r);
