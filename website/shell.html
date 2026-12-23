@@ -21,12 +21,15 @@ body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 var(--sans);ov
 a{color:var(--gold);text-decoration-color:var(--soft);text-underline-offset:3px}a:hover{text-decoration-color:currentColor}
 :focus-visible{outline:2px solid var(--gold);outline-offset:2px}
 aside{background:var(--side)}
-.top{display:flex;align-items:center;gap:12px;padding:14px 16px}
+.top{position:relative;display:flex;align-items:center;gap:12px;padding:14px 16px}
 .brand{font-size:22px;color:var(--hi);text-decoration:none;display:flex;align-items:center;gap:8px}
 .brand svg{flex:none}
 .ver{font-size:14px;color:var(--mut);margin-left:auto}
 #sound{width:44px;height:44px;margin:0 -8px 0 -6px;display:grid;place-items:center;background:none;border:0;border-radius:4px;color:var(--gold);cursor:pointer;flex:none}
-#sound:hover{color:var(--hi)}#sound .no{display:none}#sound[aria-pressed=false]{color:var(--mut)}#sound[aria-pressed=false] .wv{display:none}#sound[aria-pressed=false] .no{display:block}
+#sound:hover{color:var(--hi)}#sound .no{display:none}#sound.mute{color:var(--mut)}#sound.mute .wv{display:none}#sound.mute .no{display:block}
+#soundbox{position:absolute;right:16px;top:100%;margin-top:-4px;display:flex;gap:6px;padding:10px 10px 12px;background:var(--deep);border:1px solid var(--soft);border-radius:6px;z-index:9;flex-wrap:wrap;max-width:calc(100% - 32px)}#soundbox[hidden]{display:none}
+#soundbox button{font:14.5px var(--sans);min-height:38px;padding:0 11px;border-radius:5px;border:1px solid var(--soft);border-bottom-width:4px;background:var(--bg);color:var(--ink);cursor:pointer}
+#soundbox button:hover{color:var(--hi);border-color:var(--ochre)}#soundbox button[aria-pressed=true]{background:var(--gold);border-color:#a87a1c;color:#292521}
 #menu{font:inherit;font-size:15px;min-height:44px;padding:0 14px;background:none;border:1px solid var(--line);border-radius:4px;color:var(--ink);cursor:pointer}
 .find{padding:0 16px 14px;position:relative}
 #q{width:100%;height:44px;font:16px var(--sans);background:var(--deep);border:1px solid var(--line);border-radius:4px;color:var(--hi);padding:0 12px}
@@ -102,7 +105,7 @@ ul.api span code{font-size:.86em;color:var(--ink)}
 @media(min-width:960px){
 body{display:grid;grid-template-columns:280px minmax(0,1fr)}
 aside{position:sticky;top:0;height:100vh;overflow-y:auto}
-#menu{display:none}nav.side{display:block}.top{padding-top:28px;position:sticky;top:0;background:var(--side);z-index:3}.find{position:sticky;top:82px;background:var(--side);z-index:4}
+#menu{display:none}nav.side{display:block}.top{padding-top:28px;position:sticky;top:0;background:var(--side);z-index:5}#soundbox{left:16px}.find{position:sticky;top:82px;background:var(--side);z-index:4}
 main{padding:52px 48px 96px;margin:0 auto;width:100%}}
 /* front page */
 #home{--w:1120px}
@@ -203,8 +206,8 @@ nav.side a{transition:color .15s,transform .25s cubic-bezier(.2,.7,.2,1)}
 button,.act a{transition:color .15s,background .2s,border-color .2s,transform .15s}button:active{transform:scale(.96)}
 /* these go down like a key */
 .act a:first-child{transition:transform .06s,box-shadow .06s,background .15s}.act a:first-child:active{transform:translateY(4px);box-shadow:0 0 0 #a87a1c}
-.did,.bar2 button{transition:transform .06s,border-color .15s,color .15s}.did:active,.out .bar2 button:active{transform:translateY(2px);border-bottom-width:1px;margin-bottom:2px}
-.k{transition:background .15s,color .15s}#tip:not([hidden]){animation:drop .18s ease-out}
+.did,.bar2 button{transition:transform .06s,border-color .15s,color .15s}#soundbox button{transition:transform .06s,background .15s}#soundbox button:active{transform:translateY(3px);border-bottom-width:1px;margin-bottom:3px}.did:active,.out .bar2 button:active{transform:translateY(2px);border-bottom-width:1px;margin-bottom:2px}
+.k{transition:background .15s,color .15s}#tip:not([hidden]),#soundbox:not([hidden]){animation:drop .18s ease-out}
 .out pre .new{animation:lit .9s ease-out}
 .spark{position:absolute;width:6px;height:6px;border-radius:50%;background:var(--gold);box-shadow:0 0 10px 2px rgb(252 196 64/.6);pointer-events:none;z-index:7}
 }
@@ -218,7 +221,7 @@ button,.act a{transition:color .15s,background .2s,border-color .2s,transform .1
 </head>
 <body>
 <aside id="side">
-  <div class="top"><a class="brand" href="#home"><svg viewBox="0 0 16 16" width="32" height="32" shape-rendering="crispEdges" aria-hidden="true"><path fill="#fcc440" d="M0 9h4v3h-4zM0 12h5v2h-5z"/><path fill="#6d8f57" d="M11 2h1v1h-1zM14 2h1v1h-1zM10 3h1v2h-1zM13 3h1v2h-1zM7 5h7v2h-7zM4 7h6v2h-6zM11 7h1v2h-1zM13 7h1v2h-1zM4 9h10v2h-10zM4 11h6v1h-6z"/><path fill="#c3d3a8" d="M2 2h4v2h-4zM2 4h5v1h-5zM4 5h3v2h-3z"/><path fill="#1f2419" d="M10 7h1v2h-1zM12 7h1v2h-1z"/></svg>Firefly</a><a class="ver" href="#timeline" style="text-decoration:none">v{{VERSION}}</a><button id="sound" type="button" aria-pressed="true" aria-label="Sounds" title="Turn sounds off"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path class="wv" d="M15.5 9.2a4 4 0 0 1 0 5.6"/><path class="wv" d="M18 6.6a7.6 7.6 0 0 1 0 10.8"/><path class="no" d="M16 9.5l5 5m0-5l-5 5"/></svg></button><button id="menu" aria-expanded="false" aria-controls="nav">Contents</button></div>
+  <div class="top"><a class="brand" href="#home"><svg viewBox="0 0 16 16" width="32" height="32" shape-rendering="crispEdges" aria-hidden="true"><path fill="#fcc440" d="M0 9h4v3h-4zM0 12h5v2h-5z"/><path fill="#6d8f57" d="M11 2h1v1h-1zM14 2h1v1h-1zM10 3h1v2h-1zM13 3h1v2h-1zM7 5h7v2h-7zM4 7h6v2h-6zM11 7h1v2h-1zM13 7h1v2h-1zM4 9h10v2h-10zM4 11h6v1h-6z"/><path fill="#c3d3a8" d="M2 2h4v2h-4zM2 4h5v1h-5zM4 5h3v2h-3z"/><path fill="#1f2419" d="M10 7h1v2h-1zM12 7h1v2h-1z"/></svg>Firefly</a><a class="ver" href="#timeline" style="text-decoration:none">v{{VERSION}}</a><button id="sound" type="button" aria-expanded="false" aria-controls="soundbox" aria-label="Choose the button sound"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path class="wv" d="M15.5 9.2a4 4 0 0 1 0 5.6"/><path class="wv" d="M18 6.6a7.6 7.6 0 0 1 0 10.8"/><path class="no" d="M16 9.5l5 5m0-5l-5 5"/></svg></button><button id="menu" aria-expanded="false" aria-controls="nav">Contents</button><div id="soundbox" role="group" aria-label="Button sound" hidden></div></div>
   <div class="find"><input id="q" type="search" placeholder="Search everything" aria-label="Search the documentation" autocomplete="off"><ul id="hits" hidden></ul></div>
   <nav class="side" id="nav" aria-label="Contents"><i id="bug"></i>{{NAV}}</nav>
 </aside>
@@ -271,47 +274,53 @@ function ink(bar){                  // the line under the chosen button
   const put=()=>{const b=bar.querySelector('[aria-selected=true],[aria-pressed=true]');if(b&&b.offsetWidth)i.style.transform=`translate(${b.offsetLeft}px,${b.offsetTop+b.offsetHeight-2}px) scaleX(${b.offsetWidth})`};
   put();new ResizeObserver(()=>{i.classList.remove('go');put()}).observe(bar);return()=>{i.classList.add('go');put()}}
 const phone=matchMedia('(max-width:959px)');
-// ---- sounds: a deep keyboard "thock", made here; nothing is downloaded
-const sb=$('#sound');let sound=keep.get('firefly-sound')!=='off',ac=null,out,hiss;
-function ready(){if(!ac){const C=window.AudioContext||window.webkitAudioContext;if(!C)return false;
-    ac=new C();const soft=ac.createBiquadFilter();soft.type='lowpass';soft.frequency.value=950;out=ac.createDynamicsCompressor();out.threshold.value=-14;
-    const level=ac.createGain();level.gain.value=.6;soft.connect(out);out.connect(level);level.connect(ac.destination);out=soft;
-    hiss=ac.createBuffer(1,ac.sampleRate*.06,ac.sampleRate);const d=hiss.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1}
-  if(ac.state!=='running')ac.resume();return true}
-function thock(pitch=1,at=0,vol=1){
-  const t=ac.currentTime+.004+at,k=pitch*(.97+Math.random()*.06);      // no two presses are quite the same
-  const fade=(v,len)=>{const g=ac.createGain();g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(v*vol,t+.002);g.gain.exponentialRampToValueAtTime(.0001,t+len);g.connect(out);return g};
-  const tone=(from,to,len,v)=>{const o=ac.createOscillator();o.frequency.setValueAtTime(from*k,t);o.frequency.exponentialRampToValueAtTime(to*k,t+len*.4);o.connect(fade(v,len));o.start(t);o.stop(t+len+.01)};
-  tone(168,86,.21,.46);               // the key landing: deep and round
-  tone(305,205,.095,.24);             // the hollow case around it, so small speakers carry it too
-  const n=ac.createBufferSource(),f=ac.createBiquadFilter();n.buffer=hiss;f.type='bandpass';f.frequency.value=360*k;f.Q.value=1.1;n.connect(f).connect(fade(.34,.03));n.start(t)}
-const plays={
-  press(){thock()},
-  open(){thock(1.08)},
-  close(){thock(.88)},
-  tab(i){thock(.94+i%6*.035)},
-  tick(p){thock(p,0,.6)},
-  type(){thock(1.12,0,.55)},
-  run(){thock(.92);thock(1.06,.09,.7)},
-  copy(){thock(.96);thock(1.1,.1,.7)},
-  step(){thock(.9);thock(1.06,.12,.85)},
-  undo(){thock(1.04);thock(.86,.12,.8)},
-  all(){thock(.86);thock(.98,.13);thock(1.14,.26)}};
-let spoke=false;
-function play(name,x){spoke=true;if(sound&&ready())plays[name](x)}
-// every button and link answers a press; the ones with a sound of their own have already played it
-addEventListener('click',()=>spoke=false,true);
-addEventListener('click',e=>{if(!spoke&&e.target.closest?.('a,button'))play('press')});
-const tell=()=>document.querySelectorAll('.live iframe').forEach(f=>f.contentWindow?.postMessage({sound},location.origin));
+// ---- sounds: a mechanical keyboard, made here; nothing is downloaded.
+// Each key is a burst of noise ringing through a few body tones, as [pitch in Hz, fade in ms, loudness].
+const keysets={
+  Deep:{low:1900,body:[[122,22,.45],[198,22,1],[322,15,1],[560,8,.6],[960,5,.3]],soft:2,tap:.12},
+  Creamy:{low:2500,body:[[185,16,.6],[292,18,1],[455,13,.8],[790,7,.4],[1400,4,.2]],soft:1.7,tap:.12},
+  Wooden:{low:3600,body:[[215,14,.45],[410,22,1],[690,10,.7],[1180,6,.4],[2050,4,.2]],soft:1,tap:.2},
+  Marble:{low:6000,body:[[260,12,.5],[520,11,.9],[980,8,.8],[1760,5,.5],[3100,3,.3]],soft:.6,tap:.3}};
+function strike(set,up,rate){       // one press (or release) as samples
+  const n=Math.round(rate*.2),x=new Float32Array(n),y=new Float32Array(n),rnd=()=>Math.random()*2-1,at=Math.round(rate*(up?.001:.004)),vary=.98+Math.random()*.04;
+  for(let i=at;i<n;i++){const t=(i-at)/rate*1000;if(t>14)break;x[i]=rnd()*Math.exp(-t/(set.soft*(up?.6:1)))*Math.min(1,t/.25)}     // the key hits the plate
+  for(const[f,ms,v]of set.body){const w=2*Math.PI*f*vary*(up?1.32:1)*(.985+Math.random()*.03)/rate,q=Math.exp(-1/(rate*ms*(up?.55:1)/1000)),a=2*q*Math.cos(w),b=q*q;let y1=0,y2=0,pk=0;const z=new Float32Array(n);
+    for(let i=0;i<n;i++){const o=x[i]+a*y1-b*y2;y2=y1;y1=o;z[i]=o;pk=Math.max(pk,Math.abs(o))}
+    for(let i=0;i<n;i++)y[i]+=z[i]/pk*v*(up&&f<200?.4:1)}
+  for(let i=0;i<at*2&&i<n;i++)y[i]+=rnd()*set.tap*Math.exp(-i/rate*1500);                    // the finger touches the key
+  const d1=Math.round(rate*.0067),d2=Math.round(rate*.0113);for(let i=n-1;i>=d2;i--)y[i]+=y[i-d1]*.16+y[i-d2]*.1;   // the desk underneath
+  const k=1-Math.exp(-2*Math.PI*set.low/rate);let l1=0,l2=0,pk=0;for(let i=0;i<n;i++){l1+=k*(y[i]-l1);l2+=k*(l1-l2);y[i]=l2*Math.min(1,(n-i)/(rate*.02));pk=Math.max(pk,Math.abs(y[i]))}
+  for(let i=0;i<n;i++)y[i]*=(up?.15:.5)/pk;
+  return y}
+const sb=$('#sound'),sbox=$('#soundbox');let sound=keep.get('firefly-sound')||'Deep',ac=null,made={},turn=0;
+if(sound!=='off'&&!keysets[sound])sound='Deep';
+function key(up,vol=1){             // plays one of six slightly different presses or releases
+  if(sound==='off')return;if(!ac){const C=window.AudioContext||window.webkitAudioContext;if(!C)return;ac=new C({latencyHint:'interactive'})}
+  if(ac.state!=='running')ac.resume();
+  const m=made[sound]??=[false,true].map(u=>Array.from({length:6},()=>{const d=strike(keysets[sound],u,ac.sampleRate),b=ac.createBuffer(1,d.length,ac.sampleRate);b.copyToChannel(d,0);return b}));
+  const s=ac.createBufferSource(),g=ac.createGain();s.buffer=m[+up][turn=(turn+1+Math.floor(Math.random()*4))%6];g.gain.value=vol*(.9+Math.random()*.15);s.connect(g).connect(ac.destination);s.start()}
+const tap=vol=>{key(false,vol);setTimeout(()=>key(true,vol),85)};
+// it sounds when a button goes down, and again when it comes up
+const keyish=e=>e.target.closest?.('a,button,summary,.k,.w');let down=false,finger=false;
+addEventListener('pointerdown',e=>{finger=e.pointerType==='touch';if(finger||e.button||!keyish(e)||e.target.matches('input'))return;down=true;key(false)},true);
+for(const ev of ['pointerup','pointercancel'])addEventListener(ev,()=>{if(down){down=false;key(true)}},true);
+addEventListener('click',e=>{if((finger||!e.detail)&&e.isTrusted&&keyish(e)&&!e.target.closest('.k'))tap()},true);      // fingers and the keyboard
+for(const[ev,up]of[['keydown',false],['keyup',true]])addEventListener(ev,e=>{if(e.target.matches?.('input')&&!e.repeat&&(e.key.length===1||e.key==='Backspace')&&!e.ctrlKey&&!e.metaKey)key(up,.7)},true);   // typing in a field
+const tell=()=>document.querySelectorAll('.live iframe').forEach(f=>f.contentWindow?.postMessage({sound:sound!=='off'},location.origin));
 for(const ev of ['pointerup','keydown'])addEventListener(ev,tell,{once:true});   // browsers allow sound only after the first press
-addEventListener('message',e=>{if(e.origin===location.origin&&e.data?.press)play('press')});
-function setSound(on){sound=on;tell();sb.setAttribute('aria-pressed',on);sb.title=on?'Turn sounds off':'Turn sounds on'}
-sb.onclick=()=>{spoke=true;setSound(!sound);keep.set('firefly-sound',sound?'on':'off');if(sound){play('copy');sb.classList.remove('hum');void sb.offsetWidth;sb.classList.add('hum')}};
+addEventListener('message',e=>{if(e.origin===location.origin&&e.data?.press)tap()});
+// the speaker button opens the choice of sounds
+const names=['off',...Object.keys(keysets)].map(n=>{const b=document.createElement('button');b.type='button';b.textContent=n==='off'?'Off':n;b.onclick=()=>setSound(n);b.dataset.n=n;return b});sbox.append(...names);
+function setSound(n){const was=sound;sound=n;keep.set('firefly-sound',n);names.forEach(b=>b.setAttribute('aria-pressed',b.dataset.n===n));sb.classList.toggle('mute',n==='off');sb.title=n==='off'?'Sounds are off':'Sound: '+n;tell();if(was!==n&&n!=='off'){tap();sb.classList.remove('hum');void sb.offsetWidth;sb.classList.add('hum')}}
+const showBox=o=>{sbox.hidden=!o;sb.setAttribute('aria-expanded',o)};
+sb.onclick=()=>showBox(sbox.hidden);
+document.addEventListener('click',e=>{if(!e.target.closest('#sound,#soundbox'))showBox(false)});
+addEventListener('keydown',e=>{if(e.key==='Escape'&&!sbox.hidden){showBox(false);sb.focus()}});
 setSound(sound);
 const menu=o=>{if(side.classList.contains('open')===o)return;btn.setAttribute('aria-expanded',o);side.classList.toggle('open',o);
   if(phone.matches)slide(nav,o,v=>nav.classList.toggle('sliding',v));else fly()};
-btn.onclick=()=>{const o=!side.classList.contains('open');play(o?'open':'close');menu(o)};
-function copies(el){el.querySelectorAll('.code').forEach(d=>{if(d.querySelector('.copy'))return;const b=document.createElement('button');b.className='copy';b.textContent='Copy';b.onclick=async()=>{try{await navigator.clipboard.writeText(d.querySelector('pre').innerText.replace(/\n$/,''));b.textContent='Copied';play('copy');b.classList.add('did-copy')}catch(e){b.textContent='Select and copy'}setTimeout(()=>{b.textContent='Copy';b.classList.remove('did-copy')},1500)};d.append(b)})}
+btn.onclick=()=>{const o=!side.classList.contains('open');menu(o)};
+function copies(el){el.querySelectorAll('.code').forEach(d=>{if(d.querySelector('.copy'))return;const b=document.createElement('button');b.className='copy';b.textContent='Copy';b.onclick=async()=>{try{await navigator.clipboard.writeText(d.querySelector('pre').innerText.replace(/\n$/,''));b.textContent='Copied';b.classList.add('did-copy')}catch(e){b.textContent='Select and copy'}setTimeout(()=>{b.textContent='Copy';b.classList.remove('did-copy')},1500)};d.append(b)})}
 // front page: pick a program; the game and the app run in a frame, only while they are shown
 const picks=[...document.querySelectorAll('.pick button')];
 function run(panel){const l=panel.querySelector('.live');if(!l||l.firstChild)return;
@@ -319,8 +328,8 @@ function run(panel){const l=panel.querySelector('.live');if(!l||l.firstChild)ret
   if(still){const b=document.createElement('button');b.textContent='Start the program';b.onclick=go;l.replaceChildren(b)}else go()}
 const halt=()=>document.querySelectorAll('.live').forEach(l=>l.replaceChildren());
 const stage=document.querySelector('.stage'),glide=ink(document.querySelector('.pick'));
-function pick(b){if(b.getAttribute('aria-selected')==='true')return;play('tab',picks.indexOf(b));halt();morph(stage,()=>picks.forEach(x=>{const on=x===b,p=document.getElementById(x.getAttribute('aria-controls'));x.setAttribute('aria-selected',on);x.tabIndex=on?0:-1;p.hidden=!on;if(on){fresh(p);run(p)}}));glide()}
-picks.forEach((b,i)=>{b.onclick=()=>pick(b);b.onkeydown=e=>{const d=e.key==='ArrowRight'?1:e.key==='ArrowLeft'?-1:0;if(d){const n=picks[(i+d+picks.length)%picks.length];n.focus();pick(n)}}});
+function pick(b){if(b.getAttribute('aria-selected')==='true')return;halt();morph(stage,()=>picks.forEach(x=>{const on=x===b,p=document.getElementById(x.getAttribute('aria-controls'));x.setAttribute('aria-selected',on);x.tabIndex=on?0:-1;p.hidden=!on;if(on){fresh(p);run(p)}}));glide()}
+picks.forEach((b,i)=>{b.onclick=()=>pick(b);b.onkeydown=e=>{const d=e.key==='ArrowRight'?1:e.key==='ArrowLeft'?-1:0;if(d){const n=picks[(i+d+picks.length)%picks.length];n.focus();tap();pick(n)}}});
 // ---- values in the code that can be changed. Examples are compiled programs that take these values and run again;
 // the programs on the front page take them while they run.
 let worker=null,job=0,busy=null,next=null;
@@ -339,32 +348,32 @@ function nudge(k,n){                // n steps up or down from where the drag be
   const t=k.dataset.t,d=(k.was.split('.')[1]||'').length,size=Math.abs(+k.was),mag=size?10**(Math.floor(Math.log10(size))-1):0;
   const by=t==='int'?Math.max(1,mag):Math.max(10**-d,mag),dec=Math.max(d,by<1?Math.round(-Math.log10(by)):0);
   let v=+k.from+n*by;if(v<0&&k.low)v=0;return setVal(k,t==='int'?Math.round(v):v.toFixed(dec))}
-let lastTick=0;const tick=k=>{const n=performance.now();if(n-lastTick<38)return;lastTick=n;const w=Math.abs(+k.was)||1;play('tick',.86+.34*Math.min(1,Math.max(0,+k.val/(w*2))))};
+let lastTick=0;const tick=k=>{const n=performance.now();if(n-lastTick<38)return;lastTick=n;key(false,.55)};
 function typeIn(k){if(k.firstElementChild)return;const t=k.dataset.t,i=document.createElement('input');
   if(t==='color'){i.type='color';i.value='#'+(+k.val).toString(16).padStart(6,'0');k.append(i);i.oninput=()=>{const v=parseInt(i.value.slice(1),16);k.val=String(v);k.firstChild.data=shape(k,k.val);k.style.setProperty('--c',i.value);k.classList.toggle('mod',k.val!==k.was);k.changed()};
     i.onchange=i.onblur=()=>i.remove();try{i.showPicker()}catch(e){i.click()}return}
   const old=k.val;i.value=old;i.setAttribute('aria-label','New value');if(t!=='str')i.inputMode=t==='int'?'numeric':'decimal';i.spellcheck=false;i.autocapitalize='off';
   const wide=()=>i.style.width=Math.max(1,i.value.length+.3)+'ch';wide();k.classList.add('on');k.textContent='';k.append(i);i.focus();i.select();
   const good=()=>t==='str'?true:(t==='int'?/^-?\d{1,15}$/:/^-?\d{1,15}(\.\d+)?$/).test(i.value.trim())&&!(k.low&&+i.value<0);
-  i.oninput=()=>{wide();play('type');if(good()){k.val=t==='str'?i.value:t==='float'&&!i.value.includes('.')?i.value.trim()+'.0':i.value.trim();k.changed()}};
+  i.oninput=()=>{wide();if(good()){k.val=t==='str'?i.value:t==='float'&&!i.value.includes('.')?i.value.trim()+'.0':i.value.trim();k.changed()}};
   let over=false;const end=keepIt=>{if(over)return;over=true;const v=keepIt?k.val:old,was=k.val;k.val=null;k.classList.remove('on');setVal(k,v,true);if(was!==v)k.changed()};
   i.onblur=()=>end(true);i.onkeydown=e=>{e.stopPropagation();if(e.key==='Enter'||e.key==='Escape'){e.preventDefault();end(e.key==='Enter');k.focus()}}}
 function knobs(c,first){
-  const ks=[...c.querySelectorAll('.k')],key=c.dataset.run,demo=c.dataset.demo;let o=null,pre,note,reset,timer,base;
+  const ks=[...c.querySelectorAll('.k')],ex=c.dataset.run,demo=c.dataset.demo;let o=null,pre,note,reset,timer,base;
   const text=c.querySelector('code').textContent;
   const dirty=()=>ks.some(k=>k.val!==k.was);
   const print=(d,all)=>{const was=[...pre.children].map(x=>x.textContent),ls=d.out.replace(/\n$/,'').split('\n');pre.style.minHeight=pre.style.minHeight||pre.offsetHeight+'px';
     pre.replaceChildren(...ls.filter((l,i)=>i||l||!d.err).map((l,i)=>{const x=document.createElement('div');x.textContent=l;if(all||l!==was[i]){x.className='new';if(all&&!still)x.style.animationDelay=i*45+'ms'}return x}));
     if(d.err){const x=document.createElement('div');x.className='err new';x.textContent=d.err.replace(/ \(line \d+\): */,': ').replace(/\n+/g,' ').trim();pre.append(x)}};
-  const go=()=>exec(key,vals(c),d=>print(d));
-  if(key){o=c.nextElementSibling?.classList.contains('out')?c.nextElementSibling:c.closest('.show')?.querySelector('.term');if(!o)return;
+  const go=()=>exec(ex,vals(c),d=>print(d));
+  if(ex){o=c.nextElementSibling?.classList.contains('out')?c.nextElementSibling:c.closest('.show')?.querySelector('.term');if(!o)return;
     pre=o.matches('.term')?o:o.querySelector('pre');pre.replaceChildren(...pre.textContent.split('\n').map(l=>{const x=document.createElement('div');x.textContent=l;return x}));
     const bar=document.createElement('div'),b=document.createElement('button');bar.className='bar2';b.type=(reset=document.createElement('button')).type='button';b.textContent='Run';reset.textContent='Reset';reset.hidden=true;note=document.createElement('span');
     const name=document.createElement('span');name.textContent='Output';if(first&&ks.length)note.textContent='Change an underlined value';bar.append(name,note,reset,b);
     if(o.matches('.out'))o.querySelector('span').replaceWith(bar);else{const w=document.createElement('div');w.className='out';w.style.margin='0';o.before(w);w.append(bar,o)}
-    b.onclick=()=>{play('run');exec(key,vals(c),d=>print(d,true))};
+    b.onclick=()=>{exec(ex,vals(c),d=>print(d,true))};
   }else{reset=document.createElement('button');reset.type='button';reset.className='reset';reset.textContent='Reset';reset.hidden=true;c.parentElement.querySelector('p').append(reset)}
-  reset.onclick=()=>{play('undo');ks.forEach(k=>{setVal(k,k.was,true);if(demo&&live[k.dataset.i])send(k)});reset.hidden=true;if(key)go();else again(0)};
+  reset.onclick=()=>{ks.forEach(k=>{setVal(k,k.was,true);if(demo&&live[k.dataset.i])send(k)});reset.hidden=true;if(ex)go();else again(0)};
   const panel=c.closest('.show')?.querySelector('.live'),live=ks.map(k=>k.dataset.live==='1');
   const send=k=>{try{panel.querySelector('iframe').contentWindow.setKnob(+k.dataset.i,+k.val)}catch(e){}};
   const again=ms=>{clearTimeout(timer);timer=setTimeout(()=>{panel.args=vals(c);if(panel.firstChild){panel.replaceChildren();run(panel.closest('.show'))}},ms)};
@@ -372,19 +381,19 @@ function knobs(c,first){
     k.was=k.val=t==='bool'?(k.textContent==='true'?'1':'0'):t==='color'?String(parseInt(k.textContent,16)):k.textContent;k.low=!!demo||/[-.]\s*$/.test(before(c,k));
     if(t==='color')k.style.setProperty('--c','#'+(+k.val).toString(16).padStart(6,'0'));
     k.tabIndex=i?-1:0;k.setAttribute('role',num?'spinbutton':'button');if(num)k.setAttribute('aria-valuenow',k.val);k.title=num?'Drag, or click to type':t==='bool'?'Click to switch':'Click to change';
-    k.changed=()=>{if(note)note.textContent='';const h=c.parentElement.querySelector(':scope>p em');if(h)h.remove();reset.hidden=!dirty();if(key)go();else if(k.dataset.live==='1'){panel.args=vals(c);send(k)}else again(260)};
-    const press=()=>{if(t==='bool'){play('press');setVal(k,k.val==='1'?'0':'1')}else{play('press');typeIn(k)}};
+    k.changed=()=>{if(note)note.textContent='';const h=c.parentElement.querySelector(':scope>p em');if(h)h.remove();reset.hidden=!dirty();if(ex)go();else if(k.dataset.live==='1'){panel.args=vals(c);send(k)}else again(260)};
+    const press=()=>{if(t==='bool')setVal(k,k.val==='1'?'0':'1');else typeIn(k)};
     let x0=null,moved=false;
     k.onpointerdown=e=>{if(e.button||k.firstElementChild)return;x0=e.clientX;moved=false;k.from=k.val;if(e.pointerType==='mouse')e.preventDefault();if(num)k.setPointerCapture(e.pointerId)};
     k.onpointermove=e=>{if(x0===null||!num)return;const d=e.clientX-x0;if(!moved&&Math.abs(d)<5)return;if(!moved){moved=true;k.classList.add('on');document.documentElement.classList.add('dragging')}
       if(nudge(k,Math.round(d/7)))tick(k)};
     const up=()=>{x0=null;k.classList.remove('on');document.documentElement.classList.remove('dragging')};
-    k.onpointerup=e=>{if(x0===null)return;const m=moved;up();if(!m)press()};k.onpointercancel=up;
+    k.onpointerup=e=>{if(x0===null)return;const m=moved;up();if(!m){if(e.pointerType==='touch')tap();press()}};k.onpointercancel=up;
     k.onclick=e=>e.stopPropagation();
     k.onkeydown=e=>{if(k.firstElementChild)return;const d={ArrowUp:1,ArrowDown:-1}[e.key],s={ArrowRight:1,ArrowLeft:-1}[e.key];
       if(d&&num){e.preventDefault();k.from=k.val;if(nudge(k,d))tick(k)}
       else if(s){e.preventDefault();const n=ks[(i+s+ks.length)%ks.length];k.tabIndex=-1;n.tabIndex=0;n.focus()}
-      else if(e.key==='Enter'||e.key===' '){e.preventDefault();press()}}})}
+      else if(e.key==='Enter'||e.key===' '){e.preventDefault();tap();press()}}})}
 const before=(c,k)=>{const r=document.createRange();r.setStart(c,0);r.setEndBefore(k);return r.toString().slice(-3)};
 // ---- words in the code that can be looked up
 const tip=$('#tip');let W={},tipOn=null;
@@ -404,7 +413,7 @@ function words(root){if(!P.length)return;root.querySelectorAll('.code.ff code').
 const shut=()=>{if(!tipOn)return;tipOn.classList.remove('on');tipOn=null;tip.hidden=true};
 document.addEventListener('click',e=>{const w=e.target.closest('.w');if(e.target.closest('#tip')){if(e.target.closest('a'))shut();return}
   const same=w&&w===tipOn;shut();if(!w||same||String(getSelection()))return;
-  const r=look(w.textContent,!!w.dataset.dot);if(!r.length)return;play('tab',2);tipOn=w;w.classList.add('on');
+  const r=look(w.textContent,!!w.dataset.dot);if(!r.length)return;tipOn=w;w.classList.add('on');
   tip.innerHTML=r.map(([a,b,u,n])=>{if(n&&!b){const pg=by[u.split('--')[0]],i=pg.h.indexOf('><code>'),d=pg.h.split('<li><code>').find(x=>x.replace(/<\/code>.*/s,'').replace(/<[^>]+>/g,'')===esc(a));b=d?(d.match(/<span>(.*?)<\/span><\/li>/s)||[])[1]||'':''}else b=esc(b);
     return'<code>'+esc(a)+'</code>'+(b?'<p>'+b+'</p>':'')+'<p><a href="#'+u+'">'+(n&&n.includes('.')?esc(n.split('.')[0])+' in the docs':'Read more')+'</a></p>'}).join('');
   tip.hidden=false;const b=w.getBoundingClientRect(),tw=tip.offsetWidth,th=tip.offsetHeight,up=b.bottom+th+14>innerHeight&&b.top>th+14;
@@ -417,7 +426,7 @@ const wire=el=>{let f=!el.querySelector('.code[data-run] .bar2');el.querySelecto
 // install page: how to install, which system, and steps to tick off
 let online;                         // is the ready-made download on GitHub?
 const release=()=>online??=fetch('https://api.github.com/repos/backsourced/firefly/releases/latest').then(r=>r.status===404?false:r.ok?r.json().then(d=>d.assets.some(a=>a.name==='firefly-linux-x64.tar.gz')):true).catch(()=>true);
-function group(el,names,on){const bs=names.map((n,i)=>{const b=document.createElement('button');b.type='button';b.textContent=n;b.onclick=()=>{play('tab',i);set(n)};return b});
+function group(el,names,on){const bs=names.map(n=>{const b=document.createElement('button');b.type='button';b.textContent=n;b.onclick=()=>set(n);return b});
   const set=n=>{bs.forEach(b=>b.setAttribute('aria-pressed',b.textContent===n));on(n);go()};el.append(...bs);let go=()=>{};set(names[0]);go=ink(el);return set}
 function guide(){
   box.querySelectorAll('.tabs').forEach(t=>{const d=document.createElement('div'),cs=[...t.children];t.prepend(d);group(d,cs.map(c=>c.dataset.tab),n=>morph(t,()=>cs.forEach(c=>{const hide=c.dataset.tab!==n;if(c.hidden&&!hide)fresh(c);c.hidden=hide})))});
@@ -429,7 +438,7 @@ function guide(){
   st.forEach((s,i)=>{const n=s.dataset.n,m=document.createElement('span'),b=document.createElement('button');
     m.className='tick';m.style.cssText='display:grid;place-items:center';m.setAttribute('aria-hidden','true');b.className='did';b.type='button';
     const draw=()=>{const ok=done.has(n);s.classList.toggle('ok',ok);m.textContent=ok?'✓':n;b.textContent=ok?'Undo':i===st.length-1?'Finished':'Done, next step';b.setAttribute('aria-label',(ok?'Undo step ':'Mark as done: step ')+n)};
-    b.onclick=()=>{const add=!done.has(n);add?done.add(n):done.delete(n);keep.set(key,[...done].join());add?done.size>=st.length?play('all'):play('step',i):play('undo');if(add)sparks(m,done.size>=st.length?14:6);draw();if(add&&st[i+1])st[i+1].scrollIntoView({behavior:still?'auto':'smooth',block:'start'})};
+    b.onclick=()=>{const add=!done.has(n);add?done.add(n):done.delete(n);keep.set(key,[...done].join());if(add)sparks(m,done.size>=st.length?14:6);draw();if(add&&st[i+1])st[i+1].scrollIntoView({behavior:still?'auto':'smooth',block:'start'})};
     s.prepend(m);s.append(b);draw()})}
 // timeline: the line fills with light as you read down
 let tl=[];
@@ -453,7 +462,7 @@ function flap(t){raf=0;const p=perch();bug.classList.toggle('on',!!p);if(!p){by0
   if(!rest||moving)raf=requestAnimationFrame(flap)}
 function cat(d,open){if((d.open&&!d.classList.contains('shut'))===open)return;
   d.classList.toggle('shut',!open);slide(d.querySelector('div'),open,v=>{d.open=v;if(!v)d.classList.remove('shut')})}
-nav.addEventListener('click',e=>{const m=e.target.closest('summary');if(m){e.preventDefault();const d=m.parentElement,o=!d.open||d.classList.contains('shut');play(o?'open':'close');cat(d,o)}});
+nav.addEventListener('click',e=>{const m=e.target.closest('summary');if(m){e.preventDefault();const d=m.parentElement,o=!d.open||d.classList.contains('shut');cat(d,o)}});
 addEventListener('resize',()=>{fly();light()});document.fonts?.ready.then(fly);
 // parts further down the page rise into place when they are reached
 const watch=new IntersectionObserver(es=>es.forEach(e=>{if(!e.isIntersecting)return;const l=e.target;watch.unobserve(l);l.classList.add('seen');l.classList.remove('wait');l.addEventListener('transitionend',()=>l.classList.remove('seen'),{once:true})}),{rootMargin:'99999px 0px -4% 0px'});
@@ -500,7 +509,7 @@ function search(){
 q.oninput=search;q.onfocus=()=>q.value&&search();
 q.onkeydown=e=>{const as=hits.querySelectorAll('a');
   if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();if(!as.length)return;as[sel]?.classList.remove('on');sel=(sel+(e.key==='ArrowDown'?1:-1)+as.length)%as.length;as[sel].classList.add('on');as[sel].scrollIntoView({block:'nearest'})}
-  else if(e.key==='Enter'&&as.length)as[Math.max(sel,0)].click();
+  else if(e.key==='Enter'&&as.length){tap();as[Math.max(sel,0)].click()}
   else if(e.key==='Escape'){hits.hidden=true;q.blur()}};
 hits.onclick=e=>{const a=e.target.closest('a');if(a){hits.hidden=true;q.value='';if(a.hash===location.hash){jump=true;route()}}};
 document.addEventListener('click',e=>{if(!e.target.closest('.find'))hits.hidden=true});
