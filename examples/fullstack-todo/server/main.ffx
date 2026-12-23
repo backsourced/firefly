@@ -17,6 +17,11 @@ Option<Todo> find(int id) {
 Server app = Server()
 app.log_requests(env("FIREFLY_DEV") != "")
 
+// Runs `parse`; a body that doesn't fit is answered with "400 Bad Request".
+T body_of<T>(fn() -> T throws parse) {
+    try { return parse() } catch (ParseError e) { throw HttpError(400, e.message) }
+}
+
 app.get("/api/todos", req -> {
     List<Todo> out = []
     for r in db.query("SELECT id, title, done FROM todos ORDER BY id") { out.push(row_todo(r)) }
@@ -24,23 +29,16 @@ app.get("/api/todos", req -> {
 })
 
 app.post("/api/todos", req -> {
-    return match attempt(() -> NewTodo::from_json(req.body)) {
-        Ok(n) => {
-            string title = n.title.trim()
-            if title == "" { return Response.bad_request("title is empty") }
-            db.exec("INSERT INTO todos (title, done) VALUES (?, 0)", [title])
-            Response.json(to_json(Todo(db.last_insert_id(), title, false))).with_status(201)
-        },
-        Err(e) => Response.bad_request(e)
-    }
+    NewTodo n = body_of(() -> NewTodo.from_json(req.body))
+    string title = n.title.trim()
+    if title == "" { return Response.bad_request("title is empty") }
+    db.exec("INSERT INTO todos (title, done) VALUES (?, 0)", [title])
+    return Response.json(to_json(Todo(db.last_insert_id(), title, false))).with_status(201)
 })
 
 app.patch("/api/todos/:id", req -> {
     int id = parse_int(req.param("id")).unwrap_or(-1)
-    TodoPatch p = match attempt(() -> TodoPatch::from_json(req.body)) {
-        Ok(p) => p,
-        Err(e) => { return Response.bad_request(e) }
-    }
+    TodoPatch p = body_of(() -> TodoPatch.from_json(req.body))
     if let Some(t) = p.title { db.exec("UPDATE todos SET title = ? WHERE id = ?", [t, id]) }
     if let Some(d) = p.done { db.exec("UPDATE todos SET done = ? WHERE id = ?", [if d { 1 } else { 0 }, id]) }
     return match find(id) {

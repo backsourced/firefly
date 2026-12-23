@@ -232,7 +232,7 @@ pub fn dev(cfg: &WebConfig, args: &[String]) -> Result<(), String> {
 // ------------------------------------------------------------------ scaffolding
 
 const MODEL: &str = r#"// Types shared by the client and the server (imported by both).
-// `to_json(x)` and `Todo::from_json(json)` are derived by the compiler.
+// `to_json(x)` and `Todo.from_json(json)` are derived by the compiler.
 
 struct Todo { int id, string title, bool done }
 
@@ -251,14 +251,14 @@ app.log_requests(env("FIREFLY_DEV") != "")
 app.get("/api/todos", req -> Response.json(to_json(todos)))
 
 app.post("/api/todos", req -> {
-    return match NewTodo::from_json(req.body) {
-        Ok(n) => {
-            Todo t = Todo(next_id, n.title, false)
-            next_id += 1
-            todos.push(t)
-            Response.json(to_json(t)).with_status(201)
-        },
-        Err(e) => Response.bad_request(e)
+    try {
+        NewTodo n = from_json(req.body)
+        Todo t = Todo(next_id, n.title, false)
+        next_id += 1
+        todos.push(t)
+        return Response.json(to_json(t)).with_status(201)
+    } catch (ParseError e) {
+        return Response.bad_request(e.message)
     }
 })
 
@@ -289,11 +289,10 @@ string status = "loading..."
 
 void reload() {
     fetch_json("/api/todos", resp -> {
-        Result<List<Todo>, string> r = from_json(resp.body)
-        match r {
-            Ok(xs) => { todos = xs; status = "" },
-            Err(e) => { status = "error: " + e }
-        }
+        try {
+            todos = from_json(resp.body)
+            status = ""
+        } catch (ParseError e) { status = "error: " + e.message }
     })
 }
 
@@ -365,7 +364,7 @@ pub fn scaffold(dir: &Path, name: &str) -> Result<(), String> {
     w("public/index.html", INDEX.replace("{name}", name))?;
     w(
         "tests/model.ffx",
-        "import shared.model.{Todo}\n\nvoid test_round_trip() {\n    Todo t = Todo(1, \"x\", true)\n    assert(Todo::from_json(to_json(t)).unwrap() == t, \"JSON round trip\")\n}\n".to_string(),
+        "import shared.model.{Todo}\n\nvoid test_round_trip() throws {\n    Todo t = Todo(1, \"x\", true)\n    assert(Todo.from_json(to_json(t)) == t, \"JSON round trip\")\n}\n".to_string(),
     )?;
     w(".gitignore", ".firefly/\nbuild/\ndist/\npublic/app.js\npublic/app.wasm\n*.db\n".to_string())?;
     Ok(())

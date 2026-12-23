@@ -78,6 +78,7 @@ void ff_err(const void *b, size_t n);
 void ff_flush(void);
 
 /* coll.c */
+void firefly_gc_add_root(i64 addr);
 i64 ff_list_new(i64 flags);         /* never collects */
 void ff_list_push(i64 l, i64 v);     /* never collects */
 
