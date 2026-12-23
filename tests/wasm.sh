@@ -11,7 +11,8 @@ GCT=4096
 if [ "$1" = "--gc-threshold" ]; then GCT=$2; shift 2; fi
 OUT=$(mktemp -d)
 cat > $OUT/run.mjs <<'JS'
-const m = await import(process.argv[2]);
+import { pathToFileURL } from "node:url";
+const m = await import(pathToFileURL(process.argv[2]).href);
 const app = await m.run({ args: process.argv.slice(3) });
 process.exitCode = app.code;
 JS

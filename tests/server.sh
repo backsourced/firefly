@@ -4,14 +4,19 @@
 #   2. limits and timeouts: oversized body (413), slow headers (408), malformed request (400)
 #   3. graceful shutdown: a request in progress finishes, then serve() returns
 #   4. HTTPS + wss:// with a self-signed certificate (needs openssl)
-#   5. PostgreSQL (tests/server/postgres.ffx) when FIREFLY_PG_URL is set, e.g.
+#   5. PostgreSQL (tests/server/postgres.ffx): with a temporary server when PG_BIN is the folder
+#      of initdb and pg_ctl (not as root), or with the server FIREFLY_PG_URL names, e.g.
 #      FIREFLY_PG_URL=postgres://ff:ffpass@127.0.0.1:5432/fftest bash tests/server.sh
 cd "$(dirname "$0")/.." || exit 1
 ROOT=$(pwd)
 FIREFLY=$ROOT/target/release/firefly
 OUT=$(mktemp -d)
 PIDS=()
-cleanup() { for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null; done; rm -rf "$OUT"; }
+cleanup() {
+  for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null; done
+  [ -d "$OUT/pg" ] && "$PG_BIN/pg_ctl" -D "$OUT/pg" -m immediate stop >/dev/null 2>&1
+  rm -rf "$OUT"
+}
 trap cleanup EXIT
 fail=0
 ok() { echo "ok   $1"; }
@@ -83,6 +88,15 @@ else
 fi
 
 # ---- 5. PostgreSQL
+if [ -z "$FIREFLY_PG_URL" ] && [ -n "$PG_BIN" ]; then
+  PGPORT=$(free_port); echo ffpass >$OUT/pw
+  if "$PG_BIN/initdb" -D $OUT/pg -U ff -A scram-sha-256 --pwfile=$OUT/pw -E UTF8 --locale=C >$OUT/pg.log 2>&1 &&
+     "$PG_BIN/pg_ctl" -D $OUT/pg -w -l $OUT/pg-server.log -o "-p $PGPORT -c listen_addresses=127.0.0.1 -c unix_socket_directories=" start >>$OUT/pg.log 2>&1; then
+    export FIREFLY_PG_URL=postgres://ff:ffpass@127.0.0.1:$PGPORT/postgres
+  else
+    bad "PostgreSQL did not start"; cat $OUT/pg.log $OUT/pg-server.log
+  fi
+fi
 if [ -n "$FIREFLY_PG_URL" ]; then
   if r=$(timeout 120 $FIREFLY run tests/server/postgres.ffx 2>/dev/null) && [ "$r" = "$(cat tests/server/postgres.expected)" ]; then
     ok "PostgreSQL: queries, types, transactions, pool from 16 threads, SCRAM auth"
@@ -90,7 +104,7 @@ if [ -n "$FIREFLY_PG_URL" ]; then
     bad "PostgreSQL"; diff <(echo "$r") tests/server/postgres.expected
   fi
 else
-  echo "skip PostgreSQL: set FIREFLY_PG_URL=postgres://user:password@host/db"
+  echo "skip PostgreSQL: set PG_BIN, or FIREFLY_PG_URL=postgres://user:password@host/db"
 fi
 
 if [ $fail = 0 ]; then echo "server: all passed"; else echo "server: FAILED"; fi

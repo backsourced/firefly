@@ -7,8 +7,14 @@ FIREFLY=./target/release/firefly
 export FIREFLY_UI_HEADLESS=1   # GUI examples run one offscreen frame instead of opening a window
 OUT=$(mktemp -d)
 fail=0; n=0
+skip() { # programs that need a certain system or processor say so in a comment
+  case "$(uname -s)" in MINGW*|MSYS*) grep -q "^// posix-only" $1 && return 0;; esac
+  case "$(uname -m)" in x86_64|amd64) ;; *) grep -q "^// x86-64 only" $1 && return 0;; esac
+  return 1
+}
 for f in tests/programs/*.ffx; do
   b=$(basename $f .ffx)
+  skip $f && { echo "skip $b (not for this system)"; continue; }
   if ! $FIREFLY build $f -o $OUT/$b --backend c "$@" >$OUT/$b.build 2>&1; then
     echo "BUILD FAIL $b"; head -20 $OUT/$b.build; fail=1; continue
   fi

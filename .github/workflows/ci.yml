@@ -56,15 +56,15 @@ jobs:
         env: { PLAYWRIGHT_CORE: /tmp/pw/node_modules/playwright-core, CHROME: /usr/bin/google-chrome }
         run: |
           bash tests/fullstack.sh
-          bash tests/server.sh
+          PG_BIN=$(ls -d /usr/lib/postgresql/*/bin | tail -1) bash tests/server.sh
           bash tests/web_game.sh
           bash tests/ui.sh
       - name: threads and GC stress
         run: bash tests/parallel_stress.sh 3
 
   # Windows and macOS: the native toolchain (C backend through the system C compiler, the JIT,
-  # the Rust runtime) and the golden tests. The shell-script suites need bash + Linux tools and
-  # run on Linux only.
+  # the Rust runtime), the golden tests and the shell-script suites, except the ones about Linux
+  # itself (tests/upgrade.sh, tests/cross.sh).
   windows:
     runs-on: windows-latest
     timeout-minutes: 120
@@ -95,6 +95,49 @@ jobs:
             ./target/release/firefly "$f" > /dev/null || exit 1
             ./target/release/firefly build "$f" -o build/smoke && ./build/smoke > /dev/null || exit 1
           done
+      - name: tools for the suites (zig, playwright-core; Chrome and PostgreSQL are there)
+        shell: bash
+        run: |
+          pip install ziglang
+          mkdir -p "$RUNNER_TEMP/pw" && (cd "$RUNNER_TEMP/pw" && npm install playwright-core@1)
+          {
+            echo "PLAYWRIGHT_CORE=$(cygpath -m "$RUNNER_TEMP")/pw/node_modules/playwright-core"
+            echo "CHROME=C:/Program Files/Google/Chrome/Application/chrome.exe"
+            echo "PG_BIN=$(cygpath -m "$PGBIN")"
+            echo "MSYS2_ARG_CONV_EXCL=/CN="
+          } >> "$GITHUB_ENV"
+      - name: C backend
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: bash tests/c_backend.sh
+      - name: bundles
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: bash tests/bundle.sh
+      - name: server and PostgreSQL
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: bash tests/server.sh
+      - name: full-stack
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: bash tests/fullstack.sh
+      - name: component UI
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: bash tests/ui.sh
+      - name: WebAssembly
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: bash tests/wasm.sh
+      - name: browser games
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: bash tests/web_game.sh
+      - name: threads and GC stress
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: bash tests/parallel_stress.sh 3
       - name: game engine and component UI, headless (WARP/DX12 or skipped without a GPU)
         shell: bash
         continue-on-error: true
@@ -127,6 +170,42 @@ jobs:
             ./target/release/firefly "$f" > /dev/null
             ./target/release/firefly build "$f" -o build/smoke && ./build/smoke > /dev/null
           done
+      - name: tools for the suites (timeout, zig, playwright-core, PostgreSQL; Chrome is there)
+        run: |
+          brew install coreutils postgresql@17
+          python3 -m venv "$RUNNER_TEMP/zig" && "$RUNNER_TEMP/zig/bin/pip" install ziglang
+          mkdir -p "$RUNNER_TEMP/pw" && (cd "$RUNNER_TEMP/pw" && npm install playwright-core@1)
+          echo "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
+          {
+            echo "FIREFLY_ZIG=$RUNNER_TEMP/zig/bin/python3 -m ziglang"
+            echo "PLAYWRIGHT_CORE=$RUNNER_TEMP/pw/node_modules/playwright-core"
+            echo "CHROME=/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+            echo "PG_BIN=$(brew --prefix postgresql@17)/bin"
+          } >> "$GITHUB_ENV"
+      - name: C backend
+        if: ${{ !cancelled() }}
+        run: bash tests/c_backend.sh
+      - name: bundles
+        if: ${{ !cancelled() }}
+        run: bash tests/bundle.sh
+      - name: server and PostgreSQL
+        if: ${{ !cancelled() }}
+        run: bash tests/server.sh
+      - name: full-stack
+        if: ${{ !cancelled() }}
+        run: bash tests/fullstack.sh
+      - name: component UI
+        if: ${{ !cancelled() }}
+        run: bash tests/ui.sh
+      - name: WebAssembly
+        if: ${{ !cancelled() }}
+        run: bash tests/wasm.sh
+      - name: browser games
+        if: ${{ !cancelled() }}
+        run: bash tests/web_game.sh
+      - name: threads and GC stress
+        if: ${{ !cancelled() }}
+        run: bash tests/parallel_stress.sh 3
       - name: game engine (Metal) and component UI, headless
         continue-on-error: true
         run: |
