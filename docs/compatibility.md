@@ -4,7 +4,7 @@
 
 Firefly versions are `major.minor.patch`.
 
-| Change | Before 1.0 | From 1.0 |
+| Change | Before 1.0 | Since 1.0 |
 | --- | --- | --- |
 | **Patch** (0.7.0 to 0.7.1) | Fixes only. Every program that compiled still compiles and behaves the same, unless it relied on the bug. | the same |
 | **Minor** (0.7 to 0.8) | May change the language. Every such change is listed under "Changed" or "Removed" in the [changelog](../CHANGELOG.md) with what to do. | Adds things only. |
@@ -34,7 +34,7 @@ program, or code in `unsafe` and `asm` blocks that depends on those.
 
 A platform is **supported** only after the full test suite has run on a real machine of that kind.
 
-| Platform | Status in 0.9 |
+| Platform | Status in 1.0 |
 | --- | --- |
 | Linux, x86-64 | **Supported.** Needs glibc 2.28 (2018) or newer. |
 | Linux, ARM64 | **Supported.** Needs glibc 2.28 or newer. |

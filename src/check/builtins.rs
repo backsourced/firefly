@@ -269,6 +269,8 @@ pub const TABLE: &[Entry] = &[
     ("constant_time_eq", "firefly_crypto_ct_eq", "s,s->b", false, false),
     ("__hash_password", "firefly_crypto_hash_password", "s->s", false, false),
     ("verify_password", "firefly_crypto_verify_password", "s,s->b", false, false),
+    ("__encrypt", "firefly_crypto_encrypt", "s,s->s", false, false),
+    ("__decrypt", "firefly_crypto_decrypt", "s,s->s", false, false),
     ("__sign", "firefly_crypto_sign", "s,s->s", false, false),
     ("__unsign", "firefly_crypto_unsign", "s,s->s", false, false),
     ("__rate_hit", "firefly_crypto_rate_hit", "s,i,i->i", false, false),

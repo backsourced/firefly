@@ -7,6 +7,10 @@
 | `firefly watch [run\|test] [file]` | re-run whenever a source file is saved |
 | `firefly lint [--deny]` | warnings: unused variables and imports, unreachable code, empty `catch`, self-comparison, naming, old syntax (`// lint: allow L002` silences one line) |
 | `firefly explain E0004` | the long explanation of an error code, with a wrong and a right example |
+| `firefly run -e 'print(1 + 2)'` | run a line of code |
+| `firefly dev` | a full-stack project: build, run, and reload the page at each change |
+| `firefly bench`, `firefly test --coverage` | see [testing.md](testing.md) |
+| `firefly add`, `update`, `audit`, `publish`, ... | see [packages.md](packages.md) |
 | `firefly upgrade [--check]` | install the newest Firefly from its repository (`--check`: only say if there is one) |
 | `firefly upgrade [--check] <paths>` | rewrite code (and Markdown code blocks) written for older Firefly versions |
 | `firefly profile [file]` | run at normal speed and show which functions and lines take the time; `--flame page.html` |
@@ -17,9 +21,10 @@
 | `firefly fmt`, `firefly doc`, `firefly repl`, `firefly lsp` | formatter, API docs, interactive session, language server |
 | `firefly debug file.ffx` | a debug build in gdb/lldb; in VS Code, press F5 on a `.ffx` file (type "Firefly") |
 
-The VS Code extension (`editors/vscode`, `firefly-lang-0.9.1.vsix`) provides:
+The VS Code extension (`editors/vscode`, `firefly-lang.vsix`) provides:
 
-* highlighting, completion, hover, go-to-definition, find references, rename;
+* highlighting, completion, hover, go-to-definition; find references and rename by meaning, so a method and a
+  variable of the same name don't mix;
 * quick fixes, parameter hints, formatting;
 * errors and lint warnings as you type;
 * the debugger;
@@ -96,7 +101,7 @@ complete backtraces (frame pointers) but no line numbers or locals.
 `firefly repl` keeps one process and one heap for the whole session. Each input is compiled
 to a new JIT module and runs **exactly once**: top-level variables live in session cells that
 later inputs bind to (`int n = 0`, then `n += 1` really increments), definitions (functions,
-classes, structs, enums, interfaces, impls, consts, macros, externs) are kept and can
+classes, enums, interfaces, constants, macros, externs) are kept and can
 be redefined (variables of a redefined type are dropped with a note), and an expression prints
 its value and static type and is stored in `it`. A runtime error is reported and the session
 continues. Commands: `:type expr`, `:vars`, `:defs`, `:load file` (definitions kept,
@@ -124,6 +129,5 @@ that is verified before running, so a truncated or corrupted bundle is refused â
 secrecy or authenticity). It runs on any OS with Firefly installed. `--strip` removes comments,
 doc comments and indentation but renames nothing and keeps line breaks (error line numbers stay
 right); it is light minification, not obfuscation. `bundle --exe` compiles a native executable
-with the default C backend (e.g. 6.3 MB for `examples/physics.ffx`, 0.45 MB after `strip`,
-versus 77 MB for the old compiler-plus-source form). Without a C compiler it falls back to that
-old form automatically and says so; `--embed-compiler` asks for it explicitly.
+with the default C backend. Without a C compiler the file holds the Firefly compiler and your source instead, which is
+larger (about 80 MB), and Firefly says so; `--embed-compiler` asks for that.

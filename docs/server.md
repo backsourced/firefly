@@ -22,7 +22,7 @@
   heap, so it is invisible to the garbage collector (workers wait for events inside
   `thread::blocking`, a GC safe region).
 * A connection has at most one event with the workers at a time: pipelined requests and the
-  messages of one WebSocket are handled in order. While a worker has it, further bytes are
+  messages of one WebSocket are handled in order (HTTP/2 requests of one connection run at the same time). While a worker has it, further bytes are
   buffered (up to the limits) but not parsed.
 * Backpressure: when `queue_size` events wait, complete requests stay parked on their
   connections (and those connections are not read further); at `max_connections` the loop
@@ -42,7 +42,7 @@
   `shutdown_timeout_ms`) and get `Connection: close`, WebSockets receive close code 1001, then
   workers return and `serve()`/`listen()` return.
 * TLS: `listen_tls(port, cert.pem, key.pem)` / `use_tls(...)`; rustls with the ring provider,
-  TLS 1.2 and 1.3, ALPN `http/1.1`. `req.secure` is true on such connections.
+  TLS 1.2 and 1.3; browsers and `curl` get HTTP/2, others HTTP/1.1. `req.secure` is true on such connections.
 
 ## Benchmarks
 

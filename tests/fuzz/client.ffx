@@ -1,0 +1,23 @@
+// Asks the server of tests/fuzz/answers.py for damaged answers: client.ffx <port> <rounds>
+string address = "http://127.0.0.1:{args()[0]}"
+HttpClient client = HttpClient()
+client.timeout_ms = 3000
+client.keep_cookies()
+int answers = 0
+int bad = 0
+for i in 0..args()[1].to_int() {
+    int t = now_ms()
+    try {
+        Response r = client.get("{address}/{i}")
+        answers += 1
+        r.body.byte_len()
+    } catch (HttpError | IOError e) {
+        // what is promised
+    } catch e {
+        bad += 1
+        print("answer {i}: {type_name(e)}: {e.message}")
+    }
+    if now_ms() - t > 10000 { bad += 1; print("answer {i} took {now_ms() - t} ms") }
+}
+print("{"http client":<22} {args()[1]} answers, {answers} read")
+exit(if bad > 0 { 1 } else { 0 })

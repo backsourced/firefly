@@ -328,13 +328,17 @@ print(sha256("abc")[..16], base64_encode("Firefly"), hex_encode("ab"))
 string stored = hash_password("correct horse")
 print(verify_password("correct horse", stored), verify_password("wrong", stored))
 print(uuid().len(), random_token() != random_token())
+string secret = random_token()
+print(decrypt(encrypt("my diary", secret), secret), try decrypt("nonsense", secret))
 // prints:
 // true true
 // ba7816bf8f01cfea RmlyZWZseQ== 6162
 // true false
 // 36 true
+// my diary null
 ```
 
+`encrypt` uses AES-256-GCM: nobody without the secret can read the text or change it unnoticed.
 `hash_password` uses argon2id with a new salt each time. `hmac_sha256(key, text)` signs,
 `constant_time_eq` compares secrets.
 

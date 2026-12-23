@@ -412,8 +412,11 @@ class __Yaml {
         return JObj(m)
     }
 
-    string as_key(Json j) {
-        return match j { JStr(t) => t, JNull => "", _ => j.to_string() }
+    // (a list or an object as a key becomes its JSON text, whose length can double with each level)
+    string as_key(Json j) throws {
+        string key = match j { JStr(t) => t, JNull => "", _ => j.to_string() }
+        if key.byte_len() > 10000 && !j.is_string() { throw bad("a list or an object that is this large can't be a key") }
+        return key
     }
 
     // a value as its text and tag say

@@ -62,7 +62,7 @@ what makes `dev` and argument-less `build` treat the project as a web project.
 
 ## Shared types: derived JSON
 
-Every struct, class, enum, tuple, `List`, array, `Map` and `Option` type converts to and from
+Every class, enum, tuple, `List`, array, `Map` and `Option` type converts to and from
 JSON without hand-written code; the converters are generated at compile time for the types
 actually used.
 
@@ -71,8 +71,9 @@ data class Todo { int id, string title, bool done }
 
 Json j = to_json(Todo(1, "milk", false))           // or todo.to_json()
 string text = j.to_string()                          // {"id":1,"title":"milk","done":false}
-Result<Todo, string> t = attempt(() -> Todo.from_json(text))       // from a JSON string or a Json value
-Result<List<Todo>, string> all = from_json(body)     // any type, given by the expected type
+Todo t = Todo.from_json(text)                        // from JSON text or a Json value; throws a ParseError
+List<Todo> all = from_json(body)                     // any type, given by the expected type
+Todo? maybe = try Todo.from_json(text)               // null when it doesn't fit
 ```
 
 | Firefly | JSON |
@@ -81,7 +82,7 @@ Result<List<Todo>, string> all = from_json(body)     // any type, given by the e
 | `float`, `f32`, `float<unit>` | number |
 | `bool`, `string` | boolean, string |
 | `char` | one-character string |
-| struct / class | object, one member per field (function-valued fields are skipped) |
+| class | object, one member per field (function-valued fields are skipped) |
 | null class reference | `null` (and `null` decodes to a null reference) |
 | enum | variant name for payload-less variants: `"Empty"`; otherwise `{"tag": "Rect", "values": [2.0, 3.5]}` |
 | `Option<T>` | the value, or `null`; a missing member decodes to `None` |
@@ -90,8 +91,8 @@ Result<List<Todo>, string> all = from_json(body)     // any type, given by the e
 | `Json` | itself |
 
 Decoding never panics. The first problem is reported with its JSON path:
-`Err("$.todos[1].title: expected a string, found null")`, `Err("$[2]: 'Hexagon' is not a
-variant of Shape")`, `Err("invalid JSON: ...")`. Unknown members are ignored. Classes are
+`$.todos[1].title: expected a string, found null`, `$[2]: 'Hexagon' is not a variant of Shape`,
+`invalid JSON: ...`. Unknown members are ignored. Classes are
 created without running a constructor (every field is set from the JSON); interfaces and
 abstract classes cannot be decoded (compile-time error), and a class value is encoded with the
 fields of its static type. Recursive types work. A generic type is converted at its concrete
@@ -103,8 +104,7 @@ The same API in the browser and natively (std/web.ffx):
 
 ```firefly
 fetch_json("/api/todos", resp -> {                  // GET, Accept: application/json
-    Result<List<Todo>, string> r = from_json(resp.body)
-    if let Ok(xs) = r { todos = xs }
+    todos = try from_json(resp.body) ?? []
 })
 post_json("/api/todos", to_json(NewTodo("milk")), resp -> reload())
 put_json(url, json, cb)     send_json("PATCH", url, json, cb)     fetch_delete(url, cb)
@@ -152,10 +152,9 @@ what you need) or closures:
 class Room extends WebSocketHandler {
     override void on_open(WebSocket ws) { ws.join("lobby") }
     override void on_message(WebSocket ws, string msg) {
-        match Say.from_json(msg) {                       // shared/model.ffx types
-            Ok(s) => app.broadcast("lobby", to_json(Line(s.name, s.text)).to_string()),
-            Err(e) => ws.close(4000, "bad message: " + e)
-        }
+        Say? s = try Say.from_json(msg)                  // shared/model.ffx types
+        if s == null { ws.close(4000, "bad message"); return }
+        app.broadcast("lobby", to_json(Line(s.name, s.text)).to_string())
     }
     override void on_close(WebSocket ws, int code, string reason) { ... }
 }
@@ -195,8 +194,8 @@ app.use_csrf()                                 // POST/PUT/PATCH/DELETE need the
 app.use_rate_limit(100, 60000)                 // per client IP; 429 + Retry-After
 app.use_cors(["https://app.example.com"])      // preflight + headers; ["*"] for any origin
 app.post("/login", req -> {
-    Row u = db.query_one("SELECT * FROM users WHERE name = ?", [name])?...
-    if !verify_password(password, u.get_string("hash")) { return Response.error(401, "no") }
+    Row? u = db.query_one("SELECT * FROM users WHERE name = ?", [name])
+    if u == null || !verify_password(password, u.get_string("hash")) { throw HttpError(401, "wrong name or password") }
     req.session.set("user", name)              // req.session.get/has/remove/clear
     return Response.redirect("/")
 })
@@ -205,8 +204,8 @@ app.post("/login", req -> {
 
 The session lives in the cookie itself (base64url JSON + expiry, signed), so it needs no
 server storage and works across server processes; keep it small (about 4 KB). Cookies are
-`HttpOnly; SameSite=Lax`, plus `Secure` over HTTPS or with `app.cookie_secure = true` (behind
-a TLS proxy). Store only password hashes from `hash_password` (argon2id).
+`HttpOnly; SameSite=Lax`, plus `Secure` over HTTPS. Behind a proxy that does the HTTPS, call
+`app.behind_proxy()`. Store only password hashes from `hash_password` (argon2id).
 
 ## Testing
 
@@ -223,12 +222,12 @@ PostgreSQL (with `FIREFLY_PG_URL`).
 
 ## Limitations
 
-* No streaming bodies, no request cancellation or timeouts in the browser (native requests
+* `fetch` hands over whole bodies, and can't cancel a request or limit its time in the browser (native requests
   time out after 60 s). WebSockets: no subprotocols or extensions (no permessage-deflate);
   browsers cannot set handshake headers (use cookies or a token in the URL).
 * `firefly dev` restarts the server when its code changes, so what it holds in memory is lost
   (the example keeps its data in SQLite).
 * Derived JSON uses the static type of class values (subclass fields are not included) and
-  ignores custom `to_json` methods of nested types.
+  uses the fields of nested types, not their own `to_json`.
 * The client must be a program that works on the wasm target (no threads, sockets or SQLite
   in the browser — those belong on the server).

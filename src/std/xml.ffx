@@ -210,6 +210,7 @@ class __XmlReader {
                     if open.len() == 0 { root = done; break }
                 } else if here("<!--") { comment() }
                 else if here("<![CDATA[") {
+                    if open.len() == 0 { throw bad("expected an element, found text") }
                     at += 9
                     int from = at
                     int end = skip("]]>", "the CDATA part")

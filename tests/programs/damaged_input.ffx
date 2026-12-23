@@ -1,0 +1,9 @@
+// found by tests/fuzz.sh
+print(try parse_xml("<![CDATA[c]]><a/>"))
+try { parse_xml("<![CDATA[c]]>") } catch (ParseError e) { print(e.message) }
+try { parse_yaml("? ".repeat(40) + "k\n") } catch (ParseError e) { print(e.message) }
+print(parse_yaml("? ? ? k\n: 1\n").to_string())
+// very deep
+for f in [(string t) -> { parse_xml("<a>".repeat(100000) + "</a>".repeat(100000)).to_string() }, t -> { parse_json("[".repeat(100000) + "]".repeat(100000)) }, t -> { parse_toml("a = " + "[".repeat(100000) + "]".repeat(100000)) }] {
+    try { f(""); print("read") } catch e { print(type_name(e), e.message) }
+}

@@ -1,7 +1,7 @@
 # Simple windows
 
-The original, simpler API (still supported):
-
+A small interface that is drawn again on every frame. For anything larger use the
+[component UI](ui.md).
 
 ```firefly
 int count = 0

@@ -10,7 +10,9 @@ monomorphization) → typed IR (HIR) → { Cranelift JIT | Cranelift object | C 
 * Memory is managed by a conservative, non-moving, incremental mark-sweep garbage collector
   (scans stacks and registers; x86-64 and ARM64); see "Memory and GC" below. There is no
   borrow checker — the GC makes one unnecessary.
-* Threads are OS threads running in parallel. The collector's short stop-the-world steps use
+* `Thread` is a thread of the system, and they run in parallel. Light tasks (`go_light`, `spawn_light`)
+  are far cheaper: a stack of their own each, run by a few system threads, and put aside while
+  they wait for the network, a lock, a channel or a sleep. The collector's short stop-the-world steps use
   safepoints: compiled code polls a global flag at loop back-edges and at returns after calls
   (one load and a never-taken branch), and threads waiting in `join`, a lock, a channel,
   `sleep_ms` or a blocking OS call are in a *safe region* and need not stop. Each thread
@@ -21,6 +23,10 @@ monomorphization) → typed IR (HIR) → { Cranelift JIT | Cranelift object | C 
   the program stops with `deadlock: all threads are blocked`. Closures copy captured locals they
   do not themselves assign, so share state between threads through objects, arrays or
   `Atomic`s rather than plain local variables.
+* Exceptions are ordinary return values underneath: a method marked `throws` returns its value or the
+  exception. Runtime errors (a bad index, a failed cast) unwind the stack.
+* Whole-number arithmetic uses the processor's overflow flag; where the compiler can prove that nothing overflows, such as
+  a loop counter below a length, the check is left out.
 * Units of measure are checked then erased, so they cost nothing at run time.
 * The runtime is a small Rust crate (`rt/`) linked into every native binary; `firefly build`
   needs no Rust at run time, only a C compiler as the linker.
@@ -49,7 +55,7 @@ takes ~100 MB peak RSS instead of ~785 MB. Lists still use 8-byte slots.
 ## Memory and GC
 
 Firefly has a **conservative, non-moving, incremental mark-and-sweep collector** built for
-programs that must not stutter: games at 60–120 fps, interactive apps, servers.
+programs that must not stutter: servers, interactive apps, anything that draws.
 
 * **Heap**: segregated size classes in 64 KiB blocks plus a page table, so the "is this word a
   pointer?" test of conservative scanning is O(1). Each thread allocates from its own blocks (a
@@ -129,7 +135,7 @@ force spills. On AArch64 it is an ordinary call.
 executable under four settings: a 4 KiB threshold, a 1-byte threshold (every allocation through
 the collector), tiny marking slices (`FIREFLY_GC_SLICE_BYTES=64`, so marking is active almost
 all the time), and stop-the-world mode, all with freed memory poisoned (`FIREFLY_GC_POISON=1`).
-That is 448 runs. `tests/programs/gc_barrier.ffx` is a barrier torture test: four threads move
+That is about 700 runs. `tests/programs/gc_barrier.ffx` is a barrier torture test: four threads move
 objects between array slots, fields, list elements, map values and globals while marking runs,
 in exactly the pattern that loses objects without a barrier. It crashes with
 `FIREFLY_GC_NO_BARRIER=1` and passes with the barrier. It is also part of `tests/parallel_stress.sh`.
@@ -149,9 +155,9 @@ rt-c/             the runtime in C (WebAssembly and cross targets)
 web/              JS glue, page template, browser hosts: ui.js (immediate GUI), app.js
                   (component UI), gfx.js (game engine on WebGL2 + WebAudio)
 editors/vscode/   VS Code extension
-docs/             modules, ui (component UI), ui-protocol, gfx, games, server, fullstack, wasm, cross
-examples/         sample programs: game2d, game3d, platformer/, character3d, notes-app/,
-                  dashboard, website/, chat/, fullstack-todo/, ...
+docs/             the documentation; its examples are run by the tests
+examples/         sample programs: links/ (web service), logstat/ (command-line tool), chat/,
+                  fullstack-todo/, website/, notes-app/, dashboard, platformer/ (game), ...
 tests/            programs/ (golden output), errors/, gfx/ (golden images), *.sh suites:
                   c_backend, wasm, cross, fullstack, server, web_game, ui, parallel_stress, gc_stress
 bench/            benchmarks vs Rust; gc_pause, server_bench.sh + load/

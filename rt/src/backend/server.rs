@@ -530,6 +530,29 @@ fn span(buf: &[u8], sub: &[u8]) -> Span {
     (a as u32, (a + sub.len()) as u32)
 }
 
+/// The size line of a chunk, `1a` or `1a;name=value`. Nothing else is accepted: when a proxy and
+/// this server read a length differently, one request can be hidden in another.
+pub fn chunk_size(line: &[u8]) -> Option<u64> {
+    let digits = line.split(|&b| b == b';').next()?.trim_ascii_end();
+    if digits.is_empty() || digits.len() > 15 || !digits.iter().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    u64::from_str_radix(std::str::from_utf8(digits).ok()?, 16).ok()
+}
+
+/// A length in decimal digits only (`parse` alone would take `+5` too).
+pub fn decimal(v: &[u8]) -> Option<usize> {
+    if v.is_empty() || !v.iter().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    std::str::from_utf8(v).ok()?.parse().ok()
+}
+
+/// Names of headers and methods hold only these.
+fn is_token(name: &[u8]) -> bool {
+    !name.is_empty() && name.iter().all(|&b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
+}
+
 fn parse_head(buf: &[u8], cfg: &Config) -> Result<Option<Head>, (u16, String)> {
     let Some(end) = find(buf, b"\r\n\r\n") else {
         if buf.len() > cfg.max_head {
@@ -541,6 +564,10 @@ fn parse_head(buf: &[u8], cfg: &Config) -> Result<Option<Head>, (u16, String)> {
         return Err((431, "request header too large".into()));
     }
     let head = &buf[..end];
+    let bad = |why: &str| Err((400, why.to_string()));
+    if head.iter().enumerate().any(|(i, &b)| b == 0 || b == b'\n' && (i == 0 || head[i - 1] != b'\r') || b == b'\r' && head.get(i + 1) != Some(&b'\n')) {
+        return bad("a control character or a line end that is not CR LF in the header");
+    }
     let mut at = 0;
     let mut lines = memchr::memchr_iter(b'\n', head).chain(std::iter::once(head.len())).map(|e| {
         let l = &head[at..e];
@@ -552,31 +579,39 @@ fn parse_head(buf: &[u8], cfg: &Config) -> Result<Option<Head>, (u16, String)> {
     let a = parts.next().unwrap_or(b"");
     let b = parts.next().unwrap_or(b"");
     let c = parts.next().unwrap_or(b"");
-    if a.is_empty() || b.is_empty() || !c.starts_with(b"HTTP/1.") {
+    if !is_token(a) || b.is_empty() || c != b"HTTP/1.1" && c != b"HTTP/1.0" {
         return Err((400, format!("malformed request line: {}", String::from_utf8_lossy(first))));
     }
     let mut spans = Vec::with_capacity(32);
     spans.extend([span(buf, a), span(buf, b), if c.is_empty() { (0, 0) } else { span(buf, c) }]);
     for l in lines {
-        if l.is_empty() {
-            continue;
-        }
-        let Some(colon) = memchr::memchr(b':', l) else {
-            return Err((400, "malformed header line".into()));
+        let Some(colon) = memchr::memchr(b':', l).filter(|&p| is_token(&l[..p])) else {
+            return bad("malformed header line");
         };
-        spans.push(span(buf, l[..colon].trim_ascii()));
+        spans.push(span(buf, &l[..colon]));
         spans.push(span(buf, l[colon + 1..].trim_ascii()));
     }
-    let chunked = header(buf, &spans, "transfer-encoding").is_some_and(|v| v.to_ascii_lowercase().windows(7).any(|w| w == b"chunked"));
-    let length = if chunked {
+    // what says where the body ends must be there once, and only one way of saying it
+    let count = |name: &str| spans[3..].chunks_exact(2).filter(|p| part(buf, p[0]).eq_ignore_ascii_case(name.as_bytes())).count();
+    let (hosts, lengths, encodings) = (count("host"), count("content-length"), count("transfer-encoding"));
+    if hosts > 1 || hosts == 0 && c == b"HTTP/1.1" {
+        return bad("a request needs one Host header");
+    }
+    if lengths + encodings > 1 {
+        return bad("more than one length for the body");
+    }
+    let length = if encodings == 1 {
+        if c == b"HTTP/1.0" {
+            return bad("HTTP/1.0 has no Transfer-Encoding");
+        }
+        if !header(buf, &spans, "transfer-encoding").is_some_and(|v| v.eq_ignore_ascii_case(b"chunked")) {
+            return Err((501, "the only Transfer-Encoding this server reads is chunked".into()));
+        }
         None
     } else {
-        match header(buf, &spans, "content-length") {
-            Some(v) => match std::str::from_utf8(v).ok().and_then(|s| s.trim().parse::<usize>().ok()) {
-                Some(n) => Some(n),
-                None => return Err((400, "bad Content-Length".into())),
-            },
-            None => Some(0),
+        match header(buf, &spans, "content-length").map(decimal) {
+            Some(None) => return bad("bad Content-Length"),
+            n => Some(n.flatten().unwrap_or(0)),
         }
     };
     let streamed = length != Some(0) && !cfg.streamed.is_empty() && cfg.streams(a, b);
@@ -598,10 +633,8 @@ fn parse_chunked(buf: &[u8], mut at: usize, max: usize) -> Result<Option<(Vec<u8
             }
             return Ok(None);
         };
-        let line = String::from_utf8_lossy(&buf[at..at + le]);
-        let size_txt = line.split(';').next().unwrap_or("").trim().to_string();
-        let Ok(size) = usize::from_str_radix(&size_txt, 16) else {
-            return Err((400, format!("bad chunk size '{size_txt}'")));
+        let Some(size) = chunk_size(&buf[at..at + le]).and_then(|n| usize::try_from(n).ok()) else {
+            return Err((400, "bad chunk size".into()));
         };
         at += le + 2;
         if size == 0 {
@@ -619,6 +652,9 @@ fn parse_chunked(buf: &[u8], mut at: usize, max: usize) -> Result<Option<(Vec<u8
         }
         if buf.len() < at + size + 2 {
             return Ok(None);
+        }
+        if &buf[at + size..at + size + 2] != b"\r\n" {
+            return Err((400, "a chunk is longer than its size".into()));
         }
         body.extend_from_slice(&buf[at..at + size]);
         at += size + 2;
@@ -1338,6 +1374,11 @@ impl Loop {
                     break;
                 }
                 let data = n.min((u.chunk as usize).saturating_sub(2));
+                let end = &b"\r\n"[2 - ((u.chunk - data as u64).min(2) as usize)..];
+                if n > data && b[data..n] != end[..n - data] {
+                    bad = Some("a chunk is longer than its size");
+                    break;
+                }
                 u.flow.arrived(&b[..data]);
                 u.got += data as u64;
                 u.chunk -= n as u64;
@@ -1355,8 +1396,7 @@ impl Loop {
                 u.done = p == 0;
                 continue;
             }
-            let size = std::str::from_utf8(&b[..p]).ok().and_then(|l| u64::from_str_radix(l.split(';').next().unwrap_or("").trim(), 16).ok());
-            match size {
+            match chunk_size(&b[..p]) {
                 None => bad = Some("bad chunk size"),
                 Some(n) if n > u.max - u.got.min(u.max) => bad = Some("body too large"),
                 Some(0) => u.tail = true,
@@ -2283,6 +2323,34 @@ mod tests {
     #[test]
     fn request_parsing() {
         let cfg = Config::from(&[1000]);
+        // what a proxy might read in another way
+        for (head, code) in [
+            ("Content-Length: 5\r\nTransfer-Encoding: chunked", 400),
+            ("Content-Length: 5\r\nContent-Length: 6", 400),
+            ("Content-Length: +5", 400),
+            ("Content-Length: 5, 5", 400),
+            ("Content-Length: ", 400),
+            ("Transfer-Encoding: xchunked", 501),
+            ("Transfer-Encoding: chunked, identity", 501),
+            ("Transfer-Encoding : chunked", 400),
+            (" folded: x", 400),
+            ("A: b\nContent-Length: 5", 400),
+            ("A: b\rContent-Length: 5", 400),
+            ("A: b\0", 400),
+            ("Host: other", 400),
+            ("A\u{e9}: b", 400),
+        ] {
+            let raw = format!("POST / HTTP/1.1\r\nHost: h\r\n{head}\r\n\r\n");
+            assert_eq!(parse_head(raw.as_bytes(), &cfg).err().map(|e| e.0), Some(code), "{head:?}");
+        }
+        for first in ["GET / HTTP/1.1x", "GET / HTTP/1.", "G\tT / HTTP/1.1", "GET / x HTTP/1.1", " / HTTP/1.1"] {
+            assert_eq!(parse_head(format!("{first}\r\nHost: h\r\n\r\n").as_bytes(), &cfg).err().map(|e| e.0), Some(400), "{first:?}");
+        }
+        assert!(parse_head(b"GET / HTTP/1.1\r\n\r\n", &cfg).is_err());
+        assert!(parse_head(b"GET / HTTP/1.0\r\n\r\n", &cfg).is_ok());
+        for body in ["+4\r\nWiki\r\n0\r\n\r\n", "4\r\nWikipedia\r\n0\r\n\r\n", "2\r\nab\r\nffffffffffffffff\r\n\r\n", "\r\n\r\n", "0x1\r\na\r\n"] {
+            assert!(parse_chunked(body.as_bytes(), 0, 1000).is_err(), "{body:?}");
+        }
         let raw = b"POST /x?a=1 HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nWiki\r\n5;ext\r\npedia\r\n0\r\n\r\nGET / HTTP/1.1\r\n";
         let h = parse_head(raw, &cfg).unwrap().unwrap();
         assert_eq!(part(raw, h.spans[1]), b"/x?a=1");
@@ -2294,6 +2362,6 @@ mod tests {
         assert!(parse_chunked(&raw[..raw.len() - 25], h.head_len, 1000).unwrap().is_none());
         assert!(parse_head(b"GET / HTTP/1.1\r\nHost: x\r\n", &cfg).unwrap().is_none());
         assert_eq!(parse_head(b"BLAH\r\n\r\n", &cfg).err().unwrap().0, 400);
-        assert_eq!(parse_head(b"POST / HTTP/1.1\r\nContent-Length: 5000\r\n\r\n", &cfg).err().unwrap().0, 413);
+        assert_eq!(parse_head(b"POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 5000\r\n\r\n", &cfg).err().unwrap().0, 413);
     }
 }

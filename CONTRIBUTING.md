@@ -18,9 +18,8 @@ Open an issue before you write code. Say what you are trying to do, how you do i
 the new code would look. Firefly aims for written-out types, little boilerplate, and code a beginner
 can read. A change that breaks existing programs needs a rule in `firefly upgrade <folder>` that converts them.
 
-Good places to start are the [known gaps](README.md#not-included-honest-list) and testing on
-**Windows, macOS and ARM64**, where Firefly does not fully work yet.
-[compatibility.md](docs/compatibility.md#platforms) lists what fails.
+Good places to start are the [known gaps](docs/limits.md), and trying Firefly on systems that
+[compatibility.md](docs/compatibility.md#platforms) calls untested.
 
 ## Build it
 
@@ -54,8 +53,8 @@ A test is a program `tests/programs/name.ffx` next to `name.expected`, which hol
 ## Where things are
 
 The compiler is in `src/`, the standard library in `src/std/` (written in Firefly), the runtime in
-`rt/` (Rust) and `rt-c/` (C, for the browser and cross-compiling). The README has the
-[full layout](README.md#repository-layout).
+`rt/` (Rust) and `rt-c/` (C, for the browser and cross-compiling). There is a
+[full layout](docs/internals.md#repository-layout).
 
 ## Send a pull request
 

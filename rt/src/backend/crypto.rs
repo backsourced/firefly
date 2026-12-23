@@ -88,6 +88,36 @@ pub fn hmac_sha256(key: &[u8], msg: &[u8]) -> Vec<u8> {
     ring::hmac::sign(&k, msg).as_ref().to_vec()
 }
 
+/// AES-256-GCM. The key comes from the secret by HKDF-SHA256.
+fn seal_key(secret: &[u8]) -> ring::aead::LessSafeKey {
+    let salt = ring::hkdf::Salt::new(ring::hkdf::HKDF_SHA256, b"firefly encrypt 1");
+    let prk = salt.extract(secret);
+    let okm = prk.expand(&[b"key"], &ring::aead::AES_256_GCM).expect("the length fits");
+    ring::aead::LessSafeKey::new(ring::aead::UnboundKey::from(okm))
+}
+
+/// Text (URL-safe base64) of: 1, a random nonce of 12 bytes, the encrypted data with its tag.
+pub fn encrypt(data: &[u8], secret: &[u8]) -> Vec<u8> {
+    let nonce: [u8; 12] = random(12).try_into().unwrap();
+    let mut body = data.to_vec();
+    seal_key(secret).seal_in_place_append_tag(ring::aead::Nonce::assume_unique_for_key(nonce), ring::aead::Aad::from([1u8]), &mut body).expect("the data is not too long");
+    let mut all = vec![1u8];
+    all.extend_from_slice(&nonce);
+    all.extend_from_slice(&body);
+    b64_encode(&all, true).into()
+}
+
+pub fn decrypt(text: &[u8], secret: &[u8]) -> Option<Vec<u8>> {
+    let all = b64_decode(text)?;
+    if all.len() < 13 || all[0] != 1 {
+        return None;
+    }
+    let nonce: [u8; 12] = all[1..13].try_into().unwrap();
+    let mut body = all[13..].to_vec();
+    let plain = seal_key(secret).open_in_place(ring::aead::Nonce::assume_unique_for_key(nonce), ring::aead::Aad::from([1u8]), &mut body).ok()?;
+    Some(plain.to_vec())
+}
+
 pub fn random(n: usize) -> Vec<u8> {
     let mut v = vec![0u8; n];
     ring::rand::SystemRandom::new().fill(&mut v).expect("the operating system's random number generator failed");
@@ -254,6 +284,16 @@ crate::rt_functions! { table_crypto;
             None => 0,
         }
     }
+    fn firefly_crypto_encrypt(data: i64, secret: i64) -> i64 {
+        mk_str(&encrypt(bytes(data), bytes(secret)))
+    }
+    // the data, or null when the text was changed or the secret is another one
+    fn firefly_crypto_decrypt(text: i64, secret: i64) -> i64 {
+        match decrypt(bytes(text), bytes(secret)) {
+            Some(v) => mk_str(&v),
+            None => 0,
+        }
+    }
     fn firefly_crypto_rate_hit(key: i64, limit: i64, window_ms: i64) -> i64 {
         rate_hit(bytes(key), limit, window_ms)
     }
@@ -262,6 +302,22 @@ crate::rt_functions! { table_crypto;
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn encryption() {
+        for data in [&b""[..], b"hello", &[0u8, 255, 10]] {
+            let e = encrypt(data, b"0123456789abcdef");
+            assert_eq!(decrypt(&e, b"0123456789abcdef").unwrap(), data);
+            assert!(decrypt(&e, b"0123456789abcdeF").is_none());
+            assert_ne!(e, encrypt(data, b"0123456789abcdef"));
+            let mut raw = b64_decode(&e).unwrap();
+            for i in 0..raw.len() {
+                raw[i] ^= 1;
+                assert!(decrypt(b64_encode(&raw, true).as_bytes(), b"0123456789abcdef").is_none());
+                raw[i] ^= 1;
+            }
+        }
+        assert!(decrypt(b"", b"x").is_none() && decrypt(b"AQ", b"x").is_none() && decrypt(b"%%", b"x").is_none());
+    }
     #[test]
     fn vectors() {
         assert_eq!(hex(&sha256(b"abc")), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");

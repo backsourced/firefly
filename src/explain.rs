@@ -83,7 +83,7 @@ pub const CODES: &[Explain] = &[
         code: "E0012",
         matches: &["is private"],
         title: "a private item is used from outside",
-        text: "`private` items can only be used inside their own file (or class).\n\nMake the item public (remove `private`) if other files should use it, or call a public\nfunction that uses it.",
+        text: "`private` items can only be used inside their own file (or class).\n\nMake the item public (remove `private`) if other files should use it, or call a public\nfunction that uses it.\n\n  import bank.*\n  print(secret())       // wrong: `private int secret()` in bank.ffx\n  print(balance())      // right: a function that is not private",
     },
     Explain {
         code: "E0013",
@@ -95,31 +95,31 @@ pub const CODES: &[Explain] = &[
         code: "E0014",
         matches: &["defined twice"],
         title: "the same name is defined twice",
-        text: "Two declarations in the same scope have the same name. Rename one, or remove the\nduplicate. (Functions may share a name when their parameter types differ: overloading.)",
+        text: "Two declarations in the same scope have the same name. Rename one, or remove the\nduplicate. (Functions may share a name when their parameter types differ: overloading.)\n\n  int size = 3\n  int size = 4          // wrong\n  size = 4              // right, if the same variable was meant",
     },
     Explain {
         code: "E0015",
         matches: &["no overload"],
         title: "no version of an overloaded function fits the call",
-        text: "The function has several versions (overloads) and none takes these argument types.\nThe error lists the candidates; convert an argument or pick the right version.",
+        text: "The function has several versions (overloads) and none takes these argument types.\nThe error lists the candidates; convert an argument or pick the right version.\n\n  void show(int n) { }\n  void show(string s) { }\n  show([1, 2])          // wrong: neither takes a list\n  show(\"{[1, 2]}\")      // right",
     },
     Explain {
         code: "E0016",
         matches: &["unknown module|cannot find module|no module"],
         title: "an import names a module that is not found",
-        text: "`import game.physics` looks for `game/physics.ffx` next to the file, in the project's\n`src/`, and in dependencies (`firefly.toml`). Check the path and spelling; dependencies are\nadded with `firefly add`.",
+        text: "`import game.physics` looks for `game/physics.ffx` next to the file, in the project's\n`src/`, and in dependencies (`firefly.toml`). Check the path and spelling; dependencies are\nadded with `firefly add`.\n\n  import game.fysics.*  // wrong: there is no game/fysics.ffx\n  import game.physics.* // right",
     },
     Explain {
         code: "E0017",
         matches: &["defined in both"],
         title: "a name comes from two imports",
-        text: "Two `import x.*` bring in the same name. Import the one you mean explicitly\n(`import game.physics.{Body}`) or write the module name (`physics.Body`).",
+        text: "Two `import x.*` bring in the same name. Import the one you mean explicitly\n(`import game.physics.{Body}`) or write the module name (`physics.Body`).\n\n  import cards.*\n  import maps.*\n  Deck d = Deck()       // wrong if both have a Deck\n  import cards.{Deck}   // right: this one is meant",
     },
     Explain {
         code: "E0018",
         matches: &["cannot assign"],
         title: "something is assigned that cannot be changed",
-        text: "The target is a constant, a value-class `self` (methods of a value class get a copy:\nreturn a new value instead), or a temporary (`list[i].x = 1` changes a copy).",
+        text: "The target is a constant, a value-class `self` (methods of a value class get a copy:\nreturn a new value instead), or a temporary (`list[i].x = 1` changes a copy).\n\n  const int LIMIT = 10\n  LIMIT = 20            // wrong\n\n  spots[0].x = 1.0      // wrong for a List of a value class\n  var p = spots[0]\n  p.x = 1.0\n  spots[0] = p          // right",
     },
     Explain {
         code: "E0019",
@@ -131,7 +131,7 @@ pub const CODES: &[Explain] = &[
         code: "E0020",
         matches: &["overrides"],
         title: "an overriding method does not match the parent's",
-        text: "A method that replaces a parent class or interface method must take the same parameters\nand return the same type.",
+        text: "A method that replaces a parent class or interface method must take the same parameters\nand return the same type.\n\n  class Animal { string sound(int times) { return \"\" } }\n  class Dog extends Animal {\n      override string sound() { ... }            // wrong: no parameter\n      override string sound(int times) { ... }   // right\n  }",
     },
     Explain {
         code: "E0021",
@@ -191,7 +191,7 @@ pub const CODES: &[Explain] = &[
         code: "E0030",
         matches: &["can only be used inside a loop"],
         title: "`break` or `continue` outside a loop",
-        text: "`break` leaves a loop and `continue` starts its next round, so they only make sense inside\n`for` or `while`. To leave a function use `return`.",
+        text: "`break` leaves a loop and `continue` starts its next round, so they only make sense inside\n`for` or `while`. To leave a function use `return`.\n\n  if done { break }                  // wrong outside a loop\n  while true { if done { break } }   // right",
     },
     Explain {
         code: "E0031",
@@ -215,19 +215,19 @@ pub const CODES: &[Explain] = &[
         code: "E0034",
         matches: &["is final"],
         title: "something marked `final` is extended or replaced",
-        text: "`final` on a class means no other class may extend it; on a method, that subclasses may not\nreplace it. Remove `final` if that was not intended, or hold the object in a field instead\nof extending its class.",
+        text: "`final` on a class means no other class may extend it; on a method, that subclasses may not\nreplace it. Remove `final` if that was not intended, or hold the object in a field instead\nof extending its class.\n\n  final class Money { }\n  class Euro extends Money { }       // wrong\n  class Euro { Money amount }        // right",
     },
     Explain {
         code: "E0035",
         matches: &["is protected"],
         title: "a protected member is used from outside",
-        text: "`protected` members can be used by the class itself and by classes that extend it, not by\nother code. Call a public method of the class instead.",
+        text: "`protected` members can be used by the class itself and by classes that extend it, not by\nother code. Call a public method of the class instead.\n\n  class Account { protected int balance = 0 }\n  Account().balance     // wrong\n  // right: a public method in Account, such as `int show() { return balance }`",
     },
     Explain {
         code: "E0036",
         matches: &["there is nothing to override"],
         title: "`override` has no matching parent method",
-        text: "No parent class has a method of this name, so nothing is replaced. Check the spelling and the\n`extends` part of the class, or remove `override`.",
+        text: "No parent class has a method of this name, so nothing is replaced. Check the spelling and the\n`extends` part of the class, or remove `override`.\n\n  class Dog extends Animal {\n      override string sond() { ... }   // wrong: the parent has `sound`\n      override string sound() { ... }  // right\n  }",
     },
     Explain {
         code: "E0037",
@@ -263,25 +263,25 @@ pub const CODES: &[Explain] = &[
         code: "E0042",
         matches: &["unknown bound"],
         title: "a generic constraint names something unknown",
-        text: "After `T extends` write a class, an interface, or one of the built-in groups\n`Number`, `Integer` and `Ordered`.",
+        text: "After `T extends` write a class, an interface, or one of the built-in groups\n`Number`, `Integer` and `Ordered`.\n\n  T total<T extends Numeric>(List<T> xs) { ... }   // wrong\n  T total<T extends Number>(List<T> xs) { ... }    // right",
     },
     Explain {
         code: "E0043",
         matches: &["has no item named"],
         title: "a module does not contain that name",
-        text: "The module was found, but nothing in it has this name. Check the spelling, and that the item\nis not `private` in its file.",
+        text: "The module was found, but nothing in it has this name. Check the spelling, and that the item\nis not `private` in its file.\n\n  import shop.{Cart, Prize}   // wrong: shop.ffx has `Price`\n  import shop.{Cart, Price}   // right",
     },
     Explain {
         code: "E0044",
         matches: &["unsafe { }"],
         title: "a raw-memory operation outside `unsafe`",
-        text: "Raw memory is not checked by Firefly, so it must be marked. Put the code in an\n`unsafe { }` block, or use an array or list, which are checked.",
+        text: "Raw memory is not checked by Firefly, so it must be marked. Put the code in an\n`unsafe { }` block, or use an array or list, which are checked.\n\n  store_byte(p, 65)             // wrong\n  unsafe { store_byte(p, 65) }  // right",
     },
     Explain {
         code: "E0045",
         matches: &["`?` on"],
         title: "`?` is used in a function that cannot pass the failure on",
-        text: "`?` returns early with the `None` or `Err`, so the function itself must return an `Option` or\n`Result`. Otherwise handle it here, for example with `.unwrap_or(default)` or `match`.",
+        text: "`?` returns early with the `None` or `Err`, so the function itself must return an `Option` or\n`Result`. Otherwise handle it here, for example with `.unwrap_or(default)` or `match`.\n\n  int first(List<int> xs) { return xs.first()? }            // wrong\n  int first(List<int> xs) { return xs.first().unwrap_or(0) }  // right",
     },
     Explain {
         code: "E0046",
@@ -291,9 +291,9 @@ pub const CODES: &[Explain] = &[
     },
     Explain {
         code: "E0047",
-        matches: &["map keys must be"],
+        matches: &["can't be the type of map keys", "can't be a map key", "it also needs `int hash()`", "used as a map key"],
         title: "this type cannot be a map key",
-        text: "Keys can be `int`, `bool`, `string` or a value class of numbers. `float` is not allowed because\nrounding makes equal-looking numbers differ; use the number as text or rounded to an int.",
+        text: "Keys are found by comparing them, so equal keys must stay equal. Text, whole numbers, tuples, data\nclasses, enums and lists of these can be keys. `float` can't: rounding makes equal-looking numbers\ndiffer. A class with its own `equals` also needs `int hash()`.\n\n  Map<float, string> m = {}     // wrong\n  Map<int, string> m = {}       // right: for example the number in cents",
     },
     Explain {
         code: "E0048",
@@ -303,9 +303,9 @@ pub const CODES: &[Explain] = &[
     },
     Explain {
         code: "E0049",
-        matches: &["a for loop has no parentheses", "there is no `a ? b : c`", "there are no map literals"],
+        matches: &["a for loop has no parentheses", "there is no `a ? b", "there is no `switch", "there is no `do`", "there is no `++", "there is no `--", "there is no `foreach", "there is no `x in", "there is no `el", "there is no `&` for variables", "a `for` goes over a range", "a function starts with the type it returns"],
         title: "syntax from another language",
-        text: "A few forms from Java, C# or JavaScript are written differently.\n\n  for (x in items) { }          // wrong\n  for x in items { }            // right\n  int m = a > b ? a : b         // wrong\n  int m = if a > b { a } else { b }   // right\n  var ages = {\"Ann\": 31}        // wrong\n  Map<string, int> ages = Map<string, int>()\n  ages[\"Ann\"] = 31              // right",
+        text: "A few forms from Java, C# or JavaScript are written differently.\n\n  for (x in items) { }          // wrong\n  for x in items { }            // right\n  int m = a > b ? a : b         // wrong\n  int m = if a > b { a } else { b }   // right\n  i++                           // wrong\n  i += 1                        // right\n  switch (n) { case 1: a(); }   // wrong\n  match n { 1 => a(), _ => b() }      // right\n  let n = 3                     // wrong\n  int n = 3                     // right",
     },
 ];
 

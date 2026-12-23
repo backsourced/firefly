@@ -29,24 +29,24 @@ Vec3[] ps = new Vec3[1000]   // one flat block of 3000 doubles, not 1000 objects
 ps[7].y += 1.0               // array elements (and object fields) are updated in place
 ```
 
-A plain `struct` keeps its reference semantics (every existing program behaves as before); a
-`value struct` is copied on assignment, on passing and on returning. Locals, parameters and
+An object of a `class` or `data class` is shared: two variables can mean the same one. A
+`value class` is copied on assignment, on passing and on returning. Locals, parameters and
 results live in registers — Cranelift gets one SSA value per field (scalar replacement), the C
 backend real C locals and small result structs — so vector maths allocates nothing. Value fields
 of classes and structs and elements of arrays are stored **inline** (the collector does not scan
 them unless a field is a reference; a value holding a `string` keeps it visible to the GC).
 Operators (`add`, `sub`, `mul`, ...), `==`, printing, derived JSON, reflection, generics
 (`List<Vec3>`, `Map<string, Vec2>`), closures, channels, exceptions and units in fields all work;
-a reference-free value struct can be a **map key** (hashed bytewise).
+a value class without references can be a **map key**.
 
-* **`self` is passed by value**: a method gets a copy, so `self.x = ...` is a compile error —
-  return a new value instead (`Vec2 with_x(self, float x) { return Vec2(x, self.y) }`).
+* **A method gets a copy**, so `this.x = ...` is a compile error. Return a new value instead:
+  `Vec2 with_x(float x) { return Vec2(x, y) }`.
 * A field can be assigned through a *place* only — a variable, a field of an object, an array
   element (also nested: `body.pos.x += 1.0`, `rects[i].lo.y = 0.0`). `list[i].x = 1` would
   change a temporary copy and is rejected (`var t = list[i]; t.x = 1; list[i] = t`).
 * In `List`/`Map` elements, `Option`/tuple/enum payloads and closure captures a value is held
   as an immutable boxed copy (one allocation when stored, none when read back into a local).
-* At most 31 scalar fields (nested values counted); a value struct cannot contain itself.
+* At most 31 simple fields (nested values counted); a value class cannot contain itself.
 
 **`std/math3d.ffx`** (always available) provides `Vec2 Vec3 Vec4 Quat Mat4 Color` as value
 types with the usual operations: `+ - * /`, `dot cross length normalize lerp distance reflect
@@ -68,5 +68,29 @@ print(debug(Point(1.0, 2.0)), s.to_map())    // Point { x: 1.0, y: 2.0 }  {"labe
 `type_name` gives the dynamic class of objects; `get_field(x, "r")` (typed by the expected
 type) and `set_field(x, "r", 5.0)` read and write by name. Everything is generated at compile time
 from the static type (an `is` chain over the possible classes for class/interface values), so
-programs that do not use reflection pay nothing. Printing an object without `to_string()` now
-shows its fields like `debug`.
+programs that do not use reflection pay nothing. Printing an object without `to_string()` shows its
+fields like `debug`.
+
+## Units
+
+```firefly
+float<km> way = 5.0 km
+float<hour> time = 0.5 hour
+print((way / time).show(km / hour))
+// prints:
+// 10.0 km/hour
+```
+
+`5.0 km + 1.0 s` doesn't compile. Your own units: `unit parsec = 3.0857e16 m`. The check happens while compiling,
+so units cost nothing when the program runs.
+
+## Derivatives
+
+```firefly
+// f(x, y) = x² y + sin(y), how it changes with x and with y at (2, 0)
+print(gradient(v -> v[0] * v[0] * v[1] + sin(v[1]), [2.0, 0.0]))
+// prints:
+// [0.0, 5.0]
+```
+
+The result is exact, not an estimate from small steps. One calculation at a time: it is not for several threads at once.

@@ -105,7 +105,7 @@ fn read_head<S: Read>(io: &mut S, buf: &mut Vec<u8>, no_body: bool) -> Result<(H
         } else if chunked {
             Body::Chunk(0)
         } else if let Some(v) = header(&headers, "content-length") {
-            match std::str::from_utf8(v).ok().and_then(|s| s.trim().parse().ok()) {
+            match crate::backend::server::decimal(v).map(|n| n as u64) {
                 Some(0) => Body::Done,
                 Some(n) => Body::Length(n),
                 None => return bad("bad Content-Length"),
@@ -143,8 +143,7 @@ fn read_body<S: Read>(io: &mut S, buf: &mut Vec<u8>, body: &mut Body) -> Result<
         Body::Chunk(left) => {
             if *left == 0 {
                 let line = read_line(buf, &mut more)?;
-                let size = line.split(';').next().unwrap_or("").trim();
-                *left = u64::from_str_radix(size, 16).map_err(|_| format!("bad chunk size '{size}'"))?;
+                *left = crate::backend::server::chunk_size(line.as_bytes()).ok_or_else(|| format!("bad chunk size '{}'", line.chars().take(40).collect::<String>()))?;
                 if *left == 0 {
                     // trailers until an empty line
                     while !read_line(buf, &mut more)?.is_empty() {}

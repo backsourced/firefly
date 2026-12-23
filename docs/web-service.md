@@ -24,8 +24,8 @@ app.listen(8080)
 ```
 
 `http://localhost:8080/hello/Ada` answers `{"hello":"Ada"}`. `:name` stands for any text in that place.
-A handler gets a `Request` and gives a `Response`; each request runs on its own light thread, so a handler
-may simply wait for a database. `firefly watch run` starts the program again when you save.
+A handler gets a `Request` and gives a `Response`. Many handlers run at the same time, on several threads, so one may
+simply wait for a database; data that they share needs a [lock](library.md#threads-and-channels). `firefly watch run` starts the program again when you save.
 
 ## 2. The data
 

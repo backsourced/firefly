@@ -167,7 +167,11 @@ class __Toml {
         return out
     }
 
+    int depth = 0
     Json value() throws {
+        depth += 1
+        if depth > 500 { throw bad("too many levels") }
+        defer depth -= 1
         int b = peek()
         if b == 34 { return JStr(if ahead(1) == 34 && ahead(2) == 34 { long_quoted() } else { quoted() }) }
         if b == 39 { return JStr(if ahead(1) == 39 && ahead(2) == 39 { long_literal() } else { literal() }) }

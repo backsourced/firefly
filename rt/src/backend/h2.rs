@@ -450,7 +450,7 @@ impl H2 {
         }
         self.last = id;
         self.chatter = 0;
-        let length = field(&fields, "content-length").map(|v| std::str::from_utf8(v).ok().and_then(|s| s.parse::<u64>().ok()));
+        let length = field(&fields, "content-length").map(|v| super::server::decimal(v).map(|n| n as u64));
         if !valid(&fields, false) || length == Some(None) {
             frame(out, RST, 0, id, &PROTOCOL.to_be_bytes());
             self.was_cut(id);

@@ -34,6 +34,21 @@ string hash_password(string password) {
     return h
 }
 
+/// Encrypts data so that only somebody with the same secret can read it, and nobody can change it
+/// unnoticed (AES-256-GCM). The result is text that fits into a file, a database or an address; the
+/// same data looks different each time. `secret` is long and random, such as `random_token()`
+/// gives; to protect data with a password that people make up, this is too weak.
+string encrypt(string data, string secret) {
+    if secret.byte_len() < 16 { panic("encrypt: the secret must be at least 16 characters") }
+    return __encrypt(data, secret)
+}
+/// What `encrypt` was given. A ValueError if the text was changed or the secret is another one.
+string decrypt(string text, string secret) throws {
+    string data = __decrypt(text, secret)
+    if __is_null(data) { throw ValueError("cannot decrypt: the text was changed, or this is not the secret it was made with") }
+    return data
+}
+
 /// `value.signature` with an HMAC-SHA256 signature (URL-safe base64).
 string sign_value(string value, string secret) { return __sign(value, secret) }
 /// The value of a string made by `sign_value` with the same secret; None if it was altered.
