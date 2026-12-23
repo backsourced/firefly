@@ -170,8 +170,6 @@ DEV=['Implementation','How it works','Architecture','Tests','What was tested']
 hand('content/02-start.md'); hand('content/01-language.md')
 guide('guide-ui','Apps and websites','One set of components for desktop windows, web pages and server-made HTML.','docs/ui.md')
 guide('guide-window','Simple windows','A small window in a few lines, drawn again on every frame.','README.md',start='### Desktop GUI (immediate mode)',end='### Games: GPU engine')
-guide('guide-games','Games','Sound, physics, animation, tilemaps and everything else around the engine.','docs/games.md')
-guide('guide-gfx','Game engine','The window, the game loop, input, and drawing in 2D and 3D.','docs/gfx.md',drop=['.*[Ii]mplementation.*','.*[Rr]untime (boundary|contract|protocol).*','.*[Bb]uiltins.*','.*[Aa]rchitecture.*'])
 guide('guide-services','Servers and databases','HTTP, WebSockets, JSON, SQLite, PostgreSQL and logins.','README.md',start='### Back-end services',end='### C FFI')
 guide('guide-server','Server limits and speed','How the server behaves under load, and what you can tune.','docs/server.md',drop=['Tests'])
 guide('guide-fullstack','Full-stack websites','The browser, the server and the data they share, in one project.','docs/fullstack.md',drop=['Testing'])
@@ -180,7 +178,9 @@ guide('cross-compiling','Cross-compiling','Programs for Windows, macOS and Linux
 guide('debugging','Debugging','Error messages, call stacks, and stepping through a program.','README.md',start='## Errors and debugging',end='## How it works')
 guide('repl','Trying things out','The interactive session: type a line, see the result.','README.md',start='### REPL',end='## Full-stack')
 guide('performance','Speed','Measured against Rust, with what is slower.','README.md',start='## Performance',end='## Memory and GC')
-guide('memory','Memory','How memory is cleaned up without making a game stutter.','README.md',start='## Memory and GC',end='## Platforms')
+guide('memory','Memory','How memory is cleaned up without long pauses.','README.md',start='## Memory and GC',end='## Platforms')
+guide('guide-games','Games','Sound, physics, animation, tilemaps and everything else around the engine.','docs/games.md')
+guide('guide-gfx','Game engine','The window, the game loop, input, and drawing in 2D and 3D.','docs/gfx.md',drop=['.*[Ii]mplementation.*','.*[Rr]untime (boundary|contract|protocol).*','.*[Bb]uiltins.*','.*[Aa]rchitecture.*'])
 
 # ---------------------------------------------------------------- library
 rules=[]

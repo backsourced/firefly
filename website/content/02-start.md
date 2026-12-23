@@ -47,7 +47,7 @@ Add it to your PATH, e.g. in ~/.bashrc or ~/.zshrc:
 
 ```out route="Windows"
 Added C:\Users\you\.firefly\bin to your PATH: open a new terminal to use it.
-Installed firefly 0.9.0 in C:\Users\you\.firefly\bin\firefly.exe
+Installed firefly 0.9.1 in C:\Users\you\.firefly\bin\firefly.exe
 ```
 
 <p data-route="Linux,Mac,Windows">This downloads about 30 MB and checks it before installing it. It needs no administrator rights, and everything goes into the folder <code>.firefly</code> in your home folder.</p>
@@ -86,7 +86,7 @@ cd firefly
 ```
 
 ```out route="Build it yourself"
-Installed firefly 0.9.0 in /home/you/.firefly/bin/firefly
+Installed firefly 0.9.1 in /home/you/.firefly/bin/firefly
 Add this line to ~/.bashrc (or ~/.zshrc), then open a new terminal:
     export PATH="/home/you/.firefly/bin:$PATH"
 ```
@@ -123,7 +123,7 @@ firefly --version
 ```
 
 ```out
-firefly 0.9.0
+firefly 0.9.1
 ```
 
 ## Step: Run your first program
@@ -187,7 +187,7 @@ Hello, world!
 
 ## Step: Set up your editor
 
-In VS Code, open Extensions, choose "Install from VSIX" in the "…" menu, and pick the file `firefly-lang-0.9.0.vsix` from the [releases](https://github.com/backsourced/firefly/releases). You get colours, errors while you type, completion, rename, formatting and a debugger (F5).
+In VS Code, open Extensions, choose "Install from VSIX" in the "…" menu, and pick the file `firefly-lang-0.9.1.vsix` from the [releases](https://github.com/backsourced/firefly/releases). You get colours, errors while you type, completion, rename, formatting and a debugger (F5).
 
 Any other editor that supports language servers can use `firefly lsp`.
 

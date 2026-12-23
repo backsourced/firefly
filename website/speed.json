@@ -1,29 +1,29 @@
 {
- "version": "0.9.0",
+ "version": "0.9.1",
  "date": "2026-12-23",
  "rust": "1.97.0",
- "cpu": "Intel(R) Xeon(R) Processor @ 2.80GHz",
+ "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
  "cores": 4,
  "ms": {
   "fib": [
-   218,
-   329
+   116,
+   291
   ],
   "mandel": [
-   397,
-   411
+   226,
+   223
   ],
   "sieve": [
-   786,
-   767
+   774,
+   780
   ],
   "matmul": [
-   71,
-   55
+   53,
+   39
   ],
   "nbody": [
-   567,
-   282
+   275,
+   154
   ]
  }
 }
