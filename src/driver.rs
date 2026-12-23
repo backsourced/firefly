@@ -6,34 +6,22 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// The standard library: every file in `src/std/`, compiled into the binary as one prelude.
-/// (Add new library files to this list.)
-pub const PRELUDE: &str = concat!(
-    include_str!("std/core.ffx"),
-    "\n",
-    // == std files (one line each) ==
-    include_str!("std/autodiff.ffx"),
-    "\n",
-    include_str!("std/exceptions.ffx"), "\n",
-    include_str!("std/ui.ffx"),
-    "\n",
-    include_str!("std/json.ffx"), "\n",
-    include_str!("std/db.ffx"), "\n",
-    include_str!("std/http.ffx"), "\n",
-    include_str!("std/html.ffx"), "\n",
-    include_str!("std/serde.ffx"), "\n",
-    include_str!("std/web.ffx"), "\n",
-    include_str!("std/math3d.ffx"), "\n",
-    include_str!("std/websocket.ffx"), "\n",
-    include_str!("std/auth.ffx"), "\n",
-    include_str!("std/gfx.ffx"), "\n",
-    include_str!("std/game.ffx"), "\n", include_str!("std/assets.ffx"), "\n", include_str!("std/audio.ffx"), "\n",
-    include_str!("std/physics2d.ffx"), "\n", include_str!("std/physics3d.ffx"), "\n", include_str!("std/model.ffx"), "\n",
-    include_str!("std/gc.ffx"), "\n",
-    include_str!("std/regex.ffx"), "\n", include_str!("std/compress.ffx"), "\n", include_str!("std/time.ffx"), "\n",
-    include_str!("std/csv.ffx"), "\n", include_str!("std/cli.ffx"), "\n",
-    include_str!("std/style.ffx"), "\n", include_str!("std/app.ffx"), "\n", include_str!("std/components.ffx"), "\n",
-);
+macro_rules! std_parts {
+    ($($name:literal)*) => {
+        /// The standard library: every file in `src/std/` in one text (file 1 of every program).
+        pub const PRELUDE: &str = concat!($(include_str!(concat!("std/", $name, ".ffx")), "\n"),*);
+        /// The files it is made of: name and text.
+        const PARTS: &[(&str, &str)] = &[$(($name, include_str!(concat!("std/", $name, ".ffx")))),*];
+    };
+}
+// Add new library files to this list. A program loads only the parts whose names it uses (see
+// stdlib.rs); the first two always.
+std_parts! {
+    "core" "exceptions" "autodiff" "ui" "json" "db" "http" "html"
+    "serde" "web" "math3d" "websocket" "auth" "gfx" "game" "assets"
+    "audio" "physics2d" "physics3d" "model" "gc" "regex" "compress" "time"
+    "csv" "cli" "style" "app" "components"
+}
 /// The native runtime library, gzip-packed by build.rs. A `static`, not a `const`: rustc copies
 /// a `const` into every place that uses it.
 static RT_LIB: &[u8] = include_bytes!(env!("FIREFLY_RT_LIB"));
@@ -314,53 +302,41 @@ pub(crate) fn parse_file(src: &str, file: u32, units: &mut HashSet<String>) -> R
     Ok(prog)
 }
 
-/// Parse the prelude, the entry file and (recursively) its imports.
+/// Parse the whole standard library, the entry file and (recursively) its imports.
 pub fn load(entry_key: &str, entry_src: String, fs: &dyn Source) -> Result<Loaded, String> {
-    load_raw(entry_key, entry_src, fs).map_err(|(e, sources)| error::render_all(&sources, e))
+    load_raw(entry_key, entry_src, fs, true).map_err(|(e, sources)| error::render_all(&sources, e))
 }
 
 /// Like `load`, but returns the structured error together with the source table (for tools).
 ///
+/// `whole_std`: with the entire standard library, not only the parts the program seems to use.
 /// Every file is a module (see modules.rs): the entry file and, transitively, the files it
 /// imports are parsed separately and then linked, which resolves names across modules.
-/// The standard library source. `FIREFLY_DEV_STD=<repo>/src/std` reads the files listed in
-/// PRELUDE from disk instead (for working on the standard library without rebuilding).
-fn prelude_text() -> std::borrow::Cow<'static, str> {
-    // FIREFLY_DEV_PRELUDE=file: that whole text is the standard library
-    if let Some(t) = std::env::var("FIREFLY_DEV_PRELUDE").ok().and_then(|p| std::fs::read_to_string(p).ok()) {
-        return std::borrow::Cow::Owned(t);
-    }
-    if let Ok(dir) = std::env::var("FIREFLY_DEV_STD") {
-        let me = include_str!("driver.rs");
-        let start = me.find("pub const PRELUDE").unwrap_or(0);
-        let end = start + me[start..].find(");").unwrap_or(0);
-        let mut out = String::new();
-        for part in me[start..end].split("include_str!(\"std/").skip(1) {
-            let name = &part[..part.find('"').unwrap_or(0)];
-            if let Ok(t) = std::fs::read_to_string(std::path::Path::new(&dir).join(name)) {
-                out.push_str(&t);
-                out.push('\n');
-            }
-        }
-        if !out.is_empty() {
-            return std::borrow::Cow::Owned(out);
-        }
-    }
-    std::borrow::Cow::Borrowed(PRELUDE)
+/// The parts of the standard library. `FIREFLY_DEV_STD=<repo>/src/std` reads them from disk
+/// instead (for working on the library without rebuilding).
+fn std_parts() -> std::borrow::Cow<'static, [(&'static str, &'static str)]> {
+    let Ok(dir) = std::env::var("FIREFLY_DEV_STD") else { return PARTS.into() };
+    let read = |name: &str| std::fs::read_to_string(Path::new(&dir).join(format!("{name}.ffx"))).ok();
+    PARTS.iter().map(|(n, t)| (*n, read(n).map_or(*t, |t| &*t.leak()))).collect()
 }
 
 pub fn load_raw(
     entry_key: &str,
     entry_src: String,
     fs: &dyn Source,
+    whole_std: bool,
 ) -> Result<Loaded, (Vec<error::FireflyError>, Vec<(String, String)>)> {
     // file ids: 0 = entry, 1 = prelude, 2.. = imports
-    let prelude_src = prelude_text();
-    let mut sources: Vec<(String, String)> = vec![(entry_key.to_string(), entry_src.clone()), ("<prelude>".into(), prelude_src.to_string())];
+    let parts = std_parts();
+    let std_text: String = parts.iter().flat_map(|p| [p.1, "\n"]).collect();
+    let mut sources: Vec<(String, String)> = vec![(entry_key.to_string(), entry_src.clone()), ("<prelude>".into(), std_text)];
     let fail = |sources: &Vec<(String, String)>, e: Vec<error::FireflyError>| (e, sources.clone());
 
     let mut units: HashSet<String> = HashSet::new();
-    let prelude = parse_file(&prelude_src, 1, &mut units).map_err(|e| fail(&sources, e))?;
+    let mut wanted = crate::stdlib::Wanted::new(&parts, whole_std);
+    wanted.used_by(&entry_src);
+    let mut std_items = ast::Items::default();
+    load_std(&parts, &mut wanted, &mut std_items, &mut units).map_err(|e| fail(&sources, e))?;
     crate::macros::set_file_name(entry_key);
     let mut program = parse_file(&entry_src, 0, &mut units).map_err(|e| fail(&sources, e))?;
     let base = fs.parent(entry_key);
@@ -377,6 +353,18 @@ pub fn load_raw(
     while next < pending.len() {
         let (from, imp) = pending[next].clone();
         next += 1;
+        // `import std.json`: allowed, but the library is there without it
+        if let Some(part) = imp.path.strip_prefix("std.") {
+            let part = part.split('.').next().unwrap_or(part);
+            let Some(i) = parts.iter().position(|p| p.0 == part) else {
+                let list: Vec<&str> = parts.iter().map(|p| p.0).collect();
+                let what = format!("the standard library has no part '{part}' (it has: {})", list.join(", "));
+                return Err((vec![error::FireflyError::new(imp.line, imp.col, what)], sources.clone()));
+            };
+            wanted.want(i);
+            load_std(&parts, &mut wanted, &mut std_items, &mut units).map_err(|e| fail(&sources, e))?;
+            continue;
+        }
         let dir = fs.parent(&mods[from].key);
         let Some((key, src, member)) = find_import(fs, &dir, &base, &imp, &packages) else {
             let what = if imp.form == ast::ImportForm::File {
@@ -396,6 +384,8 @@ pub fn load_raw(
                 let id = sources.len() as u32;
                 sources.push((key.clone(), src.clone()));
                 crate::macros::set_file_name(&key);
+                wanted.used_by(&src);
+                load_std(&parts, &mut wanted, &mut std_items, &mut units).map_err(|e| fail(&sources, e))?;
                 let mut sub = parse_file(&src, id, &mut units).map_err(|e| fail(&sources, e))?;
                 if let Some(s) = sub.main.first() {
                     let e = error::FireflyError::new(s.line, s.col, "imported files may only contain definitions, not top-level statements");
@@ -415,9 +405,21 @@ pub fn load_raw(
         };
         mods[from].imports.push((imp, idx, member));
     }
-    let items = modules::link(prelude.items, mods, &mut program.main).map_err(|e| fail(&sources, e))?;
+    let items = modules::link(std_items, mods, &mut program.main).map_err(|e| fail(&sources, e))?;
     program.items = items;
     Ok(Loaded { program, sources })
+}
+
+/// Parse the parts of the standard library that are wanted and not there yet.
+fn load_std(parts: &[(&str, &str)], wanted: &mut crate::stdlib::Wanted, items: &mut ast::Items, units: &mut HashSet<String>) -> Result<(), Vec<error::FireflyError>> {
+    for (i, first_line) in wanted.take() {
+        let toks = macros::expand(lexer::lex_at(parts[i].1, 1, first_line, 1).map_err(|e| vec![e])?).map_err(|e| vec![e])?;
+        let mut p = parser::Parser::with_units(toks, std::mem::take(units));
+        let prog = p.parse_program().map_err(|e| if p.errors.is_empty() { vec![e] } else { std::mem::take(&mut p.errors) })?;
+        *units = p.unit_names().clone();
+        items.merge(prog.items);
+    }
+    Ok(())
 }
 
 /// Find the file an import names: (key, source, member) where `member` is set when
@@ -532,6 +534,7 @@ fn resolve_links(items: &mut ast::Items, dir: &str, fs: &dyn Source) {
     }
 }
 
+/// Check a loaded program.
 pub fn check_loaded(l: Loaded) -> Result<hir::Program, String> {
     let Loaded { program, sources } = l;
     let mut prog = check::check_program_all(program).map_err(|es| error::render_all(&sources, es))?;
@@ -539,17 +542,49 @@ pub fn check_loaded(l: Loaded) -> Result<hir::Program, String> {
     Ok(prog)
 }
 
+/// Load and check a program. It gets the parts of the standard library whose names occur in it;
+/// if that does not work out, everything is done again with the whole library, so that this
+/// saving can never be the reason for an error.
+pub fn compile(entry_key: &str, entry_src: String, fs: &dyn Source) -> Result<hir::Program, String> {
+    if let Ok(Loaded { program, sources }) = load_raw(entry_key, entry_src.clone(), fs, false) {
+        match quietly(|| check::check_program_all(program)) {
+            Ok(Ok(mut prog)) => {
+                prog.dbg.files = sources.iter().map(|(n, _)| n.clone()).collect();
+                return Ok(prog);
+            }
+            Ok(Err(e)) if std::env::var_os("FIREFLY_DEV_PARTS").is_some() => {
+                eprintln!("{entry_key}: checked again with the whole library: {}", e[0].msg);
+            }
+            _ => {}
+        }
+    }
+    check_loaded(load(entry_key, entry_src, fs)?)
+}
+
+/// Run `f`, turning a panic into an error without a word.
+fn quietly<T>(f: impl FnOnce() -> T) -> std::thread::Result<T> {
+    let hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(|_| {}));
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+    std::panic::set_hook(hook);
+    r
+}
+
 /// Compile a file on disk (searching the enclosing project's source/dependency directories).
 pub fn compile_file(path: &Path) -> Result<hir::Program, String> {
-    let l = load_file(path)?;
-    check_loaded(l)
+    let (key, src, fs) = open_file(path)?;
+    compile(&key, src, &fs)
 }
 
 pub fn load_file(path: &Path) -> Result<Loaded, String> {
+    let (key, src, fs) = open_file(path)?;
+    load(&key, src, &fs)
+}
+
+fn open_file(path: &Path) -> Result<(String, String, DiskSource), String> {
     let src = std::fs::read_to_string(path).map_err(|e| format!("cannot read '{}': {e}", path.display()))?;
     let key = display_path(&path.canonicalize().unwrap_or_else(|_| path.to_path_buf()));
-    let fs = DiskSource { search: crate::project::search_dirs(path) };
-    load(&key, src, &fs)
+    Ok((key, src, DiskSource { search: crate::project::search_dirs(path) }))
 }
 
 // ------------------------------------------------------------ native building

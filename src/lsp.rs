@@ -356,7 +356,7 @@ impl Server {
         let key = path.canonicalize().map(|p| driver::display_path(&p)).unwrap_or_else(|_| driver::display_path(&path));
         let fs = Overlay { docs: &self.docs, disk: DiskSource { search: project::search_dirs(&path) } };
         let mut errs: Vec<(FireflyError, Vec<(String, String)>)> = Vec::new();
-        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match driver::load_raw(&key, text.clone(), &fs) {
+        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match driver::load_raw(&key, text.clone(), &fs, true) {
             Err((es, srcs)) => (es, srcs, None),
             Ok(l) => {
                 let srcs = l.sources.clone();

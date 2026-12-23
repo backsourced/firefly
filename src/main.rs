@@ -30,6 +30,7 @@ mod faults;
 mod generators;
 mod gpromote;
 mod specialize;
+mod stdlib;
 mod explain;
 mod lint;
 mod watch;
