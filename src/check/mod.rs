@@ -231,6 +231,8 @@ pub struct Checker {
     /// the last throwing lambda had an expression without a value as its body
     pub lambda_void: bool,
     pub shared_vars: HashSet<crate::astwalk::DeclKey>,
+    /// The type expected of the call at this address, until its signature is known.
+    pub call_hint: Option<(usize, Ty)>,
     pub globals: HashMap<String, usize>,
     pub global_tys: Vec<Ty>,
     pub st: State,
@@ -301,6 +303,7 @@ impl Checker {
             gstatic_inits: Vec::new(),
             lambda_void: false,
             shared_vars: HashSet::new(),
+            call_hint: None,
             globals: HashMap::new(),
             global_tys: Vec::new(),
             st: State::new(HashMap::new()),
@@ -794,8 +797,8 @@ impl Checker {
                     _ => {
                         if let Some(d) = self.adts.get(name).cloned() {
                             need(d.generics.len(), &targs)?;
-                            if name == "__Throws" && targs[0] == Ty::Void {
-                                targs[0] = Ty::Bool; // `void f() throws` yields bool internally
+                            for t in targs.iter_mut().filter(|t| **t == Ty::Void) {
+                                *t = Ty::Bool; // `void f() throws` and `Thread<void>` hold a bool internally
                             }
                             Ok(Ty::Adt(name.clone(), targs))
                         } else {

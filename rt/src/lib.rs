@@ -81,6 +81,14 @@ pub mod trace;
 pub(crate) mod fault;
 pub mod prof;
 #[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod wait;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod sock;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod files;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod process;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod net;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod db;
@@ -118,6 +126,12 @@ pub fn table() -> Vec<RtFn> {
     v.extend(ffi::table_ffi());
     #[cfg(not(target_arch = "wasm32"))]
     v.extend(net::table_net());
+    #[cfg(not(target_arch = "wasm32"))]
+    v.extend(sock::table_sock());
+    #[cfg(not(target_arch = "wasm32"))]
+    v.extend(files::table_files());
+    #[cfg(not(target_arch = "wasm32"))]
+    v.extend(process::table_process());
     #[cfg(not(target_arch = "wasm32"))]
     v.extend(db::table_db());
     #[cfg(not(target_arch = "wasm32"))]

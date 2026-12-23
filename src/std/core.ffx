@@ -938,7 +938,7 @@ data class Thread<T> {
 }
 
 /// Runs `f` on a new thread; `join()` returns its result, or throws what `f` threw.
-Thread<T> spawn<T>(fn() -> T f) {
+Thread<T> spawn<T>(fn() -> T throws f) {
     List<T> slot = List<T>()
     List<Exception> failed = List<Exception>()
     int id = __thread_spawn(() -> {
@@ -982,7 +982,7 @@ class LightTask<T> {
 /// have 100,000 of them waiting. `sleep_ms`, channels, `select`, locks, `join` and sockets let the
 /// other tasks go on meanwhile. For long computations use `spawn`: a light task that computes
 /// without waiting holds up others.
-LightTask<T> spawn_light<T>(fn() -> T f) {
+LightTask<T> spawn_light<T>(fn() -> T throws f) {
     List<T> slot = List<T>()
     List<Exception> failed = List<Exception>()
     int id = __task_spawn(() -> {

@@ -1472,6 +1472,12 @@ unsafe fn list_raw(l: i64) -> Vec<i64> {
     (0..n as usize).map(|i| *data.add(i)).collect()
 }
 
+/// The settings behind a handle of `firefly_net_srv_tls`.
+pub(crate) fn tls_server_config(handle: i64) -> Option<Arc<rustls::ServerConfig>> {
+    let i = usize::try_from(handle).ok()?.checked_sub(1)?;
+    TLS_CFGS.lock().unwrap_or_else(|e| e.into_inner()).get(i).cloned()
+}
+
 fn load_tls(cert: &str, key: &str) -> Result<rustls::ServerConfig, String> {
     use rustls::pki_types::pem::PemObject;
     use rustls::pki_types::{CertificateDer, PrivateKeyDer};
@@ -1549,7 +1555,7 @@ crate::rt_functions! { table_server;
     // handle from firefly_net_srv_tls; `cfg` is the list of limits (see Config::from).
     fn firefly_net_srv_start(listener: i64, tls: i64, cfg: i64) -> i64 {
         let cfg = Config::from(&unsafe { list_raw(cfg) });
-        let Some(std_l) = crate::net::take_listener(listener) else {
+        let Some(std_l) = crate::sock::take_listener(listener) else {
             set_err("not a listening socket");
             return -1;
         };

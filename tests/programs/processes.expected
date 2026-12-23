@@ -1,0 +1,21 @@
+0 true hello  there "quoted" $HOME;ls true
+3 out err
+3 the program failed with exit code 3: err
+from me
+value /
+true 500000
+cannot start 'no-such-program-here': no program of this name was found
+cannot start 'ls': there is no folder '/no/such'
+'sleep' was stopped: it took longer than 100 ms true
+before
+shown
+2
+true true
+one
+two three
+["rest", "of it"]
+true 0 false
+true
+143
+[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+true

@@ -270,9 +270,13 @@ impl Checker {
             ExprKind::Path(p) => self.check_path(p, e, hint),
             ExprKind::Unary(op, x) => self.check_unary(*op, x, e, hint),
             ExprKind::Binary(op, a, b) => self.check_binary(*op, a, b, e),
-            ExprKind::Call { callee, args } => self.check_call(callee, args, e, hint),
+            ExprKind::Call { callee, args } => {
+                self.call_hint = hint.map(|h| (e as *const Expr as usize, h.clone()));
+                self.check_call(callee, args, e, hint)
+            }
             ExprKind::MethodCall { recv, name, args } => {
                 self.null_discard = matches!(want, Want::Discard) && matches!(recv.kind, ExprKind::Try(_));
+                self.call_hint = hint.map(|h| (e as *const Expr as usize, h.clone()));
                 self.check_method_call(recv, name, args, e)
             }
             ExprKind::Field(o, n) => self.check_field(o, n, e),
@@ -904,6 +908,16 @@ impl Checker {
         name: &str,
     ) -> Result<TExpr> {
         let (targs, ptys, ret) = self.decl_sig(decl, impl_vars)?;
+        // the expected type can say what the arguments (lambdas, above all) are about:
+        // `Queue<Job> q = Queue.ordered((a, b) -> a.urgent)`
+        if let Some((_, want)) = self.call_hint.take().filter(|(at, _)| *at == e as *const Expr as usize) {
+            let got = self.is_throws_ty(&ret).unwrap_or_else(|| ret.clone());
+            if let (Ty::Adt(a, _), Ty::Adt(b, _)) = (self.shallow(&got), self.shallow(&want)) {
+                if a == b && super::zonk::has_var(&got) {
+                    self.try_unify(&got, &want);
+                }
+            }
+        }
         let pnames: Vec<String> = self.fns[decl].item.params.iter().map(|p| p.name.clone()).collect();
         let skip = recv.is_some() as usize;
         let mut xs = Vec::new();

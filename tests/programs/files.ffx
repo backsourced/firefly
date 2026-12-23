@@ -1,0 +1,110 @@
+// Folders, information, open files, paths and finding files.
+string d = create_temp_dir()
+defer { delete_dir(d, contents: true) }
+print(dir_exists(d), file_info(d).is_dir, list_dir(d).len())
+
+// folders and whole files
+create_dir(join_path(d, "a", "b", "c"))
+create_dir(join_path(d, "a"))
+write_file(d + "/a/one.txt", "1")
+write_file(d + "/a/b/two.txt", "22")
+write_file(d + "/a/b/c/three.md", "333")
+write_file(d + "/a/.hidden", "h")
+print(list_dir(d + "/a"))
+FileInfo i = file_info(d + "/a/b/two.txt")
+print(i.name(), i.size, i.is_file, i.is_dir, i.is_link)
+print(abs(unix_time_ms() - i.modified_ms) < 60000, i.modified().year() >= 2024)
+
+// copies and moves
+copy_file(d + "/a/one.txt", d + "/copy.txt")
+copy_file(d + "/copy.txt", d + "/copy.txt")
+move_file(d + "/copy.txt", d + "/moved.txt")
+print(read_file(d + "/moved.txt"), file_exists(d + "/copy.txt"))
+copy_dir(d + "/a", d + "/a2")
+print(walk_dir(d + "/a2").map(p -> p.byte_slice(d.byte_len() + 1, p.byte_len())).to_list())
+try { copy_dir(d + "/a", d + "/a/b/x") } catch (IOError e) { print(e.message.contains("into itself")) }
+replace_file(d + "/moved.txt", "new")
+print(read_file(d + "/moved.txt"), list_dir(d))
+
+// finding
+List<string> found(string pattern) { return find_files(d + "/" + pattern).map(p -> p.byte_slice(d.byte_len() + 1, p.byte_len())) }
+print(found("a/**/*.txt"))
+print(found("a/*"), found("a/.*"))
+print(found("**/t*.??"), found("*/one.txt"), found("a/b/two.txt"), found("nothing/*"))
+print(found("a/**"))
+
+// an open file
+File f = File.create(d + "/data.bin")
+f.write("hello ")
+f.write("world\n")
+f.write_line("second")
+print(f.position(), f.size())
+f.close()
+f.close()
+f = File.update(d + "/data.bin")
+print(f.read(5), f.position())
+f.write("_")
+print(f.read_line())
+print(f.read_line(), f.read_line() == null)
+f.seek(-7)
+print(f.read(3), f.read(100).byte_len(), f.read(10) == "")
+f.set_size(5)
+f.seek(0)
+print(f.read_rest())
+f.close()
+try { f.read() } catch (IOError e) { print(e.message.ends_with("the file is closed")) }
+
+using File log = File.append(d + "/data.bin")
+log.write("!")
+log.flush(to_disk: true)
+print(read_file(d + "/data.bin"))
+try { File.create_new(d + "/data.bin") } catch (IOError e) { print(e.message.ends_with("it already exists")) }
+
+// large files, a line or a piece at a time
+using File big = File.create(d + "/big.txt")
+for n in 0..200000 { big.write_line("line {n}") }
+big.close()
+int lines = 0
+int total = 0
+for line in read_lines(d + "/big.txt") {
+    lines += 1
+    total += line.byte_len()
+}
+print(lines, total)
+int bytes = 0
+for piece in read_pieces(d + "/big.txt", 10000) { bytes += piece.byte_len() }
+print(bytes == file_info(d + "/big.txt").size)
+write_file(d + "/ends.txt", "a\r\nb\n\nlast")
+print(read_lines(d + "/ends.txt").to_list())
+for line in read_lines(d + "/big.txt") { if line == "line 3" { print(line); break } }
+
+// errors say which file and why
+void fails(fn() -> void throws act) {
+    try {
+        act()
+        print("no error")
+    } catch (IOError e) { print(e.message.replace(d, "D")) }
+}
+fails(() -> { list_dir(d + "/none") })
+fails(() -> { file_info(d + "/none") })
+fails(() -> { delete_file(d + "/none") })
+fails(() -> { delete_dir(d + "/a") })
+fails(() -> { File.open(d + "/none") })
+fails(() -> { File.open(d + "/a") })
+fails(() -> { move_file(d + "/none", d + "/x") })
+fails(() -> { read_file(d + "/none") })
+delete_file(d + "/moved.txt")
+print(file_exists(d + "/moved.txt"), dir_exists(d + "/none"))
+
+// the current folder
+string before = current_dir()
+set_current_dir(d)
+print(file_exists("big.txt"), absolute_path("a/../a/one.txt") == absolute_path(d + "/a/one.txt"))
+set_current_dir(before)
+print(home_dir() != "", temp_dir() != "")
+
+// paths as text
+print(join_path("a", "b", "", "c.txt"), join_path("a/", "b"), join_path("a", "/b"), join_path("", "x"))
+print(file_name("a/b.tar.gz"), file_stem("a/b.tar.gz"), file_extension("a/b.tar.gz"), parent_dir("a/b.tar.gz"))
+print(file_name("/x/y/"), parent_dir("/x"), parent_dir("x"), file_extension(".bashrc") == "", file_stem(".bashrc"))
+print(is_absolute_path("/a"), is_absolute_path("a"))

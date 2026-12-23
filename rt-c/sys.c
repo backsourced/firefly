@@ -450,6 +450,7 @@ i64 firefly_write_file(i64 path, i64 content, i64 append) {
     grab_error();
     return 0;
 }
+i64 firefly_os_name(void) { return ff_mk_str("web", 3); }
 i64 firefly_file_exists(i64 path) {
     size_t pn;
     const u8 *pp = ff_bytes(path, &pn);

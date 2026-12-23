@@ -1,0 +1,17 @@
+HELLO
+WORLD true
+ABC DEF
+true true
+true
+1000
+1000000
+true
+true
+true
+true
+cannot connect any more
+70000 is not a port (0 to 65535)
+true
+ping 127.0.0.1 true
+pong true
+cannot receive: the socket was closed

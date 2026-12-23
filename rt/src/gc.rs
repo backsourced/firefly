@@ -310,6 +310,10 @@ struct Heap {
     cache: Vec<Cached>,
     /// bytes in `cache`
     cached: usize,
+    /// (object, kind, handle): system resources that go when nobody has the object any more
+    owned: Vec<(usize, i64, i64)>,
+    /// (kind, handle) of objects that are gone, still to be closed
+    lost: Vec<(i64, i64)>,
 }
 
 struct Cached {
@@ -347,6 +351,8 @@ const fn heap_new() -> Heap {
         footprint: 0,
         cache: Vec::new(),
         cached: 0,
+        owned: Vec::new(),
+        lost: Vec::new(),
     }
 }
 
@@ -1112,6 +1118,16 @@ impl Heap {
         }
         self.large_unswept.extend(std::mem::take(&mut self.larges));
         self.sweep_epoch = EPOCH.load(Relaxed);
+        if !self.owned.is_empty() {
+            let (ep, lost) = (self.sweep_epoch, &mut self.lost);
+            self.owned.retain(|&(obj, kind, handle)| {
+                let live = is_marked(obj, ep);
+                if !live {
+                    lost.push((kind, handle));
+                }
+                live
+            });
+        }
         SWEEPS.fetch_add(1, Relaxed);
         self.trim_cache();
         self.phase = Phase::Sweeping;
@@ -1467,7 +1483,38 @@ fn current_buf(h: &mut Heap) -> *mut LocalBuf {
     }
 }
 
+/// Is the object that starts at `p` marked in cycle `ep`?
+fn is_marked(p: usize, ep: u8) -> bool {
+    let b = page_get(p);
+    if b.is_null() {
+        return false;
+    }
+    let b = unsafe { &*b };
+    let i = if b.kind == 1 { (((p - b.start) as u64 * b.mul) >> 32) as usize } else { 0 };
+    b.meta[i].load(Relaxed) >> 2 == ep
+}
+
+/// Close what belonged to objects that the collector found dead (files, sockets, programs).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn close_lost() {
+    let lost = std::mem::take(&mut lock_heap().0.lost);
+    for (kind, handle) in lost {
+        match kind {
+            1 => drop(crate::files::firefly_file_close(handle)),
+            2 => crate::sock::firefly_net_close(handle),
+            _ => crate::process::firefly_proc_free(handle),
+        }
+    }
+}
+
 crate::rt_functions! { table_gc;
+    // The system resource `handle` (kind: 1 file, 2 socket, 3 program) belongs to `obj`: it is
+    // closed some time after the program has lost the object without closing it.
+    fn firefly_gc_owns(obj: i64, kind: i64, handle: i64) {
+        lock_heap().0.owned.push((obj as usize, kind, handle));
+        #[cfg(not(target_arch = "wasm32"))]
+        close_lost();
+    }
     fn firefly_alloc(size: i64, flags: i64) -> i64 {
         if !(0..=(1i64 << 40)).contains(&size) {
             crate::sys::rt_error(0, "invalid allocation size");

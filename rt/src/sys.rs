@@ -91,6 +91,8 @@ pub(crate) fn run_exit_hook() {
         f(c);
         flush();
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    crate::files::flush_all();
 }
 
 /// `rt_error`; `again`: it was caught before, so show where it first happened.
@@ -110,6 +112,27 @@ pub(crate) fn raise(line: i64, msg: &str, again: bool) -> ! {
     }
     run_exit_hook();
     std::process::exit(1);
+}
+
+/// What went wrong, without the number the system uses for it.
+pub(crate) fn describe(e: &std::io::Error) -> String {
+    match e.kind() {
+        std::io::ErrorKind::NotFound => "no such file or folder".into(),
+        std::io::ErrorKind::PermissionDenied => "permission denied".into(),
+        std::io::ErrorKind::AlreadyExists => "it already exists".into(),
+        std::io::ErrorKind::DirectoryNotEmpty => "the folder is not empty".into(),
+        std::io::ErrorKind::IsADirectory => "it is a folder".into(),
+        std::io::ErrorKind::NotADirectory => "it is not a folder".into(),
+        std::io::ErrorKind::StorageFull => "the disk is full".into(),
+        std::io::ErrorKind::ReadOnlyFilesystem => "the disk is read-only".into(),
+        _ => {
+            let s = e.to_string();
+            match s.find(" (os error") {
+                Some(i) => s[..i].to_string(),
+                None => s,
+            }
+        }
+    }
 }
 
 pub(crate) fn set_err(s: String) {
@@ -330,7 +353,7 @@ crate::rt_functions! { table_sys;
         match std::fs::read(&*text(path)) {
             Ok(b) => mk_str(&b),
             Err(e) => {
-                set_err(e.to_string());
+                set_err(describe(&e));
                 0
             }
         }
@@ -348,13 +371,16 @@ crate::rt_functions! { table_sys;
         match res {
             Ok(()) => 1,
             Err(e) => {
-                set_err(e.to_string());
+                set_err(describe(&e));
                 0
             }
         }
     }
     fn firefly_file_exists(path: i64) -> i64 {
         std::path::Path::new(&*text(path)).exists() as i64
+    }
+    fn firefly_os_name() -> i64 {
+        mk_string(std::env::consts::OS)
     }
     fn firefly_last_error() -> i64 {
         LAST_ERR.with(|e| mk_string(&e.borrow()))

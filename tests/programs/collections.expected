@@ -1,21 +1,26 @@
-[0, 1, 4, 2, 2, 4, 1, 0, 1, 4]
-[0, 0, 1, 1, 1, 2, 2, 4, 4, 4] 19 true 7 Some(0) Some(4)
-[2, 2, 2]
-19 false true
-[4, 4, 4, 2, 2, 1, 1, 1, 0, 0] [4, 4, 2] None Some(4)
-0 4 8
+["Oslo", "Rome", "Bern"] 2
+{"Oslo": 2, "Rome": 1, "Bern": 1} 3
+8.0 Rome Bern
+Bern9 Oslo3 Oslo2 Rome1
+2 3 -1
+[1, 2, 3] [3, 1, 2] [1, 2] [3] [1] []
+[1, 10, 2, 20, 3, 30] [[1, 2], [3, 4], [5]]
+[2, 4, 6] [1, 3, 5] 2 [1, 2, 3, 4]
+true 0
+{"a": 11, "b": 2, "c": 1} {"a": 22, "b": 4, "c": 2} {"a": 11, "b": 2}
+{"a": 11, "b": 7, "c": 1, "z": 0} 5 5
+[-3, -2, -1, 0, 1, 2, 3, 4] 8 -3 4 0
+4 -3 [-2, -1, 0, 1, 2, 3]
+true true
+6
+[1, 1, 3, 4, 5] 1 1 1 3
+9 3 2
 true
-{"odd": [1, 3, 5, 7], "even": [2, 4, 6]} 2
-odd 16
-even 12
-None Some([1, 3, 5, 7]) ["even", "odd"]
-false []
-[1, 2, 5, 8] [10, 20, 50, 80] [1, 2, 5, 8] true 4
-[[0.0, 0.0, 0.0], [0.0, 0.0, 7.5]] 3
-[("a", 1), ("b", 2), ("c", 3)]
-a 1
-0 a
-1 b
-2 c
-["apple", "fig", "pear"] apple, fig, pear
-true false [0, 1, 2, 3]
+{"apple": 2, "date": 1, "fig": 1, "pear": 1} ["apple", "date", "fig", "pear"] [2, 1, 1, 1] true false
+Some(("apple", 2)) Some(("pear", 1)) Some(("date", 1)) Some(("fig", 1)) None None
+[("date", 1), ("fig", 1)] true false 3
+key not found in map: "fig"
+true true true
+true
+Some((10999, 999)) {1: "a", 3: "c"}
+true [1, 2, 3, 4, 5, 6, 7, 8] true None
