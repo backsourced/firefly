@@ -1531,6 +1531,12 @@ fn c_flags(native: bool) -> Vec<String> {
             v.push("-g1".into());
         }
     }
+    if cfg!(target_os = "macos") && (crate::debuginfo::debug_on() || crate::debuginfo::trace_on()) {
+        // Newer Apple compilers write DWARF 5, whose string table section name (.debug_str_offsets)
+        // is cut to 16 characters in Mach-O files. The `backtrace` crate then can't find the function
+        // names, and inlined functions show up under their caller's name.
+        v.push("-gdwarf-4".into());
+    }
     v.extend(crate::driver::cc_target_flags().iter().map(|f| f.to_string()));
     v.extend(["-fwrapv", "-fno-strict-aliasing", "-fno-math-errno", "-ffp-contract=off", "-w"].map(String::from));
     if native {

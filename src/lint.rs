@@ -2,7 +2,7 @@
 //!
 //! Rules (suppress one on a line with a comment `// lint: allow L002`, or for the whole file
 //! with `// lint: allow-file L002`):
-//! * L001 `new` before a constructor call (not needed; `firefly upgrade` removes it)
+//! * L001 `new` before a constructor call (not needed; `firefly upgrade .` removes it)
 //! * L002 a local variable that is never used
 //! * L003 an import that is never used
 //! * L004 a value compared with itself (`x == x`)
@@ -38,13 +38,13 @@ pub fn lint_source(src: &str) -> Result<Vec<Warning>, String> {
                 j += 1;
             }
             if matches!(toks.get(j).map(|t| &t.tok), Some(Tok::LParen | Tok::Lt)) {
-                add("L001", t.line, t.col, "`new` is not needed: write `Name(...)` (`firefly upgrade` fixes this)".into());
+                add("L001", t.line, t.col, "`new` is not needed: write `Name(...)` (`firefly upgrade .` fixes this)".into());
             }
         }
         if t.tok == Tok::KwStruct {
             let prev_extern = i > 0 && matches!(&toks[i - 1].tok, Tok::Ident(x) if x == "extern");
             if !prev_extern {
-                add("L007", t.line, t.col, "`struct` is the old syntax: write `data class` (or `value class` for `value struct`); `firefly upgrade` fixes this".into());
+                add("L007", t.line, t.col, "`struct` is the old syntax: write `data class` (or `value class` for `value struct`); `firefly upgrade .` fixes this".into());
             }
         }
     }
@@ -62,7 +62,7 @@ pub fn lint_source(src: &str) -> Result<Vec<Warning>, String> {
         if im.trait_name.is_none() && !lowered.contains(&(im.line, im.col)) {
             if let TyKind::Named(n, _) = &im.self_ty.kind {
                 if local_types.contains(n.as_str()) {
-                    add("L007", im.line, im.col, format!("methods of `{n}` can go inside its class body instead of an `impl` block (`firefly upgrade` moves them)"));
+                    add("L007", im.line, im.col, format!("methods of `{n}` can go inside its class body instead of an `impl` block (`firefly upgrade .` moves them)"));
                 }
             }
         }
