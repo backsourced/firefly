@@ -159,7 +159,7 @@ test "an empty title is refused" {
 }
 ```
 
-`firefly watch test` runs them again each time you save. `firefly fmt src` puts the code in the usual
+`firefly watch test` runs them again each time you save. `firefly fmt` puts the code in the usual
 form, and `firefly lint` points out likely mistakes.
 
 ## Where to go next

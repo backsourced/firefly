@@ -172,8 +172,8 @@ fn examples_of_the_documentation() {
     let tmp = std::env::temp_dir().join(format!("firefly-doc-test-{}", std::process::id()));
     fs::create_dir_all(&tmp).unwrap();
     let mut jobs = Vec::new();
-    for e in fs::read_dir(docs).unwrap() {
-        let path = e.unwrap().path();
+    let readme = Path::new(env!("CARGO_MANIFEST_DIR")).join("README.md");
+    for path in fs::read_dir(docs).unwrap().map(|e| e.unwrap().path()).chain([readme]) {
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
         if !name.ends_with(".md") {
             continue;

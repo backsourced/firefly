@@ -412,10 +412,11 @@ pub fn format_source(src: &str) -> String {
     out
 }
 
-pub fn fmt_files(files: &[String], check: bool) -> bool {
+pub fn fmt_files(files: &[std::path::PathBuf], check: bool) -> bool {
     let mut ok = true;
-    for f in files {
-        let Ok(src) = std::fs::read_to_string(f) else {
+    for path in files {
+        let f = path.display();
+        let Ok(src) = std::fs::read_to_string(path) else {
             eprintln!("cannot read {f}");
             ok = false;
             continue;
@@ -425,7 +426,7 @@ pub fn fmt_files(files: &[String], check: bool) -> bool {
             if check {
                 println!("would reformat {f}");
                 ok = false;
-            } else if let Err(e) = std::fs::write(f, formatted) {
+            } else if let Err(e) = std::fs::write(path, formatted) {
                 eprintln!("cannot write {f}: {e}");
                 ok = false;
             } else {

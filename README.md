@@ -116,14 +116,17 @@ cd firefly
 | [A web service from start to server](docs/web-service.md) | database, logins, tests, HTTPS, Docker |
 | [The language](docs/language.md) and [the library](docs/library.md) | everything, with examples that are tested |
 | [HTTP](docs/http.md), [databases](docs/databases.md), [full-stack](docs/fullstack.md), [pages and windows](docs/ui.md), [games](docs/games.md) | one area each |
-| [Tools](docs/tools.md), [tests](docs/testing.md), [packages](docs/packages.md) | the `firefly` command |
+| [Tools](docs/tools.md), [tests](docs/testing.md), [packages](docs/packages.md), [speed](docs/performance.md) | the `firefly` command, and what it achieves |
 
 The [examples](examples) hold whole programs, among them a [web service with logins](examples/links) and a
 [log analysis tool](examples/logstat).
 
 ## Speed
 
-(measured below)
+Compiled programs run close to the speed of Rust. Of 14 measured programs, eight take about as long as in Rust or less (JSON,
+maps, sorting, plain loops), and six take 1.2 to 1.9 times as long (`map` and `filter` over lists, building text, many
+small objects, vector arithmetic). The web server answers about as many requests per second as one written in Go. All numbers, including the
+losses: [Speed](docs/performance.md).
 
 ## What is missing
 

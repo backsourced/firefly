@@ -53,6 +53,9 @@ if [ "$("$FF" run -e 'print(1 + 2, args())' a b)" = '3 ["a", "b"]' ]; then echo 
 printf 'string s=r#"\n  a,b  \n"#\nprint(s.len(),[1,2]\n.map(x->x + 1))\n' > "$work/f.ffx"
 a=$("$FF" run "$work/f.ffx"); "$FF" fmt "$work/f.ffx" > /dev/null; b=$("$FF" run "$work/f.ffx")
 if [ "$a" = "$b" ] && [ "$(head -1 "$work/f.ffx")" = 'string s = r#"' ] && [ "$(tail -1 "$work/f.ffx")" = "    .map(x -> x + 1))" ]; then echo "ok    fmt"; else echo "FAIL  fmt: $a / $b"; cat "$work/f.ffx"; bad=1; fi
+mkdir -p "$work/fp/src/deep"; echo "[package]" > "$work/fp/firefly.toml"; printf 'if true {\nprint(1)\n}\n' | tee "$work/fp/src/a.ffx" > "$work/fp/src/deep/b.ffx"
+n=$(cd "$work/fp" && "$FF" fmt --check | grep -c "would reformat"; "$FF" fmt src >/dev/null; "$FF" fmt --check && sed -n 2p src/deep/b.ffx; cd "$work" && "$FF" fmt 2>&1 | grep -c "project")
+if [ "$n" = "$(printf '2\n    print(1)\n1')" ]; then echo "ok    fmt of folders"; else echo "FAIL  fmt of folders: $n"; bad=1; fi
 (cd "$here/../../examples/logstat" && "$FF" test) > "$work/out" 2>&1 && echo "ok    examples/logstat" || { echo "FAIL  examples/logstat"; cat "$work/out"; bad=1; }
 # new projects pass their own tests
 for kind in "" --app --game --web; do

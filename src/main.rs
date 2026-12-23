@@ -107,7 +107,8 @@ projects
   bench [files]             measure the `bench \"name\"` blocks (`firefly bench --help`)
   clean                     remove build output
 tools
-  fmt [--check] <files>     format source code      doc <files> [-o out.md]   API docs from /// comments
+  fmt [--check] [paths]     format source code (without paths: the project)
+  doc <paths> [-o out.md]   API docs from /// comments
   lsp                       language server for editors (VS Code extension in editors/vscode)
   info                      show version, platform and toolchain
   --version  --help"
@@ -638,10 +639,17 @@ fn main() -> ExitCode {
         },
         "fmt" => {
             let check = rest.iter().any(|a| a == "--check");
-            let files: Vec<String> = rest.iter().filter(|a| !a.starts_with("--")).cloned().collect();
-            if files.is_empty() {
-                return usage();
+            let mut paths: Vec<String> = rest.iter().filter(|a| !a.starts_with("--")).cloned().collect();
+            if paths.is_empty() {
+                if !Path::new("firefly.toml").is_file() {
+                    return fail("error: name the files or folders to format, or run this in a project's folder");
+                }
+                paths.push(".".into());
             }
+            let files = match lint::source_files(&paths) {
+                Ok(files) => files,
+                Err(e) => return fail(format!("error: {e}")),
+            };
             if tools::fmt_files(&files, check) {
                 ExitCode::SUCCESS
             } else {
@@ -661,6 +669,10 @@ fn main() -> ExitCode {
                     i += 1;
                 }
             }
+            let files: Vec<String> = match lint::source_files(&files) {
+                Ok(files) => files.iter().map(|f| f.display().to_string()).collect(),
+                Err(e) => return fail(format!("error: {e}")),
+            };
             let md = tools::generate_docs(&files);
             match out {
                 Some(p) => match std::fs::write(&p, md) {

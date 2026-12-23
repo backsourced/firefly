@@ -18,7 +18,8 @@
 | `firefly bundle app.ffx -o app.ffb` | one portable file; the first run builds a native copy into the cache, later runs start it directly |
 | `firefly docs-site -o site` | this documentation as a static website with search (for GitHub Pages or any host) |
 | `firefly playground` | the docs plus a page that runs Firefly code, on `http://127.0.0.1:8090` (local only) |
-| `firefly fmt`, `firefly doc`, `firefly repl`, `firefly lsp` | formatter, API docs, interactive session, language server |
+| `firefly fmt [--check] [paths]` | put the code of files, folders or the whole project in the usual form; `--check` only reports |
+| `firefly doc`, `firefly repl`, `firefly lsp` | API docs, interactive session, language server |
 | `firefly debug file.ffx` | a debug build in gdb/lldb; in VS Code, press F5 on a `.ffx` file (type "Firefly") |
 
 The VS Code extension (`editors/vscode`, `firefly-lang.vsix`) provides:
