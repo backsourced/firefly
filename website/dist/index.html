@@ -207,7 +207,7 @@ html{scroll-behavior:smooth}
 .ok .tick{animation:pop .45s ease-out}.tick{transition:background .3s,border-color .3s,box-shadow .3s}
 .copy{transition:opacity .2s,color .15s}.copy.did-copy{animation:pop .3s}
 nav.side a{transition:color .15s,transform .25s cubic-bezier(.2,.7,.2,1)}
-@media(hover:hover){nav.side a:hover{transform:translateX(5px)}.toc a:hover{transform:translateX(3px)}ul.api li{transition:border-color .2s}ul.api li:hover{border-color:var(--ochre)}}
+@media(hover:hover){nav.side a:hover,.toc a:hover{transform:translateX(3px)}ul.api li{transition:border-color .2s}ul.api li:hover{border-color:var(--ochre)}}
 .toc a{transition:color .15s,transform .25s}a{transition:color .15s,text-decoration-color .2s}
 #q{transition:border-color .2s}#hits a{transition:background .15s,color .15s}
 button,.act a{transition:color .15s,background .2s,border-color .2s,transform .15s}button:active{transform:scale(.96)}
@@ -807,12 +807,12 @@ function light(){const mid=innerHeight*.62;tl.forEach(l=>{const r=l.getBoundingC
 let due=0;addEventListener('scroll',()=>{if(tl.length&&!due)due=requestAnimationFrame(()=>{due=0;light()})},{passive:true});
 const nav=$('#nav'),bug=$('#bug');
 // The line beside the links is one drawn line. It bends around the link under the pointer, and the bend travels along with it.
-const BEND=5;let over=null;
+const BEND=2.5;let over=null;
 nav.querySelectorAll('details>div').forEach(d=>{const s=document.createElementNS('http://www.w3.org/2000/svg','svg'),p=document.createElementNS('http://www.w3.org/2000/svg','path'),as=[...d.children],end=as[as.length-1];
   s.setAttribute('class','vine');s.setAttribute('aria-hidden','true');s.append(p);d.append(s);let y=0,h=30,b=0,ty=0,th=30,tb=0,raf=0,at=0;
-  const draw=()=>{const H=end.offsetTop+end.offsetHeight,x=(.5+b).toFixed(2),f=v=>Math.max(0,Math.min(H,v)),n=v=>v.toFixed(1),a=f(y-h/2-13),c=f(y-h/2+11),e=f(y+h/2-11),g=f(y+h/2+13);
+  const draw=()=>{const H=end.offsetTop+end.offsetHeight,x=(.5+b).toFixed(2),f=v=>Math.max(0,Math.min(H,v)),n=v=>v.toFixed(1),a=f(y-h/2-18),c=f(y-h/2+13),e=f(y+h/2-13),g=f(y+h/2+18);
     p.setAttribute('d',b<.04?`M.5 0V${H}`:`M.5 0V${n(a)}C.5 ${n((a+c)/2)} ${x} ${n((a+c)/2)} ${x} ${n(c)}V${n(e)}C${x} ${n((e+g)/2)} .5 ${n((e+g)/2)} .5 ${n(g)}V${H}`)};
-  const step=n=>{const k=1-Math.exp(-Math.min(50,n-at)/55);at=n;y+=(ty-y)*k;h+=(th-h)*k;b+=(tb-b)*k;const done=Math.abs(tb-b)<.03&&Math.abs(ty-y)<.2;if(done){y=ty;h=th;b=tb}draw();raf=done?0:requestAnimationFrame(step)};
+  const step=n=>{const k=1-Math.exp(-Math.min(50,n-at)/90);at=n;y+=(ty-y)*k;h+=(th-h)*k;b+=(tb-b)*k;const done=Math.abs(tb-b)<.03&&Math.abs(ty-y)<.2;if(done){y=ty;h=th;b=tb}draw();raf=done?0:requestAnimationFrame(step)};
   const go=()=>{if(still){y=ty;h=th;b=tb;draw()}else if(!raf){at=performance.now();raf=requestAnimationFrame(step)}};
   d.onpointerover=e=>{const a=e.target.closest('a');if(!a||e.pointerType==='touch'||a===over)return;over=a;ty=a.offsetTop+a.offsetHeight/2;th=a.offsetHeight;tb=BEND;if(b<.3){y=ty;h=th}go();fly()};
   d.onpointerleave=()=>{over=null;tb=0;go();fly()};
