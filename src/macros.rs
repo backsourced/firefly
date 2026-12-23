@@ -264,6 +264,9 @@ fn depth_delta(t: &Tok) -> i32 {
 
 /// Collect definitions (removing them) and expand every call.
 pub fn expand(toks: Vec<Token>) -> Result<Vec<Token>> {
+    if !toks.iter().any(|t| matches!(&t.tok, Tok::Ident(w) if w == "macro")) {
+        return Ok(toks);
+    }
     let mut macros: HashMap<String, Macro> = HashMap::new();
     let mut rest: Vec<Token> = Vec::new();
     let mut i = 0;

@@ -57,6 +57,110 @@ pub fn write_rt_lib(dir: &Path) -> Result<PathBuf, String> {
     }
     first.ok_or_else(|| "this Firefly was built without its runtime library".to_string())
 }
+
+/// The runtime library ready for linking: unpacked once per Firefly into the user's cache
+/// folder. On Linux it is also linked into one object file there without the parts nothing
+/// uses, because the usual linkers need most of a build's time to read the whole library.
+/// Without a cache folder it is unpacked into `tmp`.
+pub fn rt_lib(tmp: &Path, cache: Option<PathBuf>, cc: &str) -> Result<PathBuf, String> {
+    let Some(base) = cache else { return write_rt_lib(tmp) };
+    let me = std::env::current_exe().ok().and_then(|p| std::fs::metadata(p).ok());
+    let key = format!("{cc} {VERSION} {}", me.map(|m| format!("{}:{:?}", m.len(), m.modified().ok())).unwrap_or_default());
+    let name: String = crate::bundle::sha256(key.as_bytes()).iter().take(8).map(|b| format!("{b:02x}")).collect();
+    let dir = base.join(&name);
+    let ready = |dir: &Path| {
+        let name = std::fs::read_to_string(dir.join("ready")).ok()?;
+        Some(dir.join(name)).filter(|p| p.is_file())
+    };
+    if let Some(p) = ready(&dir) {
+        return Ok(p);
+    }
+    let fresh = base.join(format!("{name}.tmp{}", std::process::id()));
+    if std::fs::create_dir_all(&fresh).is_err() {
+        return write_rt_lib(tmp);
+    }
+    let made = write_rt_lib(&fresh).and_then(|lib| {
+        let lib = if cfg!(target_os = "linux") { prelink(&fresh, &lib, cc).unwrap_or(lib) } else { lib };
+        let name = lib.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        std::fs::write(fresh.join("ready"), name).map_err(|e| e.to_string())
+    });
+    if made.is_err() {
+        // for example a full disk
+        let _ = std::fs::remove_dir_all(&fresh);
+        return write_rt_lib(tmp);
+    }
+    if std::fs::rename(&fresh, &dir).is_err() {
+        // another build was faster, or something unfinished is in the way
+        if ready(&dir).is_none() {
+            let _ = std::fs::remove_dir_all(&dir);
+            let _ = std::fs::rename(&fresh, &dir);
+        }
+        let _ = std::fs::remove_dir_all(&fresh);
+    }
+    // libraries of other Firefly versions (or C compilers) that were not used for a week
+    let week = std::time::Duration::from_secs(7 * 24 * 3600);
+    for e in std::fs::read_dir(&base).into_iter().flatten().flatten() {
+        let old = e.metadata().ok().and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok()).is_some_and(|d| d > week);
+        if old && e.path() != dir {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
+    match ready(&dir) {
+        Some(p) => Ok(p),
+        None => write_rt_lib(tmp),
+    }
+}
+
+/// The option that selects mold or lld, on Linux when one is installed.
+pub fn fast_linker() -> Option<&'static str> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    let path = std::env::var_os("PATH")?;
+    let has = |n: &str| std::env::split_paths(&path).any(|d| d.join(n).is_file());
+    [("ld.mold", "-fuse-ld=mold"), ("ld.lld", "-fuse-ld=lld")].into_iter().find(|(n, _)| has(n)).map(|(_, f)| f)
+}
+
+/// Link the library's used parts into one object file. None: this linker can't.
+fn prelink(dir: &Path, lib: &Path, cc: &str) -> Option<PathBuf> {
+    // everything a program can refer to, from the list of symbols at the start of the library
+    let mut f = std::fs::File::open(lib).ok()?;
+    let mut head = [0u8; 72];
+    std::io::Read::read_exact(&mut f, &mut head).ok()?;
+    if &head[..8] != b"!<arch>\n" || !head[8..].starts_with(b"/ ") {
+        return None;
+    }
+    let size: usize = std::str::from_utf8(&head[56..66]).ok()?.trim().parse().ok()?;
+    let count = u32::from_be_bytes(head[68..72].try_into().ok()?) as usize;
+    let mut rest = vec![0u8; size.checked_sub(4)?];
+    std::io::Read::read_exact(&mut f, &mut rest).ok()?;
+    let names = rest.get(count * 4..)?;
+    let mut args = String::new();
+    for n in names.split(|&b| b == 0) {
+        if n == b"main" || n.starts_with(b"firefly_") || n.starts_with(b"ff_") {
+            args.push_str(&format!("-Wl,-u,{}\n", std::str::from_utf8(n).ok()?));
+        }
+    }
+    let list = dir.join("symbols");
+    std::fs::write(&list, args).ok()?;
+    let out = dir.join("firefly_rt.o");
+    let ok = Command::new(cc)
+        .args(["-r", "-nostdlib", "-Wl,--gc-sections", "-Wl,--strip-debug", "-Wl,-e,main"])
+        .arg(format!("@{}", list.display()))
+        .arg(lib)
+        .arg("-o")
+        .arg(&out)
+        .output()
+        .is_ok_and(|o| o.status.success());
+    let _ = std::fs::remove_file(&list);
+    if !ok {
+        let _ = std::fs::remove_file(&out);
+        return None;
+    }
+    let _ = std::fs::remove_file(lib);
+    Some(out)
+}
+
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Where source files come from.

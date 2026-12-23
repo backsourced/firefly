@@ -1659,12 +1659,25 @@ pub fn build_c(prog: &Program, out: &Path, native: bool, emit_c: Option<&Path>) 
     std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
     let c_path = tmp.join("program.c");
     std::fs::write(&c_path, src).map_err(|e| e.to_string())?;
-    let lib_path = crate::driver::write_rt_lib(&tmp)?;
+    let lib_path = crate::driver::rt_lib(&tmp, build_cache_dir().map(|d| d.with_file_name("runtime")), &cc)?;
     let mut cmd = Command::new(&cc);
     cmd.args(&flags);
-    cmd.arg(&c_path).arg(&lib_path).arg(format!("-L{}", tmp.display())).arg("-o").arg(out);
+    // next to the library may be others that it needs (Windows)
+    let lib_dir = lib_path.parent().unwrap_or(&tmp);
+    cmd.arg(&c_path).arg(&lib_path).arg(format!("-L{}", lib_dir.display())).arg("-o").arg(out);
     cmd.args(&links);
-    let status = cmd.status();
+    // a faster linker, if there is one; the usual one has the last word (and prints the errors)
+    let status = match crate::driver::fast_linker().filter(|_| !flags.iter().any(|f| f.starts_with("-fuse-ld"))) {
+        Some(ld) => {
+            let mut quick = Command::new(&cc);
+            quick.args(cmd.get_args()).arg(ld);
+            match quick.output() {
+                Ok(o) if o.status.success() => Ok(o.status),
+                _ => cmd.status(),
+            }
+        }
+        None => cmd.status(),
+    };
     let keep = std::env::var("FIREFLY_KEEP_C").is_ok();
     if !keep {
         let _ = std::fs::remove_dir_all(&tmp);
