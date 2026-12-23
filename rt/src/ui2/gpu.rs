@@ -490,6 +490,8 @@ impl WinGpu {
             let sh = shared_new(Some(&surface), Some(instance.clone()))?;
             SHARED.with(|s| *s.borrow_mut() = Some(sh));
         }
+        // asking the window for anything from this thread would wait for the main thread forever on macOS
+        let sz = crate::gui::platform::run_on_main(move || window.inner_size());
         SHARED.with(|s| {
             let s = s.borrow();
             let sh = s.as_ref().unwrap();
@@ -498,7 +500,6 @@ impl WinGpu {
                 return Err("the GPU cannot present to this window".to_string());
             }
             let fmt = caps.formats.iter().copied().find(|f| !f.is_srgb()).unwrap_or(caps.formats[0]);
-            let sz = window.inner_size();
             let config = wgpu::SurfaceConfiguration {
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
                 format: fmt,

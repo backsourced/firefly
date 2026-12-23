@@ -679,6 +679,8 @@ class __App {
     static Map<int, fn(string, string) -> void> file_cbs = Map<int, fn(string, string) -> void>()
     static int next_file = 1
     static bool host = false
+    // timers set before run_app: they start with the app
+    static List<string> early = List<string>()
     static bool page_mode = false
     static int renders = 0
     static int ops_sent = 0
@@ -691,6 +693,7 @@ class __App {
     static void op(string a) { ops.push(a) }
     static void op2(string a, string b) { ops.push(a + __US() + b) }
     static void op3(string a, string b, string c) { ops.push(a + __US() + b + __US() + c) }
+    static void timer_op(string op) { if host { ops.push(op) } else { early.push(op) } }
     static void op4(string a, string b, string c, string d) { ops.push(a + __US() + b + __US() + c + __US() + d) }
 }
 
@@ -1056,7 +1059,7 @@ int after(int ms, fn() -> void f) {
     int id = __App.next_timer
     __App.next_timer += 1
     __App.timers[id] = f
-    __App.op3("t", "{id}", "{max(0, ms)}")
+    __App.timer_op("t" + __US() + "{id}" + __US() + "{max(0, ms)}")
     if !__App.running { __commit() }
     return id
 }
@@ -1066,13 +1069,13 @@ int every(int ms, fn() -> void f) {
     __App.next_timer += 1
     __App.timers[id] = f
     __App.intervals[id] = ms
-    __App.op3("i", "{id}", "{max(1, ms)}")
+    __App.timer_op("i" + __US() + "{id}" + __US() + "{max(1, ms)}")
     return id
 }
 void cancel_timer(int id) {
     __App.timers.remove(id)
     __App.intervals.remove(id)
-    __App.op2("x", "{id}")
+    __App.timer_op("x" + __US() + "{id}")
 }
 
 // ---------------------------------------------------------------- windows & running
@@ -1114,6 +1117,8 @@ void run_app(Component root, string title = "Firefly", int width = 900, int heig
     Component r = __Root(root, page)
     __App.windows[w] = __WinRec(w, r)
     __mount_window(w, r, title)
+    for op in __App.early { __App.ops.push(op) }
+    __App.early = List<string>()
     __app_run(title, width, height, () -> __app_deliver())
     __Fetch.ui_depth -= 1
     __App.running = false

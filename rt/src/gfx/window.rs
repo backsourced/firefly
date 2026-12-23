@@ -13,7 +13,6 @@ use winit::application::ApplicationHandler;
 use winit::event::{DeviceEvent, DeviceId, ElementState, MouseButton, MouseScrollDelta, StartCause, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::{KeyCode, PhysicalKey};
-use winit::platform::pump_events::EventLoopExtPumpEvents;
 use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
 
 #[derive(Debug)]
@@ -146,7 +145,7 @@ fn pump_main(app: &mut App, timeout: Duration) {
     let a = crate::gui::platform::AssertSend(app);
     let _ = crate::gui::platform::with_event_loop(move |el| {
         let a = a;
-        let _ = el.pump_app_events(Some(timeout), a.0);
+        let _ = crate::gui::platform::pump(el, Some(timeout), a.0);
     });
 }
 

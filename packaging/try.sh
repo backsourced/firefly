@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Tries an installed Firefly (~/.firefly) the way a new user would. RUN_ONLY=true: without `firefly
+# build`, where there is no C compiler for it. EXPECT=<version>: the version it must be.
+set -euo pipefail
+F=$HOME/.firefly/bin/firefly
+rm -rf try-out; mkdir try-out; cd try-out
+# (reads everything first: a program still printing to a closed pipe would fail)
+has() { local text; text=$(cat); grep -qF -- "$1" <<<"$text" || { echo "FAIL: expected '$1'"; exit 1; }; echo "ok   $2"; }
+"$F" --version | has "firefly ${EXPECT:-}" "$("$F" --version)"
+printf 'data class Pet { string name\n string hello() { return "Hello from {name}!" } }\nprint(Pet("Rex").hello())\n' > hello.ffx
+"$F" run hello.ffx | has "Hello from Rex!" "firefly run"
+"$F" bundle hello.ffx -o hello.ffb >/dev/null && "$F" hello.ffb | has "Hello from Rex!" "a .ffb bundle"
+printf 'int[] a = [1]\nprint(a[3])\n' > bad.ffx
+{ "$F" run bad.ffx 2>&1 || true; } | has "(line 2)" "an error names the line"
+"$F" new --app app >/dev/null
+(cd app && "$F" test) | has "0 failed" "firefly new --app, firefly test"
+(cd app && FIREFLY_UI_SCRIPT="dump" "$F" run) | has "div " "the app starts"
+"$F" upgrade --check 2>&1 | has "irefly" "firefly upgrade --check"
+if [ "${RUN_ONLY:-}" != true ]; then
+  "$F" build hello.ffx -o hello >/dev/null && ./hello | has "Hello from Rex!" "firefly build"
+  (cd app && "$F" build >/dev/null) && echo "ok   firefly build in a project"
+fi
+echo "try: all passed"

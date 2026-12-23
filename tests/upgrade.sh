@@ -8,10 +8,11 @@ T=$(mktemp -d); trap 'kill $SRV 2>/dev/null; rm -rf "$T"' EXIT
 fails=0
 check() { # name, expected exit status, text that must appear, command...
   local name=$1 want=$2 text=$3; shift 3
-  out=$("$@" 2>&1); st=$?
+  out=$("$@" 2>&1); st=$?; out=${out//\\//}   # the same paths on Windows
   if [ $st = "$want" ] && grep -qF -- "$text" <<<"$out"; then echo "ok   $name"; else echo "FAIL $name (status $st, wanted $want and '$text'):"; echo "$out"; fails=1; fi
 }
-case "$(uname -s)" in Darwin) os=macos ;; *) os=linux ;; esac
+EXE=
+case "$(uname -s)" in Darwin) os=macos ;; MINGW*|MSYS*) os=windows EXE=.exe ;; *) os=linux ;; esac
 case "$(uname -m)" in aarch64|arm64) cpu=arm64 ;; *) cpu=x64 ;; esac
 A=firefly-$os-$cpu.tar.gz
 sum() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi; }
@@ -20,16 +21,22 @@ sum() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 
 publish() {
   local d=$T/www/download/v$1 p=$T/pkg/firefly-v$1
   mkdir -p "$d" "$p/bin" "$p/lib" "$T/www/latest/download"
-  printf '#!/bin/sh\n[ "$1" = upgrade ] && exit 0\necho "firefly %s"\n' "$2" > "$p/bin/firefly"; chmod +x "$p/bin/firefly"
+  if [ $os = windows ]; then # a script is no program there
+    printf 'if args().len() > 0 && args()[0] == "upgrade" { exit(0) }\nprint("firefly %s")\n' "$2" > "$T/fake.ffx"
+    "$FF" build "$T/fake.ffx" -o "$p/bin/firefly" >/dev/null || echo "FAIL build of the pretended release"
+  else
+    printf '#!/bin/sh\n[ "$1" = upgrade ] && exit 0\necho "firefly %s"\n' "$2" > "$p/bin/firefly"; chmod +x "$p/bin/firefly"
+  fi
   echo "// new library" > "$p/lib/core.ffx"
   tar -czf "$d/$A" -C "$T/pkg" "firefly-v$1"
   (cd "$d" && sum "$A" > "$A.sha256")
   echo "$1" > "$T/www/latest/download/version.txt"
 }
-fresh() { rm -rf "$T/home"; mkdir -p "$T/home/bin" "$T/home/lib"; cp "$FF" "$T/home/bin/firefly"; echo old > "$T/home/lib/core.ffx"; }
+files() { ls "$T/home/bin" | grep -cv "\.old$"; }   # Windows keeps the program that was running as .old
+fresh() { rm -rf "$T/home"; mkdir -p "$T/home/bin" "$T/home/lib"; cp "$FF$EXE" "$T/home/bin/firefly$EXE"; echo old > "$T/home/lib/core.ffx"; }
 mkdir -p "$T/www"
-python3 -u -m http.server 0 --bind 127.0.0.1 --directory "$T/www" > "$T/srv.log" 2>&1 & SRV=$!
-for _ in $(seq 50); do PORT=$(sed -n 's/.*port \([0-9]*\).*/\1/p' "$T/srv.log" | head -1); [ -n "$PORT" ] && break; sleep 0.1; done
+python3 tests/serve.py 0 "$T/www" > "$T/srv.log" 2>&1 & SRV=$!
+for _ in $(seq 200); do PORT=$(sed -n 's/.*port \([0-9]*\).*/\1/p' "$T/srv.log" | head -1); [ -n "$PORT" ] && break; sleep 0.1; done
 export FIREFLY_UPGRADE_URL=http://127.0.0.1:$PORT
 F=$T/home/bin/firefly
 ver=$("$FF" --version | cut -d' ' -f2)
@@ -45,7 +52,7 @@ check "still the old version" 0 "firefly $ver" "$F" --version
 check "upgrade" 0 "Updated Firefly from $ver to 99.0.0" "$F" upgrade
 check "the new version runs" 0 "firefly 99.0.0" "$F" --version
 check "the library was updated" 0 "// new library" cat "$T/home/lib/core.ffx"
-check "nothing left behind" 0 "firefly" ls "$T/home/bin"; [ "$(ls "$T/home/bin" | wc -l)" = 1 ] || { echo "FAIL extra files: $(ls "$T/home/bin")"; fails=1; }
+check "nothing left behind" 0 "firefly" ls "$T/home/bin"; [ "$(files)" = 1 ] || { echo "FAIL extra files: $(ls "$T/home/bin")"; fails=1; }
 
 fresh
 echo "$(printf '0%.0s' $(seq 64))  $A" > "$T/www/download/v99.0.0/$A.sha256"
@@ -55,7 +62,7 @@ check "no download for this system" 1 "has no ready-to-run download for this sys
 publish 99.0.1 "something else"
 check "a program that does not start" 1 "does not start on this system" "$F" upgrade
 check "the old version still runs" 0 "firefly $ver" "$F" --version
-[ "$(ls "$T/home/bin" | wc -l)" = 1 ] || { echo "FAIL extra files: $(ls "$T/home/bin")"; fails=1; }
+[ "$(files)" = 1 ] || { echo "FAIL extra files: $(ls "$T/home/bin")"; fails=1; }
 FIREFLY_UPGRADE_URL=http://127.0.0.1:1 check "no connection" 1 "cannot check for a new version: cannot connect" "$F" upgrade
 
 # code: only with a path, or as a hint inside a project

@@ -533,7 +533,7 @@ pub fn print_current() {
 }
 
 /// The Firefly (Cranelift) frames from known registers on, innermost first.
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", all(target_os = "linux", target_arch = "aarch64")))]
 fn frames_from(pc: usize, fp: usize) -> Vec<Frame> {
     let t = TABLES.read().unwrap_or_else(|e| e.into_inner());
     let is_code = |pc: usize| {
@@ -559,7 +559,7 @@ pub(crate) fn print_after_fault(at: Option<(usize, usize)>) {
     if !enabled() {
         return;
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", all(target_os = "linux", target_arch = "aarch64")))]
     if let Some((pc, fp)) = at {
         let fs = if have_jit_code() {
             frames_from(pc, fp)
@@ -577,9 +577,9 @@ pub(crate) fn print_after_fault(at: Option<(usize, usize)>) {
     }
 }
 
-/// C backend on macOS: the Firefly frames at these return addresses. The debug information next to
+/// C backend, `print_after_fault` from known registers: the Firefly frames at these return addresses. The debug information next to
 /// the program names the source lines.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", all(target_os = "linux", target_arch = "aarch64")))]
 fn symbolized(ips: &[usize]) -> Vec<Frame> {
     use std::fmt::Write;
     // the same text the standard library's backtrace prints, for `std_frames`

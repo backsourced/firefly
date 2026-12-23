@@ -4,7 +4,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/backsourced/firefly/main/packaging/install.sh | sh
 #
 # Downloads the latest release for this OS/CPU from GitHub (FIREFLY_REPO=owner/name, default
-# below; FIREFLY_VERSION=v0.8.1 for a specific one) into ~/.firefly (FIREFLY_HOME), puts
+# below; FIREFLY_VERSION=v0.9.0 for a specific one) into ~/.firefly (FIREFLY_HOME), puts
 # `firefly` in ~/.firefly/bin and tells you how to add it to PATH. Run inside a Firefly source
 # checkout with --from-source to build it with cargo instead.
 set -eu
@@ -33,18 +33,18 @@ else
     if command -v curl >/dev/null; then curl -fL --progress-bar -o "$tmp/$asset" "$url" || die "download failed"
     elif command -v wget >/dev/null; then wget -q -O "$tmp/$asset" "$url" || die "download failed"
     else die "need curl or wget"; fi
-    if command -v sha256sum >/dev/null && curl -fsL -o "$tmp/$asset.sha256" "$url.sha256" 2>/dev/null; then
-        (cd "$tmp" && sha256sum -c "$asset.sha256" >/dev/null) || die "checksum mismatch"
-    fi
+    if command -v curl >/dev/null; then want=$(curl -fsL "$url.sha256"); else want=$(wget -q -O - "$url.sha256"); fi || die "cannot read the checksum"
+    if command -v sha256sum >/dev/null; then got=$(sha256sum "$tmp/$asset"); else got=$(shasum -a 256 "$tmp/$asset"); fi
+    [ "${want%% *}" = "${got%% *}" ] || die "the download does not match its checksum; nothing was installed"
     tar -xzf "$tmp/$asset" -C "$tmp"
     # the files are at the top of the archive, or in one folder
     root="$tmp"; [ -d "$tmp/bin" ] || for d in "$tmp"/*/; do if [ -f "$d/bin/firefly" ]; then root="$d"; fi; done
+    chmod +x "$root/bin/firefly"
+    "$root/bin/firefly" --version >/dev/null 2>&1 || die "the downloaded firefly does not start on this system; nothing was changed"
     mkdir -p "$HOME_DIR/bin" "$HOME_DIR/lib"
     cp "$root/bin/firefly" "$HOME_DIR/bin/firefly.new" && mv -f "$HOME_DIR/bin/firefly.new" "$HOME_DIR/bin/firefly"
     if [ -d "$root/lib" ]; then cp "$root"/lib/*.ffx "$HOME_DIR/lib/"; fi
 fi
-chmod +x "$HOME_DIR/bin/firefly"
-"$HOME_DIR/bin/firefly" info >/dev/null 2>&1 || say "warning: the installed firefly did not start"
 say ""
 say "Firefly installed in $HOME_DIR/bin/firefly"
 case ":$PATH:" in

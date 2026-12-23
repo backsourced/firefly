@@ -1,0 +1,4 @@
+# Windows: put the C runtime library into the program, so that neither Firefly nor the programs it
+# builds need the "Visual C++ Redistributable" to be installed.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]

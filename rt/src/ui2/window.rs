@@ -15,7 +15,6 @@ use winit::application::ApplicationHandler;
 use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, StartCause, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::{Key as WKey, ModifiersState, NamedKey};
-use winit::platform::pump_events::EventLoopExtPumpEvents;
 use winit::window::{CursorIcon, Window, WindowId};
 
 #[derive(Debug)]
@@ -172,7 +171,7 @@ fn pump(h: &mut Handler, timeout: Option<Duration>) {
     let a = AssertSend(h);
     let r = with_event_loop(move |el| {
         let a = a;
-        let _ = el.pump_app_events(timeout, a.0);
+        let _ = crate::gui::platform::pump(el, timeout, a.0);
     });
     if let Err(e) = r {
         rt_error(0, &format!("cannot open a window: {e}\n(no display? set FIREFLY_UI_SNAPSHOT=out.png to render offscreen)"));
@@ -386,7 +385,7 @@ pub fn run(closure: i64) {
         }
         // wait for input or the next deadline
         let timeout = with(|host| host.next_deadline().map(|d| Duration::from_secs_f64((d - host.now()).clamp(0.0, 1.0))));
-        if !EFFECTS.with(|e| e.borrow().is_empty()) {
+        if !EFFECTS.with(|e| e.borrow().is_empty()) || with(|host| host.tree.quit || !host.events.is_empty()) {
             continue;
         }
         pump(&mut h, timeout);

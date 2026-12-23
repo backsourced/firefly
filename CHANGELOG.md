@@ -3,6 +3,52 @@
 All notable changes to Firefly. Versions follow the rules in
 [docs/compatibility.md](docs/compatibility.md).
 
+## 0.9.0 (2026-12-23): Linux, Windows and Mac
+
+Every system has a ready-to-run download, a one-line install and `firefly upgrade`. No change to the
+language. Nothing to convert.
+
+### Upgrading
+
+On Linux, run `firefly upgrade`. On Windows and Mac, install 0.9.0 once with the line in the
+[README](README.md#install); after that `firefly upgrade` works there too.
+
+### Supported systems
+
+* **Linux** on x86-64 and ARM64, **Windows** on x86-64, and **macOS** on Apple and Intel processors.
+  [compatibility.md](docs/compatibility.md#platforms) says what was tested on each.
+* **Windows on ARM** uses the x86-64 download. `firefly run` works there; `firefly build` is untested.
+* **The downloads are not signed.** The one-line installers are not affected. A file downloaded in a browser
+  is blocked by macOS, and Windows may warn before it runs `install.cmd`.
+
+### New
+
+* The download for each system is `firefly-<system>-<processor>`, with a folder of the same name inside and no
+  version number, so the install steps stay the same for every version.
+* The installers check the download against its checksum on every system.
+* Programs made on Windows run on other PCs without the Visual C++ package.
+
+### Faster
+
+* **In the browser:** `sin`, `cos` and related functions. One million `sin` and `cos` took 3.15 s and now take
+  0.10 s; a native program takes 0.02 s. The results are the same to the last digit.
+
+### Fixed
+
+* **An app window with nothing to do** kept most of a processor core busy. It now sleeps.
+* **Timers** set with `after` or `every` before `run_app` never ran.
+* **`quit_app()`** called from a timer could leave the window open until the next click or key.
+* **App windows on macOS** froze as they opened.
+* **ARM64 Linux:** programs that use a lot of memory could crash, and crash reports did not say where. Both
+  affected Firefly built there from source.
+* **`ui_app` on macOS** did not end when its window closed. On every system it opened a second window for a moment.
+* **`ui_app`:** the answer to a `fetch` made as the window opened arrived only after the next click or key.
+* **`DateTime.now()` on Windows** gave UTC. It now gives the local time.
+* **On Linux, a missing `libxkbcommon-x11`** ended the program without a clear reason. The message now names the
+  library.
+* The hint to add Firefly to the PATH was wrong for folders with spaces in their name.
+* `firefly info | head -1` and similar commands ended with an error message.
+
 ## 0.8.1 (2026-12-23): Windows and macOS fixes
 
 No change to the language or the standard library. Nothing to convert: run `firefly upgrade`.

@@ -17,7 +17,7 @@ use winit::application::ApplicationHandler;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, StartCause, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::{Key as WKey, NamedKey};
-use winit::platform::pump_events::{EventLoopExtPumpEvents, PumpStatus};
+use winit::platform::pump_events::PumpStatus;
 use winit::window::{Window, WindowId};
 
 #[derive(Debug)]
@@ -39,11 +39,13 @@ struct App {
     surface: Option<softbuffer::Surface<Rc<Window>, Rc<Window>>>,
     events: Vec<Ev>,
     error: Option<String>,
+    /// the program closed the window: later events must not open another
+    done: bool,
 }
 
 impl App {
     fn ensure_window(&mut self, el: &ActiveEventLoop) {
-        if self.window.is_some() || self.error.is_some() {
+        if self.done || self.window.is_some() || self.error.is_some() {
             return;
         }
         let attrs = Window::default_attributes()
@@ -138,7 +140,7 @@ fn pump(app: &mut App, timeout: Option<Duration>) -> bool {
     let a = AssertSend(app);
     let r = with_event_loop(move |el| {
         let a = a;
-        matches!(el.pump_app_events(timeout, a.0), PumpStatus::Exit(_))
+        matches!(super::platform::pump(el, timeout, a.0), PumpStatus::Exit(_))
     });
     match r {
         Ok(exit) => exit,
@@ -148,7 +150,7 @@ fn pump(app: &mut App, timeout: Option<Duration>) -> bool {
 
 pub fn run(title: &str, view: i64) {
     let size = with(|c| (c.width as f64, c.height as f64));
-    let mut app = App { title: title.to_string(), size, window: None, context: None, surface: None, events: Vec::new(), error: None };
+    let mut app = App { title: title.to_string(), size, window: None, context: None, surface: None, events: Vec::new(), error: None, done: false };
     let start = Instant::now();
     let tick = Duration::from_micros(16_667);
     let mut next_tick = Instant::now();
@@ -264,6 +266,7 @@ pub fn run(title: &str, view: i64) {
         }
         first = false;
     }
+    app.done = true;
     // close the window and let the event loop process its destruction
     let mut a = AssertSend((app.surface.take(), app.context.take(), app.window.take()));
     run_on_main(move || {

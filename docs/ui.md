@@ -158,8 +158,8 @@ In the browser:
 * **Settings:** `storage_get(key)` and `storage_set(key, value)` store small values in a
   settings file, or in `localStorage` in the browser.
 * **macOS main thread:** the window system runs on the process's main thread and Firefly code
-  runs on its own thread, so windows can open on macOS. Linux uses the same structure, so the
-  tests exercise it. It has not been run on a Mac.
+  runs on its own thread, so windows can open on macOS. Linux and Windows use the same
+  structure.
 
 ## Testing
 

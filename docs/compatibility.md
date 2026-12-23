@@ -34,11 +34,22 @@ program, or code in `unsafe` and `asm` blocks that depends on those.
 
 A platform is **supported** only after the full test suite has run on a real machine of that kind.
 
-| Platform | Status in 0.8 |
+| Platform | Status in 0.9 |
 | --- | --- |
-| Linux, x86-64 | **Supported.** The full test suite was run for this release. The ready-to-run download needs glibc 2.28 or newer. |
-| Web browsers and Node (WebAssembly) | **Tested in Chrome and Node** on Linux. Firefox and Safari are untested. |
-| Linux, ARM64 | Untested in 0.8. Earlier versions were run only in an emulator. |
-| Windows, x86-64 | **Not supported yet, but close.** On a real machine the runtime tests and all language test programs pass, with `firefly run` and `firefly build`. The server, database, full-stack and bundle test suites have not run there, no window has been opened, and there is no ready-to-run download. Needs clang (LLVM) and the Visual Studio build tools. |
-| macOS, ARM64 | **Not supported yet, but close.** On a real Mac the runtime tests and all language test programs pass, with `firefly run` and `firefly build`. The server, database, full-stack and bundle test suites have not run there, no window has been opened, and there is no ready-to-run download. |
-| macOS, Intel | Untested. |
+| Linux, x86-64 | **Supported.** Needs glibc 2.28 (2018) or newer. |
+| Linux, ARM64 | **Supported.** Needs glibc 2.28 or newer. |
+| Windows, x86-64 | **Supported,** on Windows 10 and later. Tested on Windows Server 2025, which shares its core with Windows 11. |
+| Windows, ARM64 | **Runs through Windows' own x86-64 translation.** The download was installed there and `firefly run` works. `firefly build` and the full test suite have not been tried. |
+| macOS, Apple processors | **Supported,** on macOS 11 and later. |
+| macOS, Intel | **Supported,** on macOS 11 and later. |
+| Web browsers and Node (WebAssembly) | **Tested in Chrome and Node.** Firefox and Safari are untested. |
+
+Other processors, such as 32-bit PCs and RISC-V, have no download and are untested.
+
+**The full test suite** covers the language, `firefly run` and `firefly build`, bundles, servers with TLS and
+PostgreSQL, full-stack sites in a browser, components, WebAssembly, browser games, windows and
+`firefly upgrade`. On each supported system the published download was also installed and used on a clean
+machine.
+
+**Not tested anywhere:** the oldest system versions named above (the tests run on current ones), and
+Windows and macOS with a physical graphics card.

@@ -197,4 +197,3 @@ r.model(hero, Transform::at(Vec3(0.0, 0.0, 0.0)))   // in draw()
   * there are no joints, continuous collision detection or 3D convex meshes;
   * the 3D world suits dozens to hundreds of bodies, not thousands.
 * Audio has no effects (reverb, filters) and no Doppler.
-* On macOS a game window still cannot open from the Firefly thread; see gfx.md.

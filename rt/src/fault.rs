@@ -79,8 +79,8 @@ mod imp {
         unsafe { libc::write(2, s.as_ptr() as *const libc::c_void, s.len()) };
     }
 
-    /// Program counter and frame pointer at the fault. macOS cannot unwind out of a signal handler
-    /// into generated code, so the trace starts from these there.
+    /// Program counter and frame pointer at the fault. macOS and ARM64 Linux cannot unwind out of a
+    /// signal handler into generated code, so the trace starts from these there.
     fn registers(ctx: *mut libc::c_void) -> Option<(usize, usize)> {
         #[cfg(target_os = "macos")]
         unsafe {
@@ -93,7 +93,12 @@ mod imp {
             #[cfg(target_arch = "x86_64")]
             return Some(((*m).__ss.__rip as usize, (*m).__ss.__rbp as usize));
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+        unsafe {
+            let m = &(*(ctx as *const libc::ucontext_t)).uc_mcontext;
+            Some((m.pc as usize, m.regs[29] as usize))
+        }
+        #[cfg(not(any(target_os = "macos", all(target_os = "linux", target_arch = "aarch64"))))]
         {
             let _ = ctx;
             None

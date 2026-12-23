@@ -160,6 +160,22 @@ macro_rules! ff_call_c {
 #[cfg(target_arch = "x86_64")]
 pub(crate) use ff_call_c;
 
+/// A C function's name in assembly: macOS puts an underscore in front.
+#[cfg(all(target_arch = "x86_64", target_os = "macos"))]
+macro_rules! ff_c_name {
+    ($n:literal) => {
+        concat!("_", $n)
+    };
+}
+#[cfg(all(target_arch = "x86_64", not(target_os = "macos")))]
+macro_rules! ff_c_name {
+    ($n:literal) => {
+        $n
+    };
+}
+#[cfg(target_arch = "x86_64")]
+pub(crate) use ff_c_name;
+
 /// Stack size of the main program thread.
 pub(crate) const MAIN_STACK: usize = 1 << 30;
 

@@ -6,6 +6,12 @@
  * floats). These versions evaluate in double-double arithmetic (~104 bits) and round once,
  * so they agree with glibc wherever glibc is correctly rounded.
  *
+ * That takes a microsecond or two per call. So each function first tries a fast version that uses
+ * tables and is good to about 64 bits (the section "fast versions"). If the possible error of that
+ * result cannot change how it rounds, it is the same number the slow version would give, and it is
+ * returned; otherwise (about one call in a hundred or fewer) the slow version decides. So the fast
+ * versions change the speed, never the result: tests/fmath.sh compares the two.
+ *
  * Needs strict IEEE double evaluation: compile with -ffp-contract=off. */
 #include <math.h>
 #include <stdint.h>
@@ -82,6 +88,137 @@ static const dd PI = {3.141592653589793, 1.2246467991473532e-16};
 static const dd PIO2 = {1.5707963267948966, 6.123233995736766e-17};
 static const double PIO2_4[4] = {1.5707963267341256, 6.077100506303966e-11, 2.0222662487111665e-21, 8.478427660348229e-32};
 
+/* ---------------------------------------------------------- fast versions */
+
+static dd exp_dd(dd a, int *k2);
+static dd log_dd(double x);
+static void sincos_dd(dd r, int q, dd *s, dd *c);
+
+/* 1 if every number within `err` of v rounds to the same double, which goes to *out */
+static inline int sure(dd v, double err, double *out) {
+    double a = v.hi + (v.lo - err), b = v.hi + (v.lo + err);
+    *out = a;
+#ifdef FF_MATH_SLOW /* tests/fmath.sh: always use the slow versions */
+    return 0;
+#endif
+    return a == b;
+}
+
+/* Tables, filled by the slow versions at the first use:
+ * sin and cos of j/64, 2^(j/64), and for log the pair c ~ 1/m, -log(c) for m near j/128. */
+static dd sin_t[53], cos_t[53], exp_t[64], log_t[92];
+static double inv_t[92];
+static int tables_ready;
+#define LOG_FIRST 90
+static __attribute__((noinline)) void make_tables(void) {
+    for (int j = 0; j < 53; j++) sincos_dd((dd){j / 64.0, 0}, 0, &sin_t[j], &cos_t[j]);
+    for (int j = 0; j < 64; j++) {
+        int k;
+        exp_t[j] = exp_dd(dd_mul_d(LN2, j / 64.0), &k);
+        exp_t[j] = dd_mul_d(exp_t[j], k ? 2.0 : 1.0);
+    }
+    for (int j = 0; j < 92; j++) {
+        inv_t[j] = nearbyint(256.0 * 128.0 / (j + LOG_FIRST)) / 256.0;
+        log_t[j] = inv_t[j] == 1.0 ? (dd){0, 0} : dd_neg(log_dd(inv_t[j]));
+    }
+    tables_ready = 1;
+}
+#define TABLES() do { if (__builtin_expect(!tables_ready, 0)) make_tables(); } while (0)
+
+/* sin(r) or cos(r) for |r| <= pi/4. r = t + z with t = j/64 and |z| <= 1/128, then
+ * sin(t+z) = sin t cos z + cos t sin z. Relative error below TRIG_ERR. */
+#define TRIG_ERR 0x1p-64
+static inline dd trig_fast(dd r, int want_cos) {
+    TABLES();
+    int neg = r.hi < 0;
+    if (neg) r = dd_neg(r);
+    int j = (int)(r.hi * 64.0 + 0.5);
+    dd z = quick_two_sum(r.hi - j / 64.0, r.lo);
+    double z2 = z.hi * z.hi;
+    /* sin z = z.hi + sl,  cos z = 1 + cl */
+    double sl = z.lo + z.hi * z2 * (-1.0 / 6 + z2 * (1.0 / 120 + z2 * (-1.0 / 5040)));
+    double cl = z2 * (-0.5 + z2 * (1.0 / 24 + z2 * (-1.0 / 720))) - z.hi * z.lo;
+    dd S = sin_t[j], C = cos_t[j];
+    if (want_cos) {
+        dd p = two_prod(-S.hi, z.hi);
+        dd t = quick_two_sum(C.hi, p.hi);
+        return quick_two_sum(t.hi, t.lo + (p.lo + C.lo - S.lo * z.hi - S.hi * sl + C.hi * cl));
+    }
+    dd v;
+    if (j == 0) {
+        v = quick_two_sum(z.hi, sl);
+    } else {
+        dd p = two_prod(C.hi, z.hi);
+        dd t = quick_two_sum(S.hi, p.hi);
+        v = quick_two_sum(t.hi, t.lo + (p.lo + S.lo + C.lo * z.hi + C.hi * sl + S.hi * cl));
+    }
+    return neg ? dd_neg(v) : v;
+}
+/* sin(r + q pi/2); the cosine is the same with q + 1 */
+static inline dd sin_quarter(dd r, int q) {
+    dd v = trig_fast(r, q & 1);
+    return q & 2 ? dd_neg(v) : v;
+}
+
+/* e^a = result * 2^k2, relative error below EXP_ERR */
+#define EXP_ERR 0x1p-63
+static dd exp_fast(dd a, int *k2) {
+    TABLES();
+    double kf = nearbyint(a.hi * (64.0 / 0.6931471805599453));
+    /* r = a - kf ln2/64: kf has at most 17 bits, the first part of ln2 has 36 */
+    static const double L1 = 0x1.62e42fefap-1 / 64, L2 = 0x1.cf79abc9e3b39p-40 / 64;
+    dd r = two_sum(a.hi - kf * L1, -kf * L2);
+    r = quick_two_sum(r.hi, r.lo + a.lo);
+    int k = (int)kf, j = k & 63;
+    *k2 = (k - j) / 64;
+    double x = r.hi, x2 = x * x;
+    double tail = r.lo + x2 * (0.5 + x * (1.0 / 6 + x * (1.0 / 24 + x * (1.0 / 120 + x * (1.0 / 720)))));
+    dd T = exp_t[j], p = two_prod(T.hi, x);
+    dd t = quick_two_sum(T.hi, p.hi);
+    return quick_two_sum(t.hi, t.lo + (p.lo + T.lo + T.lo * x + T.hi * tail));
+}
+
+/* 2^k for a normal result */
+static inline double pow2(int k) {
+    uint64_t b = (uint64_t)(k + 1023) << 52;
+    double d;
+    memcpy(&d, &b, 8);
+    return d;
+}
+
+/* log(x) for a normal x > 0, relative error below LOG_ERR */
+#define LOG_ERR 0x1p-66
+static dd log_fast(double x) {
+    TABLES();
+    uint64_t b;
+    memcpy(&b, &x, 8);
+    int e = (int)(b >> 52) - 1023;
+    b = (b & 0xfffffffffffffull) | 0x3ff0000000000000ull;
+    double m;
+    memcpy(&m, &b, 8);
+    if (m >= 1.4140625) {
+        m *= 0.5;
+        e += 1;
+    }
+    int j = (int)(m * 128.0 + 0.5) - LOG_FIRST;
+    /* m c = 1 + u */
+    dd u = two_prod(m, inv_t[j]);
+    u = quick_two_sum(u.hi - 1.0, u.lo);
+    double x1 = u.hi;
+    dd h = two_prod(x1, -0.5 * x1);
+    double tail = u.lo - x1 * u.lo + h.lo +
+                  x1 * x1 * x1 * (1.0 / 3 + x1 * (-0.25 + x1 * (0.2 + x1 * (-1.0 / 6 + x1 * (1.0 / 7 + x1 * (-0.125 + x1 * (1.0 / 9)))))));
+    dd l = quick_two_sum(x1, h.hi);
+    l = quick_two_sum(l.hi, l.lo + tail);
+    if (e == 0 && inv_t[j] == 1.0) return l;
+    /* e ln2 with the first part exact */
+    static const double L1 = 0x1.62e42fefap-1, L2 = 0x1.cf79abc9e3b39p-40;
+    dd r = two_sum(e * L1, log_t[j].hi);
+    r.lo += e * L2 + log_t[j].lo;
+    dd t = two_sum(r.hi, l.hi);
+    return quick_two_sum(t.hi, t.lo + (r.lo + l.lo));
+}
+
 /* ------------------------------------------------------------------- exp */
 
 /* e^a - 1 for |a| <= ~0.35, in double-double */
@@ -114,7 +251,10 @@ double ff_m_exp(double x) {
     if (x < -745.1332191019412) return 0.0;
     if (fabs(x) < 0x1p-54) return 1.0 + x;
     int k;
-    dd e = exp_dd((dd){x, 0}, &k);
+    double y;
+    dd e = exp_fast((dd){x, 0}, &k);
+    if (k >= -1021 && sure(e, EXP_ERR * 2, &y)) return k < 1024 ? y * pow2(k) : y * 2.0 * pow2(k - 1);
+    e = exp_dd((dd){x, 0}, &k);
     if (k < -1021) {
         /* subnormal result: round once at the final scale */
         double s = ldexp(1.0, k + 1000);
@@ -164,6 +304,11 @@ double ff_m_log(double x) {
     if (x == 0) return -HUGE_VAL;
     if (isinf(x)) return x;
     if (x == 1.0) return 0.0;
+    if (x >= 0x1p-1022) {
+        double y;
+        dd l = log_fast(x);
+        if (sure(l, fabs(l.hi) * LOG_ERR, &y)) return y;
+    }
     return dd_round(log_dd(x));
 }
 
@@ -201,8 +346,20 @@ double ff_m_pow(double x, double y) {
     if (x == 0) return y > 0 ? 0.0 : HUGE_VAL;
     if (isinf(x)) return y > 0 ? HUGE_VAL : 0.0;
     if (y == 1.0) return neg ? -x : x;
-    dd l = dd_mul_d(log_dd(x), y);
     double r;
+    dd l;
+    if (x >= 0x1p-1022) {
+        l = dd_mul_d(log_fast(x), y);
+        if (fabs(l.hi) < 700.0) {
+            int k;
+            dd e = exp_fast(l, &k);
+            if (sure(e, 2 * EXP_ERR + 2 * LOG_ERR * fabs(l.hi), &r)) {
+                r *= pow2(k);
+                return neg ? -r : r;
+            }
+        }
+    }
+    l = dd_mul_d(log_dd(x), y);
     if (l.hi > 709.8) r = HUGE_VAL;
     else if (l.hi < -745.2) r = 0.0;
     else {
@@ -218,11 +375,22 @@ double ff_m_pow(double x, double y) {
 
 /* x = k pi/2 + r, |r| <= pi/4; returns 0 when |x| is too large for this reduction */
 static int reduce(double x, dd *r, int *q) {
-    if (fabs(x) > 1.6e6) return 0;
+    if (!(fabs(x) <= 1.6e6)) return 0; /* or not a number */
     double k = nearbyint(x / PIO2.hi);
     dd t = {x, 0};
     for (int i = 0; i < 4; i++) t = dd_add_d(t, -k * PIO2_4[i]);
     *r = t;
+    *q = (int)((int64_t)k & 3);
+    return 1;
+}
+/* The same for the fast versions, with less work; 0 when it would not be exact enough. */
+static inline int reduce_fast(double x, dd *r, int *q) {
+    if (!(fabs(x) <= 1.6e6)) return 0;
+    double k = nearbyint(x * (1 / 1.5707963267948966));
+    /* the products are exact: k has 20 bits, the parts 33 */
+    dd t = two_sum(x - k * PIO2_4[0], -k * PIO2_4[1]);
+    if (fabs(t.hi) < 0x1p-30) return 0;
+    *r = quick_two_sum(t.hi, t.lo - k * PIO2_4[2] - k * PIO2_4[3]);
     *q = (int)((int64_t)k & 3);
     return 1;
 }
@@ -258,6 +426,11 @@ double ff_m_sin(double x) {
     if (fabs(x) < 0x1p-26) return x;
     dd r, s, c;
     int q;
+    double y;
+    if (reduce_fast(x, &r, &q)) {
+        s = sin_quarter(r, q);
+        if (sure(s, fabs(s.hi) * TRIG_ERR, &y)) return y;
+    }
     if (!reduce(x, &r, &q)) return sin(x);
     sincos_dd(r, q, &s, &c);
     return dd_round(s);
@@ -266,6 +439,11 @@ double ff_m_cos(double x) {
     if (fabs(x) < 0x1p-27) return 1.0;
     dd r, s, c;
     int q;
+    double y;
+    if (reduce_fast(x, &r, &q)) {
+        c = sin_quarter(r, q + 1);
+        if (sure(c, fabs(c.hi) * TRIG_ERR, &y)) return y;
+    }
     if (!reduce(x, &r, &q)) return cos(x);
     sincos_dd(r, q, &s, &c);
     return dd_round(c);
@@ -274,6 +452,11 @@ double ff_m_tan(double x) {
     if (fabs(x) < 0x1p-27) return x;
     dd r, s, c;
     int q;
+    double y;
+    if (reduce_fast(x, &r, &q)) {
+        dd t = dd_div(sin_quarter(r, q), sin_quarter(r, q + 1));
+        if (sure(t, fabs(t.hi) * 3 * TRIG_ERR, &y)) return y;
+    }
     if (!reduce(x, &r, &q)) return tan(x);
     sincos_dd(r, q, &s, &c);
     return dd_round(dd_div(s, c));
@@ -282,13 +465,15 @@ double ff_m_tan(double x) {
 /* ---------------------------------------------------------- inverse trig */
 
 /* atan(n / d) for d > 0, in double-double (Newton step from the libm value) */
-static dd atan_q(dd n, dd d) {
+#define ATAN_ERR 0x1p-63
+static dd atan_q(dd n, dd d, int fast) {
     dd q = dd_div(n, d);
     double y0 = atan(q.hi);
     dd r, s, c;
     int k;
     if (!reduce(y0, &r, &k)) return (dd){y0, 0};
-    sincos_dd(r, k, &s, &c);
+    if (fast) s = sin_quarter(r, k), c = sin_quarter(r, k + 1);
+    else sincos_dd(r, k, &s, &c);
     /* f(y) = sin y - q cos y; y1 = y0 - f(y0) cos(y0) / (cos^2 + q sin cos) ~ y0 - f cos */
     dd f = dd_sub(s, dd_mul(q, c));
     dd fp = dd_add(c, dd_mul(q, s));
@@ -300,22 +485,22 @@ double ff_m_atan(double x) {
     if (fabs(x) < 0x1p-27) return x;
     if (isinf(x)) return x > 0 ? PIO2.hi : -PIO2.hi;
     if (fabs(x) > 1e16) return x > 0 ? dd_round(dd_sub(PIO2, (dd){1 / x, 0})) : -dd_round(dd_sub(PIO2, (dd){-1 / x, 0}));
-    return dd_round(atan_q((dd){x, 0}, (dd){1, 0}));
+    double y;
+    dd a = atan_q((dd){x, 0}, (dd){1, 0}, 1);
+    if (sure(a, fabs(a.hi) * ATAN_ERR, &y)) return y;
+    return dd_round(atan_q((dd){x, 0}, (dd){1, 0}, 0));
 }
 
 /* atan2 with double-double inputs (y, x) not both zero, finite */
 static double atan2_dd(dd y, dd x) {
     int ys = y.hi < 0;
     dd ay = ys ? dd_neg(y) : y;
-    dd res;
-    if (x.hi > 0) {
-        res = atan_q(ay, x);
-    } else if (x.hi < 0) {
-        res = dd_sub(PI, atan_q(ay, dd_neg(x)));
-    } else {
-        res = PIO2;
+    double r = PIO2.hi;
+    for (int fast = 1; fast >= 0 && x.hi != 0; fast--) {
+        dd res = x.hi > 0 ? atan_q(ay, x, fast) : dd_sub(PI, atan_q(ay, dd_neg(x), fast));
+        if (sure(res, fabs(res.hi) * ATAN_ERR, &r)) break;
+        r = dd_round(res);
     }
-    double r = dd_round(res);
     return ys ? -r : r;
 }
 
