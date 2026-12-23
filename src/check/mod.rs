@@ -1431,6 +1431,7 @@ fn check_program_with(mut prog: Program_, prior: Option<&[(String, Ty)]>, rs: Op
     let mut prog = crate::hir::Program { funcs, main: main_idx, adts: ck.adt_cache, vtables, n_slots, slot_single, globals, externs: ck.extern_sigs, links: ck.links, uses_asm: ck.uses_asm, dbg, vl: Default::default() };
     prog.vl = crate::vlayout::Layout::new(&prog.adts, &ck.values);
     crate::faults::outline(&mut prog);
+    crate::specialize::specialize(&mut prog);
     crate::gpromote::promote(&mut prog);
     crate::bce::optimize(&mut prog);
     Ok((prog, names))

@@ -171,6 +171,44 @@ static void list_push(i64 l, i64 v, int poll) {
 }
 void ff_list_push(i64 l, i64 v) { list_push(l, v, 0); }
 void firefly_list_push(i64 l, i64 v) { list_push(l, v, 1); }
+void firefly_list_reserve(i64 l, i64 n) {
+    if (n <= RD(l, 1)) return;
+    ff_gc_poll();
+    i64 len = RD(l, 0);
+    i64 nd = W(ff_alloc((size_t)n * 8, RD(l, 3) & 1));
+    if (len > 0) memcpy(P(nd), P(RD(l, 2)), (size_t)len * 8);
+    ff_wb(&RD(l, 2));
+    RD(l, 2) = nd;
+    RD(l, 1) = n;
+}
+void firefly_list_extend(i64 l, i64 other) {
+    i64 len = RD(l, 0), more = RD(other, 0), cap = RD(l, 1);
+    if (more == 0) return;
+    if (len + more > cap) firefly_list_reserve(l, len + more > cap * 2 ? len + more : cap * 2);
+    memcpy((i64 *)P(RD(l, 2)) + len, P(RD(other, 2)), (size_t)more * 8);
+    RD(l, 0) = len + more;
+}
+void firefly_list_filled(i64 l, i64 n) { RD(l, 0) = n; }
+i64 firefly_list_copy(i64 l) {
+    ff_gc_poll();
+    i64 out = ff_list_new(RD(l, 3) & 1);
+    i64 n = RD(l, 0);
+    if (n > 0) {
+        i64 d = W(ff_alloc((size_t)n * 8, RD(l, 3) & 1));
+        memcpy(P(d), P(RD(l, 2)), (size_t)n * 8);
+        RD(out, 2) = d;
+        RD(out, 1) = n;
+        RD(out, 0) = n;
+    }
+    return out;
+}
+volatile i64 firefly_multi; /* one thread only: stays 0 */
+/* 0: the library's own merge sort does it, which keeps these builds small */
+i64 firefly_list_sort(i64 l, i64 kind) {
+    (void)l;
+    (void)kind;
+    return 0;
+}
 i64 firefly_list_pop(i64 l, i64 line) {
     i64 len = RD(l, 0);
     if (len == 0) ff_rt_error(line, "pop from an empty list");

@@ -240,6 +240,9 @@ pub enum Intr {
     StrLen,
     ListGet,
     ListSet,
+    /// Fast paths for whole lists; `false` when the element type has none and the library's own
+    /// code must do the work. `[list]` sorts numbers and strings in place.
+    ListSort,
     /// `[len]` -> new zeroed array (element type taken from the expression type)
     ArrNew,
     ListNew,
@@ -452,4 +455,18 @@ pub fn shown_name(n: &str) -> String {
 /// runtime (rt/src/text.rs, rt-c/firefly_rt.h).
 pub fn str_header(s: &str) -> i64 {
     s.len() as i64 | if s.is_ascii() { 1 << 62 } else { 1 << 61 }
+}
+
+/// The `kind` argument of `firefly_list_sort` for a list type: 0 = signed numbers, 1 = unsigned
+/// numbers, 2 = floats, 3 = strings. `None`: the element type has its own order.
+pub fn sort_kind(list: &Ty) -> Option<i64> {
+    let Ty::List(el) = list else { return None };
+    match &**el {
+        Ty::Int => Some(0),
+        Ty::Sized(k) if k.signed() => Some(0),
+        Ty::Sized(_) | Ty::Char => Some(1),
+        Ty::Float | Ty::F32 | Ty::Unit(_) => Some(2),
+        Ty::Str => Some(3),
+        _ => None,
+    }
 }

@@ -44,12 +44,6 @@ impl<T> List<T> {
         if self.len() == 0 { return None }
         return Some(self.pop())
     }
-    List<T> copy(self) {
-        List<T> out = List<T>()
-        for x in self { out.push(x) }
-        return out
-    }
-    void extend(self, List<T> other) { for x in other { self.push(x) } }
     bool contains(self, T x) {
         for y in self { if y == x { return true } }
         return false
@@ -83,12 +77,31 @@ impl<T> List<T> {
     List<T> to_list(self) { return self.copy() }
     List<U> map<U>(self, fn(T) -> U f) {
         List<U> out = List<U>()
-        for x in self { out.push(f(x)) }
+        out.reserve(self.len())
+        int k = 0
+        for x in self {
+            __put(out, k, f(x))
+            k += 1
+        }
+        __filled(out, k)
         return out
     }
     List<T> filter(self, fn(T) -> bool f) {
         List<T> out = List<T>()
-        for x in self { if f(x) { out.push(x) } }
+        int k = 0
+        int room = 0
+        for x in self {
+            if f(x) {
+                if k == room {
+                    __filled(out, k)
+                    room = max(8, room * 2)
+                    out.reserve(room)
+                }
+                __put(out, k, x)
+                k += 1
+            }
+        }
+        __filled(out, k)
         return out
     }
     U fold<U>(self, U init, fn(U, T) -> U f) {
@@ -127,10 +140,27 @@ impl<T> List<T> {
     }
     void sort(self) {
         int n = self.len()
-        if n < 2 { return }
+        if n < 2 || __sort_fast(self) { return }
+        // short runs by insertion, then merge them in pairs; equal elements keep their order
         List<T> src = self.copy()
-        List<T> dst = self.copy()
-        int width = 1
+        int start = 0
+        while start < n {
+            int end = min(start + 8, n)
+            int i = start + 1
+            while i < end {
+                T x = __at(src, i)
+                int j = i
+                while j > start && x < __at(src, j - 1) {
+                    __put(src, j, __at(src, j - 1))
+                    j -= 1
+                }
+                __put(src, j, x)
+                i += 1
+            }
+            start = end
+        }
+        List<T> dst = src.copy()
+        int width = 8
         while width < n {
             int lo = 0
             while lo < n {
@@ -139,15 +169,40 @@ impl<T> List<T> {
                 int a = lo
                 int b = mid
                 int k = lo
-                while k < hi {
-                    if a < mid && (b >= hi || !(src[b] < src[a])) {
-                        dst[k] = src[a]
-                        a += 1
-                    } else {
-                        dst[k] = src[b]
-                        b += 1
+                if mid < hi && !(__at(src, mid) < __at(src, mid - 1)) { b = hi }   // in order already
+                if b == mid && mid < hi {
+                    T x = __at(src, a)
+                    T y = __at(src, b)
+                    while true {
+                        if y < x {
+                            __put(dst, k, y)
+                            k += 1
+                            b += 1
+                            if b == hi { break }
+                            y = __at(src, b)
+                        } else {
+                            __put(dst, k, x)
+                            k += 1
+                            a += 1
+                            if a == mid { break }
+                            x = __at(src, a)
+                        }
                     }
-                    k += 1
+                    while a < mid {
+                        __put(dst, k, __at(src, a))
+                        a += 1
+                        k += 1
+                    }
+                    while b < hi {
+                        __put(dst, k, __at(src, b))
+                        b += 1
+                        k += 1
+                    }
+                } else {
+                    while k < hi {
+                        __put(dst, k, __at(src, k))
+                        k += 1
+                    }
                 }
                 lo += 2 * width
             }
@@ -156,14 +211,31 @@ impl<T> List<T> {
             dst = t
             width *= 2
         }
-        for i in 0..n { self[i] = src[i] }
+        for i in 0..n { self[i] = __at(src, i) }
     }
     void sort_by(self, fn(T, T) -> int cmp) {
         int n = self.len()
         if n < 2 { return }
+        // short runs by insertion, then merge them in pairs; equal elements keep their order
         List<T> src = self.copy()
-        List<T> dst = self.copy()
-        int width = 1
+        int start = 0
+        while start < n {
+            int end = min(start + 8, n)
+            int i = start + 1
+            while i < end {
+                T x = __at(src, i)
+                int j = i
+                while j > start && cmp(x, __at(src, j - 1)) < 0 {
+                    __put(src, j, __at(src, j - 1))
+                    j -= 1
+                }
+                __put(src, j, x)
+                i += 1
+            }
+            start = end
+        }
+        List<T> dst = src.copy()
+        int width = 8
         while width < n {
             int lo = 0
             while lo < n {
@@ -172,15 +244,40 @@ impl<T> List<T> {
                 int a = lo
                 int b = mid
                 int k = lo
-                while k < hi {
-                    if a < mid && (b >= hi || cmp(src[b], src[a]) >= 0) {
-                        dst[k] = src[a]
-                        a += 1
-                    } else {
-                        dst[k] = src[b]
-                        b += 1
+                if mid < hi && !(cmp(__at(src, mid), __at(src, mid - 1)) < 0) { b = hi }   // in order already
+                if b == mid && mid < hi {
+                    T x = __at(src, a)
+                    T y = __at(src, b)
+                    while true {
+                        if cmp(y, x) < 0 {
+                            __put(dst, k, y)
+                            k += 1
+                            b += 1
+                            if b == hi { break }
+                            y = __at(src, b)
+                        } else {
+                            __put(dst, k, x)
+                            k += 1
+                            a += 1
+                            if a == mid { break }
+                            x = __at(src, a)
+                        }
                     }
-                    k += 1
+                    while a < mid {
+                        __put(dst, k, __at(src, a))
+                        a += 1
+                        k += 1
+                    }
+                    while b < hi {
+                        __put(dst, k, __at(src, b))
+                        b += 1
+                        k += 1
+                    }
+                } else {
+                    while k < hi {
+                        __put(dst, k, __at(src, k))
+                        k += 1
+                    }
                 }
                 lo += 2 * width
             }
@@ -189,7 +286,7 @@ impl<T> List<T> {
             dst = t
             width *= 2
         }
-        for i in 0..n { self[i] = src[i] }
+        for i in 0..n { self[i] = __at(src, i) }
     }
     List<T> sorted(self) {
         List<T> out = self.copy()

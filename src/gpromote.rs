@@ -137,7 +137,7 @@ fn expr_stmts(e: &TExpr, f: &mut dyn FnMut(&TStmt)) {
     }
 }
 
-fn kids(e: &TExpr) -> Vec<&TExpr> {
+pub fn kids(e: &TExpr) -> Vec<&TExpr> {
     let mut v: Vec<&TExpr> = Vec::new();
     match &e.kind {
         TK::Neg(a) | TK::Not(a) | TK::Conv(a) | TK::Wrap(a) | TK::IntToFloat(a) | TK::FloatToInt(a) | TK::Field(a, _) | TK::InBounds(a) => v.push(a),

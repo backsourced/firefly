@@ -95,6 +95,8 @@ struct Shared {
     sp_stub: Option<FuncId>,
     /// GC write-barrier flag (`firefly_gc_marking`): its address (JIT) or an imported symbol
     wb_flag: (usize, Option<DataId>),
+    /// `firefly_multi`, nonzero once a second thread has started
+    multi_flag: (usize, Option<DataId>),
     /// register-preserving barrier slow path (x86-64), else `firefly_gc_wb` is called
     wb_stub: Option<FuncId>,
     /// object files: the stack-trace table the entry point registers (see `define_trace_table`)
@@ -118,7 +120,11 @@ fn compile_all_repl<M: Module>(module: &mut M, prog: &Program, table: &[RtFn], j
         Some(_) => (firefly_rt::gc::marking_flag_addr(), None),
         None => (0, Some(module.declare_data("firefly_gc_marking", Linkage::Import, true, false).map_err(|e| e.to_string())?)),
     };
-    let mut sh = Shared { rt: HashMap::new(), fids: Vec::new(), strs: HashMap::new(), classes: HashMap::new(), globals: Vec::new(), devirt: prog.slot_single.clone(), externs: Vec::new(), sp_flag, sp_stub: None, wb_flag, wb_stub: None, trace_tab: None, roots_from: repl.unwrap_or(0) };
+    let multi_flag = match jit_flag {
+        Some(_) => (firefly_rt::thread::multi_flag_addr(), None),
+        None => (0, Some(module.declare_data("firefly_multi", Linkage::Import, true, false).map_err(|e| e.to_string())?)),
+    };
+    let mut sh = Shared { rt: HashMap::new(), fids: Vec::new(), strs: HashMap::new(), classes: HashMap::new(), globals: Vec::new(), devirt: prog.slot_single.clone(), externs: Vec::new(), sp_flag, sp_stub: None, wb_flag, multi_flag, wb_stub: None, trace_tab: None, roots_from: repl.unwrap_or(0) };
     TRACE_LINES.with(|t| t.borrow_mut().clear());
     if jit_flag.is_none() && crate::debuginfo::trace_on() {
         sh.trace_tab = Some(module.declare_data("firefly_trace_tab", Linkage::Local, false, false).map_err(|e| e.to_string())?);
@@ -612,17 +618,8 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
         if std::env::var_os("FIREFLY_NO_POLL").is_some_and(|v| v == "1") {
             return; // measuring the cost of polls only (see cgen.rs)
         }
-        let a = match self.sh.sp_flag {
-            (_, Some(id)) => {
-                let gv = self.module.declare_data_in_func(id, self.b.func);
-                // the flag lives in the runtime library linked into the same executable
-                if let cranelift_codegen::ir::GlobalValueData::Symbol { colocated, .. } = &mut self.b.func.global_values[gv] {
-                    *colocated = true;
-                }
-                self.b.ins().symbol_value(types::I64, gv)
-            }
-            (addr, None) => self.iconst(addr as i64),
-        };
+        let flag = self.sh.sp_flag;
+        let a = self.flag_addr(flag);
         let f = self.b.ins().atomic_load(types::I64, TRUSTED, a);
         let slow = self.b.create_block();
         let cont = self.b.create_block();
@@ -649,16 +646,8 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
         if std::env::var_os("FIREFLY_NO_WB").is_some_and(|v| v == "1") {
             return; // measuring the cost of barriers only: incremental collection is then unsafe
         }
-        let a = match self.sh.wb_flag {
-            (_, Some(id)) => {
-                let gv = self.module.declare_data_in_func(id, self.b.func);
-                if let cranelift_codegen::ir::GlobalValueData::Symbol { colocated, .. } = &mut self.b.func.global_values[gv] {
-                    *colocated = true;
-                }
-                self.b.ins().symbol_value(types::I64, gv)
-            }
-            (addr, None) => self.iconst(addr as i64),
-        };
+        let flag = self.sh.wb_flag;
+        let a = self.flag_addr(flag);
         let f = self.b.ins().atomic_load(types::I64, TRUSTED, a);
         let slow = self.b.create_block();
         let cont = self.b.create_block();
@@ -674,6 +663,45 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
                 self.call_rt("firefly_gc_wb", &[slot]);
             }
         }
+        self.b.ins().jump(cont, &[]);
+        self.b.switch_to_block(cont);
+    }
+
+    /// The address of a flag of the runtime.
+    fn flag_addr(&mut self, flag: (usize, Option<DataId>)) -> Value {
+        let (addr, Some(id)) = flag else { return self.iconst(flag.0 as i64) };
+        debug_assert_eq!(addr, 0);
+        let gv = self.module.declare_data_in_func(id, self.b.func);
+        // the flag lives in the runtime library linked into the same executable
+        if let cranelift_codegen::ir::GlobalValueData::Symbol { colocated, .. } = &mut self.b.func.global_values[gv] {
+            *colocated = true;
+        }
+        self.b.ins().symbol_value(types::I64, gv)
+    }
+
+    /// `list.push(v)`: in place while there is room and one thread, else in the runtime.
+    fn list_push(&mut self, l: Value, v: Value) {
+        let n = self.b.ins().load(types::I64, TRUSTED, l, 0);
+        let cap = self.b.ins().load(types::I64, TRUSTED, l, 8);
+        let flag = self.sh.multi_flag;
+        let a = self.flag_addr(flag);
+        let multi = self.b.ins().atomic_load(types::I64, TRUSTED, a);
+        let full = self.b.ins().icmp(IntCC::SignedGreaterThanOrEqual, n, cap);
+        let full = self.b.ins().uextend(types::I64, full);
+        let slow_way = self.b.ins().bor(full, multi);
+        let (slow, fast, cont) = (self.b.create_block(), self.b.create_block(), self.b.create_block());
+        self.b.ins().brif(slow_way, slow, &[], fast, &[]);
+        self.b.set_cold_block(slow);
+        self.b.switch_to_block(slow);
+        self.call_rt("firefly_list_push", &[l, v]);
+        self.b.ins().jump(cont, &[]);
+        self.b.switch_to_block(fast);
+        let d = self.b.ins().load(types::I64, TRUSTED, l, 16);
+        let off = self.b.ins().ishl_imm_s(n, 3);
+        let slot = self.b.ins().iadd(d, off);
+        self.b.ins().store(TRUSTED, v, slot, 0);
+        let n1 = self.b.ins().iadd_imm_s(n, 1);
+        self.b.ins().store(TRUSTED, n1, l, 0);
         self.b.ins().jump(cont, &[]);
         self.b.switch_to_block(cont);
     }
@@ -1659,6 +1687,10 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
                 if *with_line {
                     vals.push(self.iconst(line as i64));
                 }
+                if *name == "firefly_list_push" {
+                    self.list_push(vals[0], vals[1]);
+                    return None;
+                }
                 let r = self.call_rt(name, &vals)?;
                 Some(self.rt_ret(r, ret?, &e.ty))
             }
@@ -1747,6 +1779,17 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
                 Some(self.load_slot(&e.ty, env, 8 * (1 + *k as i32)))
             }
             Intr::TryMark => unreachable!("removed by faults::outline"),
+            Intr::ListSort => {
+                let l = self.val(&args[0]);
+                match crate::hir::sort_kind(&args[0].ty) {
+                    Some(k) => {
+                        let k = self.iconst(k);
+                        let r = self.call_rt("firefly_list_sort", &[l, k])?;
+                        Some(self.b.ins().icmp_imm_s(IntCC::NotEqual, r, 0))
+                    }
+                    None => Some(self.b.ins().iconst(types::I8, 0)),
+                }
+            }
             Intr::IsNull => {
                 let v = self.val(&args[0]);
                 Some(self.b.ins().icmp_imm_s(IntCC::Equal, v, 0))

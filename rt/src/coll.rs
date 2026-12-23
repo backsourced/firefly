@@ -8,10 +8,10 @@
 //! `flags` bit 0 = elements may contain heap pointers (so the GC scans them); for arrays bits 8..15
 //! hold the element size in bytes (0 = 8). List elements always occupy 8-byte slots.
 
-use crate::gc::{alloc, store_ptr, wb};
+use crate::gc::{alloc, alloc_elems, free_now, store_ptr, wb};
 use crate::sys::rt_error;
 use crate::text::bytes;
-use crate::thread::MULTI;
+use crate::thread::multi;
 use std::sync::atomic::{AtomicU32, Ordering::*};
 
 #[inline]
@@ -137,7 +137,7 @@ const SHARED: &str = "changed by two threads at the same time; protect it with a
 impl Writing {
     #[inline(always)]
     fn begin(busy: &'static AtomicU32, what: &str, line: i64) -> Writing {
-        if !MULTI.load(Relaxed) {
+        if !multi() {
             return Writing(None);
         }
         if busy.swap(1, Acquire) != 0 {
@@ -167,7 +167,7 @@ impl Drop for Writing {
 
 #[inline(always)]
 unsafe fn check_map_read(mp: i64) {
-    if MULTI.load(Relaxed) && m(mp).busy.load(Acquire) != 0 {
+    if multi() && m(mp).busy.load(Acquire) != 0 {
         rt_error(0, "this map was read by one thread while another was changing it; protect it with a Mutex");
     }
 }
@@ -296,18 +296,55 @@ unsafe fn map_rebuild(mp: i64, new_cap: i64) {
 unsafe fn list_push(l: i64, v: i64) {
     let (len, cap) = (rd(l, 0), rd(l, 1));
     if len == cap {
-        let ncap = if cap == 0 { 4 } else { cap * 2 };
-        let nd = alloc(ncap as usize * 8, rd(l, 3) & 1 != 0) as i64;
-        let od = rd(l, 2);
-        if len > 0 {
-            std::ptr::copy_nonoverlapping(od as *const i64, nd as *mut i64, len as usize);
-        }
-        store_ptr((l as *mut i64).add(2), nd);
-        wr(l, 1, ncap);
+        list_reserve(l, if cap == 0 { 4 } else { cap * 2 });
     }
     let d = rd(l, 2);
     *(d as *mut i64).add(len as usize) = v;
     wr(l, 0, len + 1);
+}
+
+/// Room for at least `want` elements.
+unsafe fn list_reserve(l: i64, want: i64) {
+    if want <= rd(l, 1) {
+        return;
+    }
+    let len = rd(l, 0);
+    let nd = alloc_elems(want as usize * 8, rd(l, 3) & 1 != 0, len as usize * 8) as i64;
+    let od = rd(l, 2);
+    if len > 0 {
+        std::ptr::copy_nonoverlapping(od as *const i64, nd as *mut i64, len as usize);
+    }
+    store_ptr((l as *mut i64).add(2), nd);
+    wr(l, 1, want);
+    free_now(od as usize);
+}
+
+/// The first eight bytes of a text as a number that sorts the same way: most comparisons end here.
+fn prefix(b: &[u8]) -> u64 {
+    let mut p = [0u8; 8];
+    let n = b.len().min(8);
+    p[..n].copy_from_slice(&b[..n]);
+    u64::from_be_bytes(p)
+}
+
+/// Sorts `d` by the order `<` has in Firefly for the element kind (see `hir::sort_kind`).
+unsafe fn sort_slots(d: &mut [i64], kind: i64) {
+    match kind {
+        0 => d.sort_unstable(),
+        1 => d.sort_unstable_by_key(|v| *v as u64),
+        // equal floats can differ (0.0 and -0.0), so their order is kept; NaN goes last
+        2 => d.sort_by(|a, b| {
+            let (a, b) = (f64::from_bits(*a as u64), f64::from_bits(*b as u64));
+            a.partial_cmp(&b).unwrap_or_else(|| a.is_nan().cmp(&b.is_nan()))
+        }),
+        _ => {
+            let mut v: Vec<(u64, i64)> = d.iter().map(|s| (prefix(bytes(*s)), *s)).collect();
+            v.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| bytes(a.1).cmp(bytes(b.1))));
+            for (slot, x) in d.iter_mut().zip(&v) {
+                *slot = x.1;
+            }
+        }
+    }
 }
 
 crate::rt_functions! { table_coll;
@@ -456,6 +493,52 @@ crate::rt_functions! { table_coll;
             let _w = Writing::list(l, 0);
             list_push(l, v);
         }
+    }
+    fn firefly_list_reserve(l: i64, n: i64) {
+        unsafe {
+            let _w = Writing::list(l, 0);
+            list_reserve(l, n);
+        }
+    }
+    fn firefly_list_filled(l: i64, n: i64) {
+        unsafe { wr(l, 0, n) }
+    }
+    fn firefly_list_copy(l: i64) -> i64 {
+        let out = unsafe { firefly_list_new(rd(l, 3)) };
+        firefly_list_extend(out, l);
+        out
+    }
+    fn firefly_list_extend(l: i64, other: i64) {
+        unsafe {
+            let _w = Writing::list(l, 0);
+            let (len, more) = (rd(l, 0), rd(other, 0));
+            if more == 0 {
+                return;
+            }
+            if len + more > rd(l, 1) {
+                list_reserve(l, (len + more).max(rd(l, 1) * 2));
+            }
+            // read again: `other` can be `l` itself
+            std::ptr::copy_nonoverlapping(rd(other, 2) as *const i64, (rd(l, 2) as *mut i64).add(len as usize), more as usize);
+            wr(l, 0, len + more);
+        }
+    }
+    fn firefly_list_sort(l: i64, kind: i64) -> i64 {
+        unsafe {
+            let _w = Writing::list(l, 0);
+            let n = rd(l, 0) as usize;
+            if n > 1 {
+                let d = std::slice::from_raw_parts_mut(rd(l, 2) as *mut i64, n);
+                if kind == 3 {
+                    // the collector may have looked at part of the list already
+                    for slot in d.iter() {
+                        wb(slot);
+                    }
+                }
+                sort_slots(d, kind);
+            }
+        }
+        1
     }
     fn firefly_list_pop(l: i64, line: i64) -> i64 {
         unsafe {

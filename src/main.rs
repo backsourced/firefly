@@ -27,6 +27,7 @@ mod selfupdate;
 mod upgrade;
 mod faults;
 mod gpromote;
+mod specialize;
 mod explain;
 mod lint;
 mod watch;

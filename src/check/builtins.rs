@@ -97,6 +97,9 @@ pub const TABLE: &[Entry] = &[
     ("__from_chars", "firefly_str_from_chars", "L<c>->s", false, false),
     // lists
     ("push", "firefly_list_push", "L<A>,A->v", false, true),
+    ("reserve", "firefly_list_reserve", "L<A>,i->v", false, true),
+    ("copy", "firefly_list_copy", "L<A>->L<A>", false, true),
+    ("extend", "firefly_list_extend", "L<A>,L<A>->v", false, true),
     ("pop", "firefly_list_pop", "L<A>->A", true, true),
     ("insert", "firefly_list_insert", "L<A>,i,A->v", true, true),
     ("remove", "firefly_list_remove", "L<A>,i->A", true, true),
@@ -364,7 +367,7 @@ pub const TABLE: &[Entry] = &[
 
 pub(super) const HAND_CODED: &[&str] = &[
     "print", "write", "len", "str", "repr", "fmt", "int", "float", "sqrt", "floor", "ceil", "abs", "min", "max", "sum",
-    "dot", "copy", "panic", "__is_null", "__arr_alloc",
+    "dot", "copy", "panic", "__is_null", "__arr_alloc", "__at", "__put", "__sort_fast", "__filled",
     "alloc", "load_int", "store_int", "load_byte", "store_byte", "load_float", "store_float", "addr_of",
     "load_i32", "store_i32", "load_f32", "store_f32", "load_ptr", "store_ptr", "from_cstr", "to_cstr", "c_alloc", "c_free",
 ];
@@ -668,6 +671,34 @@ impl Checker {
                 arity(1)?;
                 let x = self.check_expr(&args[0].value, None)?;
                 mk(TK::Intr(Intr::IsNull, vec![x]), Ty::Bool, line)
+            }
+            // list access without a bounds check, for library code that has made sure of the index
+            "__at" | "__put" => {
+                arity(if name == "__at" { 2 } else { 3 })?;
+                let x = self.check_expr(&args[0].value, None)?;
+                let Ty::List(el) = self.shallow(&x.ty) else {
+                    return err(args[0].value.line, args[0].value.col, format!("{name}() needs a list"));
+                };
+                let i = self.check_to(&args[1].value, &Ty::Int)?;
+                let i = mk(TK::InBounds(Box::new(i)), Ty::Int, line);
+                if name == "__at" {
+                    mk(TK::Intr(Intr::ListGet, vec![x, i]), *el, line)
+                } else {
+                    let v = self.check_to(&args[2].value, &el)?;
+                    mk(TK::Intr(Intr::ListSet, vec![x, i, v]), Ty::Void, line)
+                }
+            }
+            // `__filled(xs, n)`: the first n elements have been written with `__put`
+            "__filled" => {
+                arity(2)?;
+                let x = self.check_expr(&args[0].value, None)?;
+                let n = self.check_to(&args[1].value, &Ty::Int)?;
+                mk(TK::Intr(Intr::Rt("firefly_list_filled", false), vec![x, n]), Ty::Void, line)
+            }
+            "__sort_fast" => {
+                arity(1)?;
+                let x = self.check_expr(&args[0].value, None)?;
+                mk(TK::Intr(Intr::ListSort, vec![x]), Ty::Bool, line)
             }
             "__arr_alloc" => {
                 arity(1)?;

@@ -342,6 +342,8 @@ extern volatile i64 firefly_safepoint_flag;
 /* GC write barrier before overwriting a pointer slot (incremental marking, see rt/src/gc.rs) */
 extern volatile i64 firefly_gc_marking;
 #define FF_WB(slot) do { if (UNLIKELY(firefly_gc_marking)) firefly_gc_wb((i64)(slot)); } while (0)
+/* nonzero once a second thread has started: changing a list then takes the guarded way */
+extern volatile i64 firefly_multi;
 "#;
 /// `FIREFLY_NO_WB=1`: barriers compile to nothing (measuring their cost only: such a program
 /// must run with FIREFLY_GC_MODE=stw, incremental collection is unsafe without them).
@@ -376,6 +378,15 @@ static inline void ff_chk(i64 arr, i64 i, i64 line) {
 #else
     (void)arr; (void)i; (void)line;
 #endif
+}
+static inline void ff_push(i64 l, i64 v) {
+    i64 n = LDI(l, 0);
+    if (UNLIKELY(n >= LDI(l, 8) || firefly_multi)) {
+        firefly_list_push(l, v);
+        return;
+    }
+    STI(LDI(l, 16) + n * 8, 0, v);
+    STI(l, 0, n + 1);
 }
 static inline i64 ff_f2i(double x) {
     if (x != x) return 0;
@@ -1353,7 +1364,8 @@ impl<'s, 'a> FnGen<'s, 'a> {
                 if *with_line {
                     cargs.push(lit(line as i64));
                 }
-                let call = format!("{name}({})", cargs.join(", "));
+                let cname = if *name == "firefly_list_push" { "ff_push" } else { name };
+                let call = format!("{cname}({})", cargs.join(", "));
                 match ret {
                     None => {
                         self.line(format!("{call};"));
@@ -1500,6 +1512,13 @@ impl<'s, 'a> FnGen<'s, 'a> {
                 Some(self.tmp(ctype(&e.ty), ld))
             }
             Intr::TryMark => unreachable!("removed by faults::outline"),
+            Intr::ListSort => {
+                let l = self.val(&args[0]);
+                Some(match crate::hir::sort_kind(&args[0].ty) {
+                    Some(k) => self.tmp("i64", format!("firefly_list_sort({l}, {k})")),
+                    None => "0".into(),
+                })
+            }
             Intr::IsNull => {
                 let v = self.val(&args[0]);
                 Some(self.tmp("i64", format!("(i64)({v} == 0)")))

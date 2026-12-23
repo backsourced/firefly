@@ -29,7 +29,20 @@ use std::time::Duration;
 
 /// Set once the program has started a second thread. Until then collections skip their
 /// misuse checks (see `coll.rs`).
-pub(crate) static MULTI: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static firefly_multi: AtomicI64 = AtomicI64::new(0);
+
+/// Has the program ever started a second thread?
+#[inline(always)]
+pub(crate) fn multi() -> bool {
+    firefly_multi.load(std::sync::atomic::Ordering::Relaxed) != 0
+}
+
+/// Address of the flag (the JIT embeds it as a constant).
+pub fn multi_flag_addr() -> usize {
+    &firefly_multi as *const AtomicI64 as usize
+}
 
 const THREAD_STACK: usize = 256 << 20;
 
@@ -523,7 +536,7 @@ crate::rt_functions! { table_thread;
         if closure == 0 {
             rt_error(0, "cannot start a thread from a null closure");
         }
-        MULTI.store(true, SeqCst);
+        firefly_multi.store(1, SeqCst);
         let (id, epoch) = {
             let mut g = lock();
             let id = g.next_tid;
