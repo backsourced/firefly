@@ -30,9 +30,13 @@ if(window.AudioContext){const Real=AudioContext;window.AudioContext=class extend
   const ready=()=>{if(this.state==='running')setTimeout(()=>{o.ready=true;level(o)},'beat'==='game'?500:0)};this.addEventListener('statechange',ready);ready()}}}
 addEventListener('message',e=>{if(e.source!==parent||typeof e.data?.sound!=='boolean')return;wanted=e.data.sound;outs.forEach(o=>{if(wanted)o.ctx.resume();level(o)})});
 document.addEventListener('click',e=>{if(e.target.closest('button'))parent.postMessage({press:true},location.origin)});
+// the speed test on the page around this frame: how much of each frame the program needs, drawing commands included
+const M=window.meter={work:0,ms:0,fps:0,frames:0,since:0},R=window.requestAnimationFrame.bind(window);let last=-1;
+window.requestAnimationFrame=f=>R(t=>{const a=performance.now();f(t);M.work+=performance.now()-a;if(t!==last){last=t;M.frames++;if(!M.since)M.since=t,M.frames=0,M.work=0;else if(t-M.since>=400){M.ms=M.work/M.frames;M.fps=M.frames*1000/(t-M.since);M.since=t;M.frames=0;M.work=0;M.turn=(M.turn||0)+1}}});
 const fail=()=>{document.getElementById('ui-root').innerHTML='<p>This browser could not start the program. The games need WebGL 2.</p>'};
 let args=["294.0", "220.0", "165.0", "16565312", "14723418", "14262394", "11901574", "9072736", "112.0", "20.0", "460.0", "20.0", "320.0", "20.0", "60.0", "20.0", "55.0", "330.0", "0.6", "30.0", "0.6", "2170138", "20.0", "55.0", "20.0", "60.0", "4537398", "3288104", "3.0", "3.0", "3.0", "49.0", "2.0", "54.0", "2.0", "23.0", "340.0", "434.0", "44.0", "16565312", "Stop", "Play", "240.0", "20.0", "2.0", "350.0", "20.0", "2696481", "44100.0", "0.6", "17.0", "0.3", "3.9", "70.0", "0.5", "2100.0", "70.0", "0.12", "2.0", "1.0", "90.0", "0.9", "380.0", "22.0", "1.0", "30.0", "15.0"];try{const h=JSON.parse(decodeURIComponent(location.hash.slice(1)));if(h.length===args.length)args=h}catch(e){}
 try{const {load}=await import('./beat.js'),app=await load({args,stdout(){},stderr:t=>console.warn(t),stdin:''});app.main();
+  if(app.exports.how_many)window.load={add:n=>app.exports.add_more(n),size:()=>Number(app.exports.how_many())};
   window.setKnob=(i,v)=>app.exports.set_knob?.(i,v);
   const c=document.querySelector('canvas'),away=()=>c.dispatchEvent(new PointerEvent('pointermove',{clientX:-9999,clientY:-9999}));
   if(c){c.addEventListener('pointerleave',away);away()}   // nothing is caught while the pointer is elsewhere

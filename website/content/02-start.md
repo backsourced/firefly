@@ -61,7 +61,7 @@ cd firefly
 ```
 
 ```out route="Build it yourself"
-Installed firefly 0.8.0 in /home/you/.firefly/bin/firefly
+Installed firefly 0.8.1 in /home/you/.firefly/bin/firefly
 Add this line to ~/.bashrc (or ~/.zshrc), then open a new terminal:
     export PATH="/home/you/.firefly/bin:$PATH"
 ```
@@ -89,7 +89,7 @@ firefly --version
 ```
 
 ```out
-firefly 0.8.0
+firefly 0.8.1
 ```
 
 ## Step: Run your first program
@@ -124,7 +124,7 @@ Hello, world!
 
 ## Step: Set up your editor
 
-In VS Code, open Extensions, choose "Install from VSIX" in the "…" menu, and pick the file `firefly-lang-0.8.0.vsix` from the [releases](https://github.com/backsourced/firefly/releases). You get colours, errors while you type, completion, rename, formatting and a debugger (F5).
+In VS Code, open Extensions, choose "Install from VSIX" in the "…" menu, and pick the file `firefly-lang-0.8.1.vsix` from the [releases](https://github.com/backsourced/firefly/releases). You get colours, errors while you type, completion, rename, formatting and a debugger (F5).
 
 Any other editor that supports language servers can use `firefly lsp`.
 
@@ -153,7 +153,7 @@ firefly upgrade
 
 This installs the newest Firefly. It checks the download, and that the new program starts, before it replaces the old one. `firefly upgrade --check` only tells you if there is a newer version. Your projects are not touched.
 
-**On 0.7.1 or older?** Those versions cannot update themselves. Do step 2 once more to get 0.8.0. From then on, `firefly upgrade` is enough.
+**On 0.7.1 or older?** Those versions cannot update themselves. Do step 2 once more to get the newest version. From then on, `firefly upgrade` is enough.
 
 To convert a project written for an older Firefly, give its folder: `firefly upgrade .` See [Versions and upgrades](#versions).
 
@@ -165,8 +165,7 @@ rm -r ~/.firefly ~/.cache/firefly
 
 ## Windows and Mac
 
-- **Windows:** on a real machine Firefly could be built from source and `firefly run` worked, but `firefly build` could not make programs.
-- **Mac with Apple silicon:** on a real Mac `firefly run` and `firefly build` worked, but not every test has passed.
+- **Windows and Macs with Apple silicon:** close. On real machines every language test program passes, with `firefly run` and `firefly build`. The server, database, full-stack and bundle tests have not run there, and nobody has opened a window.
 - **Mac with Intel, and Linux on ARM:** nobody has tested them.
 
 There is no ready-made download for these. Details are under [Platforms and limits](#platforms).
@@ -227,6 +226,29 @@ for word, n in count_words("the cat saw the other cat") {
 | `firefly new --web shop` | a website with a server |
 
 Next: [Syntax basics](#syntax), then [Variables and types](#types).
+
+=== speed | Start | How fast it is | Race Firefly against Rust, and see where it wins and where it loses.
+Firefly programs are compiled to machine code, like Rust programs. Here are five small programs, written the same way in both languages. Press **Race** to see them run.
+
+@@race@@
+
+## What was measured
+
+@@measured@@
+
+The programs are in the [bench folder](https://github.com/backsourced/firefly/tree/main/bench), so you can run the race on your own computer. Your times will be different. Differences below 10% are too small to mean anything.
+
+## Where Firefly is slower
+
+- **Very short loops over small values**, like the planets above. Firefly checks more often than Rust whether memory should be cleaned up, and that shows when a loop has almost nothing else to do.
+- **Big tables of numbers**, by a smaller amount.
+- **`sin`, `cos` and similar functions in the browser.** They give exactly the same result on every system, but there they are far slower than in a program on your computer. Work them out once per frame instead of once per object where you can.
+
+## In the browser
+
+A Firefly program in a web page runs as WebAssembly, which is not the same as the machine code raced above. The Game, Blocks and Swarm programs on the [front page](#home) have a speed test under them. Hold **Add more**, or press **Find the limit**, and it adds things until the picture stops being smooth.
+
+The milliseconds shown there are measured in your browser. They are the time the program needs for one frame: moving everything and sending the drawing commands. The graphics card's own work is not included. A picture is smooth at 60 frames a second, which leaves 16.7 ms for each.
 
 === contribute | Start | Contribute | Firefly is open source, and help is welcome.
 The code, the documentation and every earlier version are [on GitHub](https://github.com/backsourced/firefly).

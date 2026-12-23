@@ -143,6 +143,17 @@ main{padding:52px 48px 96px;margin:0 auto;width:100%}}
 .live button{width:100%;height:100%;font:17px var(--sans);background:none;border:0;color:var(--gold);cursor:pointer}
 .term{background:none;padding:18px;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--mut)}.term b{font-weight:400;color:var(--hi)}
 #show-script .term{color:var(--hi)}
+.out .term{padding:4px 0 10px}
+.load{padding:14px 18px 6px;background:#211d1a}.load p{margin:0;display:flex;flex-wrap:wrap;gap:0 12px;align-items:baseline;max-width:none}.load strong{color:var(--gold);font-weight:500;font-size:20px;font-variant-numeric:tabular-nums}.load span{font-size:15px;color:var(--mut);font-variant-numeric:tabular-nums}
+.meter{height:6px;border-radius:2px;background:#3b3531;margin:10px 0 12px;overflow:hidden}.meter i{display:block;height:100%;background:var(--gold);transform:scaleX(0);transform-origin:left;transition:transform .35s ease-out,background .3s}.load.hot .meter i{background:#e07a4f}
+.load .btns{display:flex;flex-wrap:wrap;gap:8px}.load button[hidden]{display:none}.load .btns button{touch-action:none;user-select:none;-webkit-user-select:none}
+.race{list-style:none;padding:0;margin:26px 0 34px}.race li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 16px;align-items:center;background:var(--deep);border-radius:6px;padding:16px 18px;margin:0 0 12px}
+.race strong{display:block;color:var(--hi)}.race div>span{color:var(--mut);font-size:15px}
+.race button,.load button{font:15px var(--sans);min-height:40px;min-width:78px;padding:0 14px;border-radius:4px;border:1px solid var(--soft);border-bottom-width:3px;background:var(--bg);color:var(--ink);cursor:pointer;transition:transform .06s,border-color .15s,color .15s}
+.race button:hover,.load button:hover{border-color:var(--gold);color:var(--gold)}.race button:active,.load button:active{transform:translateY(2px)}.race button:disabled{color:var(--mut);border-color:var(--line);cursor:default}
+.race .lane{grid-column:1/-1;display:grid;grid-template-columns:62px minmax(0,1fr) 68px;gap:10px;align-items:center;min-height:24px}
+.race .lane i{height:10px;border-radius:2px;background:var(--mut);transform:scaleX(0);transform-origin:left}.race .lane:nth-of-type(2) i{background:var(--gold)}
+.race .lane b{font-weight:400;color:var(--hi);text-align:right;font-variant-numeric:tabular-nums}.race p{grid-column:1/-1;margin:4px 0 0;min-height:1.6em;color:var(--gold)}
 @container(min-width:660px){.show{grid-template-columns:minmax(0,1.12fr) minmax(0,1fr)}.res{order:0}.live{flex:1;min-height:380px;height:auto;aspect-ratio:auto;position:relative}.live iframe{position:absolute;inset:0}.src pre{max-height:430px}}
 @media(min-width:960px){main.wide{max-width:calc(var(--w,1120px) + 96px)}}
 .go a::after{content:" →";display:inline-block;opacity:0;transform:translateX(-6px);transition:opacity .2s,transform .2s;white-space:pre}
@@ -234,6 +245,7 @@ button,.act a{transition:color .15s,background .2s,border-color .2s,transform .1
     <li><a href="#guide-games">Games</a><span>2D and 3D, on the desktop and in the browser</span></li>
     <li><a href="#guide-services">Servers</a><span>HTTP, WebSockets, databases and logins</span></li>
     <li><a href="#lib-builtins">The library</a><span>Every function, class, field and method</span></li>
+    <li><a href="#speed">How fast it is</a><span>Race Firefly against Rust</span></li>
   </ul>
   <h2>Versions</h2>
   <p>The current version is {{VERSION}}, released on {{DATE}}. This site describes that version. <a href="#timeline">See everything that changed</a>, or get the <a href="https://github.com/backsourced/firefly">source code on GitHub</a>.</p>
@@ -302,7 +314,7 @@ function copies(el){el.querySelectorAll('.code').forEach(d=>{if(d.querySelector(
 // front page: pick a program; the game and the app run in a frame, only while they are shown
 const picks=[...document.querySelectorAll('.pick button')];
 function run(panel){const l=panel.querySelector('.live');if(!l||l.firstChild)return;
-  const go=()=>{const f=document.createElement('iframe');f.src=l.dataset.src+(l.args?'#'+encodeURIComponent(JSON.stringify(l.args)):'');f.title=l.dataset.label;f.onload=()=>{tell();setTimeout(()=>f.classList.add('up'),120)};l.replaceChildren(f)};
+  const go=()=>{const f=document.createElement('iframe');f.src=l.dataset.src+(l.args?'#'+encodeURIComponent(JSON.stringify(l.args)):'');f.title=l.dataset.label;panel.querySelector('.load')?.wake();f.onload=()=>{tell();setTimeout(()=>f.classList.add('up'),120)};l.replaceChildren(f)};
   if(still){const b=document.createElement('button');b.textContent='Start the program';b.onclick=go;l.replaceChildren(b)}else go()}
 const halt=()=>document.querySelectorAll('.live').forEach(l=>l.replaceChildren());
 const stage=document.querySelector('.stage'),glide=ink(document.querySelector('.pick'));
@@ -336,22 +348,56 @@ function typeIn(k){if(k.firstElementChild)return;const t=k.dataset.t,i=document.
   i.oninput=()=>{wide();if(good()){k.val=t==='str'?i.value:t==='float'&&!i.value.includes('.')?i.value.trim()+'.0':i.value.trim();k.changed()}};
   let over=false;const end=keepIt=>{if(over)return;over=true;const v=keepIt?k.val:old,was=k.val;k.val=null;k.classList.remove('on');setVal(k,v,true);if(was!==v)k.changed()};
   i.onblur=()=>end(true);i.onkeydown=e=>{e.stopPropagation();if(e.key==='Enter'||e.key==='Escape'){e.preventDefault();end(e.key==='Enter');k.focus()}}}
+const lines=(pre,d,fresh=()=>true,all=true)=>{const ls=d.out.replace(/\n$/,'').split('\n');
+  pre.replaceChildren(...ls.filter((l,i)=>i||l||!d.err).map((l,i)=>{const x=document.createElement('div');x.textContent=l;if(fresh(l,i)){x.className='new';if(all&&!still)x.style.animationDelay=Math.min(i*45,900)+'ms'}return x}));
+  if(d.err){const x=document.createElement('div');x.className='err new';x.textContent=d.err.replace(/ \(line \d+\): */,': ').replace(/\n+/g,' ').trim();pre.append(x)}};
+// output that was recorded, because it can't run in the page: also hidden until it is asked for
+function recorded(o){if(o.querySelector('.bar2'))return;const pre=o.querySelector('pre'),s=o.querySelector(':scope>span'),mine=s.textContent==='You should see',bar=document.createElement('div'),b=document.createElement('button'),note=document.createElement('span');
+  s.textContent=mine?'What you should see':'Output';b.type='button';b.textContent=mine?'Show':'Run';bar.className='bar2';s.replaceWith(bar);bar.append(s,note,b);pre.hidden=true;let on=false;
+  b.onclick=()=>{on=mine?!on:true;if(mine)b.textContent=on?'Hide':'Show';else{note.textContent='Recorded: this one can\'t run in a browser';b.hidden=true}slide(pre,on,v=>pre.hidden=!v)}}
+// the speed test under a demo: add things until the picture is no longer smooth
+function loads(){document.querySelectorAll('.load').forEach(l=>{const what=l.dataset.what,show=l.closest('.show'),live=show.querySelector('.live');
+  l.innerHTML='<p><strong></strong><span></span></p><div class="meter"><i></i></div><div class="btns"><button type="button">Add more</button><button type="button">Find the limit</button><button type="button" hidden>Start over</button></div>';
+  const [more,find,again]=l.querySelectorAll('button'),big=l.querySelector('strong'),small=l.querySelector('span'),bar=l.querySelector('.meter i');let hold=false,hunt=false,best=0,seen=0,low=0,end='',step=0,frame=null,shown=-1;
+  const win=()=>{try{const f=live.querySelector('iframe')?.contentWindow;return f?.load?f:null}catch(e){return null}};
+  const stop=t=>{hunt=hold=false;end=t;find.textContent='Find the limit';if(t){again.hidden=false;play('done')}};
+  const loop=()=>{if(show.hidden||home.hidden)return void(frame=null);frame=requestAnimationFrame(loop);const w=win();if(!w){best=seen=low=0;return}
+    const m=w.meter,n=w.load.size(),t=performance.now();
+    if((hold||hunt)&&t-step>50){step=t;w.load.add(Math.max(1,Math.ceil(n*(what==='blocks'?.02:.04))));again.hidden=false}
+    if(m.turn!==seen){seen=m.turn;if(seen>2&&!hunt&&!hold&&!end)best=Math.max(best,Math.min(m.fps,60));if(best&&m.fps<best*.75)low++;else low=0;
+      small.textContent=end||m.ms.toFixed(m.ms<1?2:1)+' ms of work in a frame, '+Math.round(m.fps)+' frames a second';bar.style.transform=`scaleX(${Math.min(1,m.ms/16.7)})`;l.classList.toggle('hot',low>0||!!end);
+      if((hold||hunt)&&(low>2||n>=200000))stop(n>=200000?'Still smooth. This test stops here.':`Smooth up to about ${n.toLocaleString('en')} ${what} in this browser.`)}
+    if(n!==shown){shown=n;big.textContent=n.toLocaleString('en')+' '+what}};
+  l.wake=()=>{hold=hunt=false;best=seen=low=0;end='';shown=-1;big.textContent=what;small.textContent='Starting';again.hidden=true;find.textContent='Find the limit';bar.style.transform='scaleX(0)';l.classList.remove('hot');if(!frame)frame=requestAnimationFrame(loop)};
+  const grab=()=>{if(win()){end='';hunt=false;find.textContent='Find the limit';hold=true}},drop=()=>hold=false;
+  more.onpointerdown=e=>{if(!e.button){more.setPointerCapture(e.pointerId);grab()}};more.onpointerup=more.onpointercancel=more.onblur=drop;more.oncontextmenu=e=>e.preventDefault();
+  more.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();if(!e.repeat){tap();grab()}}};more.onkeyup=drop;
+  find.onclick=()=>{if(hunt)return stop('');if(!win())return;end='';hold=false;hunt=true;find.textContent='Stop'};
+  again.onclick=()=>{live.replaceChildren();run(show);if(still)live.querySelector('button')?.click()}})}
+// the speed page: bars that fill in the time the two programs really took
+function races(){const wait=ms=>new Promise(r=>setTimeout(r,ms));
+  box.querySelectorAll('.race li').forEach(li=>{const b=li.querySelector('button'),[f,r]=li.querySelectorAll('.lane'),T=[+li.dataset.f,+li.dataset.r],most=Math.max(...T);
+    b.onclick=async()=>{b.disabled=true;li.classList.remove('over');li.querySelector('p').textContent='';
+      await Promise.all([f,r].map(async(l,i)=>{const bar=l.querySelector('i'),t=l.querySelector('b'),w=T[i]/most;t.textContent='';
+        if(!still)await bar.animate([{transform:'scaleX(0)'},{transform:`scaleX(${w})`}],{duration:T[i]*4,fill:'none'}).finished;
+        bar.style.transform=`scaleX(${w})`;t.textContent=T[i]+' ms';if(li.isConnected)play('tick',1.4)}));
+      await wait(120);li.classList.add('over');li.querySelector('p').textContent=li.dataset.v;b.disabled=false;b.textContent='Again'}})}
 function knobs(c,first){
-  const ks=[...c.querySelectorAll('.k')],ex=c.dataset.run,demo=c.dataset.demo;let o=null,pre,note,reset,timer,base;
+  const ks=[...c.querySelectorAll('.k')],ex=c.dataset.run,demo=c.dataset.demo;let o=null,pre,note,reset,timer,ran=false,saved='';
   const text=c.querySelector('code').textContent;
   const dirty=()=>ks.some(k=>k.val!==k.was);
-  const print=(d,all)=>{const was=[...pre.children].map(x=>x.textContent),ls=d.out.replace(/\n$/,'').split('\n');pre.style.minHeight=pre.style.minHeight||pre.offsetHeight+'px';
-    pre.replaceChildren(...ls.filter((l,i)=>i||l||!d.err).map((l,i)=>{const x=document.createElement('div');x.textContent=l;if(all||l!==was[i]){x.className='new';if(all&&!still)x.style.animationDelay=i*45+'ms'}return x}));
-    if(d.err){const x=document.createElement('div');x.className='err new';x.textContent=d.err.replace(/ \(line \d+\): */,': ').replace(/\n+/g,' ').trim();pre.append(x)}};
+  const print=(d,all)=>{if(d.err&&/^This browser could/.test(d.err)&&!dirty()){d={out:saved,err:''};note.textContent='Recorded earlier: this browser could not run it'}
+    if(!ran){ran=true;lines(pre,d);slide(pre,true,v=>pre.hidden=!v);return}
+    const was=[...pre.children].map(x=>x.textContent),ls=d.out.replace(/\n$/,'').split('\n');pre.style.minHeight=pre.anim?'':pre.style.minHeight||pre.offsetHeight+'px';lines(pre,d,(l,i)=>all||l!==was[i],all)};
   const go=()=>exec(ex,vals(c),d=>print(d));
   if(ex){o=c.nextElementSibling?.classList.contains('out')?c.nextElementSibling:c.closest('.show')?.querySelector('.term');if(!o)return;
-    pre=o.matches('.term')?o:o.querySelector('pre');pre.replaceChildren(...pre.textContent.split('\n').map(l=>{const x=document.createElement('div');x.textContent=l;return x}));
+    pre=o.matches('.term')?o:o.querySelector('pre');saved=pre.textContent;pre.replaceChildren();pre.hidden=true;
     const bar=document.createElement('div'),b=document.createElement('button');bar.className='bar2';b.type=(reset=document.createElement('button')).type='button';b.textContent='Run';reset.textContent='Reset';reset.hidden=true;note=document.createElement('span');
-    const name=document.createElement('span');name.textContent='Output';if(first&&ks.length)note.textContent='Change an underlined value';bar.append(name,note,reset,b);
+    const name=document.createElement('span');name.textContent='Output';if(first)note.textContent=ks.length?'Change an underlined value, then press Run':'Press Run to see it';bar.append(name,note,reset,b);
     if(o.matches('.out'))o.querySelector('span').replaceWith(bar);else{const w=document.createElement('div');w.className='out';w.style.margin='0';o.before(w);w.append(bar,o)}
-    b.onclick=()=>{exec(ex,vals(c),d=>print(d,true))};
+    b.onclick=()=>{note.textContent='';exec(ex,vals(c),d=>print(d,true))};
   }else{reset=document.createElement('button');reset.type='button';reset.className='reset';reset.textContent='Reset';reset.hidden=true;c.parentElement.querySelector('p').append(reset)}
-  reset.onclick=()=>{ks.forEach(k=>{setVal(k,k.was,true);if(demo&&live[k.dataset.i])send(k)});reset.hidden=true;if(ex)go();else again(0)};
+  reset.onclick=()=>{ks.forEach(k=>{setVal(k,k.was,true);if(demo&&live[k.dataset.i])send(k)});reset.hidden=true;if(ex){if(ran)go()}else again(0)};
   const panel=c.closest('.show')?.querySelector('.live'),live=ks.map(k=>k.dataset.live==='1');
   const send=k=>{try{panel.querySelector('iframe').contentWindow.setKnob(+k.dataset.i,+k.val)}catch(e){}};
   const again=ms=>{clearTimeout(timer);timer=setTimeout(()=>{panel.args=vals(c);if(panel.firstChild){panel.replaceChildren();run(panel.closest('.show'))}},ms)};
@@ -359,7 +405,7 @@ function knobs(c,first){
     k.was=k.val=t==='bool'?(k.textContent==='true'?'1':'0'):t==='color'?String(parseInt(k.textContent,16)):k.textContent;k.low=!!demo||/[-.]\s*$/.test(before(c,k));
     if(t==='color')k.style.setProperty('--c','#'+(+k.val).toString(16).padStart(6,'0'));
     k.tabIndex=i?-1:0;k.setAttribute('role',num?'spinbutton':'button');if(num)k.setAttribute('aria-valuenow',k.val);k.title=num?'Drag, or click to type':t==='bool'?'Click to switch':'Click to change';
-    k.changed=()=>{if(note)note.textContent='';const h=c.parentElement.querySelector(':scope>p em');if(h)h.remove();reset.hidden=!dirty();if(ex)go();else if(k.dataset.live==='1'){panel.args=vals(c);send(k)}else again(260)};
+    k.changed=()=>{if(note)note.textContent=ran?'':'Press Run to see the result';const h=c.parentElement.querySelector(':scope>p em');if(h)h.remove();reset.hidden=!dirty();if(ex){if(ran)go()}else if(k.dataset.live==='1'){panel.args=vals(c);send(k)}else again(260)};
     const press=()=>{if(t==='bool')setVal(k,k.val==='1'?'0':'1');else typeIn(k)};
     let x0=null,moved=false;
     k.onpointerdown=e=>{if(e.button||k.firstElementChild)return;x0=e.clientX;moved=false;k.from=k.val;if(e.pointerType==='mouse')e.preventDefault();if(num)k.setPointerCapture(e.pointerId)};
@@ -400,7 +446,8 @@ addEventListener('keydown',e=>{if(e.key==='Escape')shut()});
 // a few fireflies fly up from el
 function sparks(el,n=6){if(still)return;const r=el.getBoundingClientRect();for(let i=0;i<n;i++){const s=document.createElement('i');s.className='spark';s.style.left=r.left+r.width/2-3+scrollX+'px';s.style.top=r.top+r.height/2-3+scrollY+'px';document.body.append(s);
   const a=-Math.PI/2+(i/(n-1||1)-.5)*2.6,d=40+Math.random()*40;s.animate([{transform:'none',opacity:1},{transform:`translate(${Math.cos(a)*d}px,${Math.sin(a)*d}px)`,opacity:1,offset:.5},{transform:`translate(${Math.cos(a)*d*1.3+Math.random()*20-10}px,${Math.sin(a)*d-40}px)`,opacity:0}],{duration:900+Math.random()*500,easing:'cubic-bezier(.2,.7,.3,1)'}).onfinish=()=>s.remove()}}
-const wire=el=>{let f=!el.querySelector('.code[data-run] .bar2');el.querySelectorAll('.code[data-run],.code[data-demo]').forEach(c=>{const h=!!c.dataset.run&&f&&!!c.querySelector('.k');knobs(c,h);if(h)f=false})};
+const wire=el=>{let f=!el.querySelector('.code[data-run] .bar2');el.querySelectorAll('.code[data-run],.code[data-demo]').forEach(c=>{const h=!!c.dataset.run&&f&&!!c.querySelector('.k');knobs(c,h);if(h)f=false});
+  el.querySelectorAll('.out').forEach(recorded);el.querySelectorAll('.show .term').forEach(t=>{if(!t.closest('.out')){const w=document.createElement('div'),s=document.createElement('span');w.className='out';w.style.margin='0';s.textContent='Output';t.before(w);w.append(s,t);recorded(w)}});races()};
 // install page: how to install, which system, and steps to tick off
 let online;                         // is the ready-made download on GitHub?
 const release=()=>online??=fetch('https://api.github.com/repos/backsourced/firefly/releases/latest').then(r=>r.status===404?false:r.ok?r.json().then(d=>d.assets.some(a=>a.name==='firefly-linux-x64.tar.gz')):true).catch(()=>true);
@@ -492,7 +539,7 @@ q.onkeydown=e=>{const as=hits.querySelectorAll('a');
 hits.onclick=e=>{const a=e.target.closest('a');if(a){hits.hidden=true;q.value='';if(a.hash===location.hash){jump=true;route()}}};
 document.addEventListener('click',e=>{if(!e.target.closest('.find'))hits.hidden=true});
 document.addEventListener('keydown',e=>{if(e.key==='/'&&!/INPUT|TEXTAREA/.test(document.activeElement.tagName)){e.preventDefault();q.focus()}});
-copies(home);wire(home);route();
+loads();copies(home);wire(home);route();
 fetch('pages.json').then(r=>{if(!r.ok)throw 0;return r.json()}).then(d=>{
   P=d.pages;d.words.forEach(w=>W[w[0]]=w);P.forEach(p=>{by[p.id]=p;
     const add=(t,s,u,x,b)=>{const n=t.toLowerCase();idx.push({t,s,u,n,last:n.split('.').pop(),x:(n+' '+x).toLowerCase(),b})};

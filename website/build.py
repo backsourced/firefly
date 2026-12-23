@@ -61,6 +61,15 @@ def md(txt):
     # neighbouring blocks with a tab name become one block with a switch
     h=re.sub(r'(?:<div class="code[^"]*"[^>]* data-tab="[^"]*"><pre>.*?</pre></div>\s*){2,}',lambda m:'<div class="tabs"'+(re.search(r' data-route="[^"]*"',m.group(0)) or [''])[0]+'>'+re.sub(r' data-route="[^"]*"','',m.group(0))+'</div>',h,flags=re.S)
     return h
+def race():
+    s=json.load(open(here+'/speed.json')); rows=''
+    for n,name,what in (('fib','Calls','A function calls itself 330 million times.'),('mandel','Picture','Works out every dot of a detailed picture.'),('sieve','Sorting out','Crosses numbers off a list of 30 million.'),('matmul','Tables','Multiplies two big tables of numbers.'),('nbody','Planets','Moves five planets, 5 million times.')):
+        f,r=s['ms'][n]; d=f/r; v='Too close to call.' if .9<d<1.1 else f'Firefly is {(r/f):.1f} times as fast.' if d<=.7 else f'Firefly is {round((1-d)*100)}% quicker.' if d<1 else f'Firefly takes {d:.1f} times as long.'
+        rows+=f'<li data-f="{f}" data-r="{r}" data-v="{v}"><div><strong>{name}</strong><span>{what}</span></div><button type="button">Race</button><div class="lane"><span>Firefly</span><i></i><b></b></div><div class="lane"><span>Rust</span><i></i><b></b></div><p></p></li>'
+    return f'<ul class="race">{rows}</ul>'
+def measured():
+    s=json.load(open(here+'/speed.json')); d=s['date']
+    return f"<p>The times come from real runs of Firefly {s['version']} and Rust {s['rust']} (with <code>opt-level=3</code>) on {d}, on a Linux cloud computer with {s['cores']} cores ({esc(re.sub(r'[(](R|TM)[)]','',s['cpu']))}). Each program ran 15 times and the best time counts. Both versions print the same result. The bars move four times slower than the programs ran, because otherwise they would be over before you could see them.</p>"
 def steps(h):
     '''every `## Step: ...` section becomes a step that can be ticked off'''
     n=0;o=[]
@@ -87,6 +96,8 @@ def page(id,group,title,lede,body,entries=()):
 # ---------------------------------------------------------------- handwritten pages
 def fill(name):
     if name=='route': return '<div class="route" role="group" aria-label="How to install"></div>'
+    if name=='race': return race()
+    if name=='measured': return measured()
     if name=='keywords':
         w=sorted(set(KW)-{'self'}|{'null','true','false'}); return ' '.join(f'`{x}`' for x in w)
     if name=='units':
@@ -113,7 +124,7 @@ def fill(name):
         return o
     if name=='limits':
         t=S('README.md'); t=t[t.index('## Not included'):]; t=t[t.index('\n')+1:t.index('\n## ')]
-        t=t.replace('runs on real Windows and macOS machines.','runs on real Windows and macOS machines: on Windows `firefly build` could not make programs in the last test, and on a Mac not every test has passed.').replace('nothing has been run on a Mac yet','no game has been run on a Mac yet')
+        t=t.replace('runs on real Windows and macOS machines.','runs on real Windows and macOS machines: there the language tests pass, but the other test suites have not run.').replace('nothing has been run on a Mac yet','no game has been run on a Mac yet')
         return '## What is missing or limited\n\nThis list comes from the '+VER+' release notes.\n'+cleanmd(t)
 def cleanmd(t):
     t=re.sub(r'(?<![\w`])new (?=[A-Z]\w*(?:<[\w, ]+>)?\()','',t); t=re.sub(r'`new (?=[A-Z]\w*(?:<[\w, ]+>)?\()','`',t)
@@ -343,11 +354,13 @@ sout=ex[hashlib.sha1(script.encode()).hexdigest()[:12]]['out']
 home_k=hashlib.sha1(script.encode()).hexdigest()[:12]
 demo=lambda f:{'shopping.ffx':'app'}.get(f,f[:-4]) if {'shopping.ffx':'app'}.get(f,f[:-4]) in play['demos'] else ''
 HINT='<em>Drag an underlined value</em>'
-live=lambda n,label:f'<div class="live" data-src="demo/{n}.html" data-label="{label}"></div>'
+live=lambda n,label:f'<div class="live" data-src="demo/{n}.html" data-label="{label}"></div>'+(f'<div class="load" data-what="{WHAT[n]}"></div>' if n in WHAT else '')
+WHAT=dict(game='fireflies',blocks='blocks',swarm='fireflies')      # demos with a speed test under them
 term=lambda s:'<pre class="term">'+s+'</pre>'
 curl=[('curl localhost:8080/notes','[{"id":1,"text":"Water the plants"}]'),('curl -d "Buy milk" localhost:8080/notes','saved'),('curl localhost:8080/notes/2','{"id":2,"text":"Buy milk"}'),('curl localhost:8080/notes/9','Not Found')]
 SHOW=[('Game','game.ffx',R('content/demos/game.ffx'),live('game','Fireflies, a small game'),'The program, running in your browser. Catch the fireflies with your pointer.'),
  ('Blocks','blocks.ffx',R('content/demos/blocks.ffx'),live('blocks','Blocks to stack and throw'),'Drag a block to throw it. Press an empty spot to add one.'),
+ ('Swarm','swarm.ffx',R('content/demos/swarm.ffx'),live('swarm','A swarm to push around'),'Push the swarm with your pointer, then see how big it can get.'),
  ('Beats','beat.ffx',R('content/demos/beat.ffx'),live('beat','A beat maker'),'Press squares to build a beat, then press Play. Every sound is made by the code.'),
  ('App','shopping.ffx',R('content/demos/app.ffx'),live('app','A shopping list app'),'The program, running in your browser. The same code opens a window on the desktop.'),
  ('Server','notes.ffx',R('content/demos/server.ffx'),term(''.join(f'<b>$ {esc(c)}</b>\n{esc(o)}\n\n' for c,o in curl).rstrip()),'What the server answers.'),

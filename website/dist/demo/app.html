@@ -30,9 +30,13 @@ if(window.AudioContext){const Real=AudioContext;window.AudioContext=class extend
   const ready=()=>{if(this.state==='running')setTimeout(()=>{o.ready=true;level(o)},'app'==='game'?500:0)};this.addEventListener('statechange',ready);ready()}}}
 addEventListener('message',e=>{if(e.source!==parent||typeof e.data?.sound!=='boolean')return;wanted=e.data.sound;outs.forEach(o=>{if(wanted)o.ctx.resume();level(o)})});
 document.addEventListener('click',e=>{if(e.target.closest('button'))parent.postMessage({press:true},location.origin)});
+// the speed test on the page around this frame: how much of each frame the program needs, drawing commands included
+const M=window.meter={work:0,ms:0,fps:0,frames:0,since:0},R=window.requestAnimationFrame.bind(window);let last=-1;
+window.requestAnimationFrame=f=>R(t=>{const a=performance.now();f(t);M.work+=performance.now()-a;if(t!==last){last=t;M.frames++;if(!M.since)M.since=t,M.frames=0,M.work=0;else if(t-M.since>=400){M.ms=M.work/M.frames;M.fps=M.frames*1000/(t-M.since);M.since=t;M.frames=0;M.work=0;M.turn=(M.turn||0)+1}}});
 const fail=()=>{document.getElementById('ui-root').innerHTML='<p>This browser could not start the program. The games need WebGL 2.</p>'};
 let args=["Bread", "Apples", "Got it", "8", "Something to buy", "Shopping list", "8", "Add", "8", "18", "24", "2696481", "16565312", "2696481"];try{const h=JSON.parse(decodeURIComponent(location.hash.slice(1)));if(h.length===args.length)args=h}catch(e){}
 try{const {load}=await import('./app.js'),app=await load({args,stdout(){},stderr:t=>console.warn(t),stdin:''});app.main();
+  if(app.exports.how_many)window.load={add:n=>app.exports.add_more(n),size:()=>Number(app.exports.how_many())};
   window.setKnob=(i,v)=>app.exports.set_knob?.(i,v);
   const c=document.querySelector('canvas'),away=()=>c.dispatchEvent(new PointerEvent('pointermove',{clientX:-9999,clientY:-9999}));
   if(c){c.addEventListener('pointerleave',away);away()}   // nothing is caught while the pointer is elsewhere
