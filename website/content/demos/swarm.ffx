@@ -1,0 +1,68 @@
+class Swarm extends Game {
+    int count = 0
+    float[] x = new float[200000]
+    float[] y = new float[200000]
+    float[] vx = new float[200000]
+    float[] vy = new float[200000]
+    Color[] colours = [Color::hex(0xFCC440), Color::hex(0xE0A95A), Color::hex(0xD9A07A), Color::hex(0xFFE9A8)]
+
+    void add(int more) {
+        for i in count..min(count + more, 200000) {
+            float a = rand() * TAU
+            float d = rand() * 170.0
+            x[i] = 240.0 + cos(a) * d
+            y[i] = 200.0 + sin(a) * d
+            vx[i] = cos(a) * d
+            vy[i] = sin(a) * d
+            count = i + 1
+        }
+    }
+    int size() { return count }
+
+    void start() { add(3000) }
+    void update(float dt) {
+        Vec2 at = mouse.position()
+        float t = time()
+        Vec2 left = Vec2(140.0 + 50.0 * sin(t * 0.7), 195.0 + 60.0 * cos(t * 0.9))
+        Vec2 right = Vec2(340.0 + 50.0 * cos(t * 0.6), 195.0 + 60.0 * sin(t * 0.8))
+        float drag = 1.0 - 0.9 * dt
+        for i in 0..count {
+            float px = x[i]
+            float py = y[i]
+            // two slow whirls, and a pull towards the middle
+            float lx = px - left.x
+            float ly = py - left.y
+            float rx = px - right.x
+            float ry = py - right.y
+            float spin_l = 60000.0 / (lx * lx + ly * ly + 3000.0)
+            float spin_r = 60000.0 / (rx * rx + ry * ry + 3000.0)
+            float pull = 1.6 + float(i % 32) * 0.05
+            float ax = ry * spin_r - ly * spin_l + (240.0 - px) * pull
+            float ay = lx * spin_l - rx * spin_r + (200.0 - py) * pull
+            // the pointer pushes them away
+            float dx = px - at.x
+            float dy = py - at.y
+            float near = dx * dx + dy * dy
+            if near < 4900.0 {
+                float push = (4900.0 - near) * 0.35 / (sqrt(near) + 4.0)
+                ax += dx * push
+                ay += dy * push
+            }
+            vx[i] = (vx[i] + ax * dt) * drag
+            vy[i] = (vy[i] + ay * dt) * drag
+            x[i] = px + vx[i] * dt
+            y[i] = py + vy[i] * dt
+        }
+    }
+    void draw(Renderer r) {
+        r.clear(Color::hex(0x211D1A))
+        for i in 0..count { r.rect(x[i], y[i], 2.0, 2.0, colours[i % 4]) }
+    }
+}
+
+Swarm game = Swarm()
+game.width = 960
+game.height = 800
+game.virtual_width = 480
+game.virtual_height = 400
+run_game(game)

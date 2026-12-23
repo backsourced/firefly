@@ -228,6 +228,29 @@ for word, n in count_words("the cat saw the other cat") {
 
 Next: [Syntax basics](#syntax), then [Variables and types](#types).
 
+=== speed | Start | How fast it is | Race Firefly against Rust, and see where it wins and where it loses.
+Firefly programs are compiled to machine code, like Rust programs. Here are five small programs, written the same way in both languages. Press **Race** to see them run.
+
+@@race@@
+
+## What was measured
+
+@@measured@@
+
+The programs are in the [bench folder](https://github.com/backsourced/firefly/tree/main/bench), so you can run the race on your own computer. Your times will be different. Differences below 10% are too small to mean anything.
+
+## Where Firefly is slower
+
+- **Very short loops over small values**, like the planets above. Firefly checks more often than Rust whether memory should be cleaned up, and that shows when a loop has almost nothing else to do.
+- **Big tables of numbers**, by a smaller amount.
+- **`sin`, `cos` and similar functions in the browser.** They give exactly the same result on every system, but there they are far slower than in a program on your computer. Work them out once per frame instead of once per object where you can.
+
+## In the browser
+
+A Firefly program in a web page runs as WebAssembly, which is not the same as the machine code raced above. The Game, Blocks and Swarm programs on the [front page](#home) have a speed test under them. Hold **Add more**, or press **Find the limit**, and it adds things until the picture stops being smooth.
+
+The milliseconds shown there are measured in your browser. They are the time the program needs for one frame: moving everything and sending the drawing commands. The graphics card's own work is not included. A picture is smooth at 60 frames a second, which leaves 16.7 ms for each.
+
 === contribute | Start | Contribute | Firefly is open source, and help is welcome.
 The code, the documentation and every earlier version are [on GitHub](https://github.com/backsourced/firefly).
 

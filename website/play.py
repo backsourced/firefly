@@ -25,6 +25,12 @@ EXPORT='''
 // @export
 void set_knob(int i, float v) { Knob.n[i] = v }
 '''
+TEST='''
+// @export
+void add_more(int n) { game.add(n) }
+// @export
+int how_many() { return game.size() }
+'''
 def kind(m):
     t=m.group(0)
     if m.lastgroup=='n':
@@ -95,7 +101,7 @@ for f in glob.glob('assets/run/*.wasm'):
     if not new['examples'].get(os.path.basename(f)[:-5]) and new['examples'].get(os.path.basename(f)[:-5]) is None: os.remove(f)
 # the demos on the front page: numbers used while it runs change at once, the others start it again
 os.makedirs('assets/demo',exist_ok=True)
-for n in ('game','blocks','beat','app'):
+for n in ('game','blocks','swarm','beat','app'):
     code=open(f'content/demos/{n}.ffx').read(); d=tempfile.mkdtemp()
     shutil.copy('content/demos/tap.wav',d)
     setup=code.index('\ngame.width' if n!='app' else '\nset_theme(')     # the lines that open the window stay as they are
@@ -113,7 +119,7 @@ for n in ('game','blocks','beat','app'):
     good=lambda u:check(swap(code,u)[0],d)
     use=al if good(al) else [i for i in al if good([i])]
     assert good(use),n
-    src,vals=swap(code,use); open(d+'/p.ffx','w').write(src+(EXPORT if n!='app' else ''))
+    src,vals=swap(code,use); open(d+'/p.ffx','w').write(src+(EXPORT if n!='app' else '')+(TEST if '    int size()' in code else ''))
     subprocess.run([ff,'build','--target','wasm','p.ffx','-o',n],cwd=d,check=True,stdout=subprocess.DEVNULL)
     for e in ('js','wasm'): shutil.copy(f'{d}/{n}.{e}','assets/demo/'); os.chmod(f'assets/demo/{n}.{e}',0o644)
     if 'tap.wav' in code: shutil.copy(d+'/tap.wav','assets/demo/')
