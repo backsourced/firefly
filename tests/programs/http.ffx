@@ -54,7 +54,7 @@ show(attempt(() -> http_get(base + "/private")))
 h = Map<string, string>()
 h["Authorization"] = "Bearer s3cret"
 show(attempt(() -> http_request("GET", base + "/private", h, "")))
-Response red = http_get(base + "/old")
+Response red = http_request("GET", base + "/old", h, "", redirects: 0)
 print(red.status, red.header("location"))
 show(attempt(() -> http_get(base + "/files/a/b/c.txt")))
 show(attempt(() -> http_request("PUT", base + "/thing", Map<string, string>(), "x")))

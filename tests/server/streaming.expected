@@ -1,0 +1,26 @@
+hi 2 a Basic bWU6cHc=
+hi 9 a Basic bWU6cHc= true
+302 hello?page=9
+GET http://127.0.0.1:P/loop: too many redirects at http://127.0.0.1:P/loop
+503
+ok after 3
+["line 0", "xline 1", "xline 2", "xline 3", "xline 4", "x"]
+20000 false
+404 http://127.0.0.1:P/bad answered 404 Not Found: nothing here
+{"a":[1,2]}
+20000 20000
+6400000 6400000
+12 
+600000 connections made under 400: true
+text/event-stream 15
+piece abc
+the answer of http://127.0.0.1:P/broken broke off: the connection was closed before the whole answer arrived
+true
+206 0123456789abcdef bytes 16-31/6400000
+def 416
+304
+title=Hello, doc: a.txt text/x 6400005, empty=
+{"title": "Hello", "doc": "a.txt", "empty": ""}
+true
+400
+GET http://127.0.0.1:1/: cannot connect to 127.0.0.1:1: connection refused

@@ -26,6 +26,8 @@
 use crate::coll::{firefly_list_new, firefly_list_push};
 use crate::text::{bytes, mk_str, mk_string, text};
 use crate::thread::blocking;
+use crate::backend::flow::Flow;
+use crate::backend::h2::{self, H2};
 use crate::backend::ws;
 use mio::net::{TcpListener, TcpStream};
 use mio::{Events, Interest, Poll, Token, Waker};
@@ -61,6 +63,11 @@ struct Config {
     shutdown: Duration,
     max_out: usize,
     workers: usize,
+    http2: bool,
+    /// largest streamed request body, 0 for no limit
+    max_upload: usize,
+    /// routes whose handler reads the body itself: method and parts of the path
+    streamed: Vec<(String, Vec<String>)>,
 }
 
 impl Config {
@@ -81,13 +88,32 @@ impl Config {
             max_head: g(10, 64 << 10) as usize,
             max_out: g(11, 64 << 20) as usize,
             workers: g(12, 8) as usize,
+            http2: v.get(13).is_none_or(|&x| x != 0),
+            max_upload: g(14, 0) as usize,
+            streamed: Vec::new(),
         }
+    }
+
+    /// Does the handler of this request want to read the body itself? (As `__route_match`.)
+    fn streams(&self, method: &[u8], target: &[u8]) -> bool {
+        self.streamed.iter().any(|(m, pat)| {
+            let path = target.split(|&b| b == b'?').next().unwrap_or(b"");
+            let mut segs = path.split(|&b| b == b'/').filter(|s| !s.is_empty());
+            method.eq_ignore_ascii_case(m.as_bytes())
+                && {
+                    let mut rest = false;
+                    pat.iter().all(|p| {
+                        rest |= p.starts_with('*');
+                        rest || segs.next().is_some_and(|s| p.starts_with(':') || p.as_bytes() == s)
+                    }) && (rest || segs.next().is_none())
+                }
+        })
     }
 }
 
 /// An event for the Firefly workers.
 enum Ev {
-    Request { conn: u64, remote: Arc<str>, tls: bool, head: Vec<u8>, spans: Vec<Span>, body: Vec<u8> },
+    Request { conn: u64, remote: Arc<str>, tls: bool, head: Vec<u8>, spans: Vec<Span>, body: Vec<u8>, streamed: bool },
     Msg { conn: u64, binary: bool, data: Vec<u8> },
     Close { conn: u64, code: u16, reason: String },
 }
@@ -100,6 +126,12 @@ enum Cmd {
     /// A new connection (accepted by the first loop).
     Adopt { sock: TcpStream, addr: std::net::SocketAddr },
     Respond { conn: u64, data: Vec<u8>, keep: bool },
+    /// An answer in pieces: its head (HTTP/1.1 without the empty line), data, the end.
+    Begin { conn: u64, head: Vec<u8>, how: Framing },
+    Data { conn: u64, data: Vec<u8> },
+    End { conn: u64, keep: bool },
+    /// The handler has read `n` bytes of the request body.
+    Read { conn: u64, n: usize },
     Upgrade { conn: u64, data: Vec<u8> },
     Done { conn: u64 },
     Send { conn: u64, frame: Vec<u8> },
@@ -107,6 +139,34 @@ enum Cmd {
     Broadcast { room: String, frame: Arc<Vec<u8>>, except: u64 },
     Stop,
 }
+
+/// How the end of a streamed answer shows in HTTP/1.1.
+#[derive(Clone, Copy, PartialEq)]
+enum Framing {
+    /// by its length, which the head tells
+    Plain,
+    Chunked,
+    /// no body at all (answer to HEAD)
+    Nothing,
+}
+
+/// A request body that is handed on as it arrives.
+struct Upload {
+    flow: Arc<Flow>,
+    /// Some(n): so many bytes to come; None: chunked
+    left: Option<u64>,
+    /// chunked: what is left of the current chunk, with its line end
+    chunk: u64,
+    /// chunked: the last chunk was there, now trailers
+    tail: bool,
+    /// all bytes so far, and how many there may be
+    got: u64,
+    max: u64,
+    done: bool,
+}
+
+/// Stop reading a streamed body when the handler is this far behind.
+const UPLOAD_AHEAD: usize = 256 << 10;
 
 /// One event loop: its connections, the events they produced and what others want from it.
 struct Shard {
@@ -139,6 +199,8 @@ struct Shared {
     sentry: std::sync::OnceLock<std::thread::Thread>,
     sentry_asleep: AtomicBool,
     rooms: Mutex<HashMap<String, BTreeSet<u64>>>,
+    /// requests with a streamed body or answer
+    flows: Mutex<HashMap<u64, Arc<Flow>>>,
     open: AtomicI64,
     ws_open: AtomicI64,
     accepted: AtomicI64,
@@ -177,6 +239,7 @@ impl Shared {
             sentry: std::sync::OnceLock::new(),
             sentry_asleep: AtomicBool::new(false),
             rooms: Mutex::new(HashMap::new()),
+            flows: Mutex::new(HashMap::new()),
             open: AtomicI64::new(0),
             ws_open: AtomicI64::new(0),
             accepted: AtomicI64::new(0),
@@ -389,6 +452,7 @@ impl Shared {
 #[derive(PartialEq, Clone, Copy)]
 enum Mode {
     Http,
+    H2,
     Ws,
 }
 
@@ -399,6 +463,8 @@ struct Head {
     /// Some(n): Content-Length; None: chunked
     length: Option<usize>,
     expect_continue: bool,
+    /// the handler reads the body
+    streamed: bool,
 }
 
 struct Conn {
@@ -434,6 +500,10 @@ struct Conn {
     want_write: bool,
     /// reading stopped at the buffer limit: read again once a worker has consumed a request
     capped: bool,
+    h2: Option<Box<H2>>,
+    upload: Option<Upload>,
+    /// an answer in pieces
+    answer: Option<(Arc<Flow>, Framing)>,
 }
 
 enum Parsed {
@@ -509,13 +579,13 @@ fn parse_head(buf: &[u8], cfg: &Config) -> Result<Option<Head>, (u16, String)> {
             None => Some(0),
         }
     };
-    if let Some(n) = length {
-        if n > cfg.max_body {
-            return Err((413, "body too large".into()));
-        }
+    let streamed = length != Some(0) && !cfg.streamed.is_empty() && cfg.streams(a, b);
+    let max = if !streamed { cfg.max_body } else if cfg.max_upload == 0 { usize::MAX } else { cfg.max_upload };
+    if length.is_some_and(|n| n > max) {
+        return Err((413, "body too large".into()));
     }
     let expect_continue = header(buf, &spans, "expect").is_some_and(|v| v.eq_ignore_ascii_case(b"100-continue"));
-    Ok(Some(Head { spans, head_len: end + 4, length, expect_continue }))
+    Ok(Some(Head { spans, head_len: end + 4, length, expect_continue, streamed }))
 }
 
 /// A chunked body starting at `at`: Ok(None) when incomplete, else (body, end offset).
@@ -611,6 +681,8 @@ struct Loop {
     sh: Arc<Shared>,
     conns: HashMap<u64, Conn>,
     next_id: u64,
+    /// requests of HTTP/2 connections: their connection and stream
+    parts: HashMap<u64, (u64, u32)>,
     /// connections whose complete event waits for room in the queue (FIFO)
     blocked: VecDeque<u64>,
     accept_paused: bool,
@@ -665,6 +737,7 @@ impl Loop {
                     let id = t as u64;
                     if ev.is_readable() || ev.is_read_closed() || ev.is_error() {
                         self.read(id);
+                        self.pump_upload(id);
                     }
                     if ev.is_writable() {
                         self.flush(id);
@@ -686,7 +759,7 @@ impl Loop {
             self.tick();
         }
         if let Some(t) = self.stopping {
-            let busy = self.conns.values().any(|c| c.busy);
+            let busy = self.conns.values().any(|c| c.busy || c.h2.as_ref().is_some_and(|h| h.running > 0));
             if (self.conns.is_empty() && self.blocked.is_empty()) || (t.elapsed() > self.cfg.shutdown && !busy) || t.elapsed() > self.cfg.shutdown * 3 {
                 self.end(s);
             }
@@ -793,6 +866,9 @@ impl Loop {
                 lingering: None,
                 want_write: false,
                 capped: false,
+                h2: None,
+                upload: None,
+                answer: None,
             },
         );
     }
@@ -820,7 +896,8 @@ impl Loop {
         let mut got = false;
         c.capped = false;
         while !c.peer_eof {
-            if c.inbuf.len() > limit {
+            let behind = c.upload.as_ref().is_some_and(|u| !u.done && c.inbuf.len() + u.flow.unread() > UPLOAD_AHEAD);
+            if c.inbuf.len() > limit || behind {
                 c.capped = true;
                 break;
             }
@@ -882,6 +959,16 @@ impl Loop {
         if got {
             c.last_io = Instant::now();
         }
+        if c.mode == Mode::Http && c.head.is_none() && !c.busy {
+            let h2 = match &c.tls {
+                Some(t) => t.alpn_protocol() == Some(b"h2") && !t.is_handshaking(),
+                None => self.cfg.http2 && c.inbuf.starts_with(&h2::PREFACE[..16]),
+            };
+            if h2 {
+                c.mode = Mode::H2;
+                c.h2 = Some(Box::new(H2::new(&mut c.out, self.cfg.max_head)));
+            }
+        }
         if c.lingering.is_some() {
             c.inbuf.clear();
             if c.peer_eof || fatal {
@@ -908,6 +995,15 @@ impl Loop {
         }
         let mut fatal = false;
         loop {
+            if c.off >= c.out.len() && !c.out.is_empty() {
+                c.out.clear();
+                c.off = 0;
+            }
+            if c.out.is_empty() {
+                if let Some(h) = &mut c.h2 {
+                    h.pump(&mut c.out);
+                }
+            }
             if let Some(t) = c.tls.as_mut() {
                 if c.off < c.out.len() {
                     match t.writer().write(&c.out[c.off..]) {
@@ -963,6 +1059,9 @@ impl Loop {
             c.out.drain(..c.off);
             c.off = 0;
         }
+        if let Some((f, _)) = &c.answer {
+            f.waiting(c.out.len() - c.off);
+        }
         let want = !fatal && Self::pending_out(c) > 0;
         if want != c.want_write {
             c.want_write = want;
@@ -1015,6 +1114,19 @@ impl Loop {
             let _ = self.poll.registry().deregister(&mut c.sock);
             let _ = c.sock.shutdown(std::net::Shutdown::Both);
             let ws = c.mode == Mode::Ws;
+            if let Some(u) = &c.upload {
+                u.flow.ended(Some("the client closed the connection"));
+            }
+            if let Some((f, _)) = &c.answer {
+                f.gone();
+            }
+            if let Some(h) = &c.h2 {
+                for f in h.streams.values().filter_map(|s| s.flow.as_ref()) {
+                    f.ended(Some("the client closed the connection"));
+                    f.gone();
+                }
+                self.parts.retain(|_, p| p.0 != id);
+            }
             self.gone();
             if ws {
                 self.sh.ws_open.fetch_sub(1, Ordering::Relaxed);
@@ -1068,7 +1180,11 @@ impl Loop {
 
     /// Parse and dispatch what the connection has buffered (when no worker has it).
     fn advance(&mut self, id: u64) {
+        if self.conns.get(&id).is_some_and(|c| c.mode == Mode::H2) {
+            return self.frames(id);
+        }
         let mut kill: Option<(u16, String)> = None;
+        let mut feed = false;
         {
             let Loop { conns, sh, blocked, cfg, stopping, .. } = self;
             let Some(c) = conns.get_mut(&id) else { return };
@@ -1077,6 +1193,8 @@ impl Loop {
                     break;
                 }
                 match c.mode {
+                    // (see `frames`)
+                    Mode::H2 => break,
                     Mode::Http => {
                         if c.inbuf.is_empty() {
                             c.req_start = None;
@@ -1120,8 +1238,18 @@ impl Loop {
                                 };
                                 c.sent_continue = false;
                                 c.req_start = None;
-                                let ev = Ev::Request { conn: id, remote: c.remote.clone(), tls: c.tls.is_some(), head, spans: h.spans, body };
+                                if h.streamed {
+                                    if h.expect_continue {
+                                        c.out.extend_from_slice(b"HTTP/1.1 100 Continue\r\n\r\n");
+                                    }
+                                    let flow = Arc::new(Flow::default());
+                                    lock(&sh.flows).insert(id, flow.clone());
+                                    let max = if cfg.max_upload == 0 { u64::MAX } else { cfg.max_upload as u64 };
+                                    c.upload = Some(Upload { flow, left: h.length.map(|n| n as u64), chunk: 0, tail: false, got: 0, max, done: false });
+                                }
+                                let ev = Ev::Request { conn: id, remote: c.remote.clone(), tls: c.tls.is_some(), head, spans: h.spans, body, streamed: h.streamed };
                                 dispatch(sh, blocked, c, id, ev);
+                                feed = h.streamed;
                                 break;
                             }
                         }
@@ -1177,11 +1305,162 @@ impl Loop {
                 }
             }
         }
+        if feed {
+            self.pump_upload(id);
+        }
         if let Some((code, why)) = kill {
             self.kill(id, code, &why);
         } else {
             self.flush(id);
         }
+    }
+
+    /// Hand what arrived of a streamed request body to its handler.
+    fn pump_upload(&mut self, id: u64) {
+        let Some(c) = self.conns.get_mut(&id) else { return };
+        let Some(u) = c.upload.as_mut().filter(|u| !u.done) else { return };
+        let mut at = 0;
+        let mut bad = None;
+        while !u.done {
+            let b = &c.inbuf[at..];
+            if let Some(left) = &mut u.left {
+                let n = b.len().min(*left as usize);
+                u.flow.arrived(&b[..n]);
+                at += n;
+                *left -= n as u64;
+                u.done = *left == 0;
+                break;
+            }
+            if u.chunk > 0 {
+                // (the line end after the data counts, but is not handed on)
+                let n = b.len().min(u.chunk as usize);
+                if n == 0 {
+                    break;
+                }
+                let data = n.min((u.chunk as usize).saturating_sub(2));
+                u.flow.arrived(&b[..data]);
+                u.got += data as u64;
+                u.chunk -= n as u64;
+                at += n;
+                continue;
+            }
+            let Some(p) = find(b, b"\r\n") else {
+                if b.len() > 4096 {
+                    bad = Some("bad chunk header");
+                }
+                break;
+            };
+            at += p + 2;
+            if u.tail {
+                u.done = p == 0;
+                continue;
+            }
+            let size = std::str::from_utf8(&b[..p]).ok().and_then(|l| u64::from_str_radix(l.split(';').next().unwrap_or("").trim(), 16).ok());
+            match size {
+                None => bad = Some("bad chunk size"),
+                Some(n) if n > u.max - u.got.min(u.max) => bad = Some("body too large"),
+                Some(0) => u.tail = true,
+                Some(n) => u.chunk = n + 2,
+            }
+            if bad.is_some() {
+                break;
+            }
+        }
+        c.inbuf.drain(..at);
+        if u.done {
+            u.flow.ended(None);
+        } else if bad.is_some() || c.peer_eof {
+            u.flow.ended(Some(bad.unwrap_or("the client closed the connection")));
+            u.done = true;
+            c.close_after_flush = true;
+            c.inbuf.clear();
+        }
+    }
+
+    /// Work off what arrived on an HTTP/2 connection.
+    fn frames(&mut self, id: u64) {
+        let mut ready = Vec::new();
+        let Loop { conns, sh, cfg, parts, next_id, no, .. } = self;
+        let Some(c) = conns.get_mut(&id) else { return };
+        if c.dead || c.close_after_flush {
+            return;
+        }
+        let Conn { h2, inbuf, out, .. } = c;
+        let Some(h) = h2 else { return };
+        let r = h.input(inbuf, out, cfg.max_body, &mut ready);
+        for sid in ready {
+            let whole = h.is_complete(sid);
+            let Some(s) = h.streams.get_mut(&sid) else { continue };
+            if s.given {
+                continue;
+            }
+            let get = |n| h2::field(&s.head, n).unwrap_or(b"");
+            let streamed = !cfg.streamed.is_empty() && !whole && cfg.streams(get(":method"), get(":path"));
+            if !whole && !streamed {
+                continue;
+            }
+            let vid = (*next_id << SHARD_BITS) | *no as u64;
+            *next_id += 1;
+            // the request in the form of HTTP/1.1
+            let mut head = Vec::new();
+            let mut spans = Vec::with_capacity(32);
+            let mut put = |b: &[u8]| {
+                spans.push((head.len() as u32, (head.len() + b.len()) as u32));
+                head.extend_from_slice(b);
+            };
+            put(get(":method"));
+            put(get(":path"));
+            put(b"HTTP/2");
+            if h2::field(&s.head, "host").is_none() {
+                put(b"host");
+                put(get(":authority"));
+            }
+            for (k, v) in s.head.iter().filter(|(k, _)| k[0] != b':') {
+                put(k);
+                put(v);
+            }
+            if streamed {
+                let flow = Arc::new(Flow::default());
+                lock(&sh.flows).insert(vid, flow.clone());
+                flow.arrived(&std::mem::take(&mut s.body));
+                s.flow = Some(flow);
+                s.upload = true;
+            }
+            s.given = true;
+            let ev = Ev::Request { conn: vid, remote: c.remote.clone(), tls: c.tls.is_some(), head, spans, body: std::mem::take(&mut s.body), streamed };
+            parts.insert(vid, (id, sid));
+            h.running += 1;
+            push_event(sh, ev);
+        }
+        if let Err(h2::Fatal(code, why)) = r {
+            h.goaway(code, why, out);
+            c.close_after_flush = true;
+            inbuf.clear();
+        } else if c.peer_eof {
+            return self.kill(id, 1006, "closed");
+        } else if h.closing && h.idle() {
+            c.close_after_flush = true;
+        }
+        self.flush(id);
+    }
+
+    /// The HTTP/2 stream of a request, if it is one: runs `f` with it and sends what it wrote.
+    fn stream(&mut self, vid: u64, last: bool, f: impl FnOnce(&mut H2, u32, &mut Vec<u8>)) {
+        let part = if last { self.parts.remove(&vid) } else { self.parts.get(&vid).copied() };
+        let Some((id, sid)) = part else { return };
+        if let Some(c) = self.conns.get_mut(&id).filter(|c| !c.dead) {
+            if let Some(h) = &mut c.h2 {
+                f(h, sid, &mut c.out);
+                c.close_after_flush |= h.closing && h.idle();
+            }
+        }
+        self.flush(id);
+        self.finish_if_done(id);
+    }
+
+    /// Is `conn` a request of an HTTP/2 connection, perhaps one that is gone?
+    fn is_part(&self, conn: u64) -> bool {
+        self.parts.contains_key(&conn) || !self.conns.contains_key(&conn)
     }
 
     fn parse_request(c: &mut Conn, cfg: &Config) -> Parsed {
@@ -1194,6 +1473,10 @@ impl Loop {
         }
         let h = c.head.as_ref().unwrap();
         match h.length {
+            _ if h.streamed => {
+                let used = h.head_len;
+                Parsed::Req(c.head.take().unwrap(), Vec::new(), used)
+            }
             Some(n) => {
                 if c.inbuf.len() < h.head_len + n {
                     return Parsed::More;
@@ -1216,7 +1499,7 @@ impl Loop {
         if c.dead || !c.close_after_flush || Self::pending_out(c) > 0 || c.lingering.is_some() {
             return;
         }
-        if c.mode == Mode::Http {
+        if c.mode != Mode::Ws {
             if c.peer_eof {
                 self.kill(id, 1000, "");
                 return;
@@ -1252,6 +1535,10 @@ impl Loop {
             match cmd {
                 Cmd::Adopt { sock, addr } => self.adopt(sock, addr),
                 Cmd::Respond { conn, data, keep } => self.respond(conn, &data, keep),
+                Cmd::Begin { conn, head, how } => self.begin(conn, &head, how),
+                Cmd::Data { conn, data } => self.data(conn, &data),
+                Cmd::End { conn, keep } => self.end_answer(conn, keep),
+                Cmd::Read { conn, n } => self.was_read(conn, n),
                 Cmd::Upgrade { conn, data } => {
                     let Some(c) = self.conns.get_mut(&conn) else { continue };
                     if c.dead {
@@ -1311,7 +1598,112 @@ impl Loop {
         }
     }
 
+    /// The handler has read `n` bytes of the request body: let more come.
+    fn was_read(&mut self, conn: u64, n: usize) {
+        if self.is_part(conn) {
+            return self.stream(conn, false, |h, sid, out| h.consumed(sid, n, out));
+        }
+        if self.conns.get(&conn).is_some_and(|c| c.capped && !c.dead) {
+            self.read(conn);
+            self.pump_upload(conn);
+        }
+    }
+
+    /// Start an answer that comes in pieces.
+    fn begin(&mut self, conn: u64, head: &[u8], how: Framing) {
+        let flow = lock(&self.sh.flows).get(&conn).cloned();
+        if self.is_part(conn) {
+            if !self.parts.contains_key(&conn) {
+                if let Some(f) = flow {
+                    f.gone();
+                }
+                return;
+            }
+            return self.stream(conn, false, |h, sid, out| {
+                if let Some(s) = h.streams.get_mut(&sid) {
+                    s.flow = flow;
+                }
+                h.answer(sid, head, b"", false, out);
+            });
+        }
+        let Some(c) = self.conns.get_mut(&conn) else { return };
+        if let Some(f) = flow {
+            if c.dead {
+                f.gone();
+            }
+            c.answer = Some((f, how));
+        }
+        let mut data = head.to_vec();
+        data.extend_from_slice(b"\r\n\r\n");
+        self.write(conn, &data);
+    }
+
+    fn data(&mut self, conn: u64, data: &[u8]) {
+        if let Some(f) = lock(&self.sh.flows).get(&conn) {
+            f.taken(data.len());
+        }
+        if self.is_part(conn) {
+            return self.stream(conn, false, |h, sid, out| h.data(sid, data, false, out));
+        }
+        let Some(c) = self.conns.get(&conn) else { return };
+        match c.answer {
+            Some((_, Framing::Chunked)) if !data.is_empty() => {
+                let mut b = format!("{:x}\r\n", data.len()).into_bytes();
+                b.extend_from_slice(data);
+                b.extend_from_slice(b"\r\n");
+                self.write(conn, &b);
+            }
+            Some((_, Framing::Plain)) => self.write(conn, data),
+            _ => {}
+        }
+        if let Some(c) = self.conns.get(&conn) {
+            if let Some((f, _)) = &c.answer {
+                f.waiting(c.out.len() - c.off);
+            }
+        }
+    }
+
+    fn end_answer(&mut self, conn: u64, keep: bool) {
+        lock(&self.sh.flows).remove(&conn);
+        if self.is_part(conn) {
+            self.one_less(conn);
+            return self.stream(conn, true, |h, sid, out| {
+                if keep { h.data(sid, b"", true, out) } else { h.reset(sid, out) }
+            });
+        }
+        let how = self.conns.get_mut(&conn).and_then(|c| c.answer.take());
+        let end: &[u8] = if keep && how.is_some_and(|h| h.1 == Framing::Chunked) { b"0\r\n\r\n" } else { b"" };
+        self.respond(conn, end, keep);
+    }
+
+    /// A worker is done with an HTTP/2 request.
+    fn one_less(&mut self, vid: u64) {
+        if let Some((id, _)) = self.parts.get(&vid) {
+            if let Some(h) = self.conns.get_mut(id).and_then(|c| c.h2.as_mut()) {
+                h.running = h.running.saturating_sub(1);
+            }
+        }
+    }
+
     fn respond(&mut self, conn: u64, data: &[u8], keep: bool) {
+        if self.is_part(conn) {
+            lock(&self.sh.flows).remove(&conn);
+            self.one_less(conn);
+            let cut = find(data, b"\r\n\r\n").unwrap_or(data.len());
+            let stop = !keep && !self.sh.stopping.load(Ordering::Relaxed);
+            return self.stream(conn, true, |h, sid, out| {
+                h.answer(sid, &data[..cut], data.get(cut + 4..).unwrap_or(b""), true, out);
+                if stop {
+                    h.goaway(h2::NO_ERROR, "", out);
+                }
+            });
+        }
+        let up = self.conns.get_mut(&conn).and_then(|c| c.upload.take());
+        if up.is_some() {
+            lock(&self.sh.flows).remove(&conn);
+        }
+        // a body that was not read to its end: the next request can't be found
+        let keep = keep && up.is_none_or(|u| u.done);
         let Some(c) = self.conns.get_mut(&conn) else { return };
         c.busy = false;
         if c.dead {
@@ -1344,6 +1736,14 @@ impl Loop {
                 Mode::Http => {
                     if !c.busy && c.inbuf.is_empty() && c.waiting.is_none() {
                         self.kill(id, 1001, "");
+                    }
+                }
+                Mode::H2 => {
+                    if let Some(h) = &mut c.h2 {
+                        h.goaway(h2::NO_ERROR, "", &mut c.out);
+                        c.close_after_flush = h.idle();
+                        self.flush(id);
+                        self.finish_if_done(id);
                     }
                 }
                 Mode::Ws => {
@@ -1389,10 +1789,25 @@ impl Loop {
                 }
                 continue;
             }
+            if let Some(u) = c.upload.as_ref().filter(|u| !u.done && u.flow.unread() == 0) {
+                if now.duration_since(c.last_io) > cfg.body {
+                    u.flow.ended(Some("timed out"));
+                    kill.push((id, 1000, "request timeout", None));
+                    continue;
+                }
+            }
             if c.busy {
                 continue;
             }
             match c.mode {
+                Mode::H2 => {
+                    let quiet = now.duration_since(c.last_io);
+                    let Some(h) = &c.h2 else { continue };
+                    let half = h.streams.values().any(|s| !s.given || s.upload && s.flow.as_ref().is_some_and(|f| f.unread() == 0)) && h.streams.values().any(|s| !s.given || s.upload);
+                    if (h.idle() && quiet > cfg.idle && now.duration_since(c.last_write) > cfg.idle) || (half && quiet > cfg.body) || (h.stuck() && quiet > cfg.write && now.duration_since(c.last_write) > cfg.write) {
+                        kill.push((id, 1000, "idle", None));
+                    }
+                }
                 Mode::Http => match c.req_start {
                     None => {
                         if c.inbuf.is_empty() && now.duration_since(c.last_io).max(Duration::ZERO) > cfg.idle && now.duration_since(c.last_write) > cfg.idle {
@@ -1508,8 +1923,13 @@ fn ev_list(ev: Ev) -> i64 {
         firefly_list_push(l, s);
     };
     match ev {
-        Ev::Request { conn, remote, tls, head, spans, body } => {
-            push(if tls { b"S" } else { b"R" });
+        Ev::Request { conn, remote, tls, head, spans, body, streamed } => {
+            push(match (tls, streamed) {
+                (false, false) => b"R",
+                (true, false) => b"S",
+                (false, true) => b"r",
+                (true, true) => b"s",
+            });
             push(conn.to_string().as_bytes());
             push(remote.as_bytes());
             for &p in &spans {
@@ -1553,13 +1973,23 @@ crate::rt_functions! { table_server;
     }
     // Start the event loop on a bound listener (from firefly_net_listen); `tls` is 0 or a
     // handle from firefly_net_srv_tls; `cfg` is the list of limits (see Config::from).
-    fn firefly_net_srv_start(listener: i64, tls: i64, cfg: i64) -> i64 {
-        let cfg = Config::from(&unsafe { list_raw(cfg) });
+    fn firefly_net_srv_start(listener: i64, tls: i64, cfg: i64, streamed: i64) -> i64 {
+        let mut cfg = Config::from(&unsafe { list_raw(cfg) });
+        // [method, path, method, path, ...]
+        let routes: Vec<String> = crate::net::list_strings_pub(streamed).into_iter().map(|b| String::from_utf8_lossy(&b).into_owned()).collect();
+        cfg.streamed = routes.chunks_exact(2).map(|p| (p[0].clone(), p[1].split('/').filter(|s| !s.is_empty()).map(str::to_string).collect())).collect();
         let Some(std_l) = crate::sock::take_listener(listener) else {
             set_err("not a listening socket");
             return -1;
         };
         let tls_cfg = if tls > 0 { TLS_CFGS.lock().unwrap_or_else(|e| e.into_inner()).get(tls as usize - 1).cloned() } else { None };
+        let tls_cfg = tls_cfg.map(|c| {
+            let mut c = (*c).clone();
+            if cfg.http2 {
+                c.alpn_protocols.insert(0, b"h2".to_vec());
+            }
+            Arc::new(c)
+        });
         // no more loops than half the workers, so that loops keep a thread while others work
         let cpus = std::thread::available_parallelism().map_or(1, |n| n.get());
         let n = cpus.min(cfg.workers.div_ceil(2)).clamp(1, 1 << SHARD_BITS);
@@ -1586,6 +2016,7 @@ crate::rt_functions! { table_server;
                     sh: sh.clone(),
                     conns: HashMap::new(),
                     next_id: 1,
+                    parts: HashMap::new(),
                     blocked: VecDeque::new(),
                     accept_paused: false,
                     stopping: None,
@@ -1674,6 +2105,57 @@ crate::rt_functions! { table_server;
                 None => c.sh.cmd(s, Cmd::Respond { conn: conn as u64, data: data.to_vec(), keep }),
             });
         }
+    }
+    // Start an answer in pieces with `head` (no empty line at its end); `how`: 0 the head tells
+    // the length, 1 it does not, 2 there is no body.
+    fn firefly_net_srv_begin(h: i64, conn: i64, head: i64, how: i64) {
+        if let Some(c) = core(h) {
+            lock(&c.sh.flows).entry(conn as u64).or_default();
+            let how = [Framing::Plain, Framing::Chunked, Framing::Nothing][how.clamp(0, 2) as usize];
+            c.sh.to_conn(conn, Cmd::Begin { conn: conn as u64, head: bytes(head).to_vec(), how });
+        }
+    }
+    // The next piece. Waits while the client is behind; false when it is gone.
+    fn firefly_net_srv_data(h: i64, conn: i64, data: i64) -> i64 {
+        let data = bytes(data).to_vec();
+        let Some(c) = core(h) else { return 0 };
+        let Some(f) = lock(&c.sh.flows).get(&(conn as u64)).cloned() else { return 0 };
+        if !f.room(data.len()) {
+            return 0;
+        }
+        if !data.is_empty() {
+            c.sh.to_conn(conn, Cmd::Data { conn: conn as u64, data });
+        }
+        !f.is_gone() as i64
+    }
+    // The end of the answer; `keep` false: it broke off, the client must notice.
+    fn firefly_net_srv_end(h: i64, conn: i64, keep: i64) {
+        if let Some(c) = core(h) {
+            c.sh.to_conn(conn, Cmd::End { conn: conn as u64, keep: keep != 0 });
+        }
+    }
+    // The next piece of a streamed request body: [] at its end, ["", message] on failure.
+    fn firefly_net_srv_read(h: i64, conn: i64) -> i64 {
+        let Some(c) = core(h) else { return firefly_list_new(1) };
+        let Some(f) = lock(&c.sh.flows).get(&(conn as u64)).cloned() else { return firefly_list_new(1) };
+        let got = f.read();
+        let l = firefly_list_new(1);
+        let push = |b: &[u8]| {
+            let s = mk_str(b);
+            firefly_list_push(l, s);
+        };
+        match got {
+            Ok(b) if b.is_empty() => {}
+            Ok(b) => {
+                c.sh.to_conn(conn, Cmd::Read { conn: conn as u64, n: b.len() });
+                push(&b);
+            }
+            Err(e) => {
+                push(b"");
+                push(e.as_bytes());
+            }
+        }
+        l
     }
     // Switch a connection to WebSocket after writing `data` (the 101 response). The worker
     // keeps the connection until firefly_net_srv_done.

@@ -480,6 +480,16 @@ impl string {
     bool contains(self, string sub) { return self.find_from(sub, 0) >= 0 }
     List<string> chars(self) { return self.split("") }
     /// Is it well-formed UTF-8? (Text read from files or the network can hold any bytes.)
+    /// Position of the last `part`, -1 when there is none.
+    int find_last(self, string part) {
+        int at = -1
+        int next = self.find(part)
+        while next >= 0 {
+            at = next
+            next = self.find_from(part, at + 1)
+        }
+        return at
+    }
     bool is_utf8(self) {
         int n = self.byte_len()
         int i = 0

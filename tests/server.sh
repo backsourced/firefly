@@ -7,6 +7,7 @@
 #   5. PostgreSQL (tests/server/postgres.ffx): with a temporary server when PG_BIN is the folder
 #      of initdb and pg_ctl (not as root), or with the server FIREFLY_PG_URL names, e.g.
 #      FIREFLY_PG_URL=postgres://ff:ffpass@127.0.0.1:5432/fftest bash tests/server.sh
+#   6. MySQL and MariaDB with FIREFLY_MYSQL_URL; 7. streamed bodies and the HTTP client; 8. HTTP/2
 cd "$(dirname "$0")/.." || exit 1
 ROOT=$(pwd)
 FIREFLY=$ROOT/target/release/firefly
@@ -119,6 +120,32 @@ for url in $FIREFLY_MYSQL_URL; do
   fi
 done
 [ -n "$FIREFLY_MYSQL_URL" ] || echo "skip MySQL: set FIREFLY_MYSQL_URL=mysql://user:password@host/db"
+
+# 7. bodies in pieces, forms with files, the HTTP client
+if r=$(timeout 120 $FIREFLY run tests/server/streaming.ffx 2>$OUT/err) && [ "$r" = "$(cat tests/server/streaming.expected)" ]; then
+  ok "streamed bodies, files, forms, HTTP client"
+else
+  bad "streaming"; diff <(echo "$r") tests/server/streaming.expected; cat $OUT/err
+fi
+
+# 8. HTTP/2: with curl, and with h2spec (https://github.com/summerwind/h2spec) when H2SPEC names it
+if curl --version | grep -q HTTP2; then
+  PORT=$(free_port); mkdir -p $OUT/h2; head -c 3000000 /dev/urandom >$OUT/h2/in
+  (cd $OUT/h2 && PORT=$PORT exec $FIREFLY run $ROOT/tests/server/http2.ffx >$OUT/h2.log 2>&1) & PIDS+=($!)
+  wait_http "http://127.0.0.1:$PORT/" || bad "HTTP/2 server did not start: $(cat $OUT/h2.log)"
+  C="curl -sS --max-time 20 --http2-prior-knowledge"; U=http://127.0.0.1:$PORT
+  r=$($C $U/; $C $U/count; $C --data-binary @$OUT/h2/in $U/up/x -w ' %{http_code} %{http_version}\n'; $C -Z --parallel-immediate $(for i in $(seq 40); do echo "$U/item/$i -o /dev/null"; done) -w '%{http_code}\n' | sort | uniq -c | tr -s ' '; $C -T $OUT/h2/in -X POST $U/refuse -w ' %{http_code}\n')
+  w=$(printf 'HTTP/2\nline 0\nline 1\nline 2\n3000000 200 2\n 40 200\nno 403')
+  $C $U/up/x -o $OUT/h2/back
+  if [ "$r" = "$w" ] && cmp -s $OUT/h2/in $OUT/h2/back; then ok "HTTP/2 with curl"; else bad "HTTP/2: $r"; cat $OUT/h2.log; fi
+  if [ -n "$H2SPEC" ]; then
+    # (without TLS an invalid start is answered in HTTP/1.1, which h2spec counts as a failure)
+    r=$("$H2SPEC" -h 127.0.0.1 -p $PORT -o 3 2>&1 | tail -1)
+    case "$r" in *" 145 passed, 0 skipped, 1 failed") ok "h2spec: $r";; *) bad "h2spec: $r";; esac
+  fi
+else
+  echo "skip HTTP/2: this curl can't do it"
+fi
 
 if [ $fail = 0 ]; then echo "server: all passed"; else echo "server: FAILED"; fi
 exit $fail

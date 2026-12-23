@@ -1,0 +1,77 @@
+// Streamed bodies and the HTTP client, in one program (run by tests/server.sh).
+string dir = create_temp_dir()
+string big = "0123456789abcdef".repeat(400000)
+write_file(dir + "/big.bin", big)
+Server app = Server()
+Atomic hits = Atomic(0)
+app.get("/hello", req -> Response.text("hi {req.query_param("page")} {req.header("x-a")} {req.header("authorization")}"))
+app.get("/to", req -> Response.redirect("hello?page=9"))
+app.get("/loop", req -> Response.redirect("/loop"))
+app.get("/flaky", req -> if hits.add(1) < 3 { Response.error(503, "busy") } else { Response.text("ok after {hits.get()}") })
+app.get("/lines", req -> Response.stream(out -> { for i in 0..5 { out.write("line {i}\r\nx"); sleep_ms(5) } }))
+app.get("/zip", req -> Response.text("abc ".repeat(5000)))
+app.get("/bad", req -> Response.error(404, "nothing here"))
+app.post("/json", req -> Response.json(req.json()))
+app.upload("/up", req -> { int n = 0; for c in req.chunks() { n += c.byte_len() }; return Response.text("{n} {req.header("content-length")}") }, "PUT")
+app.get("/events", req -> Response.events(out -> { for i in 0..3 { out.event("a{i}\nb", "tick", "{i}") } }))
+app.get("/broken", req -> Response.stream(out -> { out.write("abc"); throw IOError("no more") }))
+app.get("/file", req -> Response.file(dir + "/big.bin"))
+app.upload("/form", req -> {
+    List<string> out = []
+    for p in req.parts() {
+        out.push(if p.filename != "" { "{p.name}: {p.filename} {p.content_type} {p.save_to(dir + "/part")}" } else { "{p.name}={p.text()}" })
+    }
+    return Response.text(out.join(", "))
+})
+app.post("/fields", req -> Response.text("{req.form()}"))
+app.use_compression()
+int port = app.start(0)
+HttpClient api = HttpClient("http://127.0.0.1:{port}")
+api.headers["X-A"] = "a"
+api.basic_auth("me", "pw")
+print(api.get("/hello", {"page": "2"}).body)
+Response r = api.get("/to")
+print(r.body, r.url.ends_with("/hello?page=9"))
+api.redirects = 0
+print(api.get("/to").status, api.get("/to").header("location"))
+api.redirects = 3
+try { api.get("/loop") } catch (IOError e) { print(e.message.replace("{port}", "P")) }
+print(api.get("/flaky").status)
+api.retries = 3; api.retry_wait_ms = 5
+print(api.get("/flaky").body)
+using HttpStream s = api.stream("GET", "/lines")
+print(s.lines().to_list())
+print(api.get("/zip").body.len(), api.get("/zip").has_header("content-encoding"))
+try { api.get("/bad").check() } catch (HttpError e) { print(e.status, e.message.replace("{port}", "P")) }
+print(api.post("/json", {"a": [1, 2]}).json_body())
+print(api.download("/zip", dir + "/zip.txt"), file_info(dir + "/zip.txt").size)
+print(api.upload("/up", dir + "/big.bin").body)
+int k = 0
+print(api.send("PUT", "/up", {}, -1, () -> { k += 1; return if k > 3 { "" } else { "abcd" } }).body)
+List<LightTask<int>> ts = []
+for i in 0..300 { ts.push(spawn_light(() -> { int n = 0; for j in 0..10 { n += api.get("/hello").status }; return n })) }
+int sum = 0
+for t in ts { sum += t.join() }
+print(sum, "connections made under 400:", app.connections() < 400)
+using HttpStream ev = api.stream("GET", "/events")
+print(ev.header("content-type"), ev.lines().to_list().len())
+using HttpStream br = api.stream("GET", "/broken")
+try { for x in br.chunks() { print("piece", x) } } catch (IOError e) { print(e.message.replace("{port}", "P")) }
+// parts of a file, and a file the client has already
+print(api.request("GET", "/file").body == big)
+Response part = api.request("GET", "/file", "", {"Range": "bytes=16-31"})
+print(part.status, part.body, part.header("content-range"))
+print(api.request("GET", "/file", "", {"Range": "bytes=-3"}).body, api.request("GET", "/file", "", {"Range": "bytes=99999999-"}).status)
+print(api.request("GET", "/file", "", {"If-None-Match": part.header("etag")}).status)
+// a form with a file; the mark also starts inside the content
+string form = "--XX\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nHello\r\n--XX\r\n" +
+    "Content-Disposition: form-data; name=\"doc\"; filename=\"C:\\docs\\a.txt\"\r\nContent-Type: text/x\r\n\r\n" + big + "\r\n--X\r\n--XX\r\n" +
+    "Content-Disposition: form-data; name=\"empty\"\r\n\r\n\r\n--XX--\r\n"
+for where in ["/form", "/fields"] {
+    print(api.request("POST", where, form, {"Content-Type": "multipart/form-data; boundary=XX"}).body)
+}
+print(read_file(dir + "/part") == big + "\r\n--X")
+print(api.request("POST", "/form", form.slice(0, 5000), {"Content-Type": "multipart/form-data; boundary=XX"}).status)
+try { http_get("http://127.0.0.1:1/") } catch (IOError e) { print(e.message) }
+app.stop()
+delete_dir(dir, contents: true)
