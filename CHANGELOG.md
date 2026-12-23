@@ -3,6 +3,20 @@
 All notable changes to Firefly. Versions follow the rules in
 [docs/compatibility.md](docs/compatibility.md).
 
+## 0.9.1 (2026-12-23): Fast joining and printing of big lists
+
+Fixes only. Nothing to convert.
+
+### Fixed
+
+* `join` on a long list copied all of the text so far for every element. Joining 80,000 pieces took
+  55 seconds and now takes 0.01.
+* Printing a big list, array, map or set, and turning one into text with `str` or `"{x}"`, had the
+  same fault.
+
+Adding to a text with `+=` in a long loop still copies it each time. Collect the parts in a
+`List<string>` and `join` them.
+
 ## 0.9.0 (2026-12-23): Linux, Windows and Mac
 
 Every system has a ready-to-run download, a one-line install and `firefly upgrade`. No change to the

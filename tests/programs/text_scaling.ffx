@@ -1,0 +1,26 @@
+// Joining and printing big collections takes time in proportion to their size.
+// With one copy of the text per element, this program would need minutes.
+List<string> words = List<string>()
+List<int> nums = List<int>()
+Map<int, int> squares = Map<int, int>()
+Set<int> seen = Set<int>()
+for i in 0..200000 {
+    words.push("word{i}")
+    nums.push(i)
+    squares[i] = i * 2
+    seen.add(i)
+}
+int[] fixed = nums.to_array()
+
+int start = now_ms()
+print(words.join(", ").len())
+print(str(nums).len(), str(fixed).len())
+print(str(squares).len(), str(seen).len())
+print(now_ms() - start < 20000)
+
+// the small cases
+print(List<string>().join(","), ["a"].join(","), ["a", "", "b"].join("-"))
+print(List<int>(), [1], ["x", "y"], Map<string, int>(), Set<int>())
+Map<string, int> one = Map<string, int>()
+one["k"] = 1
+print(one, [[1, 2], [3]])
