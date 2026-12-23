@@ -51,7 +51,8 @@ pub fn lint_source(src: &str) -> Result<Vec<Warning>, String> {
 
     // ---- syntax-tree rules
     let mut units = HashSet::new();
-    let prog = crate::driver::parse_file(src, 0, &mut units).map_err(|es| es.first().map(|e| format!("line {}: {}", e.line & 0xFFFFF, e.msg)).unwrap_or_default())?;
+    let mut prog = crate::driver::parse_file(src, 0, &mut units).map_err(|es| es.first().map(|e| format!("line {}: {}", e.line & 0xFFFFF, e.msg)).unwrap_or_default())?;
+    crate::driver::keep_blocks(&mut prog.items, true);
     let items = &prog.items;
 
     // L007: impl blocks of a class/data class defined in this file

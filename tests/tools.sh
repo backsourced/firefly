@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# The developer tools on a sample project (tests/tools/shop): `firefly test` with everything a test
+# can do wrong, coverage, reports, and `firefly bench`. Usage: tests/tools.sh [--record]
+cd "$(dirname "$0")/.." || exit 1
+export NO_COLOR=1
+FF="$PWD/target/release/firefly"; [ -f "$FF.exe" ] && FF="$FF.exe"
+here="$PWD/tests/tools"
+work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+cp -r "$here/shop" "$work/"; cd "$work/shop" || exit 1
+bad=0
+# times and paths differ from run to run
+norm() { tr -d '\r' | tr '\\' '/' | sed -E 's/ +[0-9.]+ (ns|us|ms|s)$//; s/ in [0-9.]+ (ns|us|ms|s)$/ in TIME/; s/ time="[0-9.]*"//g; s/ +$//'; }
+expect() { # name, command...
+  local name=$1; shift
+  "$@" > "$work/out" 2>&1; echo "exit $?" >> "$work/out"
+  norm < "$work/out" > "$work/got"
+  if [ -n "$record" ]; then cp "$work/got" "$here/$name.expected"; fi
+  if diff <(tr -d '\r' < "$here/$name.expected") "$work/got" > "$work/diff"; then echo "ok    $name"; else echo "FAIL  $name"; head -30 "$work/diff"; bad=1; fi
+}
+[ "$1" = --record ] && record=1
+expect test "$FF" test --timeout 2 --coverage --junit "$work/j.xml" --lcov "$work/l.info"
+expect junit cat "$work/j.xml"
+expect lcov cat "$work/l.info"
+expect filter "$FF" test --filter NEAR --filter twice
+expect list "$FF" test --list
+expect nothing "$FF" test --filter "no such test"
+expect option "$FF" test --color
+expect missing "$FF" test cart
+expect bench_list "$FF" bench --list
+# numbers vary: look for the lines
+"$FF" bench --save "$work/b.txt" > "$work/out" 2>&1; st=$?
+if [ $st = 1 ] && grep -q 'sorting 10000 numbers .*±' "$work/out" && grep -q 'breaks *FAILED' "$work/out" && grep -q 'sum of 1000' "$work/b.txt"; then echo "ok    bench"; else echo "FAIL  bench"; cat "$work/out"; bad=1; fi
+"$FF" bench --filter sum --compare "$work/b.txt" > "$work/out" 2>&1
+if grep -Eq 'sum of 1000 .*(about the same|slower by|as fast)' "$work/out"; then echo "ok    bench --compare"; else echo "FAIL  bench --compare"; cat "$work/out"; bad=1; fi
+# new projects pass their own tests
+for kind in "" --app --game --web; do
+  (cd "$work" && "$FF" new $kind "p$kind" > /dev/null && cd "p$kind" && "$FF" test > "$work/out" 2>&1 && grep -q '0 failed' "$work/out") && echo "ok    new $kind" || { echo "FAIL  new $kind"; cat "$work/out"; bad=1; }
+done
+exit $bad

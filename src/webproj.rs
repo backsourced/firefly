@@ -245,7 +245,7 @@ import shared.model.*
 List<Todo> todos = [Todo(1, "Try Firefly on both ends", false)]
 int next_id = 2
 
-Server app = new Server()
+Server app = Server()
 app.log_requests(env("FIREFLY_DEV") != "")
 
 app.get("/api/todos", req -> Response.json(to_json(todos)))
@@ -364,7 +364,7 @@ pub fn scaffold(dir: &Path, name: &str) -> Result<(), String> {
     w("public/index.html", INDEX.replace("{name}", name))?;
     w(
         "tests/model.ffx",
-        "import shared.model.{Todo}\n\nvoid test_round_trip() throws {\n    Todo t = Todo(1, \"x\", true)\n    assert(Todo.from_json(to_json(t)) == t, \"JSON round trip\")\n}\n".to_string(),
+        "import shared.model.{Todo}\n\ntest \"a todo survives JSON\" {\n    Todo t = Todo(1, \"x\", true)\n    assert(Todo.from_json(to_json(t)) == t)\n}\n".to_string(),
     )?;
     w(".gitignore", ".firefly/\nbuild/\ndist/\npublic/app.js\npublic/app.wasm\n*.db\n".to_string())?;
     Ok(())

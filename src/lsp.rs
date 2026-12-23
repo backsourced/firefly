@@ -333,8 +333,8 @@ struct Overlay<'a> {
 }
 
 impl Source for Overlay<'_> {
-    fn resolve(&self, dir: &str, imp: &str) -> Option<(String, String)> {
-        let (key, src) = self.disk.resolve(dir, imp)?;
+    fn resolve(&self, dir: &str, imp: &str, from: &str) -> Option<(String, String)> {
+        let (key, src) = self.disk.resolve(dir, imp, from)?;
         let uri = path_to_uri(&key);
         Some((key, self.docs.get(&uri).cloned().unwrap_or(src)))
     }

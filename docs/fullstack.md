@@ -8,7 +8,7 @@ firefly new --web todo      # scaffold a project
 cd todo
 firefly dev                 # build the client, run the server on :8080, rebuild on changes
 firefly build               # deployable dist/: native server executable + public/
-firefly test                # tests/*.ffx (e.g. JSON round trips of the shared model)
+firefly test                # the tests (e.g. JSON round trips of the shared model)
 ```
 
 ## Project layout

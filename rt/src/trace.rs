@@ -46,6 +46,7 @@ static TABLES: RwLock<Tables> = RwLock::new(Tables { code: Vec::new(), files: Ve
 #[derive(Clone)]
 pub struct Frame {
     pub name: String,
+    /// as the compiler knows it: usually the whole path
     pub file: String,
     pub line: u32,
 }
@@ -93,7 +94,7 @@ fn base_name(p: &str) -> String {
 
 fn file_name(t: &Tables, line: u32) -> String {
     match t.files.get((line >> 20) as usize) {
-        Some(f) => base_name(f),
+        Some(f) => f.clone(),
         None => "?".into(),
     }
 }
@@ -460,7 +461,7 @@ fn frames_in(text: &str) -> Vec<Frame> {
             if std_lib {
                 out.push(Frame { name: shown, file: "std".into(), line: 0 });
             } else {
-                out.push(Frame { name: shown, file: base_name(&path), line: line.parse().unwrap_or(0) });
+                out.push(Frame { name: shown, file: path, line: line.parse().unwrap_or(0) });
             }
         } else if !s.is_empty() {
             let s = match s.split_once(": ") {
@@ -490,9 +491,9 @@ pub fn current() -> Vec<Frame> {
 fn print_frames(fs: &[Frame], cut: bool) {
     let show = |f: &Frame| {
         if f.line > 0 {
-            eprintln!("  at {} ({}:{})", f.name, f.file, f.line);
+            eprintln!("  at {} ({}:{})", f.name, base_name(&f.file), f.line);
         } else {
-            eprintln!("  at {} ({})", f.name, f.file);
+            eprintln!("  at {} ({})", f.name, base_name(&f.file));
         }
     };
     // runs of the same frame (recursion) are folded
@@ -619,6 +620,12 @@ pub fn print_uncaught() {
         Some(c) => print_frames(&frames_of(&c), false),
         None => print_current(),
     }
+}
+
+/// The frames of the error caught last, for the test runner.
+pub(crate) fn take_text() -> String {
+    let Some(c) = LAST_THROW.with(|t| t.borrow_mut().take()) else { return String::new() };
+    frames_of(&c).iter().map(|f| format!("{} ({}:{})\n", f.name, f.file, f.line)).collect()
 }
 
 /// Remember the current stack as the place an error came from.

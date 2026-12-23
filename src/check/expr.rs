@@ -850,6 +850,10 @@ impl Checker {
             ExprKind::Ident(n) if n == "__yield" => self.check_yield(&args[0].value, e),
             ExprKind::Ident(n) if n == "__map_lit" => self.check_map_lit(args, e, hint),
             ExprKind::Ident(n) if n == "__not_null" && args.len() == 1 => self.check_not_null(args, e),
+            ExprKind::Ident(n) if n == "assert" && args.len() == 1 && args[0].name.is_none() && self.lookup_var(n).is_none() && !self.globals.contains_key(n) => {
+                let block = assert_block(&args[0].value, e.line, e.col);
+                self.check_expr(&block, Some(&Ty::Void))
+            }
             ExprKind::Ident(n) if n == "__coalesce" && args.len() == 2 => self.check_coalesce(args, e, hint),
             ExprKind::Ident(name) => {
                 if let Some((id, ty)) = self.lookup_var(name) {
@@ -2043,4 +2047,56 @@ impl<T: Default> TakeOk<T> for Result<T> {
     fn take_ok(&mut self) -> Result<T> {
         std::mem::replace(self, Ok(T::default()))
     }
+}
+
+/// `assert(a == b)`: a block that works out both sides once and shows them when it fails.
+fn assert_block(cond: &Expr, line: u32, col: u32) -> Expr {
+    let ex = |kind| Expr { kind, line, col };
+    let st = |kind| Stmt { kind, line, col };
+    let id = |n: &str| ex(ExprKind::Ident(n.into()));
+    let call = |f: &str, args: Vec<Expr>| ex(ExprKind::Call { callee: Box::new(id(f)), args: args.into_iter().map(|value| Arg { name: None, value }).collect() });
+    let mut stmts = Vec::new();
+    let mut parts = vec![InterpPart::Lit("assertion failed".into())];
+    let mut test = cond.clone();
+    // a literal has no type of its own yet (the 3 of `byte == 3`), and says what it is anyway
+    fn literal(e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Char(_) => true,
+            ExprKind::ArrayLit(v) | ExprKind::TupleLit(v) => v.iter().all(literal),
+            ExprKind::Ident(n) => n == "null" || n == "None",
+            ExprKind::Unary(_, x) => literal(x),
+            _ => false,
+        }
+    }
+    let compares = matches!(&cond.kind, ExprKind::Binary(BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge, ..));
+    if let (true, ExprKind::Binary(op, a, b)) = (compares, &cond.kind) {
+        let mut side = |e: &Expr, name: &str, label: &str| -> Expr {
+            let shown = if literal(e) {
+                e.clone()
+            } else {
+                let ty = TypeExpr { kind: TyKind::Infer, line, col };
+                stmts.push(st(StmtKind::Decl { ty, name: name.into(), init: Some(e.clone()) }));
+                id(name)
+            };
+            // these take their type from the other side, so there is nothing to print them by
+            let text = match &e.kind {
+                ExprKind::Ident(n) if literal(e) => Some(n.as_str()),
+                ExprKind::ArrayLit(v) if v.is_empty() => Some("[]"),
+                _ => None,
+            };
+            parts.push(InterpPart::Lit(format!("{label} = {}", text.unwrap_or_default())));
+            if text.is_none() {
+                parts.push(InterpPart::Expr(call("repr", vec![shown.clone()]), None));
+            }
+            shown
+        };
+        let l = side(a, "__left", ": left");
+        let r = side(b, "__right", ", right");
+        test = ex(ExprKind::Binary(*op, Box::new(l), Box::new(r)));
+    }
+    let fail = st(StmtKind::Expr(call("panic", vec![ex(ExprKind::Interp(parts))])));
+    let not = ex(ExprKind::Unary(UnOp::Not, Box::new(test)));
+    stmts.push(st(StmtKind::Expr(ex(ExprKind::If { cond: Box::new(not), then_b: vec![fail], else_b: None }))));
+    let yes = ex(ExprKind::Bool(true));
+    ex(ExprKind::If { cond: Box::new(yes), then_b: stmts, else_b: None })
 }

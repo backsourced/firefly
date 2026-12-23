@@ -795,7 +795,8 @@ firefly add mathx        # a name alone is looked up in the package registry
 firefly search plot      # search the registry
 firefly install          # fetch dependencies, pinned to the commits in firefly.lock
 firefly update [name]    # move git dependencies to their newest commit and rewrite firefly.lock
-firefly test             # runs tests/*.ffx and every `void test_*()` function
+firefly test             # runs the tests; see docs/testing.md
+firefly bench            # measures the benchmarks
 firefly build -o myapp   # native build (writes build/myapp)
 firefly bundle --exe     # native executable from the C backend (no compiler inside)
 firefly bundle --strip   # .ffb without comments / doc comments / indentation

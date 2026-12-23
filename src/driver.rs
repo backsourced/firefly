@@ -20,7 +20,7 @@ std_parts! {
     "core" "exceptions" "autodiff" "ui" "json" "db" "http" "html"
     "serde" "web" "math3d" "websocket" "auth" "gfx" "game" "assets"
     "audio" "physics2d" "physics3d" "model" "gc" "regex" "compress" "time"
-    "csv" "cli" "style" "app" "components" "files" "process" "net" "collections" "numbers" "toml" "yaml" "xml"
+    "csv" "cli" "style" "app" "components" "files" "process" "net" "collections" "numbers" "toml" "yaml" "xml" "testing"
 }
 /// The native runtime library, gzip-packed by build.rs. A `static`, not a `const`: rustc copies
 /// a `const` into every place that uses it.
@@ -155,7 +155,8 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub trait Source {
     /// Resolve `import "imp"` written in a file located in directory `dir`.
     /// Returns the file's unique key (also its display name) and its text.
-    fn resolve(&self, dir: &str, imp: &str) -> Option<(String, String)>;
+    /// `from`: the importing file, which is never what it asks for (tests/cart.ffx imports src/cart.ffx).
+    fn resolve(&self, dir: &str, imp: &str, from: &str) -> Option<(String, String)>;
     fn parent(&self, key: &str) -> String;
     /// Source roots (keys of directories) a module's dotted name is taken relative to, after
     /// the entry file's directory: the project's `src/` and root, dependency directories.
@@ -182,14 +183,14 @@ fn with_ext(imp: &str) -> PathBuf {
 }
 
 impl Source for DiskSource {
-    fn resolve(&self, dir: &str, imp: &str) -> Option<(String, String)> {
+    fn resolve(&self, dir: &str, imp: &str, from: &str) -> Option<(String, String)> {
         let rel = with_ext(imp);
         let mut cands = vec![Path::new(dir).join(&rel)];
         for s in &self.search {
             cands.push(s.join(&rel));
         }
         for c in cands {
-            if let Ok(canon) = c.canonicalize() {
+            if let Some(canon) = c.canonicalize().ok().filter(|c| display_path(c) != from) {
                 if let Ok(src) = std::fs::read_to_string(&canon) {
                     return Some((display_path(&canon), src));
                 }
@@ -198,7 +199,7 @@ impl Source for DiskSource {
         // the source directories of the importing file's own project (a test runner or a
         // dependency may be loaded from outside it)
         for s in crate::project::search_dirs(Path::new(dir)) {
-            if let Ok(canon) = s.join(&rel).canonicalize() {
+            if let Some(canon) = s.join(&rel).canonicalize().ok().filter(|c| display_path(c) != from) {
                 if let Ok(src) = std::fs::read_to_string(&canon) {
                     return Some((display_path(&canon), src));
                 }
@@ -266,13 +267,13 @@ pub fn lexical_join(dir: &str, rel: &str) -> String {
 }
 
 impl Source for MemSource {
-    fn resolve(&self, dir: &str, imp: &str) -> Option<(String, String)> {
+    fn resolve(&self, dir: &str, imp: &str, from: &str) -> Option<(String, String)> {
         let rel = with_ext(imp).to_string_lossy().replace('\\', "/");
         let mut cands = vec![lexical_join(dir, &rel)];
         for s in self.search.iter().filter(|s| !s.contains('=')) {
             cands.push(lexical_join(s, &rel));
         }
-        cands.into_iter().find_map(|c| self.files.get(&c).map(|s| (c.clone(), s.clone())))
+        cands.into_iter().filter(|c| c != from).find_map(|c| self.files.get(&c).map(|s| (c.clone(), s.clone())))
     }
     fn parent(&self, key: &str) -> String {
         match key.rfind('/') {
@@ -320,6 +321,102 @@ fn std_parts() -> std::borrow::Cow<'static, [(&'static str, &'static str)]> {
     PARTS.iter().map(|(n, t)| (*n, read(n).map_or(*t, |t| &*t.leak()))).collect()
 }
 
+/// What becomes of the `test`, `bench`, `before` and `after` blocks of a program.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Blocks {
+    /// they are no part of the program (`run`, `build`)
+    Leave,
+    /// check them too (`check`, the editor)
+    Check,
+    /// the program is the tests of the entry file (`firefly test`)
+    Tests,
+    /// the program is the benchmarks of the entry file (`firefly bench`)
+    Benches,
+}
+
+static BLOCKS: std::sync::Mutex<Blocks> = std::sync::Mutex::new(Blocks::Leave);
+
+pub fn set_blocks(b: Blocks) {
+    *BLOCKS.lock().unwrap() = b;
+}
+
+/// A file whose own statements are not only there for its tests: `firefly test` keeps only its
+/// variables. Files in a `tests` folder run as a whole.
+fn is_program(key: &str) -> bool {
+    !key.replace('\\', "/").split('/').rev().skip(1).any(|d| d == "tests" || d == "benches")
+}
+
+/// The functions that `firefly test` runs, also those written as `void test_name()`.
+fn tests_of(items: &ast::Items) -> Vec<(ast::TestKind, String, String)> {
+    let mut v: Vec<(u32, (ast::TestKind, String, String))> = items.tests.iter().map(|t| (t.func.line, (t.kind, t.name.clone(), t.func.name.clone()))).collect();
+    for f in &items.fns {
+        if f.name.starts_with("test_") && f.params.is_empty() && f.generics.is_empty() && f.body.is_some() {
+            v.push((f.line, (ast::TestKind::Test, f.name.clone(), f.name.clone())));
+        }
+    }
+    v.sort_by_key(|x| x.0);
+    v.into_iter().map(|x| x.1).collect()
+}
+
+/// The names of the tests and of the benchmarks in a source text.
+pub fn test_names(src: &str) -> Result<(Vec<String>, Vec<String>), Vec<error::FireflyError>> {
+    let prog = parse_file(src, 0, &mut HashSet::new())?;
+    let of = |k| tests_of(&prog.items).into_iter().filter(|t| t.0 == k).map(|t| t.1).collect();
+    Ok((of(ast::TestKind::Test), of(ast::TestKind::Bench)))
+}
+
+/// Does a source text do something by itself, beyond defining things?
+pub fn has_statements(src: &str) -> bool {
+    parse_file(src, 0, &mut HashSet::new()).map_or(true, |p| !p.main.is_empty())
+}
+
+static COVERAGE: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
+/// Programs compiled from now on count which of their lines run, and write that to `to`.
+pub fn set_coverage(to: Option<PathBuf>) {
+    *COVERAGE.lock().unwrap() = to;
+}
+
+pub fn coverage_file() -> Option<PathBuf> {
+    COVERAGE.lock().unwrap().clone()
+}
+
+/// The test blocks become ordinary functions, or are left out.
+pub fn keep_blocks(items: &mut ast::Items, keep: bool) {
+    let blocks = std::mem::take(&mut items.tests);
+    if keep {
+        items.fns.extend(blocks.into_iter().map(|t| t.func));
+    }
+}
+
+/// Turn the entry file into the program that runs its tests or benchmarks.
+fn test_program(program: &mut ast::Program, key: &str, blocks: Blocks) {
+    use ast::{StmtKind, TestKind};
+    let all = tests_of(&program.items);
+    let of = |k: TestKind| all.iter().filter(move |t| t.0 == k);
+    let calls = |k: TestKind| of(k).map(|t| format!("{}()\n", t.2)).collect::<String>();
+    let want = if blocks == Blocks::Tests { TestKind::Test } else { TestKind::Bench };
+    if of(want).next().is_none() {
+        return;
+    }
+    if is_program(key) {
+        program.main.retain(|s| matches!(s.kind, StmtKind::Decl { .. } | StmtKind::DeclPat { .. }));
+    }
+    let arg = if want == TestKind::Bench { "__tests_rounds()" } else { "" };
+    let mut text = String::from("while __tests_next() {\ntry {\n");
+    text.push_str(&calls(TestKind::Before));
+    for (i, t) in of(want).enumerate() {
+        text.push_str(&format!("if __tests_is({i}) {{ {}({arg}) }}\n", t.2));
+    }
+    text.push_str("} catch (Exception __e) { __tests_failed(__e) }\n");
+    if of(TestKind::After).next().is_some() {
+        text.push_str(&format!("try {{\n{}}} catch (Exception __e) {{ __tests_failed(__e) }}\n", calls(TestKind::After)));
+    }
+    text.push_str("__tests_done()\n}\n");
+    let runner = lexer::lex(&text, 1).map_err(|e| vec![e]).and_then(|t| parser::Parser::with_units(t, HashSet::new()).parse_program().map_err(|e| vec![e]));
+    program.main.extend(runner.expect("the test runner parses").main);
+}
+
 pub fn load_raw(
     entry_key: &str,
     entry_src: String,
@@ -339,11 +436,23 @@ pub fn load_raw(
     load_std(&parts, &mut wanted, &mut std_items, &mut units).map_err(|e| fail(&sources, e))?;
     crate::macros::set_file_name(entry_key);
     let mut program = parse_file(&entry_src, 0, &mut units).map_err(|e| fail(&sources, e))?;
+    let blocks = *BLOCKS.lock().unwrap();
+    if matches!(blocks, Blocks::Tests | Blocks::Benches) {
+        test_program(&mut program, entry_key, blocks);
+        wanted.used_by("__tests_next");
+        load_std(&parts, &mut wanted, &mut std_items, &mut units).map_err(|e| fail(&sources, e))?;
+    }
+    keep_blocks(&mut program.items, blocks != Blocks::Leave);
     let base = fs.parent(entry_key);
     let packages = fs.packages();
     let roots = module_roots(&base, fs, &packages);
     let mut taken: HashSet<String> = HashSet::new();
-    let entry_name = unique_name(module_name(entry_key, &roots, true), &mut taken);
+    let mut entry_name = module_name(entry_key, &roots, true);
+    if matches!(blocks, Blocks::Tests | Blocks::Benches) {
+        // tests/cart.ffx leaves the name `cart` to the module it tests
+        entry_name.push_str("_test");
+    }
+    let entry_name = unique_name(entry_name, &mut taken);
     resolve_links(&mut program.items, &base, fs);
     let mut pending: Vec<(usize, ast::ImportItem)> = program.items.imports.drain(..).map(|i| (0, i)).collect();
     let mut mods = vec![modules::ModFile { key: entry_key.to_string(), name: entry_name, entry: true, items: std::mem::take(&mut program.items), imports: Vec::new() }];
@@ -366,7 +475,7 @@ pub fn load_raw(
             continue;
         }
         let dir = fs.parent(&mods[from].key);
-        let Some((key, src, member)) = find_import(fs, &dir, &base, &imp, &packages) else {
+        let Some((key, src, member)) = find_import(fs, (&mods[from].key, &dir), &base, &imp, &packages) else {
             let what = if imp.form == ast::ImportForm::File {
                 format!("cannot find imported file '{}'", imp.path)
             } else {
@@ -391,6 +500,7 @@ pub fn load_raw(
                     let e = error::FireflyError::new(s.line, s.col, "imported files may only contain definitions, not top-level statements");
                     return Err((vec![e], sources.clone()));
                 }
+                keep_blocks(&mut sub.items, blocks == Blocks::Check);
                 let subdir = fs.parent(&key);
                 resolve_links(&mut sub.items, &subdir, fs);
                 let i = mods.len();
@@ -424,9 +534,9 @@ fn load_std(parts: &[(&str, &str)], wanted: &mut crate::stdlib::Wanted, items: &
 
 /// Find the file an import names: (key, source, member) where `member` is set when
 /// `import a.b.C` names the item `C` of module `a.b` rather than a module.
-fn find_import(fs: &dyn Source, dir: &str, entry_dir: &str, imp: &ast::ImportItem, packages: &[(String, String)]) -> Option<(String, String, Option<String>)> {
+fn find_import(fs: &dyn Source, (from, dir): (&str, &str), entry_dir: &str, imp: &ast::ImportItem, packages: &[(String, String)]) -> Option<(String, String, Option<String>)> {
     if imp.form == ast::ImportForm::File {
-        return fs.resolve(dir, &imp.path).map(|(k, s)| (k, s, None));
+        return fs.resolve(dir, &imp.path, from).map(|(k, s)| (k, s, None));
     }
     let segs: Vec<&str> = imp.path.split('.').collect();
     let module = |segs: &[&str]| -> Option<(String, String)> {
@@ -439,13 +549,13 @@ fn find_import(fs: &dyn Source, dir: &str, entry_dir: &str, imp: &ast::ImportIte
                 vec![format!("src/{rest}"), rest.clone()]
             };
             for c in cands {
-                if let Some(r) = fs.resolve(pdir, &format!("{}/{c}", pdir.trim_end_matches('/'))) {
+                if let Some(r) = fs.resolve(pdir, &format!("{}/{c}", pdir.trim_end_matches('/')), from) {
                     return Some(r);
                 }
             }
         }
         let rel = segs.join("/");
-        fs.resolve(dir, &rel).or_else(|| fs.resolve(entry_dir, &rel))
+        fs.resolve(dir, &rel, from).or_else(|| fs.resolve(entry_dir, &rel, from))
     };
     if let Some((k, s)) = module(&segs) {
         return Some((k, s, None));

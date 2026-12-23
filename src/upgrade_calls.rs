@@ -25,8 +25,8 @@ struct Files<'a> {
 }
 
 impl Source for Files<'_> {
-    fn resolve(&self, dir: &str, imp: &str) -> Option<(String, String)> {
-        let (key, text) = self.disk.resolve(dir, imp)?;
+    fn resolve(&self, dir: &str, imp: &str, from: &str) -> Option<(String, String)> {
+        let (key, text) = self.disk.resolve(dir, imp, from)?;
         let text = self.texts.get(&key).cloned().unwrap_or(text);
         Some((key, text))
     }

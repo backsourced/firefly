@@ -77,6 +77,7 @@ pub mod task;
 pub mod thread;
 pub mod json;
 pub mod recover;
+pub mod testing;
 pub mod trace;
 pub(crate) mod fault;
 pub mod prof;
@@ -123,6 +124,7 @@ pub fn table() -> Vec<RtFn> {
     v.extend(json::table_json());
     v.extend(recover::table_recover());
     v.extend(trace::table_trace());
+    v.extend(testing::table_testing());
     v.extend(ffi::table_ffi());
     #[cfg(not(target_arch = "wasm32"))]
     v.extend(net::table_net());

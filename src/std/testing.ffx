@@ -1,0 +1,140 @@
+// ------------------------------------------------------------ tests and benchmarks
+// `firefly test` runs the `test "name" { }` blocks and `firefly bench` the `bench "name" { }`
+// blocks of a file; the compiler writes the loop around them (driver.rs, `test_program`).
+//     before { ... }   after { ... }        // around every test of the file
+//     assert(total == 12)                   // shows both sides when it fails
+//     assert_throws(() -> parse("x"))       // passes if the call throws
+
+/// Checks that `f` throws, and returns the exception. With `message`, its text must contain that.
+Exception assert_throws<T>(fn() -> T throws f, string message = "") {
+    Exception? got = null
+    try { f() } catch (Exception e) { got = e }
+    Exception? e = got
+    if e == null { panic("assertion failed: nothing was thrown") }
+    if !e.message.contains(message) { panic("assertion failed: the exception says {repr(e.message)}, which does not contain {repr(message)}") }
+    return e
+}
+
+/// Checks that two numbers differ by at most `within`.
+void assert_near(float left, float right, float within = 1e-9) {
+    if !(abs(left - right) <= within) { panic("assertion failed: left = {left}, right = {right}, which is more than {within} apart") }
+}
+
+/// Checks that `text` contains `part`.
+void assert_contains(string text, string part) {
+    if !text.contains(part) { panic("assertion failed: {repr(text)} does not contain {repr(part)}") }
+}
+
+/// Checks that a list contains an element.
+void assert_contains<T>(List<T> list, T element) {
+    if !list.contains(element) { panic("assertion failed: {list} does not contain {element}") }
+}
+
+/// Ends the running test without a verdict: it is listed as skipped, with this reason.
+void skip_test(string why) { panic("\u{1}skip " + why) }
+
+/// Makes the optimizer believe that `x` is needed. Without it, work whose result is thrown away
+/// may be left out of a benchmark.
+void keep<T>(T x) { __keep(x) }
+
+class __Tests {
+    static List<int> todo = []
+    static bool ready = false
+    static int now = 0
+    static string failure = ""
+    static string trace = ""
+    static int since = 0
+    // benchmarks: rounds per call, time of the last call, and what was measured so far
+    static int rounds = 0
+    static int spent = 0
+    static int started = 0
+    static int warm = 0
+    static int total = 0
+    static List<string> samples = []
+}
+
+void __tests_prepare() {
+    __Tests.ready = true
+    for part in env("FIREFLY_TEST_ONLY").split(",") {
+        if part.is_int() { __Tests.todo.push(part.__to_int()) }
+    }
+}
+
+bool __tests_next() {
+    if !__Tests.ready { __tests_prepare() }
+    if __Tests.rounds == 0 {
+        if __Tests.todo.len() == 0 {
+            __test_mark("end")
+            return false
+        }
+        __Tests.now = __Tests.todo.remove(0)
+        __test_mark("start {__Tests.now}")
+    }
+    __Tests.failure = ""
+    __Tests.trace = ""
+    __Tests.spent = 0
+    __Tests.since = __now_ns()
+    return true
+}
+
+bool __tests_is(int n) { return __Tests.now == n }
+
+void __tests_failed(Exception e) {
+    // the first error of a test counts, not one of the `after` that follows it
+    if __Tests.failure != "" { return }
+    __Tests.failure = if e is RuntimeError { e.message } else { e.to_string() }
+    __Tests.trace = __trace_text()
+}
+
+void __tests_done() {
+    int ns = __now_ns() - __Tests.since
+    if __Tests.failure != "" {
+        __Tests.rounds = 0
+        string f = __Tests.failure
+        string kind = "fail"
+        if f.starts_with("\u{1}skip ") {
+            kind = "skip"
+            f = f.slice(6, f.len())
+        }
+        __test_mark("{kind} {ns}\t{repr(f)}\t{repr(__Tests.trace)}")
+        return
+    }
+    if __Tests.rounds == 0 {
+        __test_mark("ok {ns}")
+        return
+    }
+    __bench_next()
+}
+
+int __tests_rounds() {
+    if __Tests.rounds == 0 {
+        __Tests.rounds = 1
+        __Tests.warm = 0
+        __Tests.total = 0
+        __Tests.samples = []
+    }
+    return __Tests.rounds
+}
+
+void __bench_start() { __Tests.started = __now_ns() }
+void __bench_stop() { __Tests.spent += __now_ns() - __Tests.started }
+
+// First as many rounds as take about 20 ms are looked for, while the program warms up for at
+// least 0.2 s. Then come up to 50 measurements, as many as fit into about a second.
+void __bench_next() {
+    int spent = __Tests.spent
+    int rounds = __Tests.rounds
+    if __Tests.warm < 200000000 && !(rounds == 1 && spent > 200000000) {
+        __Tests.warm += max(spent, 1000)
+        float each = max(spent, 1) as float / rounds as float
+        int want = (20000000.0 / each) as int
+        __Tests.rounds = max(1, min(want, rounds * 100))
+        return
+    }
+    __Tests.samples.push("{spent as float / rounds as float}")
+    __Tests.total += spent
+    int n = __Tests.samples.len()
+    if n < 50 && (__Tests.total < 1000000000 || n < 5) { return }
+    __test_mark("bench {rounds}\t{__Tests.samples.join(",")}")
+    __Tests.rounds = 0
+}

@@ -417,6 +417,13 @@ pub const TABLE: &[Entry] = &[
     ("__fetch_inflight", "firefly_fetch_inflight", "->i", false, false),
     // == section: language/tooling ==
     ("__panic_at", "firefly_panic", "s,i->v", false, false),
+    ("__test_mark", "firefly_test_mark", "s->v", false, false),
+    ("__trace_text", "firefly_trace_text", "->s", false, false),
+    ("__now_ns", "firefly_now_ns", "->i", false, false),
+    ("__keep", "firefly_keep", "A->v", false, false),
+    ("__cov_start", "firefly_cov_start", "i->v", false, false),
+    ("__cov_hit", "firefly_cov_hit", "i->v", false, false),
+    ("__cov_save", "firefly_cov_save", "->v", false, false),
     ("__keep_exception", "firefly_keep_exception", "A->v", false, false),
     ("__take_exception", "firefly_take_exception", "A->A", false, false),
     ("__panic_uncaught", "firefly_panic_uncaught", "s,i->v", false, false),

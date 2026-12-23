@@ -1,0 +1,26 @@
+enum Color { Red, Green }
+class P { int x = 1 }
+data class D { int a  string b }
+test "ok" {
+    u8 b = 3
+    assert(b == 3) assert(b != 200) assert(3.0 == 3.0) assert("a" < "b") assert([1,2] == [1,2])
+    List<int> e = []
+    assert(e == [])
+    int? n = null
+    assert(n == null)
+    assert(Color::Red == Color::Red)
+    D d = D(1, "x")
+    assert(d == D(1, "x")) assert(-1 == 0 - 1) assert(!false) assert(1 < 2 && 3 > 2)
+    P p = P()
+    P? q = null
+    assert(q == null) assert(p != null)
+    assert('a' == 'a') assert(e.len() >= 0)
+}
+void nothing() throws { throw ValueError("v") }
+void quiet() { panic("p") }
+int three() throws { throw IOError("i") }
+test "void" { assert_throws(() -> nothing()) assert_throws(() -> three(), "i") assert_throws(() -> { nothing() }) assert_throws(() -> quiet()) assert_throws(nothing) }
+test "none" { assert_throws(() -> 1 + 1) }
+test "fail1" { D d = D(1, "x") assert(d == D(2, "x")) }
+test "fail2" { int? n = 5 assert(n == null) }
+test "fail3" { assert(1 < 2 && 3 > 4) }

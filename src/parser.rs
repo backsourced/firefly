@@ -23,6 +23,19 @@ pub struct Parser {
     yields: Option<(u32, u32)>,
     /// `@json(camel)` before the class or enum that comes next
     json_style: Option<&'static str>,
+    /// in a `bench` block: has there been a `measure { }`?
+    measure: Option<bool>,
+}
+
+/// The part of a `bench` that is timed: `__n` rounds of `body`.
+fn repeated(body: Vec<Stmt>, line: u32, col: u32) -> Stmt {
+    let mk = |kind| Stmt { kind, line, col };
+    let call = |n: &str| mk(StmtKind::Expr(call_ident(n, vec![], line, col)));
+    let end = Expr { kind: ExprKind::Ident("__n".into()), line, col };
+    let start = Expr { kind: ExprKind::Int(0), line, col };
+    let rounds = mk(StmtKind::For { var: "__i".into(), start, end, inclusive: false, step: 1, body });
+    // (a scope that changes nothing)
+    mk(StmtKind::Unsafe(vec![call("__bench_start"), rounds, call("__bench_stop")]))
 }
 
 fn is_prim_type_kw(t: &Tok) -> bool {
@@ -61,12 +74,12 @@ fn in_style(name: &str, style: &str) -> String {
 
 impl Parser {
     pub fn new(toks: Vec<Token>) -> Self {
-        Parser { toks, pos: 0, units: Default::default(), errors: Vec::new(), yields: None, json_style: None }
+        Parser { toks, pos: 0, units: Default::default(), errors: Vec::new(), yields: None, json_style: None, measure: None }
     }
 
     /// A parser that already knows some unit names (those of the prelude).
     pub fn with_units(toks: Vec<Token>, units: std::collections::HashSet<String>) -> Self {
-        Parser { toks, pos: 0, units, errors: Vec::new(), yields: None, json_style: None }
+        Parser { toks, pos: 0, units, errors: Vec::new(), yields: None, json_style: None, measure: None }
     }
 
     pub fn unit_names(&self) -> &std::collections::HashSet<String> {
@@ -342,6 +355,10 @@ impl Parser {
                 self.parse_unit_decl(items)?;
                 return Ok(());
             }
+            if let Some(kind) = self.test_block_kind() {
+                items.tests.push(self.parse_test_block(kind)?);
+                return Ok(());
+            }
             if matches!(&self.peek().tok, Tok::Ident(w) if w == "link") && matches!(self.peek_at(1), Tok::Str(_)) {
                 self.next();
                 let Tok::Str(lib) = self.next().tok else { unreachable!() };
@@ -479,6 +496,67 @@ impl Parser {
             }
         }
         Ok(())
+    }
+
+    /// Is this `test "name" {`, `bench "name" {`, `before {` or `after {`?
+    fn test_block_kind(&self) -> Option<TestKind> {
+        let Tok::Ident(w) = &self.peek().tok else { return None };
+        let named = matches!(self.peek_at(1), Tok::Str(_) | Tok::Interp(_)) && matches!(self.peek_at(2), Tok::LBrace);
+        let plain = matches!(self.peek_at(1), Tok::LBrace);
+        match w.as_str() {
+            "test" if named => Some(TestKind::Test),
+            "bench" if named => Some(TestKind::Bench),
+            "before" if plain => Some(TestKind::Before),
+            "after" if plain => Some(TestKind::After),
+            _ => None,
+        }
+    }
+
+    /// The block becomes a function `void __test_LINE_COLUMN() throws`. A `bench` block is
+    /// `void __bench_LINE_COLUMN(int __n) throws`, which does its work `__n` times; with a
+    /// `measure { }` in it, only that part is repeated and timed.
+    fn parse_test_block(&mut self, kind: TestKind) -> Result<TestItem> {
+        let t = self.next();
+        let (line, col) = (t.line, t.col);
+        let what = match kind {
+            TestKind::Test => "test",
+            TestKind::Bench => "bench",
+            TestKind::Before => "before",
+            TestKind::After => "after",
+        };
+        let name = match (kind, self.peek().tok.clone()) {
+            (TestKind::Before | TestKind::After, _) => what.to_string(),
+            (_, Tok::Str(s)) => {
+                self.next();
+                s
+            }
+            _ => return self.err(&format!("the name of a {what} is plain text, without values in it (write `\\{{` for a brace)")),
+        };
+        if name.trim().is_empty() || name.contains('\n') {
+            return Err(FireflyError::new(line, col, format!("a {what} needs a name of one line, like `{what} \"adds two numbers\" {{ ... }}`")));
+        }
+        let ty = |n: &str, a: Vec<TypeExpr>| TypeExpr { kind: TyKind::Named(n.into(), a), line, col };
+        let mut params = Vec::new();
+        let body = if kind == TestKind::Bench {
+            params.push(ParamItem { name: "__n".into(), ty: Some(ty("int", vec![])), default: None, variadic: false, line, col });
+            self.measure = Some(false);
+            let body = self.parse_block();
+            let found = self.measure.take() == Some(true);
+            if found { body? } else { vec![repeated(body?, line, col)] }
+        } else {
+            self.parse_block()?
+        };
+        let func = FnItem {
+            mods: Mods::default(),
+            name: format!("__{what}_{}_{col}", line & 0xFFFFF),
+            generics: vec![],
+            params,
+            ret: ty("__Throws", vec![ty("void", vec![])]),
+            body: Some(body),
+            line,
+            col,
+        };
+        Ok(TestItem { kind, name, func })
     }
 
     /// `import "path"`, `import a.b`, `import a.b as c`, `import a.b.{X, Y as Z}`, `import a.b.*`
@@ -1481,6 +1559,12 @@ impl Parser {
     fn parse_stmt(&mut self) -> Result<Stmt> {
         let (line, col) = (self.peek().line, self.peek().col);
         let mk = |kind| Stmt { kind, line, col };
+        if self.measure.is_some() && matches!(&self.peek().tok, Tok::Ident(w) if w == "measure") && matches!(self.peek_at(1), Tok::LBrace) {
+            self.next();
+            let body = self.parse_block()?;
+            self.measure = Some(true);
+            return Ok(repeated(body, line, col));
+        }
         let tok = self.peek().tok.clone();
         match tok {
             Tok::Semi => {

@@ -1,0 +1,35 @@
+class Cart {
+    List<int> prices = []
+    void add(int price) throws {
+        if price < 0 {
+            throw ValueError("a price can't be negative")
+        }
+        prices.push(price)
+    }
+    int total() {
+        int t = 0
+        for p in prices { t += p }
+        return t
+    }
+    string size() {
+        return if prices.len() == 0 {
+            "empty"
+        } else if prices.len() < 3 {
+            "small"
+        } else {
+            "big"
+        }
+    }
+}
+
+int unused(int a) {
+    int b = a * 2
+    return b
+}
+
+int slow(int n) {
+    int t = 0
+    for i in 0..n { t += i % 7 }
+    return t
+}
+bench "sum of 1000" { keep(slow(1000)) }

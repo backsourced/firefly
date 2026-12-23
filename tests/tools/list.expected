@@ -1,0 +1,22 @@
+tests/asserts.ffx
+  ok
+  void
+  none
+  fail1
+  fail2
+  fail3
+tests/cart.ffx
+  adds up
+  starts empty
+  refuses negative prices
+  fails: compare
+  fails: throws
+  fails: exits
+  fails: too slow
+  later
+  near
+  test_old_style
+tests/whole.ffx
+src/main.ffx
+  twice
+exit 0

@@ -470,6 +470,25 @@ pub struct Items {
     pub imports: Vec<ImportItem>,
     /// top-level items marked `private`: visible only inside their own file (module)
     pub private: Vec<String>,
+    /// `test "name" { }` and its relatives. Only `firefly test`, `bench` and `check` use them.
+    pub tests: Vec<TestItem>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TestKind {
+    Test,
+    /// `before { }` / `after { }`: around every test of the file
+    Before,
+    After,
+    Bench,
+}
+
+#[derive(Clone, Debug)]
+pub struct TestItem {
+    pub kind: TestKind,
+    pub name: String,
+    /// the block as a function
+    pub func: FnItem,
 }
 
 impl Items {

@@ -1,0 +1,13 @@
+import cart.*
+bench "sorting 10000 numbers" {
+    List<int> xs = []
+    for i in 0..10000 { xs.push(i * 7919 % 10007) }
+    measure {
+        var ys = xs.copy()
+        ys.sort()
+        keep(ys)
+    }
+    defer print("x")
+}
+bench "nothing" { }
+bench "breaks" { List<int> a = [] print(a[1]) }

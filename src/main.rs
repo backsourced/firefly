@@ -21,7 +21,9 @@ mod parser;
 mod project;
 mod prune;
 mod repl;
+mod testing;
 mod tools;
+mod coverage;
 mod wasm;
 mod webassets;
 mod selfupdate;
@@ -93,7 +95,8 @@ projects
   add <name> [path|git:url[#rev]]  add a dependency (name alone: look it up in the registry)
   install                   fetch dependencies (honours firefly.lock)   update [name]   move to newest versions
   search <term>             search the package registry (FIREFLY_REGISTRY)
-  test [files]              run tests/*.ffx (and every `void test_*()` function)
+  test [files] [--filter T] run the `test \"name\"` blocks (`firefly test --help`)
+  bench [files]             measure the `bench \"name\"` blocks (`firefly bench --help`)
   clean                     remove build output
 tools
   fmt [--check] <files>     format source code      doc <files> [-o out.md]   API docs from /// comments
@@ -310,7 +313,10 @@ fn main() -> ExitCode {
             println!("{}", cross::info_line());
             ExitCode::SUCCESS
         }
-        "check" => match entry(rest.first()).and_then(|p| driver::compile_file(&p)) {
+        "check" => match entry(rest.first()).and_then(|p| {
+            driver::set_blocks(driver::Blocks::Check);
+            driver::compile_file(&p)
+        }) {
             Ok(_) => {
                 println!("ok");
                 ExitCode::SUCCESS
@@ -572,23 +578,15 @@ fn main() -> ExitCode {
             },
             None => fail("not inside a project (no firefly.toml)"),
         },
-        "test" => {
-            let files: Vec<PathBuf> = if rest.is_empty() {
-                match project::find_project(Path::new(".")) {
-                    Some((root, _)) => project::discover_tests(&root),
-                    None => return fail("no firefly.toml here; pass test files explicitly"),
-                }
-            } else {
-                rest.iter().map(PathBuf::from).collect()
-            };
-            if files.is_empty() {
-                println!("no tests found (put files in tests/)");
-                return ExitCode::SUCCESS;
+        "test" => testing::test(rest).unwrap_or_else(fail),
+        "bench" => testing::bench(rest).unwrap_or_else(fail),
+        "__run-tests" | "__run-whole" if rest.len() == 1 => {
+            if let Some(dir) = driver::canonical(Path::new(&rest[0])).ok().and_then(|p| p.parent().map(|d| d.to_path_buf())) {
+                std::env::set_var("FIREFLY_PROGRAM_DIR", dir);
             }
-            if project::run_tests(&files) {
-                ExitCode::SUCCESS
-            } else {
-                ExitCode::from(1)
+            match testing::run_program(Path::new(&rest[0]), args[1] == "__run-whole") {
+                Ok(code) => ExitCode::from(code as u8),
+                Err(e) => fail(e),
             }
         }
         "clean" => {
@@ -701,6 +699,7 @@ fn main() -> ExitCode {
             }
         }
         "lsp" => {
+            driver::set_blocks(driver::Blocks::Check);
             lsp::run();
             ExitCode::SUCCESS
         }

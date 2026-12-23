@@ -124,22 +124,10 @@ pub fn project_main(dir: &Path) -> Result<PathBuf, String> {
     Ok(root.join(m.main))
 }
 
-const MAIN_TEMPLATE: &str = r#"// {name}: edit me, then run `firefly run`
-string greet(string who) {
-    return "Hello, {who}!"
-}
-
-print(greet("world"))
-"#;
-
 const TEST_TEMPLATE: &str = r#"import lib.{greet}
 
-void test_greet() {
-    assert(greet("Firefly") == "Hello, Firefly!", "greeting text")
-}
-
-void test_math() {
-    assert_eq(2 + 2, 4)
+test "greets by name" {
+    assert(greet("Firefly") == "Hello, Firefly!")
 }
 "#;
 
@@ -162,7 +150,6 @@ pub fn scaffold(dir: &Path, name: &str) -> Result<(), String> {
     w("src/lib.ffx", LIB_TEMPLATE.to_string())?;
     w("tests/basic.ffx", TEST_TEMPLATE.to_string())?;
     w(".gitignore", ".firefly/\nbuild/\n".to_string())?;
-    let _ = MAIN_TEMPLATE;
     Ok(())
 }
 
@@ -196,7 +183,7 @@ class Todo {
 }
 
 class App extends Component {
-    State<List<Todo>> items = state(new List<Todo>())
+    State<List<Todo>> items = state(List<Todo>())
     State<string> draft = state("")
 
     void add_item() {
@@ -208,7 +195,7 @@ class App extends Component {
     }
 
     View render() {
-        List<View> rows = new List<View>()
+        List<View> rows = List<View>()
         for i, t in items.get() {
             Todo item = t
             rows.push(row([
@@ -422,103 +409,3 @@ pub fn add_dep(root: &Path, name: &str, spec: &str) -> Result<(), String> {
 }
 
 // ----------------------------------------------------------------- tests
-
-fn test_fns(src: &str) -> Vec<String> {
-    let mut v = Vec::new();
-    for l in src.lines() {
-        let l = l.trim_start();
-        if let Some(rest) = l.strip_prefix("void test_") {
-            if let Some(end) = rest.find('(') {
-                v.push(format!("test_{}", &rest[..end]));
-            }
-        }
-    }
-    v
-}
-
-struct Outcome {
-    ok: bool,
-    detail: String,
-}
-
-fn run_child(file: &Path) -> Result<(i32, String, String), String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let out = Command::new(exe).arg("run").arg(file).stdin(Stdio::null()).output().map_err(|e| e.to_string())?;
-    Ok((out.status.code().unwrap_or(-1), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned()))
-}
-
-/// Run test files; returns true if everything passed.
-pub fn run_tests(files: &[PathBuf]) -> bool {
-    let (mut pass, mut fail) = (0, 0);
-    let tmp = std::env::temp_dir().join(format!("firefly-test-{}", std::process::id()));
-    let _ = std::fs::create_dir_all(&tmp);
-    let mut cleanup: Vec<PathBuf> = Vec::new();
-    for f in files {
-        let src = std::fs::read_to_string(f).unwrap_or_default();
-        let fns = test_fns(&src);
-        let mut results: Vec<(String, Outcome)> = Vec::new();
-        if fns.is_empty() {
-            let r = match run_child(f) {
-                Ok((code, out, err)) => {
-                    let exp = f.with_extension("expected");
-                    if code != 0 {
-                        Outcome { ok: false, detail: err.trim().to_string() }
-                    } else if exp.is_file() && std::fs::read_to_string(&exp).unwrap_or_default() != out {
-                        Outcome { ok: false, detail: "output differs from the .expected file".into() }
-                    } else {
-                        Outcome { ok: true, detail: String::new() }
-                    }
-                }
-                Err(e) => Outcome { ok: false, detail: e },
-            };
-            results.push((f.display().to_string(), r));
-        } else {
-            let abs = driver::canonical(f).unwrap_or_else(|_| f.clone());
-            // inside the project (so the runner sees its source directories and dependencies)
-            let dir = match find_project(&abs) {
-                Some((root, _)) => root.join(".firefly").join(format!("test-{}", std::process::id())),
-                None => tmp.clone(),
-            };
-            let _ = std::fs::create_dir_all(&dir);
-            if dir != tmp {
-                cleanup.push(dir.clone());
-            }
-            for t in fns {
-                let runner = dir.join(format!("{t}.ffx"));
-                let _ = std::fs::write(&runner, format!("import \"{}\"\n{t}()\n", driver::display_path(&abs)));
-                let r = match run_child(&runner) {
-                    Ok((0, _, _)) => Outcome { ok: true, detail: String::new() },
-                    Ok((_, _, err)) => Outcome { ok: false, detail: err.trim().to_string() },
-                    Err(e) => Outcome { ok: false, detail: e },
-                };
-                results.push((format!("{}::{t}", f.display()), r));
-            }
-        }
-        for (name, r) in results {
-            if r.ok {
-                pass += 1;
-                println!("  ok    {name}");
-            } else {
-                fail += 1;
-                println!("  FAIL  {name}");
-                for l in r.detail.lines().take(8) {
-                    println!("        {l}");
-                }
-            }
-        }
-    }
-    let _ = std::fs::remove_dir_all(&tmp);
-    for d in cleanup {
-        let _ = std::fs::remove_dir_all(d);
-    }
-    println!("\n{pass} passed, {fail} failed");
-    fail == 0
-}
-
-pub fn discover_tests(root: &Path) -> Vec<PathBuf> {
-    let mut v: Vec<PathBuf> = std::fs::read_dir(root.join("tests"))
-        .map(|rd| rd.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.extension().map(|x| x == "ffx").unwrap_or(false)).collect())
-        .unwrap_or_default();
-    v.sort();
-    v
-}
