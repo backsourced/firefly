@@ -1,5 +1,5 @@
 === install | Start | Install | From nothing to a running program, one step at a time.
-This takes about five minutes on **Linux** with a normal 64-bit PC (x86-64). Windows and Mac [do not work yet](#install--windows-and-mac). You type every command below in a terminal.
+This takes about five minutes on **Linux** with a normal 64-bit PC (x86-64). Windows and Mac [are not supported yet](#install--windows-and-mac). You type every command below in a terminal.
 
 @@route@@
 
@@ -61,7 +61,7 @@ cd firefly
 ```
 
 ```out route="Build it yourself"
-Installed firefly 0.7.1 in /home/you/.firefly/bin/firefly
+Installed firefly 0.8.0 in /home/you/.firefly/bin/firefly
 Add this line to ~/.bashrc (or ~/.zshrc), then open a new terminal:
     export PATH="/home/you/.firefly/bin:$PATH"
 ```
@@ -89,7 +89,7 @@ firefly --version
 ```
 
 ```out
-firefly 0.7.1
+firefly 0.8.0
 ```
 
 ## Step: Run your first program
@@ -124,7 +124,7 @@ Hello, world!
 
 ## Step: Set up your editor
 
-In VS Code, open Extensions, choose "Install from VSIX" in the "…" menu, and pick the file `firefly-lang-0.7.1.vsix` from the [releases](https://github.com/backsourced/firefly/releases). You get colours, errors while you type, completion, rename, formatting and a debugger (F5).
+In VS Code, open Extensions, choose "Install from VSIX" in the "…" menu, and pick the file `firefly-lang-0.8.0.vsix` from the [releases](https://github.com/backsourced/firefly/releases). You get colours, errors while you type, completion, rename, formatting and a debugger (F5).
 
 Any other editor that supports language servers can use `firefly lsp`.
 
@@ -138,15 +138,26 @@ That is everything. Next: [your first program](#first-program), or [the language
 | `download failed` | The download may not be online yet. Choose "Build it yourself" at the top. |
 | `does not start on this system` or `GLIBC_2.28 not found` | Your Linux is older than the download supports. Choose "Build it yourself". |
 | `cargo not found` | Run `. "$HOME/.cargo/env"`, or open a new terminal. |
-| `signal: 9, SIGKILL` while building | The computer ran out of memory. Get the newest version with `git pull`, since 0.7.0 needed over 13 GB. Close other programs, or build with fewer jobs: `CARGO_BUILD_JOBS=2 ./install.sh`. |
+| `signal: 9, SIGKILL` while building | The computer ran out of memory. Get the newest version with `git pull`, since version 0.7.0 needed over 13 GB. Close other programs, or build with fewer jobs: `CARGO_BUILD_JOBS=2 ./install.sh`. |
 | `firefly build` cannot find a C compiler | Install gcc or clang. |
+| `cannot check for a new version` | `firefly upgrade` could not reach GitHub. Check your connection and try again. |
 | the version is still the old one | `which -a firefly` shows every copy. Remove the one that is not in `.firefly`. |
 
 `firefly info` shows what Firefly found on your computer.
 
 ## Update or remove
 
-Run the install command again to update. Your projects are not touched. To remove Firefly, delete its folders and the line you added in step 3:
+```sh
+firefly upgrade
+```
+
+This installs the newest Firefly. It checks the download, and that the new program starts, before it replaces the old one. `firefly upgrade --check` only tells you if there is a newer version. Your projects are not touched.
+
+**On 0.7.1 or older?** Those versions cannot update themselves. Do step 2 once more to get 0.8.0. From then on, `firefly upgrade` is enough.
+
+To convert a project written for an older Firefly, give its folder: `firefly upgrade .` See [Versions and upgrades](#versions).
+
+To remove Firefly, delete its folders and the line you added in step 3:
 
 ```sh
 rm -r ~/.firefly ~/.cache/firefly
@@ -154,11 +165,11 @@ rm -r ~/.firefly ~/.cache/firefly
 
 ## Windows and Mac
 
-- **Windows:** Firefly 0.7 does not build there yet.
-- **Mac with Apple silicon:** Firefly builds, but `firefly build` cannot make programs yet.
+- **Windows:** on a real machine Firefly could be built from source and `firefly run` worked, but `firefly build` could not make programs.
+- **Mac with Apple silicon:** on a real Mac `firefly run` and `firefly build` worked, but not every test has passed.
 - **Mac with Intel, and Linux on ARM:** nobody has tested them.
 
-Details are under [Platforms and limits](#platforms).
+There is no ready-made download for these. Details are under [Platforms and limits](#platforms).
 
 ## Extra tools for some jobs
 

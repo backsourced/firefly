@@ -1230,7 +1230,7 @@ print(r)
 ```
 
 === old-syntax | Language | Older syntax | What earlier versions wrote, and what it is now.
-Code from before 0.6 still compiles. `firefly upgrade` rewrites it for you, also inside Markdown files, and `firefly upgrade --check` only lists what would change.
+Code from before 0.6 still compiles. `firefly upgrade .` rewrites the code in the current folder for you, also inside Markdown files, and `firefly upgrade --check .` only lists what would change.
 
 | Before | Now |
 |---|---|

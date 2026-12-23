@@ -109,7 +109,7 @@ def fill(name):
         return o
     if name=='limits':
         t=S('README.md'); t=t[t.index('## Not included'):]; t=t[t.index('\n')+1:t.index('\n## ')]
-        t=t.replace('runs on real Windows and macOS machines.','runs on real Windows and macOS machines: 0.7.0 did not build on Windows, and on a Mac `firefly build` could not make programs.').replace('nothing has been run on a Mac yet','no game has been run on a Mac yet')
+        t=t.replace('runs on real Windows and macOS machines.','runs on real Windows and macOS machines: on Windows `firefly build` could not make programs in the last test, and on a Mac not every test has passed.').replace('nothing has been run on a Mac yet','no game has been run on a Mac yet')
         return '## What is missing or limited\n\nThis list comes from the '+VER+' release notes.\n'+cleanmd(t)
 def cleanmd(t):
     t=re.sub(r'(?<![\w`])new (?=[A-Z]\w*(?:<[\w, ]+>)?\()','',t); t=re.sub(r'`new (?=[A-Z]\w*(?:<[\w, ]+>)?\()','`',t)
@@ -143,7 +143,7 @@ def sections(t,drop):
         if not sk: out.append(l)
     t='\n'.join(out); t=re.sub(r'(?m)^## \d+\. ','## ',t); return re.sub(r'(?m)^###+ ','### ',t)
 # shown first on a guide whose test results or timings are older than this release: update or empty at each release
-OLDER={'cross-compiling':'The test results on this page are from earlier versions. In 0.7, programs built for Windows, macOS and Linux ARM64 are untested.',
+OLDER={'cross-compiling':'The test results on this page are from earlier versions. In 0.7 and 0.8, programs built for Windows, macOS and Linux ARM64 are untested.',
  'performance':'These times were measured with 0.6.0. They have not been measured again since.'}
 def guide(id,title,lede,f,drop=(),start=None,end=None):
     t=S(f)
