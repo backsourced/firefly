@@ -11,10 +11,11 @@ target=x86_64-unknown-linux-gnu
 cargo zigbuild --release --target $target.2.28
 name=firefly-v$ver-linux-x64
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
-root=$tmp/$name
+# the folder has no version in its name, so the install steps are the same for every release
+root=$tmp/firefly-linux-x64
 mkdir -p "$root/bin" "$root/lib" "$out"
 cp "${CARGO_TARGET_DIR:-target}/$target/release/firefly" "$root/bin/"
 cp src/std/*.ffx "$root/lib/"
 cp -r install.sh README.md CHANGELOG.md LICENSE-MIT LICENSE-APACHE docs examples "$root/"
-tar -C "$tmp" --owner=0 --group=0 -czf "$out/$name.tar.gz" "$name"
+tar -C "$tmp" --owner=0 --group=0 -czf "$out/$name.tar.gz" firefly-linux-x64
 echo "built $out/$name.tar.gz"

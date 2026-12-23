@@ -410,7 +410,11 @@ extern "C" fn spinner_thread(_c: i64) {
     AFTER_END.fetch_add(1, SeqCst);
 }
 
+static LEAVING: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+
 extern "C" fn leaving_entry() {
+    // from here: before this, run_program may wait for another test's program to end
+    *LEAVING.lock().unwrap() = Some(std::time::Instant::now());
     let cv = firefly_sync_new(2);
     let m = firefly_sync_new(1);
     firefly_thread_spawn(closure(late_thread, &[]));
@@ -431,9 +435,8 @@ static SECOND_RAN: AtomicBool = AtomicBool::new(false);
 
 #[test]
 fn process_ends_when_main_returns() {
-    let t = std::time::Instant::now();
     crate::run_program(leaving_entry);
-    let ms = t.elapsed().as_millis();
+    let ms = LEAVING.lock().unwrap().unwrap().elapsed().as_millis();
     assert!(ms < 1300, "run_program waited for other threads ({ms} ms)");
     crate::run_program(second_program);
     assert!(SECOND_RAN.load(SeqCst));

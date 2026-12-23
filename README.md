@@ -115,7 +115,7 @@ Get `firefly-linux-x64.tar.gz` from the [latest release](https://github.com/back
 
 ```
 tar xf firefly-linux-x64.tar.gz
-cd firefly-v0.8.1-linux-x64
+cd firefly-linux-x64
 ./install.sh                   # into ~/.firefly; prints the PATH line to add, if needed
 firefly --version
 ```
@@ -131,18 +131,16 @@ cd firefly
 `cargo build --release` alone leaves the program in `target/release/firefly`; `cargo test --release`
 runs the tests.
 
-**To update,** run `./install.sh` from the newer download, or after `git pull`. It replaces the program and the standard
-library in `~/.firefly`; your projects are not touched. **To remove Firefly,** delete `~/.firefly`
+**To update,** run `firefly upgrade`. It replaces the program and the standard library in `~/.firefly`; your
+projects are not touched. (Built from source: `git pull`, then `./install.sh`.) **To remove Firefly,** delete `~/.firefly`
 and `~/.cache/firefly`.
 
 `firefly run` needs nothing else. `firefly build` uses gcc or clang.
 
-Once a [release](https://github.com/backsourced/firefly/releases) has ready-made programs attached,
-these download and install it in one step:
+This downloads and installs the Linux version in one step:
 
 ```
 curl -fsSL https://raw.githubusercontent.com/backsourced/firefly/main/packaging/install.sh | sh
-irm https://raw.githubusercontent.com/backsourced/firefly/main/packaging/install.ps1 | iex     # Windows
 ```
 
 `packaging/` also holds a `.deb` script and a Homebrew formula. `packaging/linux-release.sh` makes the

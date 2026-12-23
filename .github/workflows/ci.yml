@@ -49,7 +49,9 @@ jobs:
         run: bash tests/c_backend.sh
       - name: WebAssembly
         env: { PLAYWRIGHT_CORE: /tmp/pw/node_modules/playwright-core, CHROME: /usr/bin/google-chrome }
-        run: bash tests/wasm.sh
+        run: |
+          bash tests/fmath.sh
+          bash tests/wasm.sh
       - name: cross-compilation (Linux arm64 under qemu, Windows under Wine)
         run: bash tests/cross.sh
       - name: full-stack, server, browser games, component UI
@@ -96,6 +98,7 @@ jobs:
             ./target/release/firefly build "$f" -o build/smoke && ./build/smoke > /dev/null || exit 1
           done
       - name: tools for the suites (zig, playwright-core; Chrome and PostgreSQL are there)
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
           pip install ziglang
@@ -171,6 +174,7 @@ jobs:
             ./target/release/firefly build "$f" -o build/smoke && ./build/smoke > /dev/null
           done
       - name: tools for the suites (timeout, zig, playwright-core, PostgreSQL; Chrome is there)
+        if: ${{ !cancelled() }}
         run: |
           brew install coreutils postgresql@17
           python3 -m venv "$RUNNER_TEMP/zig" && "$RUNNER_TEMP/zig/bin/pip" install ziglang

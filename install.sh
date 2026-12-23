@@ -40,4 +40,4 @@ esac
 command -v cc >/dev/null || command -v gcc >/dev/null || command -v clang >/dev/null || \
   echo "Note: 'firefly build' needs a C compiler (gcc or clang). 'firefly run' does not."
 echo
-echo "Try it:   firefly run $here/examples/shapes.ffx"
+echo "Try it:   firefly run \"$here/examples/shapes.ffx\""
