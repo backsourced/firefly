@@ -4,19 +4,19 @@
 class Firefly < Formula
   desc "Fast object-oriented language for games, websites and applications"
   homepage "https://github.com/backsourced/firefly"
-  version "0.8.0"
+  version "0.8.1"
 
   on_macos do
     if Hardware::CPU.arm?
-      url "https://github.com/backsourced/firefly/releases/download/v0.8.0/firefly-macos-arm64.tar.gz"
+      url "https://github.com/backsourced/firefly/releases/download/v0.8.1/firefly-macos-arm64.tar.gz"
       sha256 "REPLACE_WITH_SHA256"
     else
-      url "https://github.com/backsourced/firefly/releases/download/v0.8.0/firefly-macos-x64.tar.gz"
+      url "https://github.com/backsourced/firefly/releases/download/v0.8.1/firefly-macos-x64.tar.gz"
       sha256 "REPLACE_WITH_SHA256"
     end
   end
   on_linux do
-    url "https://github.com/backsourced/firefly/releases/download/v0.8.0/firefly-linux-x64.tar.gz"
+    url "https://github.com/backsourced/firefly/releases/download/v0.8.1/firefly-linux-x64.tar.gz"
     sha256 "REPLACE_WITH_SHA256"
   end
 

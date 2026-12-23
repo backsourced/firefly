@@ -3,6 +3,24 @@
 All notable changes to Firefly. Versions follow the rules in
 [docs/compatibility.md](docs/compatibility.md).
 
+## 0.8.1 (2026-12-23): Windows and macOS fixes
+
+No change to the language or the standard library. Nothing to convert: run `firefly upgrade`.
+
+### Fixed
+
+* **Windows:** programs that call `printf`-style C functions such as `snprintf` did not link.
+* **macOS:** error reports from programs made with `firefly build` named the calling function instead
+  of the one that failed, if the compiler had merged the two.
+* The hints for old syntax (L001 and L007) said to run `firefly upgrade`, which since 0.8.0 updates
+  Firefly itself. They now say `firefly upgrade .`, which converts the code.
+
+### Windows and macOS: all language tests pass, not supported yet
+
+With these fixes, the runtime tests and every language test program pass on a real Windows machine
+and a real ARM64 Mac, both with `firefly run` and `firefly build`. The server, database, full-stack
+and bundle test suites have not run there yet, and there is no ready-to-run download for either.
+
 ## 0.8.0 (2026-12-22): updates itself
 
 No change to the language or the standard library. No code needs converting.
