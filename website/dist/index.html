@@ -43,7 +43,8 @@ nav.side summary{cursor:pointer;padding:6px 0;color:var(--hi);font-size:16px}
 nav.side summary{list-style:none;display:flex;align-items:center;gap:9px}nav.side summary::-webkit-details-marker{display:none}
 nav.side summary::before{content:"";border:5px solid transparent;border-left:7px solid var(--soft);border-right:0;transition:transform .3s cubic-bezier(.3,.7,.3,1),border-color .2s}
 nav.side details[open]:not(.shut) summary::before{transform:rotate(90deg)}nav.side summary:hover::before{border-left-color:var(--gold)}
-nav.side a{display:block;padding:5px 0 5px 14px;color:var(--mut);text-decoration:none;font-size:15.5px;line-height:1.4;border-left:1px solid var(--line)}
+nav.side a{display:block;padding:5px 0 5px 14px;color:var(--mut);text-decoration:none;font-size:15.5px;line-height:1.4;border-left:1px solid transparent}nav.side details>div{position:relative}
+.vine{position:absolute;left:0;top:0;width:8px;height:1px;overflow:visible;pointer-events:none;fill:none;stroke:var(--line)}
 nav.side a:hover{color:var(--hi)}
 nav.side a[aria-current]{color:var(--gold)}
 main{padding:32px 16px 72px;max-width:900px}
@@ -206,7 +207,7 @@ html{scroll-behavior:smooth}
 .ok .tick{animation:pop .45s ease-out}.tick{transition:background .3s,border-color .3s,box-shadow .3s}
 .copy{transition:opacity .2s,color .15s}.copy.did-copy{animation:pop .3s}
 nav.side a{transition:color .15s,transform .25s cubic-bezier(.2,.7,.2,1)}
-@media(hover:hover){nav.side a:hover,.toc a:hover{transform:translateX(3px)}ul.api li{transition:border-color .2s}ul.api li:hover{border-color:var(--ochre)}}
+@media(hover:hover){nav.side a:hover{transform:translateX(5px)}.toc a:hover{transform:translateX(3px)}ul.api li{transition:border-color .2s}ul.api li:hover{border-color:var(--ochre)}}
 .toc a{transition:color .15s,transform .25s}a{transition:color .15s,text-decoration-color .2s}
 #q{transition:border-color .2s}#hits a{transition:background .15s,color .15s}
 button,.act a{transition:color .15s,background .2s,border-color .2s,transform .15s}button:active{transform:scale(.96)}
@@ -805,11 +806,22 @@ let tl=[];
 function light(){const mid=innerHeight*.62;tl.forEach(l=>{const r=l.getBoundingClientRect(),f=still?1:Math.min(1,Math.max(0,(mid-r.top)/r.height));l.style.setProperty('--f',f);l.classList.toggle('lit',still||r.top+8<mid)})}
 let due=0;addEventListener('scroll',()=>{if(tl.length&&!due)due=requestAnimationFrame(()=>{due=0;light()})},{passive:true});
 const nav=$('#nav'),bug=$('#bug');
+// The line beside the links is one drawn line. It bends around the link under the pointer, and the bend travels along with it.
+const BEND=5;let over=null;
+nav.querySelectorAll('details>div').forEach(d=>{const s=document.createElementNS('http://www.w3.org/2000/svg','svg'),p=document.createElementNS('http://www.w3.org/2000/svg','path'),as=[...d.children],end=as[as.length-1];
+  s.setAttribute('class','vine');s.setAttribute('aria-hidden','true');s.append(p);d.append(s);let y=0,h=30,b=0,ty=0,th=30,tb=0,raf=0,at=0;
+  const draw=()=>{const H=end.offsetTop+end.offsetHeight,x=(.5+b).toFixed(2),f=v=>Math.max(0,Math.min(H,v)),n=v=>v.toFixed(1),a=f(y-h/2-13),c=f(y-h/2+11),e=f(y+h/2-11),g=f(y+h/2+13);
+    p.setAttribute('d',b<.04?`M.5 0V${H}`:`M.5 0V${n(a)}C.5 ${n((a+c)/2)} ${x} ${n((a+c)/2)} ${x} ${n(c)}V${n(e)}C${x} ${n((e+g)/2)} .5 ${n((e+g)/2)} .5 ${n(g)}V${H}`)};
+  const step=n=>{const k=1-Math.exp(-Math.min(50,n-at)/55);at=n;y+=(ty-y)*k;h+=(th-h)*k;b+=(tb-b)*k;const done=Math.abs(tb-b)<.03&&Math.abs(ty-y)<.2;if(done){y=ty;h=th;b=tb}draw();raf=done?0:requestAnimationFrame(step)};
+  const go=()=>{if(still){y=ty;h=th;b=tb;draw()}else if(!raf){at=performance.now();raf=requestAnimationFrame(step)}};
+  d.onpointerover=e=>{const a=e.target.closest('a');if(!a||e.pointerType==='touch'||a===over)return;over=a;ty=a.offsetTop+a.offsetHeight/2;th=a.offsetHeight;tb=BEND;if(b<.3){y=ty;h=th}go();fly()};
+  d.onpointerleave=()=>{over=null;tb=0;go();fly()};
+  new ResizeObserver(draw).observe(end);draw()});
 // It rests beside the open page, or beside the category's name when that category is closed.
 let by0=null,bv=0,bt=0,raf=0;
 function perch(){const a=nav.querySelector('a[aria-current]');if(!a||!nav.offsetHeight)return null;
   const d=a.closest('details'),shut=!d.open||d.classList.contains('shut'),e=shut?d.querySelector('summary'):a,n=nav.getBoundingClientRect(),r=e.getBoundingClientRect();
-  return{x:shut?4:13,y:r.top-n.top+r.height/2-3.5}}
+  return{x:shut?4:a===over?13+BEND:13,y:r.top-n.top+r.height/2-3.5}}
 let bx=13;
 function fly(){if(!raf){bt=performance.now();raf=requestAnimationFrame(flap)}}
 function flap(t){raf=0;const p=perch();bug.classList.toggle('on',!!p);if(!p){by0=null;return}
