@@ -21,7 +21,8 @@ trap cleanup EXIT
 fail=0
 ok() { echo "ok   $1"; }
 bad() { echo "FAIL $1"; fail=1; }
-free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])'; }
+# below the ports the system gives to outgoing connections, one of which could take it before the server does
+free_port() { python3 tests/free_port.py; }
 wait_http() { for _ in $(seq 1 150); do curl -s "$1" >/dev/null 2>&1 && return 0; sleep 0.2; done; return 1; }
 N=${CONNS:-2000}
 
