@@ -33,7 +33,7 @@ data class Duration {
         int a = if ms < 0 { -ms } else { ms }
         string sign = if ms < 0 { "-" } else { "" }
         if a < 1000 { return "{sign}{a}ms" }
-        if a < 60000 { return "{sign}{float(a) / 1000.0:.1}s" }
+        if a < 60000 && a % 1000 != 0 { return "{sign}{float(a) / 1000.0:.1}s" }
         int d = a / 86400000
         int h = a % 86400000 / 3600000
         int m = a % 3600000 / 60000
@@ -300,11 +300,11 @@ class __Zones {
         defer lock.unlock()
         if !loaded.has(id) {
             string data = __tz_data()
-            string line = data.byte_slice(id, data.find_from("\n", id))
+            string line = data.byte_slice(id, data.byte_find("\n", id))
             int eq = line.find("=")
             if eq > 0 {
                 int other = data.find("\n" + line.slice_from(eq + 1) + "|") + 1
-                string rest = data.byte_slice(other, data.find_from("\n", other))
+                string rest = data.byte_slice(other, data.byte_find("\n", other))
                 line = line.substr(0, eq) + rest.slice_from(rest.find("|"))
             }
             loaded[id] = __Zone(line)

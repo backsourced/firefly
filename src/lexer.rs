@@ -106,6 +106,17 @@ pub struct Token {
     pub nl_before: bool,
 }
 
+/// The rest of `\u{1f600}` after the `u`: the character, and how many characters to skip.
+fn code_escape(rest: &[char]) -> std::result::Result<(char, usize), String> {
+    let end = rest.iter().take(8).position(|&c| c == '}').filter(|_| rest.first() == Some(&'{'));
+    let digits: Option<String> = end.map(|e| rest[1..e].iter().collect());
+    let c = digits.as_ref().and_then(|d| u32::from_str_radix(d, 16).ok()).and_then(char::from_u32);
+    match (c, end) {
+        (Some(c), Some(e)) => Ok((c, e + 1)),
+        _ => Err("write a character by its number as `\\u{e9}` (hexadecimal, up to 10ffff)".into()),
+    }
+}
+
 pub fn lex(src: &str, file: u32) -> Result<Vec<Token>> {
     lex_at(src, file, 1, 1)
 }
@@ -351,6 +362,13 @@ pub fn lex_at(src: &str, file: u32, line0: u32, col0: u32) -> Result<Vec<Token>>
                     '\'' => '\'',
                     '"' => '"',
                     '0' => '\0',
+                    'u' => {
+                        let (c, n) = code_escape(&chars[i..]).map_err(|m| FireflyError::new(fbits | el, ec, m))?;
+                        for _ in 0..n {
+                            adv!();
+                        }
+                        c
+                    }
                     other => return Err(FireflyError::new(fbits | el, ec, format!("unknown escape '\\{other}'"))),
                 };
             }
@@ -394,6 +412,13 @@ pub fn lex_at(src: &str, file: u32, line0: u32, col0: u32) -> Result<Vec<Token>>
                         '0' => cur.push('\0'),
                         '{' => cur.push('{'),
                         '}' => cur.push('}'),
+                        'u' => {
+                            let (c, n) = code_escape(&chars[i..]).map_err(|m| FireflyError::new(fbits | el, ec - 1, m))?;
+                            for _ in 0..n {
+                                adv!();
+                            }
+                            cur.push(c);
+                        }
                         other => {
                             return Err(FireflyError::new(fbits | el, ec - 1, format!("unknown escape '\\{other}'")));
                         }

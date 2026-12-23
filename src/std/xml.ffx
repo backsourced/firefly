@@ -1,0 +1,307 @@
+// ------------------------------------------------------------------ XML
+// An XML document as a tree:
+//     Xml doc = xml_parse(read_file("orders.xml"))
+//     for o in doc.all("order") { print(o.attr("id"), o.text("customer/name")) }
+// Prefixes stay part of the names ("soap:Body"). Entities a document defines for itself and
+// files it points to are not read, so a document can neither grow without bound nor reach for
+// other files.
+
+/// Reads a document and returns its outermost element. The message of the ParseError says which
+/// line is wrong.
+Xml xml_parse(string text) throws { return __XmlReader(text).document() }
+
+/// `<`, `>`, `&` and quotes written so that they are text in XML.
+string xml_escape(string s) {
+    if !s.contains("&") && !s.contains("<") && !s.contains(">") && !s.contains("\"") && !s.contains("\r") { return s }
+    return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("\r", "&#13;")
+}
+
+/// An element, or a piece of text between elements (then `name` is empty).
+class Xml {
+    string name
+    Map<string, string> attributes = {}
+    /// Elements and pieces of text, in order.
+    List<Xml> nodes = []
+    /// What a piece of text says.
+    string value = ""
+
+    /// An element, with text inside if there is some.
+    Xml(string name, string text = "") {
+        this.name = name
+        if text != "" { add_text(text) }
+    }
+
+    bool is_text() { return name == "" }
+    /// The elements directly inside.
+    List<Xml> elements() { return nodes.filter(x -> x.name != "") }
+    /// The first element at a path such as "customer/name"; null when there is none.
+    Xml? find(string path) {
+        Xml now = this
+        for step in path.split("/") {
+            Xml? next = null
+            for x in now.nodes { if x.name == step { next = x; break } }
+            if next == null { return null }
+            now = next
+        }
+        return now
+    }
+    /// Every element at a path: `all("item")`, `all("list/item")`.
+    List<Xml> all(string path) {
+        List<Xml> now = [this]
+        for step in path.split("/") {
+            List<Xml> next = []
+            for x in now { for y in x.nodes { if y.name == step { next.push(y) } } }
+            now = next
+        }
+        return now
+    }
+    /// Every element of that name at any depth.
+    List<Xml> deep(string name) {
+        List<Xml> out = []
+        for x in nodes {
+            if x.name == name { out.push(x) }
+            if x.name != "" { out.extend(x.deep(name)) }
+        }
+        return out
+    }
+    /// All text inside, that of inner elements too.
+    string text() {
+        List<string> out = []
+        __collect(out)
+        return out.join("")
+    }
+    void __collect(List<string> out) {
+        for x in nodes { if x.name == "" { out.push(x.value) } else { x.__collect(out) } }
+    }
+    /// The text of the first element at a path, without blanks around it; `fallback` when there
+    /// is no such element.
+    string text(string path, string fallback = "") {
+        Xml? x = find(path)
+        return if x == null { fallback } else { x.text().trim() }
+    }
+    string attr(string name, string fallback = "") { return attributes.get_or(name, fallback) }
+    bool has_attr(string name) { return attributes.has(name) }
+
+    /// Sets an attribute. (Returns the element, like `add`, so that calls can follow each other.)
+    Xml set(string name, string value) { attributes[name] = value; return this }
+    Xml add(Xml x) { nodes.push(x); return this }
+    Xml add(string name, string text) { return add(Xml(name, text)) }
+    Xml add_text(string text) {
+        Xml t = Xml("")
+        t.value = text
+        nodes.push(t)
+        return this
+    }
+
+    void __write(List<string> out, int indent, int level) {
+        if name == "" { out.push(xml_escape(value)); return }
+        out.push("<{name}")
+        for k, v in attributes { out.push(" {k}=\"{xml_escape(v).replace("\n", "&#10;").replace("\t", "&#9;")}\"") }
+        if nodes.len() == 0 { out.push("/>"); return }
+        out.push(">")
+        // only where blanks do not matter: an element with nothing but elements inside
+        bool open = indent > 0 && nodes.all(x -> x.name != "" || x.value.trim() == "")
+        for x in nodes {
+            if open && x.name == "" { continue }
+            if open { out.push("\n" + " ".repeat(indent * (level + 1))) }
+            x.__write(out, if open { indent } else { 0 }, level + 1)
+        }
+        if open { out.push("\n" + " ".repeat(indent * level)) }
+        out.push("</{name}>")
+    }
+    string to_string() {
+        List<string> out = []
+        __write(out, 0, 0)
+        return out.join("")
+    }
+    /// A whole document: the `<?xml ..?>` line, and inner elements on lines of their own.
+    string pretty() {
+        List<string> out = ["<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"]
+        __write(out, 2, 0)
+        out.push("\n")
+        return out.join("")
+    }
+}
+
+class __XmlReader {
+    string s
+    int at = 0
+    int n
+    __XmlReader(string text) {
+        s = if text.contains("\r") { text.replace("\r\n", "\n").replace("\r", "\n") } else { text }
+        n = s.byte_len()
+        if s.starts_with("\u{feff}") { at = 3 }
+    }
+    int byte(int i) { return if i < n { s.byte_at(i) } else { -1 } }
+    ParseError bad(string what) {
+        int line = 1
+        for i in 0..min(at, n) { if s.byte_at(i) == 10 { line += 1 } }
+        return ParseError("line {line}: {what}")
+    }
+    bool here(string w) { return at + w.byte_len() <= n && s.byte_slice(at, at + w.byte_len()) == w }
+    void blanks() { while byte(at) == 32 || byte(at) == 10 || byte(at) == 9 { at += 1 } }
+    // moves behind the next `end`
+    int skip(string end, string what) throws {
+        int i = s.byte_find(end, at)
+        if i < 0 { throw bad("{what} has no closing {end}") }
+        int from = at
+        at = i + end.byte_len()
+        return i
+    }
+    string word() throws {
+        int from = at
+        while at < n {
+            int b = s.byte_at(at)
+            bool letter = b >= 97 && b <= 122 || b >= 65 && b <= 90 || b == 95 || b == 58 || b >= 128
+            if !letter && !(at > from && (b >= 48 && b <= 57 || b == 45 || b == 46)) { break }
+            at += 1
+        }
+        if at == from { throw bad(if at < n { "expected a name, found '{s.byte_slice(at, n).substr(0, 1)}'" } else { "the text ends too early" }) }
+        return s.byte_slice(from, at)
+    }
+
+    // comments, `<?..?>` and the DOCTYPE around the outermost element
+    void around(bool before) throws {
+        while true {
+            blanks()
+            if here("<!--") { comment() }
+            else if here("<?") { at += 2; skip("?>", "the instruction") }
+            else if before && here("<!DOCTYPE") {
+                at += 9
+                // up to the `>` outside of [..], quotes and comments
+                int open = 0
+                while true {
+                    int b = byte(at)
+                    if b < 0 { throw bad("the DOCTYPE has no closing >") }
+                    if here("<!--") { comment(); continue }
+                    if b == 34 || b == 39 { at += 1; skip(chr(b), "the text"); continue }
+                    at += 1
+                    if b == 91 { open += 1 } else if b == 93 { open -= 1 } else if b == 62 && open <= 0 { break }
+                }
+                before = false
+            } else { return }
+        }
+    }
+    void comment() throws {
+        at += 4
+        int end = skip("--", "the comment")
+        if byte(at) != 62 { throw bad("a comment can't hold --") }
+        at += 1
+    }
+
+    Xml document() throws {
+        if !s.is_utf8() { throw ParseError("the text is not valid UTF-8 (other encodings are not read)") }
+        around(true)
+        if byte(at) != 60 { throw bad(if at < n { "expected an element, found text" } else { "there is no element" }) }
+        Xml root = Xml("")
+        // the open elements, outermost first
+        List<Xml> open = []
+        while true {
+            if byte(at) == 60 {
+                int b = byte(at + 1)
+                if b == 47 {
+                    at += 2
+                    string name = word()
+                    blanks()
+                    if byte(at) != 62 { throw bad("expected > after </{name}") }
+                    if open.len() == 0 || open[open.len() - 1].name != name { throw bad(if open.len() == 0 { "</{name}> closes nothing" } else { "</{name}> closes <{open[open.len() - 1].name}>" }) }
+                    at += 1
+                    Xml done = open.pop()
+                    if open.len() == 0 { root = done; break }
+                } else if here("<!--") { comment() }
+                else if here("<![CDATA[") {
+                    at += 9
+                    int from = at
+                    int end = skip("]]>", "the CDATA part")
+                    text(open, s.byte_slice(from, end))
+                } else if b == 63 { at += 2; skip("?>", "the instruction") }
+                else {
+                    at += 1
+                    Xml x = Xml(word())
+                    while true {
+                        int from = at
+                        blanks()
+                        if byte(at) == 62 || byte(at) == 47 { break }
+                        if at == from { throw bad("expected a blank, > or /> in <{x.name}") }
+                        string key = word()
+                        blanks()
+                        if byte(at) != 61 { throw bad("expected = after the attribute '{key}'") }
+                        at += 1
+                        blanks()
+                        int q = byte(at)
+                        if q != 34 && q != 39 { throw bad("the value of '{key}' needs quotes") }
+                        at += 1
+                        int start = at
+                        int end = skip(chr(q), "the value of '{key}'")
+                        string v = s.byte_slice(start, end)
+                        if v.contains("<") { throw bad("a value can't hold < (write &lt;)") }
+                        if x.attributes.has(key) { throw bad("the attribute '{key}' is there twice") }
+                        x.attributes[key] = plain(v.replace("\n", " ").replace("\t", " "))
+                    }
+                    if open.len() > 0 { open[open.len() - 1].nodes.push(x) }
+                    if open.len() >= 2000 { throw bad("too many levels") }
+                    if byte(at) == 47 {
+                        at += 1
+                        if byte(at) != 62 { throw bad("expected > after /") }
+                        at += 1
+                        if open.len() == 0 { root = x; break }
+                    } else {
+                        at += 1
+                        open.push(x)
+                    }
+                }
+            } else {
+                int from = at
+                int end = s.byte_find("<", at)
+                if end < 0 { at = n; throw bad("<{open[open.len() - 1].name}> is not closed") }
+                string t = s.byte_slice(from, end)
+                if t.contains("]]>") { throw bad("text can't hold ]]> (write ]]&gt;)") }
+                text(open, plain(t))
+                at = end
+            }
+        }
+        around(false)
+        if at < n { throw bad("only one outermost element is allowed") }
+        return root
+    }
+    // text goes on the piece before it, if there is one
+    void text(List<Xml> open, string t) {
+        Xml x = open[open.len() - 1]
+        if t == "" { return }
+        if x.nodes.len() > 0 && x.nodes[x.nodes.len() - 1].name == "" {
+            x.nodes[x.nodes.len() - 1].value = x.nodes[x.nodes.len() - 1].value + t
+        } else { x.add_text(t) }
+    }
+    // with `&lt;` and the like replaced
+    string plain(string t) throws {
+        if !t.contains("&") { return t }
+        List<string> out = []
+        int from = 0
+        while true {
+            int i = t.byte_find("&", from)
+            if i < 0 { out.push(t.byte_slice(from, t.byte_len())); return out.join("") }
+            out.push(t.byte_slice(from, i))
+            int end = t.byte_find(";", i)
+            string name = if end < 0 { "" } else { t.byte_slice(i + 1, end) }
+            if name == "" { throw bad("a & that is text is written &amp;") }
+            out.push(match name {
+                "lt" => "<", "gt" => ">", "amp" => "&", "quot" => "\"", "apos" => "'",
+                _ => {
+                    int v = -1
+                    if name.starts_with("#x") && name.len() > 2 && name.len() < 10 {
+                        v = 0
+                        for k in 2..name.byte_len() { int d = __hex_digit(name.byte_at(k)); if d < 0 || v < 0 { v = -1 } else { v = v * 16 + d } }
+                    } else if name.starts_with("#") && name.byte_len() < 10 && name.byte_len() > 1 {
+                        v = 0
+                        for k in 1..name.byte_len() { int d = name.byte_at(k) - 48; if d < 0 || d > 9 || v < 0 { v = -1 } else { v = v * 10 + d } }
+                    }
+                    if v < 0 { throw bad("&{name}; is not known (only &lt; &gt; &amp; &quot; &apos; and numbers are)") }
+                    if v > 1114111 || v >= 55296 && v < 57344 || v < 32 && v != 9 && v != 10 && v != 13 { throw bad("&{name}; is not a character") }
+                    chr(v)
+                }
+            })
+            from = end + 1
+        }
+        return ""
+    }
+}

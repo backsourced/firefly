@@ -1,0 +1,837 @@
+// ------------------------------------------------------------------ YAML
+// YAML 1.2 as Json values: `Settings s = from_json(yaml_parse(read_file("app.yaml")))`. Only
+// `true` and `false` are bools and only numbers are numbers, so `no` and `1.2.3` stay text.
+// Anchors, aliases and `<<` work; tags of a program's own are skipped.
+
+/// Reads one YAML document. The message of the ParseError says which line is wrong.
+Json yaml_parse(string text) throws {
+    List<Json> all = yaml_parse_all(text)
+    if all.len() > 1 { throw ParseError("the text holds {all.len()} YAML documents: use yaml_parse_all") }
+    return if all.len() == 0 { JNull } else { all[0] }
+}
+
+/// Reads all documents of a text, which are divided by `---` lines.
+List<Json> yaml_parse_all(string text) throws { return __Yaml(text).documents() }
+
+/// A value as YAML text.
+string to_yaml(Json value) {
+    __YamlOut w = __YamlOut()
+    w.node(value, 0, true)
+    return w.out.join("")
+}
+
+/// A scalar: its text, and whether it was written without quotes.
+data class __YamlText { string text, bool plain }
+
+class __Yaml {
+    string s
+    int at = 0
+    int n
+    // the column of the next content when `at` stands on it at the start of a line's content;
+    // -1 at the end of a document
+    int col = 0
+    int line_start = 0
+    int depth = 0
+    int copied = 0
+    Map<string, Json> anchors = {}
+    Map<string, int> sizes = {}
+
+    __Yaml(string text) {
+        s = if text.contains("\r") { text.replace("\r\n", "\n").replace("\r", "\n") } else { text }
+        n = s.byte_len()
+        if s.starts_with("\u{feff}") { at = 3; line_start = 3 }
+    }
+
+    int peek() { return if at < n { s.byte_at(at) } else { -1 } }
+    int byte(int i) { return if i < n && i >= 0 { s.byte_at(i) } else { -1 } }
+    // a blank, a line end or the end of the text
+    bool gap(int i) { int b = byte(i); return b == 32 || b == 9 || b == 10 || b < 0 }
+    ParseError bad(string what) {
+        int line = 1
+        for i in 0..min(at, n) { if s.byte_at(i) == 10 { line += 1 } }
+        return ParseError("line {line}: {what}")
+    }
+    string shown() {
+        int b = peek()
+        return if b < 0 { "the end of the text" } else if b == 10 { "the end of the line" } else { "'{s.byte_slice(at, n).substr(0, 1)}'" }
+    }
+    // `---` or `...` at the start of a line
+    bool marker(int i) {
+        int b = byte(i)
+        return (b == 45 || b == 46) && byte(i + 1) == b && byte(i + 2) == b && gap(i + 3)
+    }
+    void blanks() { while peek() == 32 || peek() == 9 { at += 1 } }
+
+    List<Json> documents() throws {
+        if !s.is_utf8() { throw ParseError("the text is not valid UTF-8") }
+        List<Json> out = []
+        bool open = true
+        while true {
+            // directives and `---`
+            next_line(true)
+            bool directives = false
+            tags = []
+            version = false
+            while col == 0 && peek() == 37 && open {
+                directives = true
+                directive()
+                while at < n && peek() != 10 { at += 1 }
+                next_line(false)
+            }
+            bool start = marker(at) && at == line_start && peek() == 45
+            if at < n && marker(at) && peek() == 46 {
+                if directives { throw bad("expected '---' after the directives") }
+                at += 3
+                end_line()
+                open = true
+                continue
+            }
+            if at >= n && !start {
+                if directives { throw bad("expected '---' after the directives") }
+                return out
+            }
+            if directives && !start { throw bad("expected '---' after the directives") }
+            if !start && !open { throw bad("expected '---' or '...' before the next document") }
+            anchors = {}
+            sizes = {}
+            if start {
+                at += 3
+                out.push(node(-1, false, false))
+            } else {
+                col = at - line_start
+                out.push(node(-1, false, true))
+            }
+            if at < n && !marker(at) { throw bad("this does not belong to what is above it (check the indentation)") }
+            open = false
+        }
+        return out
+    }
+
+    // the `!name!` a %TAG line gives a meaning, and whether there was a %YAML line
+    List<string> tags = []
+    bool version = false
+    void directive() throws {
+        int end = at
+        while byte(end) != 10 && end < n { end += 1 }
+        string line = s.byte_slice(at, end)
+        int note = line.byte_find(" #", 0)
+        List<string> w = (if note >= 0 { line.byte_slice(0, note) } else { line }).words()
+        if w[0] == "%YAML" {
+            if version { throw bad("a second %YAML line") }
+            version = true
+            if w.len() != 2 || !w[1].replace(".", "").is_int() { throw bad("expected `%YAML 1.2`") }
+        } else if w[0] == "%TAG" && w.len() == 3 { tags.push(w[1]) }
+    }
+
+    // From the end of a line's content on to the next content; `here`: `at` may stand on it.
+    void next_line(bool here) throws {
+        while true {
+            int from = at
+            while peek() == 32 { at += 1 }
+            int c = at - line_start
+            bool tabs = peek() == 9
+            blanks()
+            int b = peek()
+            if b == 35 && (at == line_start || byte(at - 1) == 32 || byte(at - 1) == 9) {
+                while at < n && peek() != 10 { at += 1 }
+                b = peek()
+            }
+            if b < 0 { col = -1; return }
+            if b != 10 {
+                if !here { throw bad("expected the end of the line, found {shown()}") }
+                col = c
+                if tabs && (key_ahead() || (b == 45 || b == 63) && gap(at + 1)) { throw bad("a tab can't be used to indent: use blanks") }
+                if c == 0 && marker(at) { col = -1 }
+                return
+            }
+            at += 1
+            line_start = at
+            here = true
+        }
+    }
+    void end_line() throws {
+        next_line(false)
+    }
+
+    // The value of something at column `parent`. `fresh`: `at` stands on the first content of a
+    // line, or behind `- `, where a list or an object may start. `list_ok`: a list may start at
+    // `parent` itself, as below the key of an object. Ends on the next content.
+    Json node(int parent, bool list_ok, bool fresh) throws {
+        depth += 1
+        if depth > 500 { throw bad("too many levels") }
+        defer depth -= 1
+        string anchor = ""
+        string tag = ""
+        // whether an anchor or tag stands on this line: then they may belong to a key
+        while true {
+            if !fresh { blanks() }
+            int b = peek()
+            if b == 10 || b < 0 || b == 35 && gap(at - 1) {
+                next_line(true)
+                bool list = list_ok && col == parent && peek() == 45 && gap(at + 1)
+                if col <= parent && !list || col < 0 { return keep(anchor, scalar("", tag, true)) }
+                fresh = true
+                continue
+            }
+            if fresh && key_ahead() {
+                return keep(anchor, object(at - line_start))
+            }
+            if b == 38 {
+                if anchor != "" { throw bad("a second anchor for one value") }
+                anchor = word()
+                fresh = false
+            } else if b == 33 {
+                if tag != "" { throw bad("a second tag for one value") }
+                tag = word()
+                fresh = false
+            } else { break }
+        }
+        int b = peek()
+        if b == 45 && gap(at + 1) {
+            if !fresh { throw bad("a list can't start on this line") }
+            return keep(anchor, list(at - line_start))
+        }
+        if b == 63 && gap(at + 1) {
+            if !fresh { throw bad("an object can't start on this line") }
+            return keep(anchor, object(at - line_start))
+        }
+        if b == 42 {
+            if anchor != "" || tag != "" { throw bad("an alias has no anchor and no tag of its own") }
+            Json j = alias()
+            end_line()
+            return j
+        }
+        if b == 124 || b == 62 { return keep(anchor, scalar(block_text(parent), tag, false)) }
+        if b == 91 || b == 123 {
+            Json j = flow()
+            end_line()
+            if col > parent && peek() == 58 && gap(at + 1) { throw bad("a key must stand on one line") }
+            return keep(anchor, j)
+        }
+        if b == 34 || b == 39 {
+            string t = quoted(parent)
+            blanks()
+            if peek() == 58 && gap(at + 1) { throw bad("an object can't start on this line") }
+            end_line()
+            return keep(anchor, scalar(t, tag, false))
+        }
+        string t = plain(parent, false)
+        blanks()
+        if peek() == 58 { throw bad("an object can't start on this line") }
+        next_line(false)
+        return keep(anchor, scalar(t, tag, true))
+    }
+
+    Json keep(string anchor, Json j) {
+        if anchor != "" { anchors[anchor] = j; sizes[anchor] = size(j) }
+        return j
+    }
+    int size(Json j) {
+        return match j {
+            JArr(xs) => { int t = 1; for x in xs { t += size(x) }; t },
+            JObj(m) => { int t = 1; for k, v in m { t += size(v) }; t },
+            _ => 1
+        }
+    }
+    Json alias() throws {
+        string name = word()
+        if !anchors.has(name) { throw bad("there is no anchor '&{name}' before this") }
+        copied += sizes[name]
+        if copied > 1000000 { throw bad("the aliases make the document too large") }
+        return anchors[name]
+    }
+
+    // the name behind `&`, `*` or `!`
+    string word() throws {
+        int first = peek()
+        int from = at + 1
+        at += 1
+        if first == 33 && peek() == 60 {
+            while at < n && peek() != 62 && peek() != 10 { at += 1 }
+            if peek() != 62 { throw bad("the tag has no closing '>'") }
+            at += 1
+            return s.byte_slice(from, at)
+        }
+        while !gap(at) {
+            int b = peek()
+            if b == 44 || b == 91 || b == 93 || b == 123 || b == 125 {
+                if first == 33 && depth_flow == 0 { throw bad("the tag holds {shown()}") }
+                break
+            }
+            at += 1
+        }
+        if at == from && first != 33 { throw bad("expected a name behind '{chr(first)}'") }
+        if first == 33 {
+            int end = s.byte_slice(from, at).byte_find("!", 0)
+            if end > 0 && !tags.contains(s.byte_slice(from - 1, from + end + 1)) { throw bad("no %TAG line says what '{s.byte_slice(from - 1, from + end + 1)}' means") }
+        }
+        return if first == 33 { "!" + s.byte_slice(from, at) } else { s.byte_slice(from, at) }
+    }
+    int depth_flow = 0
+
+    // Does an `x:` start here, with x on one line?
+    bool key_ahead() {
+        int i = at
+        while true {
+            int b = byte(i)
+            if b == 38 || b == 33 {
+                while !gap(i) { i += 1 }
+                while byte(i) == 32 || byte(i) == 9 { i += 1 }
+            } else { break }
+        }
+        int b = byte(i)
+        if b == 45 && gap(i + 1) || b == 63 && gap(i + 1) { return false }
+        if b == 34 || b == 39 {
+            i = skip_quoted(i)
+        } else if b == 91 || b == 123 {
+            int open = 0
+            while true {
+                int c = byte(i)
+                if c < 0 || c == 10 { return false }
+                if c == 34 || c == 39 { if gap(i - 1) || [91, 123, 44, 58].contains(byte(i - 1)) { i = skip_quoted(i); continue } }
+                if c == 35 && gap(i - 1) { return false }
+                if c == 91 || c == 123 { open += 1 }
+                if c == 93 || c == 125 { open -= 1 }
+                i += 1
+                if open == 0 { break }
+            }
+        } else if b == 42 {
+            while !gap(i) { i += 1 }
+        } else {
+            while true {
+                int c = byte(i)
+                if c < 0 || c == 10 { return false }
+                if c == 58 && gap(i + 1) { return true }
+                if c == 35 && gap(i - 1) { return false }
+                i += 1
+            }
+        }
+        while byte(i) == 32 || byte(i) == 9 { i += 1 }
+        return byte(i) == 58 && gap(i + 1)
+    }
+    // the place behind a quoted text on one line, or its line's end
+    int skip_quoted(int from) {
+        int q = byte(from)
+        int i = from + 1
+        while true {
+            int c = byte(i)
+            if c < 0 || c == 10 { return i }
+            if c == 92 && q == 34 { i += 2; continue }
+            i += 1
+            if c == q {
+                if q == 39 && byte(i) == 39 { i += 1; continue }
+                return i
+            }
+        }
+        return i
+    }
+
+    Json list(int c) throws {
+        List<Json> xs = []
+        while true {
+            at += 1
+            int from = at
+            while peek() == 32 { at += 1 }
+            if peek() == 9 {
+                blanks()
+                if key_ahead() || (peek() == 45 || peek() == 63) && gap(at + 1) { throw bad("a tab can't be used to indent: use blanks") }
+            }
+            xs.push(node(c, false, true))
+            if col != c || !(peek() == 45 && gap(at + 1)) {
+                if col > c { throw bad("this does not belong to what is above it (check the indentation)") }
+                return JArr(xs)
+            }
+        }
+        return JNull
+    }
+
+    Json object(int c) throws {
+        Map<string, Json> m = {}
+        List<Json> merged = []
+        while true {
+            string key = ""
+            bool plain_key = false
+            Json value = JNull
+            if peek() == 63 && gap(at + 1) {
+                at += 1
+                while peek() == 32 { at += 1 }
+                if peek() == 9 { throw bad("a tab can't be used to indent: use blanks") }
+                key = as_key(node(c, true, true))
+                if col == c && peek() == 58 && gap(at + 1) {
+                    at += 1
+                    while peek() == 32 { at += 1 }
+                    if peek() == 9 { blanks(); if key_ahead() || peek() == 45 && gap(at + 1) { throw bad("a tab can't be used to indent: use blanks") } }
+                    value = node(c, true, true)
+                }
+            } else {
+                if !key_ahead() { throw bad("expected `name: value`") }
+                string anchor = ""
+                bool text = false
+                while peek() == 38 || peek() == 33 {
+                    if peek() == 38 { anchor = word() } else { word() }
+                    blanks()
+                }
+                int b = peek()
+                if b == 42 && anchor != "" { throw bad("an alias has no anchor and no tag of its own") }
+                if b == 34 || b == 39 {
+                    key = quoted(-1)
+                } else if b == 42 {
+                    key = as_key(alias())
+                } else if b == 91 || b == 123 {
+                    key = as_key(flow())
+                } else {
+                    int from = at
+                    while !(peek() == 58 && gap(at + 1)) { at += 1 }
+                    key = s.byte_slice(from, at).trim()
+                    if from < at && [44, 93, 125, 96, 64, 37, 124, 62].contains(b) { throw bad("a name that starts with {s.byte_slice(from, from + 1)} needs quotes") }
+                    plain_key = true
+                }
+                if anchor != "" { anchors[anchor] = JStr(key); sizes[anchor] = 1 }
+                blanks()
+                at += 1
+                value = node(c, true, false)
+            }
+            if plain_key && key == "<<" {
+                match value {
+                    JObj(_) => { merged.push(value) },
+                    JArr(xs) => {
+                        for x in xs { if !x.is_object() { throw bad("`<<` takes objects") }; merged.push(x) }
+                    },
+                    _ => { m[key] = value }
+                }
+            } else {
+                if m.has(key) { throw bad("the key '{key}' is there twice (above this line)") }
+                m[key] = value
+            }
+            if col != c || peek() == 45 && gap(at + 1) {
+                if col >= c && col >= 0 { throw bad("this does not belong to what is above it (check the indentation)") }
+                break
+            }
+        }
+        for x in merged { for k, v in x.fields() { if !m.has(k) { m[k] = v } } }
+        return JObj(m)
+    }
+
+    string as_key(Json j) {
+        return match j { JStr(t) => t, JNull => "", _ => j.to_string() }
+    }
+
+    // a value as its text and tag say
+    Json scalar(string t, string tag, bool plain) throws {
+        if tag == "!!str" || tag == "!" || !plain && tag == "" { return JStr(t) }
+        if !plain && ["!!int", "!!float", "!!bool", "!!null"].contains(tag) || plain && (tag == "" || tag.starts_with("!!")) {
+            Json j = __yaml_value(t)
+            if tag == "!!float" { return match j { JInt(i) => JFloat(float(i)), _ => j } }
+            return j
+        }
+        return JStr(t)
+    }
+
+    // text without quotes, over one or more lines
+    string plain(int parent, bool in_flow) throws {
+        int b = peek()
+        if [44, 91, 93, 123, 125, 35, 38, 42, 33, 124, 62, 39, 34, 37, 64, 96].contains(b) || (b == 45 || b == 63 || b == 58) && (gap(at + 1) || in_flow && flow_sign(at + 1)) {
+            throw bad("a value can't start with {shown()} (put it in quotes)")
+        }
+        List<string> out = []
+        while true {
+            int from = at
+            int end = at
+            while true {
+                int c = peek()
+                if c < 0 || c == 10 { break }
+                if c == 58 && (gap(at + 1) || in_flow && flow_sign(at + 1)) { break }
+                if c == 35 && at > from && gap(at - 1) { break }
+                if in_flow && flow_sign(at) { break }
+                at += 1
+                if c != 32 && c != 9 { end = at }
+            }
+            out.push(s.byte_slice(from, end))
+            if peek() != 10 { break }
+            // does the next line with content go on?
+            int stop = at
+            int start = line_start
+            int lines = 0
+            while true {
+                at += 1
+                line_start = at
+                lines += 1
+                while peek() == 32 { at += 1 }
+                int c = at - line_start
+                blanks()
+                if peek() == 10 { continue }
+                bool more = at < n && peek() != 35 && (c > parent || in_flow) && !(c == 0 && marker(at)) && !(in_flow && (flow_sign(at) || peek() == 58 && (gap(at + 1) || flow_sign(at + 1))))
+                if !more {
+                    at = stop
+                    line_start = start
+                    return out.join("")
+                }
+                break
+            }
+            if !in_flow && key_ahead() { throw bad("`name: value` does not belong here (check the indentation of the lines above)") }
+            out.push(if lines == 1 { " " } else { "\n".repeat(lines - 1) })
+        }
+        return out.join("")
+    }
+    // , [ ] { }
+    bool flow_sign(int i) { int b = byte(i); return b == 44 || b == 91 || b == 93 || b == 123 || b == 125 }
+
+    string quoted(int parent) throws {
+        int q = peek()
+        at += 1
+        List<string> out = []
+        int from = at
+        while true {
+            int b = peek()
+            if b < 0 { throw bad("the text has no closing {chr(q)}") }
+            if b == q {
+                if q == 39 && byte(at + 1) == 39 {
+                    out.push(s.byte_slice(from, at + 1))
+                    at += 2
+                    from = at
+                    continue
+                }
+                out.push(s.byte_slice(from, at))
+                at += 1
+                return out.join("")
+            }
+            if b == 92 && q == 34 {
+                out.push(s.byte_slice(from, at))
+                if byte(at + 1) == 10 {
+                    // the line goes on without a blank
+                    at += 2
+                    line_start = at
+                    int lines = 0
+                    while true {
+                        blanks()
+                        if peek() != 10 { break }
+                        at += 1
+                        line_start = at
+                        lines += 1
+                    }
+                    out.push("\n".repeat(lines))
+                } else { out.push(escape()) }
+                from = at
+                continue
+            }
+            if b == 10 {
+                int end = at
+                while end > from && (byte(end - 1) == 32 || byte(end - 1) == 9) { end -= 1 }
+                out.push(s.byte_slice(from, end))
+                int lines = 0
+                while peek() == 10 {
+                    at += 1
+                    line_start = at
+                    lines += 1
+                    if marker(at) { throw bad("the text has no closing {chr(q)}") }
+                    while peek() == 32 { at += 1 }
+                    int c = at - line_start
+                    blanks()
+                    if c <= parent && peek() != 10 && at < n { throw bad("the lines of a text in quotes must be indented") }
+                }
+                out.push(if lines == 1 { " " } else { "\n".repeat(lines - 1) })
+                from = at
+                continue
+            }
+            at += 1
+        }
+        return ""
+    }
+
+    string escape() throws {
+        int b = byte(at + 1)
+        int digits = match b { 120 => 2, 117 => 4, 85 => 8, _ => 0 }
+        if digits > 0 {
+            fn(int) -> int hex = from -> {
+                int v = 0
+                for k in 0..digits {
+                    int d = __hex_digit(byte(from + k))
+                    if d < 0 { return -1 }
+                    v = v * 16 + d
+                }
+                return v
+            }
+            int v = hex(at + 2)
+            if v < 0 { throw bad("expected {digits} hexadecimal digits after \\{chr(b)}") }
+            at += 2 + digits
+            if v >= 55296 && v < 56320 && b == 117 && byte(at) == 92 && byte(at + 1) == 117 {
+                // the two halves of a character, as JSON writes it
+                int low = hex(at + 2)
+                if low >= 56320 && low < 57344 {
+                    v = 65536 + (v - 55296) * 1024 + low - 56320
+                    at += 6
+                }
+            }
+            if v > 1114111 || v >= 55296 && v < 57344 { throw bad("there is no character with that number") }
+            return chr(v)
+        }
+        string r = match b {
+            48 => "\0", 97 => "\u{7}", 98 => "\u{8}", 116 => "\t", 9 => "\t", 110 => "\n", 118 => "\u{b}", 102 => "\u{c}", 114 => "\r",
+            101 => "\u{1b}", 32 => " ", 34 => "\"", 47 => "/", 92 => "\\", 78 => "\u{85}", 95 => "\u{a0}", 76 => "\u{2028}", 80 => "\u{2029}",
+            _ => throw bad("unknown escape \\{if b > 32 { chr(b) } else { "" }} in text (for a backslash write \\\\, or use '...')")
+        }
+        at += 2
+        return r
+    }
+
+    // `|` keeps the line ends, `>` joins lines
+    string block_text(int parent) throws {
+        bool fold = peek() == 62
+        at += 1
+        int chomp = 0
+        int indent = -1
+        while !gap(at) {
+            int b = peek()
+            if b == 43 && chomp == 0 { chomp = 1 } else if b == 45 && chomp == 0 { chomp = -1 } else if b >= 49 && b <= 57 && indent < 0 { indent = max(parent, 0) + b - 48 } else { throw bad("unexpected {shown()} after '{if fold { ">" } else { "|" }}'") }
+            at += 1
+        }
+        blanks()
+        if peek() == 35 { if !gap(at - 1) { throw bad("a comment needs a blank before it") }; while at < n && peek() != 10 { at += 1 } }
+        if at < n && peek() != 10 { throw bad("expected the end of the line, found {shown()}") }
+        at += 1
+        if indent < 0 {
+            // that of the first line with text
+            int i = at
+            int most = 0
+            while true {
+                int from = i
+                while byte(i) == 32 { i += 1 }
+                if byte(i) == 10 { most = max(most, i - from); i += 1; continue }
+                indent = i - from
+                if byte(i) < 0 { indent = max(indent, most) } else if most > indent && indent > parent { at = i; throw bad("an empty line above has more blanks than this one") }
+                break
+            }
+            if indent <= parent { indent = parent + 1 }
+        }
+        List<string> lines = []
+        while at < n {
+            line_start = at
+            int from = at
+            while peek() == 32 && at - from < indent { at += 1 }
+            int c = at - from
+            if peek() == 10 { lines.push(""); at += 1; continue }
+            if at >= n { if c > 0 { lines.push("") }; break }
+            if c < indent || c == 0 && marker(at) { at = from; break }
+            int start = at
+            while at < n && peek() != 10 { at += 1 }
+            lines.push(s.byte_slice(start, at))
+            at += 1
+        }
+        if at > n { at = n }
+        line_start = at
+        next_line(true)
+        int last = lines.len()
+        while last > 0 && lines[last - 1] == "" { last -= 1 }
+        List<string> out = []
+        if fold {
+            fn(string) -> bool deep = l -> l.starts_with(" ") || l.starts_with("\t")
+            int empty = 0
+            for i in 0..last {
+                string l = lines[i]
+                if l == "" { empty += 1; continue }
+                if i > empty {
+                    // (the line before the empty ones)
+                    string before = lines[i - empty - 1]
+                    if deep(l) || deep(before) { out.push("\n".repeat(empty + 1)) } else { out.push(if empty == 0 { " " } else { "\n".repeat(empty) }) }
+                } else { out.push("\n".repeat(empty)) }
+                out.push(l)
+                empty = 0
+            }
+        } else { out.push(lines.slice(0, last).join("\n")) }
+        if last > 0 && chomp >= 0 { out.push("\n") }
+        if chomp > 0 { out.push("\n".repeat(lines.len() - last)) }
+        return out.join("")
+    }
+
+    // blanks, comments and line ends between the parts of [..] and \{..\}
+    void flow_space() throws {
+        while true {
+            blanks()
+            if peek() == 35 && gap(at - 1) { while at < n && peek() != 10 { at += 1 } }
+            if peek() != 10 { return }
+            at += 1
+            line_start = at
+            if marker(at) { throw bad("a list or object has no end before the next document") }
+        }
+    }
+
+    Json flow() throws {
+        depth += 1
+        if depth > 500 { throw bad("too many levels") }
+        defer depth -= 1
+        depth_flow += 1
+        defer depth_flow -= 1
+        bool obj = peek() == 123
+        int close = if obj { 125 } else { 93 }
+        at += 1
+        List<Json> xs = []
+        Map<string, Json> m = {}
+        while true {
+            flow_space()
+            if peek() == close { at += 1; return if obj { JObj(m) } else { JArr(xs) } }
+            if peek() < 0 { throw bad("missing '{chr(close)}' at the end of the text") }
+            if peek() == 44 { throw bad("expected a value, found ','") }
+            bool ask = peek() == 63 && gap(at + 1)
+            if ask { at += 1; flow_space() }
+            // a quoted or closed key may have its `:` right behind it
+            int first = peek()
+            int line = line_start
+            Json k = if first == 58 && (gap(at + 1) || flow_sign(at + 1)) || ask && (first == 44 || first == close) { JNull } else { flow_value(obj || ask) }
+            bool tight = first == 34 || first == 39 || first == 91 || first == 123
+            flow_space()
+            if peek() == 58 && (tight || gap(at + 1) || flow_sign(at + 1)) {
+                if !obj && !ask && line != line_start { throw bad("a key in a list must stand on one line") }
+                at += 1
+                flow_space()
+                Json v = if peek() == 44 || peek() == close { JNull } else { flow_value(false) }
+                if obj {
+                    string key = as_key(k)
+                    if m.has(key) { throw bad("the key '{key}' is there twice") }
+                    m[key] = v
+                } else { xs.push(JObj({as_key(k): v})) }
+                flow_space()
+            } else if obj { m[as_key(k)] = JNull } else if ask { xs.push(JObj({as_key(k): JNull})) } else { xs.push(k) }
+            if peek() == 44 { at += 1 } else if peek() != close { throw bad("expected ',' or '{chr(close)}', found {shown()}") }
+        }
+        return JNull
+    }
+
+    // `name`: it stands for a key, whose text stays as it is
+    Json flow_value(bool name) throws {
+        string anchor = ""
+        string tag = ""
+        while peek() == 38 || peek() == 33 {
+            if peek() == 38 { anchor = word() } else { tag = word() }
+            flow_space()
+        }
+        int b = peek()
+        Json j = JNull
+        if b == 42 { return alias() }
+        if b == 91 || b == 123 { j = flow() }
+        else if b == 34 || b == 39 { j = scalar(quoted(-1), tag, false) }
+        else if b == 44 || b == 93 || b == 125 || b == 58 && (gap(at + 1) || flow_sign(at + 1)) { j = scalar("", tag, true) }
+        else {
+            string t = plain(-1, true)
+            // (is it a key of a list's pair?)
+            int i = at
+            while byte(i) == 32 { i += 1 }
+            j = if name || byte(i) == 58 { JStr(t) } else { scalar(t, tag, true) }
+        }
+        return keep(anchor, j)
+    }
+}
+
+// A scalar without quotes: null, true, false, a number, or text.
+Json __yaml_value(string t) {
+    if t == "" || t == "~" || t == "null" || t == "Null" || t == "NULL" { return JNull }
+    if t == "true" || t == "True" || t == "TRUE" { return JBool(true) }
+    if t == "false" || t == "False" || t == "FALSE" { return JBool(false) }
+    int n = t.byte_len()
+    int i = 0
+    int b = t.byte_at(0)
+    if b == 45 || b == 43 { i = 1 } else if b != 46 && (b < 48 || b > 57) { return JStr(t) }
+    string w = t.byte_slice(i, n)
+    if w == ".inf" || w == ".Inf" || w == ".INF" { return JFloat(if b == 45 { -1.0 / 0.0 } else { 1.0 / 0.0 }) }
+    if t == ".nan" || t == ".NaN" || t == ".NAN" { return JFloat(0.0 / 0.0) }
+    if n > 2 && b == 48 && (t.byte_at(1) == 120 || t.byte_at(1) == 111) {
+        int base = if t.byte_at(1) == 120 { 16 } else { 8 }
+        int v = 0
+        for k in 2..n {
+            int d = __hex_digit(t.byte_at(k))
+            if d < 0 || d >= base || v > (MAX_INT - d) / base { return JStr(t) }
+            v = v * base + d
+        }
+        return JInt(v)
+    }
+    int digits = 0
+    bool whole = true
+    while i < n && t.byte_at(i) >= 48 && t.byte_at(i) <= 57 { i += 1; digits += 1 }
+    if i < n && t.byte_at(i) == 46 {
+        whole = false
+        i += 1
+        while i < n && t.byte_at(i) >= 48 && t.byte_at(i) <= 57 { i += 1; digits += 1 }
+    }
+    if digits == 0 { return JStr(t) }
+    if i < n && (t.byte_at(i) == 101 || t.byte_at(i) == 69) {
+        whole = false
+        i += 1
+        if i < n && (t.byte_at(i) == 45 || t.byte_at(i) == 43) { i += 1 }
+        int from = i
+        while i < n && t.byte_at(i) >= 48 && t.byte_at(i) <= 57 { i += 1 }
+        if i == from { return JStr(t) }
+    }
+    if i < n { return JStr(t) }
+    string num = if b == 43 { t.slice_from(1) } else { t }
+    if whole { match parse_int(num) { Some(v) => { return JInt(v) }, None => {} } }
+    if num.ends_with(".") { num = num + "0" }
+    num = num.replace(".e", ".0e").replace(".E", ".0E")
+    if num.starts_with(".") { num = "0" + num } else if num.starts_with("-.") { num = "-0" + num.slice_from(1) }
+    return match parse_float(num) { Some(v) => JFloat(v), None => JStr(t) }
+}
+
+class __YamlOut {
+    List<string> out = []
+
+    // `top`: at the start of a line that is already indented
+    void node(Json j, int indent, bool top) {
+        string pad = " ".repeat(indent)
+        match j {
+            JObj(m) => {
+                if m.len() == 0 { out.push(if top { "\{\}\n" } else { " \{\}\n" }); return }
+                if !top { out.push("\n") }
+                bool first = top
+                for k, v in m {
+                    if !first { out.push(pad) }
+                    first = false
+                    out.push(text(k, -1) + ":")
+                    match v {
+                        JArr(xs) => { if xs.len() > 0 { out.push("\n"); items(xs, indent) } else { out.push(" []\n") } },
+                        _ => node(v, indent + 2, false)
+                    }
+                }
+            },
+            JArr(xs) => {
+                if xs.len() == 0 { out.push(if top { "[]\n" } else { " []\n" }); return }
+                if top { out.push("- "); node(xs[0], indent + 2, true); items(xs.slice(1, xs.len()), indent) } else { out.push("\n"); items(xs, indent) }
+            },
+            _ => out.push((if top { "" } else { " " }) + scalar(j, indent) + "\n")
+        }
+    }
+    void items(List<Json> xs, int indent) {
+        for x in xs {
+            out.push(" ".repeat(indent) + "- ")
+            node(x, indent + 2, true)
+        }
+    }
+    string scalar(Json j, int indent) {
+        return match j {
+            JStr(s) => text(s, indent),
+            JFloat(f) => if f != f { ".nan" } else if f == 1.0 / 0.0 { ".inf" } else if f == -1.0 / 0.0 { "-.inf" } else { str(f) },
+            _ => j.to_string()
+        }
+    }
+    // text as it is where that reads back as the same text, lines with `|`, else in quotes;
+    // `indent` below 0: a key
+    string text(string s, int indent) {
+        if s == "" { return "\"\"" }
+        bool control = false
+        for i in 0..s.byte_len() { int b = s.byte_at(i); if b < 32 && b != 10 || b == 127 { control = true } }
+        if indent >= 0 && !control && s.contains("\n") && !s.starts_with(" ") && !s.starts_with("\n") && s.trim() != "" {
+            string body = s
+            string chomp = "-"
+            if body.ends_with("\n") { body = body.substr(0, body.len() - 1); chomp = "" }
+            if !body.ends_with("\n") {
+                string pad = " ".repeat(max(indent, 2))
+                return "|{chomp}\n" + body.split("\n").map(l -> if l == "" { "" } else { pad + l }).join("\n")
+            }
+        }
+        bool plain = !control && !s.contains("\n") && s.trim() == s && !s.contains(": ") && !s.contains(" #") && !s.ends_with(":")
+        if plain {
+            int b = s.byte_at(0)
+            plain = b >= 48 && b <= 57 || b >= 65 && b <= 90 || b >= 97 && b <= 122 || b >= 128 || b == 47 || b == 95 || b == 40 || b == 46 && !s.starts_with("...")
+        }
+        // words other readers take for something else, and what looks like a number or a time
+        if plain { plain = __yaml_value(s).is_str() && !["yes", "no", "on", "off", "y", "n"].contains(s.lower()) && !(s.byte_at(0) >= 48 && s.byte_at(0) <= 57 && (s.contains(":") || s.contains("-") || s.contains("_"))) }
+        return if plain { s } else { __json_quote(s) }
+    }
+}

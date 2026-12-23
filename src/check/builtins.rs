@@ -51,6 +51,7 @@ pub const TABLE: &[Entry] = &[
     ("byte_slice", "firefly_str_byte_slice", "s,i,i->s", true, true),
     ("starts_with", "firefly_str_starts_with", "s,s->b", false, true),
     ("ends_with", "firefly_str_ends_with", "s,s->b", false, true),
+    ("byte_find", "firefly_str_byte_find", "s,s,i->i", false, true),
     ("find_from", "firefly_str_find", "s,s,i->i", false, true),
     ("upper", "firefly_str_upper", "s->s", false, true),
     ("lower", "firefly_str_lower", "s->s", false, true),

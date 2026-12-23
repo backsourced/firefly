@@ -479,6 +479,36 @@ impl string {
     int find(self, string sub) { return self.find_from(sub, 0) }
     bool contains(self, string sub) { return self.find_from(sub, 0) >= 0 }
     List<string> chars(self) { return self.split("") }
+    /// Is it well-formed UTF-8? (Text read from files or the network can hold any bytes.)
+    bool is_utf8(self) {
+        int n = self.byte_len()
+        int i = 0
+        while i < n {
+            int b = self.byte_at(i)
+            i += 1
+            if b < 128 { continue }
+            int more = if b >= 194 && b < 224 { 1 } else if b >= 224 && b < 240 { 2 } else if b >= 240 && b < 245 { 3 } else { 0 }
+            if more == 0 || i + more > n { return false }
+            int c = self.byte_at(i)
+            if b == 224 && c < 160 || b == 237 && c > 159 || b == 240 && c < 144 || b == 244 && c > 143 { return false }
+            for k in 0..more { if self.byte_at(i + k) / 64 != 2 { return false } }
+            i += more
+        }
+        return true
+    }
+    /// The parts between blanks, tabs and line ends.
+    List<string> words(self) {
+        List<string> out = List<string>()
+        int from = -1
+        int n = self.byte_len()
+        for i in 0..n {
+            int b = self.byte_at(i)
+            bool gap = b == 32 || b >= 9 && b <= 13
+            if gap && from >= 0 { out.push(self.byte_slice(from, i)); from = -1 } else if !gap && from < 0 { from = i }
+        }
+        if from >= 0 { out.push(self.byte_slice(from, n)) }
+        return out
+    }
     /// The lines, without their line ends (`\n` or `\r\n`). A line end at the very end of the
     /// text does not start another line.
     List<string> lines(self) {

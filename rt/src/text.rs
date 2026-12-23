@@ -302,6 +302,14 @@ crate::rt_functions! { table_text;
         }
         rt_error(line, &format!("substring range {a}..{b} is out of bounds for a string of length {}", char_len(s)))
     }
+    // the place of `sub` in bytes, from the byte `from` on
+    fn firefly_str_byte_find(s: i64, sub: i64, from: i64) -> i64 {
+        let from = from.max(0) as usize;
+        if from > bytes(s).len() {
+            return -1;
+        }
+        find_sub(bytes(s), bytes(sub), from).map_or(-1, |i| i as i64)
+    }
     fn firefly_str_find(s: i64, sub: i64, from: i64) -> i64 {
         let Some(from) = byte_offset(s, from.max(0) as usize) else { return -1 };
         match find_sub(bytes(s), bytes(sub), from) {

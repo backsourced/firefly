@@ -544,6 +544,14 @@ i64 firefly_str_substr(i64 s, i64 a, i64 b, i64 line) {
     size_t n;
     return ff_mk_str(ff_bytes(s, &n) + x, y - x);
 }
+i64 firefly_str_byte_find(i64 s, i64 sub, i64 from) {
+    size_t n, m;
+    const u8 *a = ff_bytes(s, &n), *b = ff_bytes(sub, &m);
+    size_t i = from < 0 ? 0 : (size_t)from;
+    for (; i + m <= n; i++)
+        if (memcmp(a + i, b, m) == 0) return (i64)i;
+    return -1;
+}
 i64 firefly_str_find(i64 s, i64 sub, i64 from) {
     size_t hn, nn, at;
     const u8 *h = ff_bytes(s, &hn), *nd = ff_bytes(sub, &nn);

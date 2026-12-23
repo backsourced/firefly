@@ -1,0 +1,139 @@
+{
+  "name": "shop",
+  "version": "1.2.3",
+  "country": "no",
+  "replicas": 3,
+  "ratio": 0.5,
+  "on_error": null,
+  "base": {
+    "image": "app:latest",
+    "env": {
+      "MODE": "prod",
+      "a b": [
+        1,
+        2
+      ]
+    }
+  },
+  "services": [
+    {
+      "name": "web",
+      "command": [
+        "run",
+        "--port",
+        80
+      ],
+      "image": "app:latest",
+      "env": {
+        "MODE": "prod",
+        "a b": [
+          1,
+          2
+        ]
+      }
+    },
+    {
+      "name": "db",
+      "note": "two lines make one\nand a new one",
+      "script": "if x:\n  y\n"
+    }
+  ]
+}
+App { name: "shop", version: "1.2.3", country: "no", replicas: 3, ratio: 0.5, on_error: null, services: [Item { name: "web", image: "app:latest", script: "" }, Item { name: "db", image: "none", script: "if x:\n  y\n" }] }
+name: shop
+version: 1.2.3
+country: "no"
+replicas: 3
+ratio: 0.5
+on_error: null
+base:
+  image: app:latest
+  env:
+    MODE: prod
+    a b:
+    - 1
+    - 2
+services:
+- name: web
+  command:
+  - run
+  - "--port"
+  - 80
+  image: app:latest
+  env:
+    MODE: prod
+    a b:
+    - 1
+    - 2
+- name: db
+  note: |-
+    two lines make one
+    and a new one
+  script: |
+    if x:
+      y
+
+true
+a:
+- "yes"
+- "12"
+- "1.5"
+- "null"
+- ""
+- " x"
+- "x "
+- "a: b"
+- "a #b"
+- "- x"
+- "# c"
+- "12:30"
+- "2026-01-01"
+- "tab\t"
+- "\u0001"
+- |-
+  l1
+  l2
+- |
+  l1
+
+  l2
+- "\n"
+- "x\n\n"
+- " a\nb"
+- "'"
+- "\""
+- é
+- "true"
+- "@x"
+- "a:"
+e: {}
+l: []
+"n": null
+nn:
+- - 1
+  - - 2
+- x:
+    "y": 1
+- []
+- {}
+"key: 1": 1.0
+"": 2
+
+true
+42 null x
+ [{"a":1}, ["b"]]
+line 2: `name: value` does not belong here (check the indentation of the lines above)
+line 1: an object can't start on this line
+line 1: expected ',' or ']', found the end of the text
+line 1: the text has no closing "
+line 2: this does not belong to what is above it (check the indentation)
+line 2: the key 'a' is there twice (above this line)
+line 2: a tab can't be used to indent: use blanks
+line 1: there is no anchor '&x' before this
+the text holds 2 YAML documents: use yaml_parse_all
+line 1: unknown escape \q in text (for a backslash write \\, or use '...')
+line 1: a value can't start with '@' (put it in quotes)
+line 3: this does not belong to what is above it (check the indentation)
+line 1: expected ',' or '}', found the end of the text
+line 2: `name: value` does not belong here (check the indentation of the lines above)
+line 6: the aliases make the document too large
