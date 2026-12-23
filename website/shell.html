@@ -280,25 +280,28 @@ function ink(bar){                  // the line under the chosen button
   const put=()=>{const b=bar.querySelector('[aria-selected=true],[aria-pressed=true]');if(b&&b.offsetWidth)i.style.transform=`translate(${b.offsetLeft}px,${b.offsetTop+b.offsetHeight-2}px) scaleX(${b.offsetWidth})`};
   put();new ResizeObserver(()=>{i.classList.remove('go');put()}).observe(bar);return()=>{i.classList.add('go');put()}}
 const phone=matchMedia('(max-width:959px)');
-// ---- sounds: deep, dry taps made by sounds.py, one every 0.3 s in this order
-const SOUNDS=['press0','press1','press2','press3','press4','press5','open','close','on','off','done','tick'];
+// ---- sounds: crisp clicks made by sounds.py, one every 0.3 s in this order
+const SOUNDS=['press0','press1','press2','press3','press4','press5','up0','up1','up2','open','close','on','off','done','tick'];
 const sb=$('#sound');let sound=keep.get('firefly-sound')!=='off',ac=null,taps=null,last=0;
-const fetchTaps=()=>taps??=fetch('sounds.flac').then(r=>{if(!r.ok)throw 0;return r.arrayBuffer()}).then(b=>new OfflineAudioContext(1,1,44100).decodeAudioData(b)).then(b=>taps=b).catch(()=>{taps=null});
+const fetchTaps=()=>taps??=fetch('sounds.flac?click').then(r=>{if(!r.ok)throw 0;return r.arrayBuffer()}).then(b=>new OfflineAudioContext(1,1,44100).decodeAudioData(b)).then(b=>taps=b).catch(()=>{taps=null});
 function play(name,vol=1){
   if(!sound)return;if(!ac){const C=window.AudioContext||window.webkitAudioContext;if(!C)return;ac=new C({latencyHint:'interactive'})}
   if(ac.state!=='running')ac.resume();
   if(!(taps instanceof AudioBuffer)){fetchTaps().then(ok=>ok&&play(name,vol));return}
-  if(name==='press')name+=last=(last+1+Math.floor(Math.random()*5))%6;      // never the same tap twice in a row
+  if(name==='press')name+=last=(last+1+Math.floor(Math.random()*5))%6;      // never the same click twice in a row
+  if(name==='up')name+=Math.floor(Math.random()*3);
   const s=ac.createBufferSource(),g=ac.createGain();s.buffer=taps;g.gain.value=vol;s.connect(g).connect(ac.destination);s.start(0,SOUNDS.indexOf(name)*.3,.295)}
-const tap=()=>play('press');
+// a press clicks, and letting go clicks softly; two-part sounds are complete in themselves
+const single=n=>/^(press|open|close)$/.test(n),full=n=>{play(n);if(single(n))setTimeout(()=>play('up'),75)},tap=()=>full('press');
 // which sound fits what was pressed
 function soundOf(e){const b=e.target.closest?.('a,button,summary,.k,.w');if(!b)return null;
   if(b===sb)return'off';if(b.matches('.copy'))return'done';if(b.matches('.did'))return b.textContent==='Undo'?'close':'done';
   if(b.matches('summary'))return b.parentNode.open&&!b.parentNode.classList.contains('shut')?'close':'open';
   if(b.hasAttribute('aria-expanded'))return b.getAttribute('aria-expanded')==='true'?'close':'open';return'press'}
-let finger=false;
-addEventListener('pointerdown',e=>{finger=e.pointerType==='touch';const n=soundOf(e);if(!finger&&!e.button&&n&&!e.target.matches('input'))play(n)},true);
-addEventListener('click',e=>{const n=soundOf(e);if((finger||!e.detail)&&e.isTrusted&&n&&!e.target.closest('.k'))play(n)},true);      // fingers and the keyboard
+let finger=false,down=false;
+addEventListener('pointerdown',e=>{finger=e.pointerType==='touch';const n=soundOf(e);if(!finger&&!e.button&&n&&!e.target.matches('input')){play(n);down=single(n)}},true);
+for(const ev of ['pointerup','pointercancel'])addEventListener(ev,()=>{if(down){down=false;play('up')}},true);
+addEventListener('click',e=>{const n=soundOf(e);if((finger||!e.detail)&&e.isTrusted&&n&&!e.target.closest('.k'))full(n)},true);      // fingers and the keyboard
 addEventListener('keydown',e=>{if(e.target.matches?.('input')&&!e.repeat&&(e.key.length===1||e.key==='Backspace')&&!e.ctrlKey&&!e.metaKey)play('tick')},true);   // typing in a field
 const tell=()=>document.querySelectorAll('.live iframe').forEach(f=>f.contentWindow?.postMessage({sound},location.origin));
 for(const ev of ['pointerup','keydown'])addEventListener(ev,tell,{once:true});   // browsers allow sound only after the first press
