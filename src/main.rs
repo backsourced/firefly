@@ -21,6 +21,8 @@ mod parser;
 mod project;
 mod prune;
 mod repl;
+mod packages;
+mod semver;
 mod testing;
 mod tools;
 mod coverage;
@@ -92,9 +94,11 @@ projects
   new --app <name>          component UI app (desktop window; web page with --target wasm)
   new --game <name>         2D game on the GPU engine
   dev [--port N]            web project: build the client to wasm, run the server, rebuild on changes
-  add <name> [path|git:url[#rev]]  add a dependency (name alone: look it up in the registry)
-  install                   fetch dependencies (honours firefly.lock)   update [name]   move to newest versions
-  search <term>             search the package registry (FIREFLY_REGISTRY)
+  add <name>[@version]      use a package (or: add <name> <path>, add <name> git:<url>[#tag])
+  remove <name>             stop using it       install [--locked]   fetch what firefly.toml says
+  update [name]             newer versions      outdated, tree       what is out, what needs what
+  search <word>             find packages       publish [--dry-run]  announce this package's version
+  audit                     known security holes in what is used    sbom [-o file]  bill of materials
   test [files] [--filter T] run the `test \"name\"` blocks (`firefly test --help`)
   bench [files]             measure the `bench \"name\"` blocks (`firefly bench --help`)
   clean                     remove build output
@@ -121,6 +125,13 @@ fn entry(arg: Option<&String>) -> Result<PathBuf, String> {
     match arg {
         Some(a) => Ok(PathBuf::from(a)),
         None => project::project_main(Path::new(".")),
+    }
+}
+
+fn done(r: Result<(), String>) -> ExitCode {
+    match r {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => fail(e),
     }
 }
 
@@ -539,45 +550,25 @@ fn main() -> ExitCode {
                 Err(e) => fail(e),
             }
         }
-        "add" if rest.len() == 1 => match (project::find_project(Path::new(".")), project::registry_lookup(&rest[0])) {
-            (Some((root, _)), Ok(spec)) => match project::add_dep(&root, &rest[0], &spec) {
-                Ok(()) => {
-                    println!("added {} ({spec}); run `firefly install`", rest[0]);
-                    ExitCode::SUCCESS
-                }
-                Err(e) => fail(e),
-            },
-            (None, _) => fail("not inside a project"),
-            (_, Err(e)) => fail(e),
-        },
-        "search" if rest.len() == 1 => match project::registry_search(&rest[0]) {
-            Ok(()) => ExitCode::SUCCESS,
+        "add" => done(packages::add(rest)),
+        "remove" if rest.len() == 1 => done(packages::remove(&rest[0])),
+        "install" => done(packages::install_command(rest, false)),
+        "update" => done(packages::install_command(rest, true)),
+        "outdated" => done(packages::outdated()),
+        "tree" => done(packages::show_tree()),
+        "search" if rest.len() == 1 => done(packages::search(&rest[0])),
+        "sbom" => done(packages::sbom(rest)),
+        "check-list" => done(packages::check_list(rest)),
+        "audit" => match packages::audit() {
+            Ok(true) => ExitCode::SUCCESS,
+            Ok(false) => ExitCode::FAILURE,
             Err(e) => fail(e),
         },
-        "update" => match project::find_project(Path::new(".")) {
-            Some((root, m)) => match project::install_with(&root, &m, true, rest.first().map(|s| s.as_str())) {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(e) => fail(e),
-            },
-            None => fail("not inside a project (no firefly.toml)"),
-        },
-        "add" if rest.len() == 2 => match project::find_project(Path::new(".")) {
-            Some((root, _)) => match project::add_dep(&root, &rest[0], &rest[1]) {
-                Ok(()) => {
-                    println!("added {}", rest[0]);
-                    ExitCode::SUCCESS
-                }
-                Err(e) => fail(e),
-            },
-            None => fail("not inside a project"),
-        },
-        "install" => match project::find_project(Path::new(".")) {
-            Some((root, m)) => match project::install(&root, &m) {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(e) => fail(e),
-            },
-            None => fail("not inside a project (no firefly.toml)"),
-        },
+        "publish" if rest.iter().any(|a| a == "--help" || a == "-h") => {
+            print!("{}", packages::PUBLISH_HELP);
+            ExitCode::SUCCESS
+        }
+        "publish" => done(packages::publish(rest)),
         "test" => testing::test(rest).unwrap_or_else(fail),
         "bench" => testing::bench(rest).unwrap_or_else(fail),
         "__run-tests" | "__run-whole" if rest.len() == 1 => {

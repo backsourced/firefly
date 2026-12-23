@@ -790,11 +790,12 @@ post_json("/api/todos", to_json(NewTodo(draft)), resp -> reload())
 firefly new myapp        # scaffolds firefly.toml, src/main.ffx, src/lib.ffx, tests/
 cd myapp
 firefly run              # runs the project's main
-firefly add mylib ../mylib          # or  git:https://host/mylib.git#v1.2  (tag, branch or commit)
-firefly add mathx        # a name alone is looked up in the package registry
-firefly search plot      # search the registry
-firefly install          # fetch dependencies, pinned to the commits in firefly.lock
-firefly update [name]    # move git dependencies to their newest commit and rewrite firefly.lock
+firefly add money        # use a package from the public list; see docs/packages.md
+firefly add mylib ../mylib          # or a folder, or git:https://host/mylib.git#v1.2
+firefly search plot      # find packages
+firefly update [name]    # move to newer versions, within what firefly.toml accepts
+firefly audit            # known security holes in the packages used
+firefly publish          # announce your own package
 firefly test             # runs the tests; see docs/testing.md
 firefly bench            # measures the benchmarks
 firefly build -o myapp   # native build (writes build/myapp)
@@ -811,9 +812,9 @@ with the default C backend (e.g. 6.3 MB for `examples/physics.ffx`, 0.45 MB afte
 versus 77 MB for the old compiler-plus-source form). Without a C compiler it falls back to that
 old form automatically and says so; `--embed-compiler` asks for it explicitly.
 
-The **package registry** is any git repository holding an `index.txt` of
-`name = git:<url>  # description` lines; point Firefly at it with `FIREFLY_REGISTRY=<url or path>`
-or `registry = "<url>"` in `~/.firefly/config`. There is no central hosted registry.
+**Packages** come from the authors' own git repositories; a public list says which versions there
+are and what their files must hash to. How versions are chosen, `firefly.lock`, publishing and lists
+of your own: [docs/packages.md](docs/packages.md).
 
 **Editor support**: `firefly lsp` is a Language Server (live errors — every error, not just the
 first —, hover with signatures and `///` docs, completion, go to definition including into the

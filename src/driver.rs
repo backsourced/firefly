@@ -682,6 +682,7 @@ fn quietly<T>(f: impl FnOnce() -> T) -> std::thread::Result<T> {
 
 /// Compile a file on disk (searching the enclosing project's source/dependency directories).
 pub fn compile_file(path: &Path) -> Result<hir::Program, String> {
+    crate::packages::ensure(path).map_err(|e| format!("error: {e}"))?;
     let (key, src, fs) = open_file(path)?;
     compile(&key, src, &fs)
 }

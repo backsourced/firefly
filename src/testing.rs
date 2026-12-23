@@ -710,6 +710,9 @@ pub fn test(args: &[String]) -> Result<ExitCode, String> {
     }
     let o = options(args, false)?;
     let files = find(&o, false)?;
+    if let Some(f) = files.first() {
+        crate::packages::ensure(&f.path)?;
+    }
     if files.is_empty() {
         println!("{}", if o.filter.is_empty() { "no tests found: write `test \"name\" { ... }` blocks in tests/NAME.ffx or next to the code" } else { "no test has such a name" });
         return Ok(if o.filter.is_empty() { ExitCode::SUCCESS } else { ExitCode::FAILURE });

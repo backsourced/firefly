@@ -1,16 +1,24 @@
-//! Projects: `firefly.toml`, dependencies, scaffolding and the test runner.
+//! Projects: `firefly.toml`, where dependencies are found (packages.rs fetches them), templates
+//! for new projects.
 
 use crate::driver;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 
 #[derive(Default, Clone, Debug)]
 pub struct Manifest {
     pub name: String,
     pub version: String,
     pub main: String,
-    /// (name, spec) where spec is a relative path or `git:<url>`
+    pub description: String,
+    pub license: String,
+    pub repository: String,
+    /// the oldest Firefly it works with
+    pub firefly: String,
+    /// (name, spec) where spec is a version requirement (`^1.2`), a relative path or
+    /// `git:<url>#<rev>`
     pub deps: Vec<(String, String)>,
+    /// the same, for tests and benchmarks only
+    pub dev_deps: Vec<(String, String)>,
 }
 
 /// Strip a `# comment`: a `#` outside quotes that starts the line or follows whitespace
@@ -43,12 +51,17 @@ pub fn parse_manifest(text: &str) -> Result<Manifest, String> {
         let Some((k, v)) = line.split_once('=') else {
             return Err(format!("firefly.toml line {}: expected `key = \"value\"`", n + 1));
         };
-        let (k, v) = (k.trim().to_string(), v.trim().trim_matches('"').to_string());
+        let (k, v) = (k.trim().to_string(), v.trim().trim_matches(['"', '\'']).to_string());
         match (section.as_str(), k.as_str()) {
             ("package", "name") => m.name = v,
             ("package", "version") => m.version = v,
             ("package", "main") => m.main = v,
+            ("package", "description") => m.description = v,
+            ("package", "license" | "licence") => m.license = v,
+            ("package", "repository") => m.repository = v,
+            ("package", "firefly") => m.firefly = v,
             ("dependencies", _) => m.deps.push((k, v)),
+            ("dev-dependencies", _) => m.dev_deps.push((k, v)),
             _ => {}
         }
     }
@@ -73,12 +86,42 @@ pub fn find_project(start: &Path) -> Option<(PathBuf, Manifest)> {
     None
 }
 
-pub fn dep_dir(root: &Path, name: &str, spec: &str) -> PathBuf {
-    if spec.starts_with("git:") {
-        root.join(".firefly").join("deps").join(name)
+/// Is this a dependency on another folder, rather than on something `firefly install` fetches?
+pub fn is_path(spec: &str) -> bool {
+    !spec.starts_with("git:") && crate::semver::Req::parse(spec).is_none()
+}
+
+/// Where the dependency `name` of the project or package in `of` is. What was fetched for the
+/// project in `root` is all in one folder, also what its packages need.
+pub fn dep_dir(root: &Path, of: &Path, name: &str, spec: &str) -> PathBuf {
+    if is_path(spec) {
+        of.join(spec)
     } else {
-        root.join(spec)
+        root.join(".firefly").join("deps").join(name)
     }
+}
+
+/// Every package the project in `root` uses, directly or through another one: name and folder.
+/// The project's own choice of a name comes before that of its packages.
+pub fn reachable(root: &Path, m: &Manifest) -> Vec<(String, PathBuf)> {
+    let mut v: Vec<(String, PathBuf)> = Vec::new();
+    let mut queue: Vec<(PathBuf, Vec<(String, String)>)> = vec![(root.to_path_buf(), m.deps.iter().chain(&m.dev_deps).cloned().collect())];
+    let mut next = 0;
+    while next < queue.len() {
+        let (of, deps) = queue[next].clone();
+        next += 1;
+        for (name, spec) in deps {
+            if v.iter().any(|x| x.0 == name) {
+                continue;
+            }
+            let d = dep_dir(root, &of, &name, &spec);
+            if let Some(m) = std::fs::read_to_string(d.join("firefly.toml")).ok().and_then(|t| parse_manifest(&t).ok()) {
+                queue.push((d.clone(), m.deps));
+            }
+            v.push((name, d));
+        }
+    }
+    v
 }
 
 /// Extra directories searched for `import "name"` after the importing file's own directory.
@@ -87,8 +130,7 @@ pub fn search_dirs(path: &Path) -> Vec<PathBuf> {
     if let Some((root, m)) = find_project(path) {
         v.push(root.join("src"));
         v.push(root.clone());
-        for (name, spec) in &m.deps {
-            let d = dep_dir(&root, name, spec);
+        for (_, d) in reachable(&root, &m) {
             v.push(d.join("src"));
             v.push(d);
         }
@@ -99,24 +141,16 @@ pub fn search_dirs(path: &Path) -> Vec<PathBuf> {
     v
 }
 
-/// Dependencies importable by name (`import mathx`): for every project root among `search`
-/// (the importing project and its dependencies), its `[dependencies]` as (name, directory).
+/// Dependencies importable by name (`import mathx`), as (name, directory). `search`: what
+/// `search_dirs` returned, so the project comes first.
 pub fn packages_in(search: &[PathBuf]) -> Vec<(String, String)> {
-    let mut v: Vec<(String, String)> = Vec::new();
-    for s in search {
-        let Ok(text) = std::fs::read_to_string(s.join("firefly.toml")) else { continue };
-        let Ok(m) = parse_manifest(&text) else { continue };
-        for (name, spec) in &m.deps {
-            let d = dep_dir(s, name, spec);
-            if v.iter().any(|x| &x.0 == name) {
-                continue;
-            }
-            if let Ok(c) = d.canonicalize() {
-                v.push((name.clone(), driver::display_path(&c)));
-            }
-        }
-    }
-    v
+    let Some((root, m)) = search.iter().find_map(|s| {
+        let text = std::fs::read_to_string(s.join("firefly.toml")).ok()?;
+        Some((s, parse_manifest(&text).ok()?))
+    }) else {
+        return vec![];
+    };
+    reachable(root, &m).into_iter().filter_map(|(n, d)| Some((n, driver::display_path(&d.canonicalize().ok()?)))).collect()
 }
 
 pub fn project_main(dir: &Path) -> Result<PathBuf, String> {
@@ -145,7 +179,7 @@ pub fn scaffold(dir: &Path, name: &str) -> Result<(), String> {
         std::fs::create_dir_all(dir.join(sub)).map_err(|e| e.to_string())?;
     }
     let w = |p: &str, c: String| std::fs::write(dir.join(p), c).map_err(|e| e.to_string());
-    w("firefly.toml", format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nmain = \"src/main.ffx\"\n\n[dependencies]\n# mylib = \"../mylib\"\n# other = \"git:https://example.com/other.git\"\n"))?;
+    w("firefly.toml", format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nmain = \"src/main.ffx\"\n\n[dependencies]\n# `firefly add NAME` puts packages here\n"))?;
     w("src/main.ffx", "import lib\n\nprint(lib.greet(\"world\"))\n".to_string())?;
     w("src/lib.ffx", LIB_TEMPLATE.to_string())?;
     w("tests/basic.ffx", TEST_TEMPLATE.to_string())?;
@@ -189,7 +223,7 @@ class App extends Component {
     void add_item() {
         if draft.peek().trim() == "" { return }
         List<Todo> l = items.peek()
-        l.push(new Todo(draft.peek().trim()))
+        l.push(Todo(draft.peek().trim()))
         items.set(l)
         draft.set("")
     }
@@ -213,7 +247,7 @@ class App extends Component {
     }
 }
 
-run_app(new App(), title: "{{TITLE}}", width: 480, height: 560)
+run_app(App(), title: "{{TITLE}}", width: 480, height: 560)
 "#;
 
 const GAME_TEMPLATE: &str = r#"// A 2D game on the GPU engine: `firefly run` plays it; `firefly build` makes an executable;
@@ -246,166 +280,5 @@ class MyGame extends Game {
     }
 }
 
-run_game(new MyGame())
+run_game(MyGame())
 "#;
-
-/// `git:<url>` or `git:<url>#<rev>` (rev = tag, branch or commit).
-fn git_spec(spec: &str) -> Option<(String, Option<String>)> {
-    let rest = spec.strip_prefix("git:")?;
-    match rest.rsplit_once('#') {
-        Some((u, r)) if !r.is_empty() && !r.contains('/') => Some((u.to_string(), Some(r.to_string()))),
-        _ => Some((rest.to_string(), None)),
-    }
-}
-
-fn git(dir: Option<&Path>, args: &[&str]) -> Result<String, String> {
-    let mut c = Command::new("git");
-    if let Some(d) = dir {
-        c.arg("-C").arg(d);
-    }
-    let out = c.args(args).stderr(Stdio::piped()).output().map_err(|e| format!("cannot run git: {e}"))?;
-    if !out.status.success() {
-        return Err(format!("git {} failed: {}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim()));
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
-}
-
-/// `firefly.lock`: exact commits of git dependencies, so builds are reproducible.
-pub fn read_lock(root: &Path) -> std::collections::BTreeMap<String, String> {
-    let mut m = std::collections::BTreeMap::new();
-    if let Ok(t) = std::fs::read_to_string(root.join("firefly.lock")) {
-        for l in t.lines() {
-            let l = l.split('#').next().unwrap_or("").trim();
-            if let Some((k, v)) = l.split_once('=') {
-                m.insert(k.trim().to_string(), v.trim().trim_matches('"').to_string());
-            }
-        }
-    }
-    m
-}
-
-fn write_lock(root: &Path, lock: &std::collections::BTreeMap<String, String>) -> Result<(), String> {
-    let mut t = String::from("# firefly.lock: exact dependency versions (generated by `firefly install`; commit this file)\n");
-    for (k, v) in lock {
-        t.push_str(&format!("{k} = \"{v}\"\n"));
-    }
-    std::fs::write(root.join("firefly.lock"), t).map_err(|e| e.to_string())
-}
-
-/// Fetch dependencies. With `update`, move git dependencies to the newest commit of their
-/// requested revision and rewrite the lock file; otherwise honour the lock file.
-pub fn install(root: &Path, m: &Manifest) -> Result<(), String> {
-    install_with(root, m, false, None)
-}
-
-pub fn install_with(root: &Path, m: &Manifest, update: bool, only: Option<&str>) -> Result<(), String> {
-    let mut lock = read_lock(root);
-    for (name, spec) in &m.deps {
-        let d = dep_dir(root, name, spec);
-        if let Some((url, rev)) = git_spec(spec) {
-            let want_update = update && only.map(|o| o == name).unwrap_or(true);
-            if !d.join(".git").exists() {
-                println!("fetching {name} from {url}");
-                std::fs::create_dir_all(d.parent().unwrap()).map_err(|e| e.to_string())?;
-                let ds = d.to_string_lossy().into_owned();
-                git(None, &["clone", "-q", &url, &ds])?;
-            } else if want_update || !lock.contains_key(name) {
-                println!("updating {name}");
-                git(Some(&d), &["fetch", "-q", "--tags", "origin"])?;
-            }
-            // which commit?
-            let target = match (lock.get(name), want_update) {
-                (Some(c), false) => c.clone(),
-                _ => {
-                    let r = rev.clone().unwrap_or_else(|| "origin/HEAD".to_string());
-                    let r2 = if git(Some(&d), &["rev-parse", "--verify", "-q", &format!("origin/{r}")]).is_ok() { format!("origin/{r}") } else { r };
-                    git(Some(&d), &["rev-parse", &format!("{r2}^{{commit}}")])?
-                }
-            };
-            git(Some(&d), &["checkout", "-q", "--detach", &target])?;
-            println!("  {name} @ {}", &target[..target.len().min(12)]);
-            lock.insert(name.clone(), target);
-        } else if !d.is_dir() {
-            return Err(format!("dependency '{name}': directory {} does not exist", d.display()));
-        } else {
-            println!("{name}: using {}", d.display());
-        }
-    }
-    lock.retain(|k, _| m.deps.iter().any(|(n, s)| n == k && s.starts_with("git:")));
-    write_lock(root, &lock)?;
-    println!("{} dependenc{} ready", m.deps.len(), if m.deps.len() == 1 { "y" } else { "ies" });
-    Ok(())
-}
-
-// ----------------------------------------------------------------- registry
-// A registry is a git repository holding `index.txt` with one `name = git:<url>  # description`
-// line per package. Set it with FIREFLY_REGISTRY=<git url or local path> or a `registry = "..."`
-// line in ~/.firefly/config. `firefly add <name>` resolves names through it.
-
-pub fn registry_url() -> Option<String> {
-    if let Ok(r) = std::env::var("FIREFLY_REGISTRY") {
-        return Some(r);
-    }
-    let home = std::env::var("FIREFLY_HOME").map(PathBuf::from).ok().or_else(|| std::env::var("HOME").ok().map(|h| Path::new(&h).join(".firefly")))?;
-    let t = std::fs::read_to_string(home.join("config")).ok()?;
-    t.lines().find_map(|l| l.trim().strip_prefix("registry").map(|r| r.trim().trim_start_matches('=').trim().trim_matches('"').to_string()))
-}
-
-fn registry_index() -> Result<Vec<(String, String, String)>, String> {
-    let url = registry_url().ok_or("no package registry configured (set FIREFLY_REGISTRY or add `registry = \"<git url>\"` to ~/.firefly/config)")?;
-    let cache = std::env::temp_dir().join("firefly-registry").join(url.replace(['/', ':', '\\'], "_"));
-    if cache.join(".git").exists() {
-        let _ = git(Some(&cache), &["pull", "-q", "--ff-only"]);
-    } else {
-        std::fs::create_dir_all(cache.parent().unwrap()).map_err(|e| e.to_string())?;
-        git(None, &["clone", "-q", "--depth", "1", &url, &cache.to_string_lossy()])?;
-    }
-    let t = std::fs::read_to_string(cache.join("index.txt")).map_err(|_| "the registry has no index.txt".to_string())?;
-    let mut v = Vec::new();
-    for l in t.lines() {
-        let body = strip_comment(l);
-        let desc = l[body.len()..].trim_start_matches('#').trim().to_string();
-        if let Some((k, s)) = body.split_once('=') {
-            v.push((k.trim().to_string(), s.trim().trim_matches('"').to_string(), desc));
-        }
-    }
-    Ok(v)
-}
-
-pub fn registry_lookup(name: &str) -> Result<String, String> {
-    registry_index()?
-        .into_iter()
-        .find(|(n, _, _)| n == name)
-        .map(|(_, s, _)| s)
-        .ok_or_else(|| format!("package '{name}' is not in the registry"))
-}
-
-pub fn registry_search(term: &str) -> Result<(), String> {
-    let t = term.to_lowercase();
-    let mut found = 0;
-    for (n, s, d) in registry_index()? {
-        if n.to_lowercase().contains(&t) || d.to_lowercase().contains(&t) {
-            println!("{n:20} {d}\n{:20} {s}", "");
-            found += 1;
-        }
-    }
-    if found == 0 {
-        println!("no packages match '{term}'");
-    }
-    Ok(())
-}
-
-pub fn add_dep(root: &Path, name: &str, spec: &str) -> Result<(), String> {
-    let f = root.join("firefly.toml");
-    let mut t = std::fs::read_to_string(&f).map_err(|e| e.to_string())?;
-    if !t.contains("[dependencies]") {
-        t.push_str("\n[dependencies]\n");
-    }
-    if !t.ends_with('\n') {
-        t.push('\n');
-    }
-    t.push_str(&format!("{name} = \"{spec}\"\n"));
-    std::fs::write(&f, t).map_err(|e| e.to_string())
-}
-
-// ----------------------------------------------------------------- tests

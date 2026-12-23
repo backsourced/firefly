@@ -1,0 +1,28 @@
+name: check
+on:
+  pull_request:
+    branches: [packages]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0, persist-credentials: false }
+      - name: Only new entries
+        run: |
+          base=$(git merge-base "origin/$GITHUB_BASE_REF" HEAD)
+          git diff --name-status --no-renames "$base" HEAD | tee /tmp/changes
+          if grep -vP '^A\t(packages/[a-z][a-z0-9_]*/[0-9A-Za-z.+-]+\.json|advisories/[0-9A-Za-z._-]+\.json)$' /tmp/changes; then
+            echo "These changes need a maintainer: only new files in packages/ and advisories/ are checked automatically."
+            exit 1
+          fi
+      - name: Install Firefly
+        run: |
+          curl -fsSL -o /tmp/ff.tar.gz https://github.com/backsourced/firefly/releases/latest/download/firefly-linux-x64.tar.gz
+          mkdir /tmp/ff && tar -xzf /tmp/ff.tar.gz -C /tmp/ff --strip-components=1
+      - name: Check the entries
+        run: |
+          exe=$(find /tmp/ff -type f -name firefly | head -1)
+          cut -f2 /tmp/changes | xargs -d '\n' "$exe" check-list .
