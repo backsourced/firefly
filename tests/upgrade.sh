@@ -35,8 +35,8 @@ publish() {
 files() { ls "$T/home/bin" | grep -cv "\.old$"; }   # Windows keeps the program that was running as .old
 fresh() { rm -rf "$T/home"; mkdir -p "$T/home/bin" "$T/home/lib"; cp "$FF$EXE" "$T/home/bin/firefly$EXE"; echo old > "$T/home/lib/core.ffx"; }
 mkdir -p "$T/www"
-python3 -u -m http.server 0 --bind 127.0.0.1 --directory "$T/www" > "$T/srv.log" 2>&1 & SRV=$!
-for _ in $(seq 50); do PORT=$(sed -n 's/.*port \([0-9]*\).*/\1/p' "$T/srv.log" | head -1); [ -n "$PORT" ] && break; sleep 0.1; done
+python3 tests/serve.py 0 "$T/www" > "$T/srv.log" 2>&1 & SRV=$!
+for _ in $(seq 200); do PORT=$(sed -n 's/.*port \([0-9]*\).*/\1/p' "$T/srv.log" | head -1); [ -n "$PORT" ] && break; sleep 0.1; done
 export FIREFLY_UPGRADE_URL=http://127.0.0.1:$PORT
 F=$T/home/bin/firefly
 ver=$("$FF" --version | cut -d' ' -f2)

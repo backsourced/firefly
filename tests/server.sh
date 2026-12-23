@@ -68,8 +68,10 @@ fi
 
 # ---- 4. TLS
 if command -v openssl >/dev/null; then
-  openssl req -x509 -newkey rsa:2048 -nodes -keyout $OUT/key.pem -out $OUT/cert.pem -days 2 -subj "/CN=localhost" \
-    -addext "subjectAltName=DNS:localhost" -addext "basicConstraints=critical,CA:FALSE" 2>/dev/null
+  # a config file, not -addext: with macOS's LibreSSL that repeats an extension of the default config
+  printf '%s\n' '[req]' 'distinguished_name=dn' 'x509_extensions=ext' 'prompt=no' '[dn]' 'CN=localhost' \
+    '[ext]' 'subjectAltName=DNS:localhost' 'basicConstraints=critical,CA:FALSE' >$OUT/cert.cnf
+  openssl req -x509 -newkey rsa:2048 -nodes -keyout $OUT/key.pem -out $OUT/cert.pem -days 2 -config $OUT/cert.cnf 2>/dev/null
   if r=$(CERT=$OUT/cert.pem KEY=$OUT/key.pem FIREFLY_CA_FILE=$OUT/cert.pem timeout 60 $FIREFLY run tests/server/tls.ffx 2>&1) &&
      [ "$r" = "$(printf '200 secure=true\ntrue ["tls echo: hi"]\ntrue\nsecure=true')" ]; then
     ok "HTTPS and wss:// (rustls)"
