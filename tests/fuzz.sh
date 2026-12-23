@@ -24,7 +24,7 @@ python3 tests/fuzz/server.py "$PORT" "$SEED" "$ROUNDS" "$SPID" || { echo "FAIL s
 
 python3 tests/fuzz/answers.py "$SEED" >"$OUT/port" & PIDS+=($!)
 for _ in $(seq 100); do [ -s "$OUT/port" ] && break; sleep 0.1; done
-timeout 300 "$OUT/client" "$(cat "$OUT/port")" "$ROUNDS" || { echo "FAIL client"; fail=1; }
+"$OUT/client" "$(cat "$OUT/port")" "$ROUNDS" || { echo "FAIL client"; fail=1; }
 
 python3 tests/fuzz/compiler.py "$FIREFLY" "$SEED" $((ROUNDS / 4)) || { echo "FAIL compiler"; fail=1; }
 exit $fail

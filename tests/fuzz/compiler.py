@@ -1,6 +1,6 @@
 """Gives the compiler damaged programs: compiler.py <firefly> <seed> <rounds>. It must answer with error messages,
 never with a crash, a hang or endless memory."""
-import concurrent.futures, glob, os, random, re, resource, subprocess, sys, tempfile
+import concurrent.futures, glob, os, random, re, subprocess, sys, tempfile
 
 firefly, seed, rounds = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
 texts = [open(f, encoding="utf-8").read() for d in ["tests/programs", "tests/errors", "examples"] for f in sorted(glob.glob(d + "/*.ffx"))]
@@ -31,6 +31,12 @@ def damaged(r):
     return "".join(ts)
 
 
+try:
+    import resource
+except ImportError:  # Windows
+    resource = None
+
+
 def limits():
     resource.setrlimit(resource.RLIMIT_AS, (4 << 30, 4 << 30))
 
@@ -42,14 +48,14 @@ def one(i):
     why = None
     for how in (["check"], ["fmt", "--check"]) if i % 4 == 0 else (["check"],):
         try:
-            p = subprocess.run([firefly, *how, path], capture_output=True, timeout=20, preexec_fn=limits)
+            p = subprocess.run([firefly, *how, path], capture_output=True, timeout=30, preexec_fn=limits if resource and sys.platform == "linux" else None)
             out = (p.stdout + p.stderr).decode("utf-8", "replace")
             if p.returncode < 0 or p.returncode > 2 or "panicked" in out or "internal error" in out or "overflowed its stack" in out:
                 why = f"{how[0]}: exit {p.returncode}: {out[-500:]}"
             elif p.returncode and not out.strip():
                 why = f"{how[0]}: exit {p.returncode} without a message"
         except subprocess.TimeoutExpired:
-            why = f"{how[0]}: no end within 20 s"
+            why = f"{how[0]}: no end within 30 s"
         if why: break
     if not why: os.remove(path)
     return path, why

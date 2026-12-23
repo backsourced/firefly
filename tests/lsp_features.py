@@ -14,7 +14,7 @@ def send(m):
 def recv():
     h = b""
     while not h.endswith(b"\r\n\r\n"): h += p.stdout.read(1)
-    n = int([l for l in h.decode().split("\r\n") if l.to_lower().startswith("content-length")][0].split(":")[1])
+    n = int([l for l in h.decode().split("\r\n") if l.lower().startswith("content-length")][0].split(":")[1])
     return json.loads(p.stdout.read(n))
 def req(i, method, params):
     send({"jsonrpc":"2.0","id":i,"method":method,"params":params})

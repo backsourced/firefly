@@ -43,8 +43,16 @@ jobs:
           (cd rt && cargo test --release)
       - name: updating itself
         run: bash tests/upgrade.sh
-      - name: C backend
-        run: bash tests/c_backend.sh
+      - name: C backend, tools, packages, damaged input
+        run: |
+          bash tests/c_backend.sh
+          bash tests/tools.sh
+          bash tests/packages.sh
+          bash tests/fuzz.sh
+      - name: language server
+        run: |
+          python3 tests/lsp_features.py
+          python3 tests/lsp_rename.py
       - name: WebAssembly
         env: { PLAYWRIGHT_CORE: /tmp/pw/node_modules/playwright-core, CHROME: /usr/bin/google-chrome }
         run: |
