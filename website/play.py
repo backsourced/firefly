@@ -97,7 +97,7 @@ for f in glob.glob('assets/run/*.wasm'):
 os.makedirs('assets/demo',exist_ok=True)
 for n in ('game','blocks','beat','app'):
     code=open(f'content/demos/{n}.ffx').read(); d=tempfile.mkdtemp()
-    shutil.copy('content/demos/thock.wav',d)
+    shutil.copy('content/demos/pop.wav',d)
     setup=code.index('\ngame.width' if n!='app' else '\nset_theme(')     # the lines that open the window stay as they are
     ms=list(TOK.finditer(code)); al=[]; meth=''; live=set(); depth=0
     for i,m in enumerate(ms):
@@ -116,7 +116,7 @@ for n in ('game','blocks','beat','app'):
     src,vals=swap(code,use); open(d+'/p.ffx','w').write(src+(EXPORT if n!='app' else ''))
     subprocess.run([ff,'build','--target','wasm','p.ffx','-o',n],cwd=d,check=True,stdout=subprocess.DEVNULL)
     for e in ('js','wasm'): shutil.copy(f'{d}/{n}.{e}','assets/demo/'); os.chmod(f'assets/demo/{n}.{e}',0o644)
-    if 'thock.wav' in code: shutil.copy(d+'/thock.wav','assets/demo/')
+    if 'pop.wav' in code: shutil.copy(d+'/pop.wav','assets/demo/')
     open(f'assets/demo/{n}.html','w').write(open('demo.html').read().replace('@NAME@',n).replace('@VALUES@',json.dumps(vals)))
     new['demos'][n]=[[i,kind(ms[i])[0],int(i in live)] for i in use]
     print(n,len(use),'values can be changed,',len(live&set(use)),'while it runs')

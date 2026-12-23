@@ -235,5 +235,3 @@ The code, the documentation and every earlier version are [on GitHub](https://gi
 - **Have an idea?** Open an issue before you write code, and show how the new code would look.
 - **Want to fix something?** The [contributing guide](https://github.com/backsourced/firefly/blob/main/CONTRIBUTING.md) explains how to build and test Firefly and send your change.
 - **Have a Windows, Mac or ARM computer?** Firefly does not fully work there yet. The [platform table](#platforms) says what fails, and fixes are welcome.
-
-The button sound on this site is made from [Mechvibes](https://mechvibes.com) keyboard recordings by Hai Nguyen, layered and adjusted, under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).

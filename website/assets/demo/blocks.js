@@ -14,7 +14,7 @@
 // in-memory file system used when Node's fs is not available or `files` is given),
 // ui ({ root: Element } for GUI programs: where the app is mounted; default #ui-root), wasm (bytes / URL / WebAssembly.Module).
 
-const META = {"wasm":"blocks.wasm","imports":{},"exports":{"set_knob":{"params":["i64","f64"],"ret":null}},"assets":["thock.wav"]};
+const META = {"wasm":"blocks.wasm","imports":{},"exports":{"set_knob":{"params":["i64","f64"],"ret":null}},"assets":["pop.wav"]};
 
 const fireflyUi = null; // the program does not use the UI library
 

@@ -229,8 +229,8 @@ button,.act a{transition:color .15s,background .2s,border-color .2s,transform .1
   <div class="stage"><div class="pick" role="tablist" aria-label="Kind of program"><button role="tab" id="tab-game" aria-controls="show-game" aria-selected="true" tabindex="0">Game</button><button role="tab" id="tab-blocks" aria-controls="show-blocks" aria-selected="false" tabindex="-1">Blocks</button><button role="tab" id="tab-beats" aria-controls="show-beats" aria-selected="false" tabindex="-1">Beats</button><button role="tab" id="tab-app" aria-controls="show-app" aria-selected="false" tabindex="-1">App</button><button role="tab" id="tab-server" aria-controls="show-server" aria-selected="false" tabindex="-1">Server</button><button role="tab" id="tab-script" aria-controls="show-script" aria-selected="false" tabindex="-1">Script</button></div><div class="show" role="tabpanel" id="show-game" aria-labelledby="tab-game"><div class="src"><p>game.ffx<em>Drag an underlined value</em></p><div class="code ff" data-demo="game"><pre><code><em>class</em> <u>Fireflies</u> <em>extends</em> <u>Game</u> {
     <u>Vec2</u>[] flies = <em>new</em> <u>Vec2</u>[<b>40</b>]
     <u>int</u> caught = <b>0</b>
-    <u>Sound</u> thock = <u>Sound</u>.load(<s>"thock.wav"</s>)
-    <u>float</u>[] notes = [<b class="k" data-i="0" data-t="float">0.9</b>, <b class="k" data-i="1" data-t="float">1.0</b>, <b class="k" data-i="2" data-t="float">1.1</b>, <b class="k" data-i="3" data-t="float">1.2</b>, <b class="k" data-i="4" data-t="float">1.3</b>]
+    <u>Sound</u> pop = <u>Sound</u>.load(<s>"pop.wav"</s>)
+    <u>float</u>[] notes = [<b class="k" data-i="0" data-t="float">1.0</b>, <b class="k" data-i="1" data-t="float">1.125</b>, <b class="k" data-i="2" data-t="float">1.333</b>, <b class="k" data-i="3" data-t="float">1.5</b>, <b class="k" data-i="4" data-t="float">1.667</b>]
 
     <u>Vec2</u> somewhere() {
         <em>return</em> <u>Vec2</u>(rand() * <b class="k" data-i="5" data-t="float">480.0</b>, rand() * <b class="k" data-i="6" data-t="float">330.0</b>)
@@ -245,7 +245,7 @@ button,.act a{transition:color .15s,background .2s,border-color .2s,transform .1
             flies[i] = fly + way * <b class="k" data-i="10" data-t="float" data-live="1">28.0</b> * dt
             <em>if</em> fly.distance(mouse.position()) &lt; <b class="k" data-i="11" data-t="float" data-live="1">22.0</b> {
                 caught += <b>1</b>
-                thock.play(<b class="k" data-i="12" data-t="float" data-live="1">0.5</b>, notes[caught % <b>5</b>])
+                pop.play(<b class="k" data-i="12" data-t="float" data-live="1">0.5</b>, notes[caught % <b>5</b>])
                 flies[i] = somewhere()
             }
         }
@@ -278,7 +278,7 @@ game.virtual_height = <b>400</b>
 run_game(game)</code></pre></div></div><div class="res"><div class="live" data-src="demo/game.html" data-label="Fireflies, a small game"></div><p>The program, running in your browser. Catch the fireflies with your pointer.</p></div></div><div class="show" role="tabpanel" id="show-blocks" aria-labelledby="tab-blocks" hidden><div class="src"><p>blocks.ffx<em>Drag an underlined value</em></p><div class="code ff" data-demo="blocks"><pre><code><em>class</em> <u>Blocks</u> <em>extends</em> <u>Game</u> {
     <u>World2D</u> world = <u>World2D</u>()
     <u>Body2D</u>? held = <b>null</b>
-    <u>Sound</u> thock = <u>Sound</u>.load(<s>"thock.wav"</s>)
+    <u>Sound</u> pop = <u>Sound</u>.load(<s>"pop.wav"</s>)
     <u>Color</u>[] colours = [<u>Color</u>::hex(<b class="k" data-i="0" data-t="color">0xFCC440</b>), <u>Color</u>::hex(<b class="k" data-i="1" data-t="color">0xD9A07A</b>), <u>Color</u>::hex(<b class="k" data-i="2" data-t="color">0x8A7060</b>), <u>Color</u>::hex(<b class="k" data-i="3" data-t="color">0xE6D8CC</b>)]
 
     <u>void</u> add_block(<u>Vec2</u> at) {
@@ -298,7 +298,7 @@ run_game(game)</code></pre></div></div><div class="res"><div class="live" data-s
         }
         world.on_begin(c -&gt; {
             <u>float</u> speed = (c.a.velocity - c.b.velocity).length()
-            <em>if</em> speed &gt; <b class="k" data-i="23" data-t="float">60.0</b> { thock.play(min(speed / <b class="k" data-i="24" data-t="float">250.0</b>, <b class="k" data-i="25" data-t="float">1.0</b>), <b class="k" data-i="26" data-t="float">0.85</b> + rand() * <b class="k" data-i="27" data-t="float">0.25</b>) }
+            <em>if</em> speed &gt; <b class="k" data-i="23" data-t="float">60.0</b> { pop.play(min(speed / <b class="k" data-i="24" data-t="float">250.0</b>, <b class="k" data-i="25" data-t="float">1.0</b>), <b class="k" data-i="26" data-t="float">0.85</b> + rand() * <b class="k" data-i="27" data-t="float">0.25</b>) }
         })
     }
     <u>void</u> update(<u>float</u> dt) {
@@ -519,28 +519,32 @@ function ink(bar){                  // the line under the chosen button
   const put=()=>{const b=bar.querySelector('[aria-selected=true],[aria-pressed=true]');if(b&&b.offsetWidth)i.style.transform=`translate(${b.offsetLeft}px,${b.offsetTop+b.offsetHeight-2}px) scaleX(${b.offsetWidth})`};
   put();new ResizeObserver(()=>{i.classList.remove('go');put()}).observe(bar);return()=>{i.classList.add('go');put()}}
 const phone=matchMedia('(max-width:959px)');
-// ---- sounds: recordings of real keyboards (assets/keys/CREDITS.txt). The file holds 8 presses, then 6 releases, 0.24 s apart.
-const sb=$('#sound');let sound=keep.get('firefly-sound')!=='off',ac=null,keys=null,last=[0,0];
-const fetchKeys=()=>keys??=fetch('keys/thock.flac').then(r=>{if(!r.ok)throw 0;return r.arrayBuffer()}).then(b=>new OfflineAudioContext(1,1,44100).decodeAudioData(b)).then(b=>keys=b).catch(()=>{keys=null});
-function key(up,vol=1){
+// ---- sounds: soft pops made by sounds.py, one every 0.6 s in this order. Quick presses climb the scale.
+const SOUNDS=['press0','press1','press2','press3','press4','press5','open','close','on','off','done','tick'];
+const sb=$('#sound');let sound=keep.get('firefly-sound')!=='off',ac=null,pops=null,note=0,lastPress=0;
+const fetchPops=()=>pops??=fetch('sounds.flac').then(r=>{if(!r.ok)throw 0;return r.arrayBuffer()}).then(b=>new OfflineAudioContext(1,1,44100).decodeAudioData(b)).then(b=>pops=b).catch(()=>{pops=null});
+function play(name,vol=1){
   if(!sound)return;if(!ac){const C=window.AudioContext||window.webkitAudioContext;if(!C)return;ac=new C({latencyHint:'interactive'})}
   if(ac.state!=='running')ac.resume();
-  if(!(keys instanceof AudioBuffer)){fetchKeys().then(ok=>ok&&key(up,vol));return}
-  const n=up?6:8,i=last[+up]=(last[+up]+1+Math.floor(Math.random()*(n-1)))%n;      // never the same recording twice in a row
-  const s=ac.createBufferSource(),g=ac.createGain();s.buffer=keys;s.playbackRate.value=.98+Math.random()*.04;g.gain.value=vol*(.9+Math.random()*.1);s.connect(g).connect(ac.destination);s.start(0,(up?8+i:i)*.24,.235)}
-const tap=vol=>{key(false,vol);setTimeout(()=>key(true,vol),85)};
-// it sounds when a button goes down, and again when it comes up
-const keyish=e=>e.target.closest?.('a,button,summary,.k,.w');let down=false,finger=false;
-addEventListener('pointerdown',e=>{finger=e.pointerType==='touch';if(finger||e.button||!keyish(e)||e.target.matches('input'))return;down=true;key(false)},true);
-for(const ev of ['pointerup','pointercancel'])addEventListener(ev,()=>{if(down){down=false;key(true)}},true);
-addEventListener('click',e=>{if((finger||!e.detail)&&e.isTrusted&&keyish(e)&&!e.target.closest('.k'))tap()},true);      // fingers and the keyboard
-for(const[ev,up]of[['keydown',false],['keyup',true]])addEventListener(ev,e=>{if(e.target.matches?.('input')&&!e.repeat&&(e.key.length===1||e.key==='Backspace')&&!e.ctrlKey&&!e.metaKey)key(up,.7)},true);   // typing in a field
+  if(!(pops instanceof AudioBuffer)){fetchPops().then(ok=>ok&&play(name,vol));return}
+  if(name==='press'){const n=performance.now();note=n-lastPress<900?(note+1)%10:0;lastPress=n;name+=note<6?note:10-note}      // up the scale and back down
+  const s=ac.createBufferSource(),g=ac.createGain();s.buffer=pops;g.gain.value=vol;s.connect(g).connect(ac.destination);s.start(0,SOUNDS.indexOf(name)*.6,.59)}
+const tap=()=>play('press');
+// which sound fits what was pressed
+function soundOf(e){const b=e.target.closest?.('a,button,summary,.k,.w');if(!b)return null;
+  if(b===sb)return'off';if(b.matches('.copy'))return'done';if(b.matches('.did'))return b.textContent==='Undo'?'close':'done';
+  if(b.matches('summary'))return b.parentNode.open&&!b.parentNode.classList.contains('shut')?'close':'open';
+  if(b.hasAttribute('aria-expanded'))return b.getAttribute('aria-expanded')==='true'?'close':'open';return'press'}
+let finger=false;
+addEventListener('pointerdown',e=>{finger=e.pointerType==='touch';const n=soundOf(e);if(!finger&&!e.button&&n&&!e.target.matches('input'))play(n)},true);
+addEventListener('click',e=>{const n=soundOf(e);if((finger||!e.detail)&&e.isTrusted&&n&&!e.target.closest('.k'))play(n)},true);      // fingers and the keyboard
+addEventListener('keydown',e=>{if(e.target.matches?.('input')&&!e.repeat&&(e.key.length===1||e.key==='Backspace')&&!e.ctrlKey&&!e.metaKey)play('tick')},true);   // typing in a field
 const tell=()=>document.querySelectorAll('.live iframe').forEach(f=>f.contentWindow?.postMessage({sound},location.origin));
 for(const ev of ['pointerup','keydown'])addEventListener(ev,tell,{once:true});   // browsers allow sound only after the first press
 addEventListener('message',e=>{if(e.origin===location.origin&&e.data?.press)tap()});
 // the speaker button turns sounds on and off
-function setSound(on){sound=on;keep.set('firefly-sound',on?'on':'off');sb.setAttribute('aria-pressed',on);sb.title=on?'Turn sounds off':'Turn sounds on';tell();if(on)fetchKeys()}
-sb.onclick=()=>{setSound(!sound);if(sound){tap();sb.classList.remove('hum');void sb.offsetWidth;sb.classList.add('hum')}};
+function setSound(on){sound=on;keep.set('firefly-sound',on?'on':'off');sb.setAttribute('aria-pressed',on);sb.title=on?'Turn sounds off':'Turn sounds on';tell();if(on)fetchPops()}
+sb.onclick=()=>{setSound(!sound);if(sound){play('on');sb.classList.remove('hum');void sb.offsetWidth;sb.classList.add('hum')}};
 setSound(sound);
 const menu=o=>{if(side.classList.contains('open')===o)return;btn.setAttribute('aria-expanded',o);side.classList.toggle('open',o);
   if(phone.matches)slide(nav,o,v=>nav.classList.toggle('sliding',v));else fly()};
@@ -573,7 +577,7 @@ function nudge(k,n){                // n steps up or down from where the drag be
   const t=k.dataset.t,d=(k.was.split('.')[1]||'').length,size=Math.abs(+k.was),mag=size?10**(Math.floor(Math.log10(size))-1):0;
   const by=t==='int'?Math.max(1,mag):Math.max(10**-d,mag),dec=Math.max(d,by<1?Math.round(-Math.log10(by)):0);
   let v=+k.from+n*by;if(v<0&&k.low)v=0;return setVal(k,t==='int'?Math.round(v):v.toFixed(dec))}
-let lastTick=0;const tick=k=>{const n=performance.now();if(n-lastTick<38)return;lastTick=n;key(false,.55)};
+let lastTick=0;const tick=k=>{const n=performance.now();if(n-lastTick<38)return;lastTick=n;play('tick',.8)};
 function typeIn(k){if(k.firstElementChild)return;const t=k.dataset.t,i=document.createElement('input');
   if(t==='color'){i.type='color';i.value='#'+(+k.val).toString(16).padStart(6,'0');k.append(i);i.oninput=()=>{const v=parseInt(i.value.slice(1),16);k.val=String(v);k.firstChild.data=shape(k,k.val);k.style.setProperty('--c',i.value);k.classList.toggle('mod',k.val!==k.was);k.changed()};
     i.onchange=i.onblur=()=>i.remove();try{i.showPicker()}catch(e){i.click()}return}
