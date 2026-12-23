@@ -4,7 +4,8 @@
 set -euo pipefail
 F=$HOME/.firefly/bin/firefly
 rm -rf try-out; mkdir try-out; cd try-out
-has() { grep -qF -- "$1" || { echo "FAIL: expected '$1'"; exit 1; }; echo "ok   $2"; }
+# (reads everything first: a program still printing to a closed pipe would fail)
+has() { local text; text=$(cat); grep -qF -- "$1" <<<"$text" || { echo "FAIL: expected '$1'"; exit 1; }; echo "ok   $2"; }
 "$F" --version | has "firefly ${EXPECT:-}" "$("$F" --version)"
 printf 'data class Pet { string name\n string hello() { return "Hello from {name}!" } }\nprint(Pet("Rex").hello())\n' > hello.ffx
 "$F" run hello.ffx | has "Hello from Rex!" "firefly run"

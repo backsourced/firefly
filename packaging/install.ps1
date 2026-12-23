@@ -28,24 +28,37 @@
         Expand-Archive -Path $zip -DestinationPath $tmp
         $from = Join-Path $tmp "firefly-windows-x64"
     }
+    # try it before touching an installed version
+    $new = Join-Path $from "bin\firefly.exe"
+    $version = & $new --version
+    if ($LASTEXITCODE -ne 0) { throw "this firefly.exe does not start on this system; nothing was changed" }
     New-Item -ItemType Directory -Force -Path $bin, (Join-Path $home_dir "lib") | Out-Null
     $exe = Join-Path $bin "firefly.exe"
+    $old = $null
     if (Test-Path $exe) {
         # a running program cannot be overwritten, but it can be renamed
         $old = Join-Path $bin "firefly.old"
         Remove-Item -Force -ErrorAction SilentlyContinue $old
         Move-Item -Force $exe $old
     }
-    Copy-Item (Join-Path $from "bin\firefly.exe") $exe
+    try {
+        Copy-Item $new $exe
+    } catch {
+        if ($old) { Move-Item -Force $old $exe }
+        throw
+    }
     Copy-Item (Join-Path $from "lib\*.ffx") (Join-Path $home_dir "lib")
     if ($tmp) { Remove-Item -Recurse -Force $tmp }
-    $version = & $exe --version
-    if ($LASTEXITCODE -ne 0) { throw "the installed firefly did not start" }
-    $path = [Environment]::GetEnvironmentVariable("Path", "User")
+    # the PATH as it is stored: entries such as %USERPROFILE%\bin stay that way
+    $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey("Environment")
+    $path = $key.GetValue("Path", "", [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+    $kind = if ($key.GetValueNames() -contains "Path") { $key.GetValueKind("Path") } else { [Microsoft.Win32.RegistryValueKind]::ExpandString }
     if (-not ("$path" -split ";" | Where-Object { $_ -eq $bin })) {
-        [Environment]::SetEnvironmentVariable("Path", (("$path".TrimEnd(";"), $bin) | Where-Object { $_ }) -join ";", "User")
+        $key.SetValue("Path", ((("$path".TrimEnd(";"), $bin) | Where-Object { $_ }) -join ";"), $kind)
+        [Environment]::SetEnvironmentVariable("FIREFLY_PATH_CHANGED", $null, "User") # tells open programs to look again
         Write-Host "Added $bin to your PATH: open a new terminal to use it."
     }
+    $key.Close()
     # .ffb apps open with firefly when double-clicked
     $cmd = "`"$exe`" `"%1`" %*"
     New-Item -Force -Path "HKCU:\Software\Classes\.ffb" -Value "Firefly.App" | Out-Null

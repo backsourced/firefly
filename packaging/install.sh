@@ -39,12 +39,12 @@ else
     tar -xzf "$tmp/$asset" -C "$tmp"
     # the files are at the top of the archive, or in one folder
     root="$tmp"; [ -d "$tmp/bin" ] || for d in "$tmp"/*/; do if [ -f "$d/bin/firefly" ]; then root="$d"; fi; done
+    chmod +x "$root/bin/firefly"
+    "$root/bin/firefly" --version >/dev/null 2>&1 || die "the downloaded firefly does not start on this system; nothing was changed"
     mkdir -p "$HOME_DIR/bin" "$HOME_DIR/lib"
     cp "$root/bin/firefly" "$HOME_DIR/bin/firefly.new" && mv -f "$HOME_DIR/bin/firefly.new" "$HOME_DIR/bin/firefly"
     if [ -d "$root/lib" ]; then cp "$root"/lib/*.ffx "$HOME_DIR/lib/"; fi
 fi
-chmod +x "$HOME_DIR/bin/firefly"
-"$HOME_DIR/bin/firefly" info >/dev/null 2>&1 || say "warning: the installed firefly did not start"
 say ""
 say "Firefly installed in $HOME_DIR/bin/firefly"
 case ":$PATH:" in

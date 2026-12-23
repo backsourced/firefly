@@ -91,10 +91,28 @@ jobs:
         env:
           FIREFLY_NO_PAUSE: 1
         run: |
+          reg add HKCU\Environment /v Path /t REG_EXPAND_SZ /d "%%USERPROFILE%%\tools" /f
           powershell -Command "Expand-Archive dl\firefly-windows-x64.zip 'a folder'"
           call "a folder\firefly-windows-x64\install.cmd"
       - name: use it
         run: bash packaging/try.sh
+      - name: a broken download leaves the installed Firefly alone
+        run: |
+          d="a folder/firefly-${{ matrix.system }}"; exe=
+          [ "$RUNNER_OS" = Windows ] && exe=.exe
+          mv "$d/bin/firefly$exe" good; echo "not a program" > "$d/bin/firefly$exe"; chmod +x "$d/bin/firefly$exe"
+          if [ "$RUNNER_OS" = Windows ]; then
+            ! powershell -NoProfile -ExecutionPolicy Bypass -File "$d/install.ps1" || exit 1
+          else
+            ! "$d/install.sh" || exit 1
+          fi
+          mv good "$d/bin/firefly$exe"
+          "$HOME/.firefly/bin/firefly" --version
+      - name: the PATH kept its variables and has Firefly
+        if: runner.os == 'Windows'
+        run: |
+          MSYS_NO_PATHCONV=1 reg query 'HKCU\Environment' /v Path | tee path.txt
+          grep -F 'REG_EXPAND_SZ' path.txt | grep -F '%USERPROFILE%\tools;' | grep -F '.firefly\bin'
       - name: needs nothing that Windows does not have
         if: runner.os == 'Windows' && !matrix.run_only
         run: |

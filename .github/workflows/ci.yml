@@ -1,12 +1,10 @@
 # Firefly CI: builds the compiler and runtime and runs the test suites on real Linux, Windows
-# and macOS machines (the development machine only has Linux; Windows was only tested under
-# Wine and macOS not at all).
+# and macOS machines.
 name: ci
 
 on:
   push:
     branches: [main]
-    tags: ["v*"]
     paths-ignore: ["website/**", "**.md"]
   pull_request:
     paths-ignore: ["website/**"]
