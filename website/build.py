@@ -170,8 +170,6 @@ DEV=['Implementation','How it works','Architecture','Tests','What was tested']
 hand('content/02-start.md'); hand('content/01-language.md')
 guide('guide-ui','Apps and websites','One set of components for desktop windows, web pages and server-made HTML.','docs/ui.md')
 guide('guide-window','Simple windows','A small window in a few lines, drawn again on every frame.','README.md',start='### Desktop GUI (immediate mode)',end='### Games: GPU engine')
-guide('guide-games','Games','Sound, physics, animation, tilemaps and everything else around the engine.','docs/games.md')
-guide('guide-gfx','Game engine','The window, the game loop, input, and drawing in 2D and 3D.','docs/gfx.md',drop=['.*[Ii]mplementation.*','.*[Rr]untime (boundary|contract|protocol).*','.*[Bb]uiltins.*','.*[Aa]rchitecture.*'])
 guide('guide-services','Servers and databases','HTTP, WebSockets, JSON, SQLite, PostgreSQL and logins.','README.md',start='### Back-end services',end='### C FFI')
 guide('guide-server','Server limits and speed','How the server behaves under load, and what you can tune.','docs/server.md',drop=['Tests'])
 guide('guide-fullstack','Full-stack websites','The browser, the server and the data they share, in one project.','docs/fullstack.md',drop=['Testing'])
@@ -180,7 +178,9 @@ guide('cross-compiling','Cross-compiling','Programs for Windows, macOS and Linux
 guide('debugging','Debugging','Error messages, call stacks, and stepping through a program.','README.md',start='## Errors and debugging',end='## How it works')
 guide('repl','Trying things out','The interactive session: type a line, see the result.','README.md',start='### REPL',end='## Full-stack')
 guide('performance','Speed','Measured against Rust, with what is slower.','README.md',start='## Performance',end='## Memory and GC')
-guide('memory','Memory','How memory is cleaned up without making a game stutter.','README.md',start='## Memory and GC',end='## Platforms')
+guide('memory','Memory','How memory is cleaned up without long pauses.','README.md',start='## Memory and GC',end='## Platforms')
+guide('guide-games','Games','Sound, physics, animation, tilemaps and everything else around the engine.','docs/games.md')
+guide('guide-gfx','Game engine','The window, the game loop, input, and drawing in 2D and 3D.','docs/gfx.md',drop=['.*[Ii]mplementation.*','.*[Rr]untime (boundary|contract|protocol).*','.*[Bb]uiltins.*','.*[Aa]rchitecture.*'])
 
 # ---------------------------------------------------------------- library
 rules=[]
@@ -357,13 +357,13 @@ live=lambda n,label:f'<div class="live" data-src="demo/{n}.html" data-label="{la
 WHAT=dict(game='fireflies',blocks='blocks',swarm='fireflies')      # demos with a speed test under them
 term=lambda s:'<pre class="term">'+s+'</pre>'
 curl=[('curl localhost:8080/notes','[{"id":1,"text":"Water the plants"}]'),('curl -d "Buy milk" localhost:8080/notes','saved'),('curl localhost:8080/notes/2','{"id":2,"text":"Buy milk"}'),('curl localhost:8080/notes/9','Not Found')]
-SHOW=[('Game','game.ffx',R('content/demos/game.ffx'),live('game','Fireflies, a small game'),'The program, running in your browser. Catch the fireflies with your pointer.'),
- ('Blocks','blocks.ffx',R('content/demos/blocks.ffx'),live('blocks','Blocks to stack and throw'),'Drag a block to throw it. Press an empty spot to add one.'),
- ('Swarm','swarm.ffx',R('content/demos/swarm.ffx'),live('swarm','A swarm to push around'),'Push the swarm with your pointer, then see how big it can get.'),
- ('Beats','beat.ffx',R('content/demos/beat.ffx'),live('beat','A beat maker'),'Press squares to build a beat, then press Play. Every sound is made by the code.'),
- ('App','shopping.ffx',R('content/demos/app.ffx'),live('app','A shopping list app'),'The program, running in your browser. The same code opens a window on the desktop.'),
+SHOW=[('App','shopping.ffx',R('content/demos/app.ffx'),live('app','A shopping list app'),'The program, running in your browser. The same code opens a window on the desktop.'),
  ('Server','notes.ffx',R('content/demos/server.ffx'),term(''.join(f'<b>$ {esc(c)}</b>\n{esc(o)}\n\n' for c,o in curl).rstrip()),'What the server answers.'),
- ('Script','tasks.ffx',script,term(esc(sout.rstrip())),'What it prints.')]
+ ('Script','tasks.ffx',script,term(esc(sout.rstrip())),'What it prints.'),
+ ('Swarm','swarm.ffx',R('content/demos/swarm.ffx'),live('swarm','A swarm to push around'),'Push the swarm with your pointer, then see how big it can get.'),
+ ('Blocks','blocks.ffx',R('content/demos/blocks.ffx'),live('blocks','Blocks to stack and throw'),'Drag a block to throw it. Press an empty spot to add one.'),
+ ('Beats','beat.ffx',R('content/demos/beat.ffx'),live('beat','A beat maker'),'Press squares to build a beat, then press Play. Every sound is made by the code.'),
+ ('Game','game.ffx',R('content/demos/game.ffx'),live('game','Fireflies, a small game'),'The program, running in your browser. Catch the fireflies with your pointer.')]
 stage='<div class="stage"><div class="pick" role="tablist" aria-label="Kind of program">'+''.join(f'<button role="tab" id="tab-{k.lower()}" aria-controls="show-{k.lower()}" aria-selected="{"true" if i==0 else "false"}" tabindex="{0 if i==0 else -1}">{k}</button>' for i,(k,*_) in enumerate(SHOW))+'</div>'
 for i,(k,f,c,o,n) in enumerate(SHOW):
     stage+=f'<div class="show" role="tabpanel" id="show-{k.lower()}" aria-labelledby="tab-{k.lower()}"{"" if i==0 else " hidden"}><div class="src"><p>{f}{HINT if demo(f) else ""}</p>{codeblock(c,"firefly",knobs=play["demos"].get(demo(f)) or (play["examples"].get(home_k) if k=="Script" else None),run=f' data-demo="{demo(f)}"' if demo(f) else f' data-run="{home_k}"' if k=="Script" else "")}</div><div class="res">{o}<p>{n}</p></div></div>'
