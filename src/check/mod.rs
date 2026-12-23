@@ -1424,12 +1424,17 @@ fn check_program_with(mut prog: Program_, prior: Option<&[(String, Ty)]>, rs: Op
     let funcs: Vec<TFunc> = ck.funcs.into_iter().map(|f| f.expect("every function body is checked")).collect();
     let dbg = diag::debug_info(&funcs);
     let names = std::mem::take(&mut ck.globals);
+    let repl = rs.is_some();
     if let Some(rs) = rs {
         rs.slots = ck.slots.clone();
         rs.class_ids = ck.class_ids.clone();
     }
     let mut prog = crate::hir::Program { funcs, main: main_idx, adts: ck.adt_cache, vtables, n_slots, slot_single, globals, externs: ck.extern_sigs, links: ck.links, uses_asm: ck.uses_asm, dbg, vl: Default::default() };
     prog.vl = crate::vlayout::Layout::new(&prog.adts, &ck.values);
+    if !repl {
+        crate::prune::prune(&mut prog);
+        crate::gpromote::constants(&mut prog);
+    }
     crate::faults::outline(&mut prog);
     crate::specialize::specialize(&mut prog);
     crate::specialize::join_texts(&mut prog);

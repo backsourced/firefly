@@ -173,6 +173,10 @@ struct FnGen<'s, 'a> {
     nt: usize,
     nl: usize,
     loops: Vec<LoopCtx>,
+    /// for each `for` loop around that counts up: its variable and the least value it has
+    few_known: Vec<Option<(usize, i64)>>,
+    /// the most rounds (as far as known) that the loops around make together
+    few_total: i64,
     var_tys: Vec<Ty>,
     /// a call to a Firefly (or foreign) function has been emitted: returns from here on poll
     called: bool,
@@ -515,7 +519,7 @@ pub fn compile_c_with(prog: &Program, opts: CgOpts) -> Result<String, String> {
     let mut bodies = String::new();
     let mut gen_outs: Vec<String> = Vec::with_capacity(prog.funcs.len());
     for (i, f) in prog.funcs.iter().enumerate() {
-        let mut g = FnGen { sh: &mut sh, out: String::new(), nt: 0, nl: 0, loops: Vec::new(), var_tys: f.var_tys.clone(), called: false, lines_on: opts.lines, cur_line: 0 };
+        let mut g = FnGen { sh: &mut sh, out: String::new(), nt: 0, nl: 0, loops: Vec::new(), few_known: Vec::new(), few_total: 1, var_tys: f.var_tys.clone(), called: false, lines_on: opts.lines, cur_line: 0 };
         if opts.lines && i == prog.main && opts.names {
             // stack traces: C symbol -> Firefly name (see rt/src/trace.rs)
             g.line(format!("firefly_trace_names((i64)ff_trace_names, {});", prog.funcs.len()));
@@ -591,7 +595,30 @@ pub fn compile_c_with(prog: &Program, opts: CgOpts) -> Result<String, String> {
     Ok(src)
 }
 
+/// Does this loop body assign the variable?
+fn sets_var(body: &[TStmt], v: usize) -> bool {
+    let mut found = false;
+    crate::gpromote::stmts(body, &mut |s| found |= matches!(s, TStmt::Set(x, _) if *x == v));
+    found
+}
+
+/// The most iterations of a loop between two safepoint polls.
+const CHUNK: i64 = 4096;
+
 impl<'s, 'a> FnGen<'s, 'a> {
+    /// The least value an integer expression can have, if that is easy to see.
+    fn least(&self, e: &TExpr) -> Option<i64> {
+        match &e.kind {
+            TK::Int(k) if *k > -CHUNK => Some(*k),
+            TK::Var(v) => self.few_known.iter().flatten().find(|(x, _)| x == v).map(|(_, a)| *a),
+            TK::Bin(BinOp::Add, a, b) if e.ty == Ty::Int => match b.kind {
+                TK::Int(k) if (0..CHUNK).contains(&k) => self.least(a).map(|a| a + k),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     fn line(&mut self, s: impl AsRef<str>) {
         if self.lines_on && self.cur_line != 0 {
             // one directive per C line keeps every line attributed to its Firefly line
@@ -977,6 +1004,16 @@ impl<'s, 'a> FnGen<'s, 'a> {
                 let ev = self.val(end);
                 let ev = self.snap(ev, &end.ty);
                 let id = self.label();
+                // A loop of a few rounds needs no poll and no chunks, so the C compiler can unroll it.
+                let least = self.least(start).filter(|_| *step > 0 && !sets_var(body, *var));
+                let most = match (least, &end.kind) {
+                    (Some(a), TK::Int(b)) => (b.saturating_sub(a).saturating_add(*inclusive as i64) / step).max(0) + 1,
+                    _ => CHUNK,
+                };
+                let around = self.few_total;
+                self.few_total = around.saturating_mul(most);
+                let few = most <= 64 && self.few_total <= 64 * CHUNK;
+                self.few_known.push(least.map(|a| (*var, a)));
                 self.loops.push(LoopCtx { id, cont: false, brk: false });
                 let cmp = match (*step > 0, *inclusive) {
                     (true, false) => "<",
@@ -988,10 +1025,12 @@ impl<'s, 'a> FnGen<'s, 'a> {
                 // the inner loop has no poll in it and the C compiler can vectorize it. Time to a
                 // safepoint stays bounded: a chunk's body is either call- and loop-free (at most
                 // CHUNK straight-line iterations) or reaches the polls of its own calls and loops.
-                const CHUNK: i64 = 4096;
                 let st = *step;
                 let span = if *inclusive { (CHUNK - 1) * st.abs() } else { CHUNK * st.abs() };
                 let (dl, dr) = if st > 0 { (ev.clone(), format!("v{var}")) } else { (format!("v{var}"), ev.clone()) };
+                if few {
+                    self.line(format!("{{ {{ const i64 ce_{id} = {ev};"));
+                } else {
                 self.line("for (;;) {");
                 self.poll();
                 self.line(format!("if (!(v{var} {cmp} {ev})) break;"));
@@ -999,9 +1038,12 @@ impl<'s, 'a> FnGen<'s, 'a> {
                     "{{ i64 d_{id}, ce_{id}; if (__builtin_sub_overflow({dl}, {dr}, &d_{id}) || d_{id} > {span}LL) ce_{id} = v{var} {} {span}LL; else ce_{id} = {ev};",
                     if st > 0 { "+" } else { "-" }
                 ));
+                }
                 self.line(format!("for (; v{var} {cmp} ce_{id}; v{var} = v{var} + {}) {{", lit(st)));
                 self.stmts(body);
                 let lp = self.loops.pop().unwrap();
+                self.few_known.pop();
+                self.few_total = around;
                 if lp.cont {
                     self.line(format!("cont_{id}: ;"));
                 }

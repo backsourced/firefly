@@ -19,6 +19,7 @@ mod modules;
 mod macros;
 mod parser;
 mod project;
+mod prune;
 mod repl;
 mod tools;
 mod wasm;
