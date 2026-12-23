@@ -92,6 +92,8 @@ pub(crate) fn run_exit_hook() {
         flush();
     }
     #[cfg(not(target_arch = "wasm32"))]
+    crate::sampler::finish();
+    #[cfg(not(target_arch = "wasm32"))]
     crate::files::flush_all();
 }
 
@@ -234,6 +236,7 @@ crate::rt_functions! { table_sys;
         run_exit_hook();
         flush();
         crate::prof::report();
+        crate::sampler::finish();
         std::process::exit(code as i32);
     }
     fn firefly_ipow(base: i64, exp: i64, line: i64) -> i64 {

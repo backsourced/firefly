@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>{{TITLE}}: where the time goes</title>
+<style>
+  :root { color-scheme: light dark; --bg: #fdfdfb; --fg: #24261f; --dim: #6b6f62; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #1d1f1a; --fg: #e9e9e2; --dim: #a0a494; } }
+  body { margin: 0; padding: 16px 20px; background: var(--bg); color: var(--fg); font: 14px/1.4 system-ui, sans-serif; }
+  h1 { font-size: 16px; margin: 0 0 4px; }
+  p { margin: 0 0 12px; color: var(--dim); }
+  input { font: inherit; padding: 3px 8px; margin-left: 8px; }
+  #graph { position: relative; }
+  .f { position: absolute; height: 19px; box-sizing: border-box; border: 0; border-right: 1px solid var(--bg); padding: 0 4px;
+       overflow: hidden; white-space: nowrap; font: 12px/19px ui-monospace, monospace; text-align: left; color: #20210f; cursor: pointer; }
+  .f:hover, .f:focus-visible { outline: 2px solid var(--fg); outline-offset: -2px; }
+  .no { opacity: .3; }
+</style>
+<h1>{{TITLE}}</h1>
+<p>Each box is a function, as wide as its share of the time. Those below it were called by it. Click a box to look only at that part.
+  <input id="find" type="search" placeholder="Find a function" aria-label="Find a function"></p>
+<p id="what">&nbsp;</p>
+<div id="graph"></div>
+<script>
+const data = {{DATA}}, all = data[1]
+const graph = document.getElementById('graph'), what = document.getElementById('what'), find = document.getElementById('find')
+let top_ = [data]
+const share = n => (100 * n / all).toFixed(1) + '%'
+const color = n => {
+  if (n[0] == '(') return '#c9ccbf'
+  let h = 0
+  for (const c of n.split('.')[0]) h = (h * 31 + c.charCodeAt(0)) >>> 0
+  return `hsl(${30 + h % 100} 62% ${68 + (h >> 8) % 12}%)`
+}
+function draw() {
+  graph.replaceChildren()
+  const width = graph.clientWidth
+  let deepest = 0
+  const box = (node, x, w, depth, up) => {
+    if (w < 2) return
+    deepest = Math.max(deepest, depth)
+    const b = document.createElement('button')
+    b.className = 'f'
+    b.style.cssText = `left:${x}px;width:${w}px;top:${depth * 20}px;background:${color(node[0])}`
+    b.textContent = w > 24 ? node[0] : ''
+    b.title = `${node[0]}: ${share(node[1])}`
+    b.setAttribute('aria-label', b.title)
+    b.onmouseenter = b.onfocus = () => { what.textContent = b.title }
+    b.onclick = () => { top_ = up.concat([node]); draw() }
+    if (find.value && !node[0].toLowerCase().includes(find.value.toLowerCase())) b.classList.add('no')
+    graph.append(b)
+  }
+  const kids = (node, x, w, depth, up) => {
+    box(node, x, w, depth, up)
+    if (w < 2) return
+    let at = x
+    for (const k of node.slice(2).sort((a, b) => b[1] - a[1])) {
+      const kw = w * k[1] / node[1]
+      kids(k, at, kw, depth + 1, up.concat([node]))
+      at += kw
+    }
+  }
+  // what led to the chosen box, then the box
+  const chosen = top_[top_.length - 1]
+  top_.slice(0, -1).forEach((n, i) => box(n, 0, width, i, top_.slice(0, i)))
+  kids(chosen, 0, width, top_.length - 1, top_.slice(0, -1))
+  graph.style.height = (deepest + 1) * 20 + 'px'
+}
+find.oninput = draw
+addEventListener('resize', draw)
+draw()
+</script>
+</html>

@@ -1,4 +1,4 @@
-# Tests and benchmarks
+# Tests, benchmarks and profiles
 
 Tests live in `tests/`, or in the file they test, next to the code. `firefly run` and
 `firefly build` leave them out; `firefly check` checks them too.
@@ -120,3 +120,35 @@ The first number is the median of up to 50 measurements of about 20 ms each, aft
 how far they typically lie from it. `firefly bench --save before.txt`, then a change, then
 `firefly bench --compare before.txt` says what became faster or slower. A difference no bigger than
 the spread is called "about the same".
+
+## Where the time goes
+
+`firefly profile` builds the program as usual, runs it, and looks some hundred times per second where
+it is. The program keeps its normal speed.
+
+```
+$ firefly profile orders.ffx
+The program took 0.887 s. 190 samples:
+
+ itself  in all  function
+  42.6%   42.6%  simulate
+  13.7%   13.7%  (runtime: map find)
+  10.5%   10.5%  (getting memory)
+   0.0%   51.7%  count
+
+        line
+  25.2%  orders.ffx:5  b.v += (0.5 - b.x) * 0.01
+  18.9%  orders.ffx:13  string key = "key{i % 5000}"
+```
+
+"Itself" leaves out the functions it calls, "in all" includes them. Names in brackets are parts of
+Firefly's runtime and of the system: `(getting memory)` is the cost of making objects.
+
+- A server or another program that runs forever: press Ctrl+C, or give `--seconds 10`.
+- `--flame time.html` also writes a page that shows which function called which.
+- Arguments for the program go behind `--`.
+- `--exact` counts every call and times it. That slows the program down, small functions most of all,
+  so compare its numbers only with each other.
+
+The numbers are samples: a few hundred are enough to find what matters, and shares below one percent
+say little. Only processor time counts, not waiting for a file, a database or a network.

@@ -22,6 +22,7 @@ mod project;
 mod prune;
 mod repl;
 mod packages;
+mod profile;
 mod semver;
 mod testing;
 mod tools;
@@ -87,7 +88,7 @@ projects
   explain [code]            explain an error code (E0004) or list them all
   lint [--deny] [paths]     warnings about likely bugs and outdated style
   watch [run|test|build] [file] [-- args]   re-run whenever a source file changes
-  profile [file] [-- args]  run with timing and print the time spent in each function
+  profile [file] [-- args]  run and show where the time goes (`firefly profile --help`)
   package [file] [--targets host,web,ffb,windows-x64,...] [-o dist]   ready-to-ship files
   docs-site [-o site]       the documentation as a static website (with search)
   playground [--port N]     docs + a page that runs Firefly code, on http://127.0.0.1:8090
@@ -603,29 +604,7 @@ fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => fail(e),
         },
-        "profile" => {
-            // build an instrumented executable, run it, print time per function at the end
-            let (own, prog_args): (Vec<String>, Vec<String>) = match rest.iter().position(|a| a == "--") {
-                Some(i) => (rest[..i].to_vec(), rest[i + 1..].to_vec()),
-                None => (rest.to_vec(), vec![]),
-            };
-            let input = match entry(own.first()) {
-                Ok(p) => p,
-                Err(e) => return fail(e),
-            };
-            debuginfo::PROFILE.store(true, std::sync::atomic::Ordering::Relaxed);
-            let exe = driver::exe_path(std::env::temp_dir().join(format!("firefly-profile-{}", std::process::id())));
-            let r = driver::compile_file(&input).and_then(|p| driver::build_program(&p, &exe, driver::Backend::C, false));
-            if let Err(e) = r {
-                return fail(e);
-            }
-            let st = std::process::Command::new(&exe).args(&prog_args).status();
-            let _ = std::fs::remove_file(&exe);
-            match st {
-                Ok(s) => ExitCode::from(s.code().unwrap_or(1) as u8),
-                Err(e) => fail(format!("cannot run the profiled program: {e}")),
-            }
-        }
+        "profile" => profile::run(rest, entry).unwrap_or_else(fail),
         "watch" => match watch::run(rest) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => fail(e),

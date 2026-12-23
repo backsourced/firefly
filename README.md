@@ -861,7 +861,7 @@ dependency and `$FIREFLY_HOME/lib`.
 | `firefly explain E0004` | the long explanation of an error code, with a wrong and a right example |
 | `firefly upgrade [--check]` | install the newest Firefly from its repository (`--check`: only say if there is one) |
 | `firefly upgrade [--check] <paths>` | rewrite code (and Markdown code blocks) written for older Firefly versions |
-| `firefly profile [file]` | run an instrumented build and print self time, total time and call counts per function |
+| `firefly profile [file]` | run at normal speed and show which functions and lines take the time; `--flame page.html` |
 | `firefly package [--targets host,web,ffb,windows-x64]` | ready-to-ship files: Linux `.tar.gz` + `.deb`, macOS `.app` (zipped), Windows zip, a web zip, the `.ffb` |
 | `firefly bundle app.ffx -o app.ffb` | one portable file; the first run builds a native copy into the cache, later runs start it directly |
 | `firefly docs-site -o site` | this documentation as a static website with search (for GitHub Pages or any host) |
@@ -1184,8 +1184,6 @@ Details: [docs/cross.md](docs/cross.md).
 * **Tools**:
   * Rename and find-references in the editor match names, not meanings: two different things
     with the same name in one project are renamed together.
-  * `firefly profile` instruments every call, so tiny, very frequent functions look slower than
-    they are.
   * The playground runs code on your own computer, not online.
   * `firefly package` cross-builds only programs that need no GPU, threads or networking; build
     those on each OS (the CI workflow does).

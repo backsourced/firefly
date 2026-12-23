@@ -77,6 +77,7 @@ pub mod task;
 pub mod thread;
 pub mod json;
 pub mod recover;
+pub mod sampler;
 pub mod testing;
 pub mod trace;
 pub(crate) mod fault;

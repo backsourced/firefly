@@ -13,7 +13,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub static TRACE: AtomicBool = AtomicBool::new(true);
 /// Build for a debugger: no optimisation, full debug info.
 pub static DEBUG: AtomicBool = AtomicBool::new(false);
-/// `firefly profile`: instrumented C build (see rt/src/prof.rs)
+
+/// `firefly profile`: keep frame pointers, so that the stack can be read at any moment.
+pub static SAMPLE: AtomicBool = AtomicBool::new(false);
+/// `firefly profile --exact`: instrumented C build (see rt/src/prof.rs)
 pub static PROFILE: AtomicBool = AtomicBool::new(false);
 
 pub fn profile_on() -> bool {

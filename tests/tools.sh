@@ -32,6 +32,22 @@ expect bench_list "$FF" bench --list
 if [ $st = 1 ] && grep -q 'sorting 10000 numbers .*±' "$work/out" && grep -q 'breaks *FAILED' "$work/out" && grep -q 'sum of 1000' "$work/b.txt"; then echo "ok    bench"; else echo "FAIL  bench"; cat "$work/out"; bad=1; fi
 "$FF" bench --filter sum --compare "$work/b.txt" > "$work/out" 2>&1
 if grep -Eq 'sum of 1000 .*(about the same|slower by|as fast)' "$work/out"; then echo "ok    bench --compare"; else echo "FAIL  bench --compare"; cat "$work/out"; bad=1; fi
+# the profiler finds the function that does the work, and its line
+cat > "$work/busy.ffx" <<'P'
+int busy(int n) {
+    int t = 0
+    for i in 0..n {
+        t = (t * 31 + i) % 1000003
+    }
+    return t
+}
+int idle(int n) { return n + 1 }
+print(busy(150000000) + idle(1))
+P
+"$FF" profile --flame "$work/flame.html" "$work/busy.ffx" > "$work/out" 2>&1
+if grep -Eq '^ *[5-9][0-9.]+% +[0-9.]+%  (busy|main)$' "$work/out" && grep -Eq '%  .*busy.ffx:4 ' "$work/out" && grep -q '"busy"\|"main"' "$work/flame.html"; then echo "ok    profile"; else echo "FAIL  profile"; cat "$work/out"; bad=1; fi
+"$FF" profile --exact "$work/busy.ffx" > "$work/out" 2>&1
+if grep -Eq ' 1  busy$' "$work/out"; then echo "ok    profile --exact"; else echo "FAIL  profile --exact"; cat "$work/out"; bad=1; fi
 # new projects pass their own tests
 for kind in "" --app --game --web; do
   (cd "$work" && "$FF" new $kind "p$kind" > /dev/null && cd "p$kind" && "$FF" test > "$work/out" 2>&1 && grep -q '0 failed' "$work/out") && echo "ok    new $kind" || { echo "FAIL  new $kind"; cat "$work/out"; bad=1; }

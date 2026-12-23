@@ -378,6 +378,7 @@ crate::rt_functions! { table_files;
             3 => o.read(true).write(true).create(true).truncate(false),
             _ => o.read(true).write(true).create_new(true),
         };
+        #[cfg_attr(windows, allow(unused_mut))]
         let mut f = o.open(&*text(p));
         #[cfg(unix)]
         if f.as_ref().is_err_and(|e| e.raw_os_error() == Some(libc::EMFILE)) {

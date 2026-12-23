@@ -125,7 +125,7 @@ fn prelink(dir: &Path, lib: &Path, cc: &str) -> Option<PathBuf> {
     let names = rest.get(count * 4..)?;
     let mut args = String::new();
     for n in names.split(|&b| b == 0) {
-        if n == b"main" || n.starts_with(b"firefly_") || n.starts_with(b"ff_") {
+        if n == b"main" || n.starts_with(b"__cyg_profile_func_") || n.starts_with(b"firefly_") || n.starts_with(b"ff_") {
             args.push_str(&format!("-Wl,-u,{}\n", std::str::from_utf8(n).ok()?));
         }
     }

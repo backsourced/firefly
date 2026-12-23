@@ -1606,6 +1606,10 @@ fn c_flags(native: bool) -> Vec<String> {
     if native {
         v.push("-march=native".into());
     }
+    if crate::debuginfo::SAMPLE.load(std::sync::atomic::Ordering::Relaxed) {
+        v.push("-fno-omit-frame-pointer".into());
+        v.push("-mno-omit-leaf-frame-pointer".into());
+    }
     if crate::debuginfo::profile_on() {
         v.push("-finstrument-functions".into());
         let cc = crate::driver::find_cc().unwrap_or_default();

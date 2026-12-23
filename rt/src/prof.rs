@@ -144,7 +144,7 @@ pub fn report() {
         out.push_str(&format!("  ({hidden} more functions under 0.1% each)\n"));
     }
     out.push_str("(an instrumented build: each call is timed, which adds a little to every call, so tiny functions called\n millions of times look slower than they are; compare functions with each other, not with plain runs)\n");
-    if let Ok(p) = std::env::var("FIREFLY_PROFILE_OUT") {
+    if let Ok(p) = std::env::var("FIREFLY_PROFILE_EXACT_OUT") {
         let _ = std::fs::write(p, &out);
     } else {
         eprint!("{out}");
