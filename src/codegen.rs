@@ -1769,6 +1769,11 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
                     Ty::Map(k, v) => ((**k).clone(), (**v).clone()),
                     t => unreachable!("MapNew of {t:?}"),
                 };
+                if !args.is_empty() {
+                    let (h, eq) = (self.val(&args[0]), self.val(&args[1]));
+                    let vp = self.iconst(is_ptr(&v) as i64);
+                    return self.call_rt("firefly_map_new_by", &[h, eq, vp]);
+                }
                 let kind = self.iconst(self.vl.map_kind(&k));
                 let kp = self.iconst(is_ptr(&k) as i64);
                 let vp = self.iconst(is_ptr(&v) as i64);
@@ -1802,7 +1807,7 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
                 self.term = true;
                 None
             }
-            Intr::ToStr(_) | Intr::EqOp(_) => unreachable!("lowered by the checker"),
+            Intr::ToStr(_) | Intr::EqOp(_) | Intr::HashOp => unreachable!("lowered by the checker"),
         }
     }
 }

@@ -179,6 +179,7 @@ pub const TABLE: &[Entry] = &[
     ("__net_udp_send", "firefly_net_udp_send", "i,s,i,s->b", false, false),
     ("__net_udp_recv", "firefly_net_udp_recv", "i,i->L<s>", false, false),
     ("__owns", "firefly_gc_owns", "A,i,i->v", false, false),
+    ("__hash_mix", "firefly_hash_mix", "i,i->i", false, false),
     ("os_name", "firefly_os_name", "->s", false, false),
     ("__fs_change", "firefly_fs_change", "i,s,s->b", false, false),
     ("__fs_path", "firefly_fs_path", "i,s->s", false, false),
@@ -411,7 +412,7 @@ pub const TABLE: &[Entry] = &[
 ];
 
 pub(super) const HAND_CODED: &[&str] = &[
-    "print", "write", "len", "str", "repr", "fmt", "int", "float", "sqrt", "floor", "ceil", "abs", "min", "max", "sum",
+    "print", "write", "len", "str", "repr", "hash_of", "fmt", "int", "float", "sqrt", "floor", "ceil", "abs", "min", "max", "sum",
     "dot", "copy", "panic", "__is_null", "__arr_alloc", "__at", "__put", "__sort_fast", "__filled",
     "alloc", "load_int", "store_int", "load_byte", "store_byte", "load_float", "store_float", "addr_of",
     "load_i32", "store_i32", "load_f32", "store_f32", "load_ptr", "store_ptr", "from_cstr", "to_cstr", "c_alloc", "c_free",
@@ -706,6 +707,11 @@ impl Checker {
                         )
                     }
                 }
+            }
+            "hash_of" => {
+                arity(1)?;
+                let x = self.check_expr(&args[0].value, None)?;
+                mk(TK::Intr(Intr::HashOp, vec![x]), Ty::Int, line)
             }
             "panic" => {
                 arity(1)?;

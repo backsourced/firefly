@@ -1543,6 +1543,10 @@ impl<'s, 'a> FnGen<'s, 'a> {
                     Ty::Map(k, v) => ((**k).clone(), (**v).clone()),
                     t => unreachable!("MapNew of {t:?}"),
                 };
+                if !args.is_empty() {
+                    let (h, eq) = (self.val(&args[0]), self.val(&args[1]));
+                    return Some(self.tmp("i64", format!("firefly_map_new_by({h}, {eq}, {})", is_ptr(&v) as i64)));
+                }
                 Some(self.tmp(
                     "i64",
                     format!("firefly_map_new({}, {}, {})", self.sh.prog.vl.map_kind(&k), is_ptr(&k) as i64, is_ptr(&v) as i64),
@@ -1570,7 +1574,7 @@ impl<'s, 'a> FnGen<'s, 'a> {
                 self.line(format!("firefly_panic({m}, {line});"));
                 None
             }
-            Intr::ToStr(_) | Intr::EqOp(_) => unreachable!("lowered by the checker"),
+            Intr::ToStr(_) | Intr::EqOp(_) | Intr::HashOp => unreachable!("lowered by the checker"),
         }
     }
 }

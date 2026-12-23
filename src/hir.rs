@@ -261,6 +261,8 @@ pub enum Intr {
     ToStr(bool),
     /// `==` / `!=` on non-scalar values; lowered after type inference (`true` = negate)
     EqOp(bool),
+    /// a number that is the same for equal values; lowered after type inference
+    HashOp,
     /// GCC-style inline assembly (C backend only); the args are the input operands
     Asm(Box<AsmSpec>),
 }

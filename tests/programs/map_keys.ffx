@@ -1,0 +1,74 @@
+// Maps and sets with keys of any type that can be compared.
+data class Point { int x, int y }
+data class Person { string name, int? age, List<string> tags }
+enum Shape { Dot, Circle(float), Named(string, Point) }
+class Id {
+    int n
+    string note
+    Id(int n, string note) { this.n = n; this.note = note }
+    bool equals(Id o) { return n == o.n }
+    int hash() { return hash_of(n) }
+}
+class Plain { int v; Plain(int v) { this.v = v } }
+value class Cell { int row, int col }
+
+Map<(string, int), int> t = {}
+t[("a", 1)] = 10
+t[("a", 2)] = 20
+t[("a", 1)] += 1
+print(t[("a", 1)], t.len(), t.has(("b", 1)), t.has(("a", 2)))
+print(t)
+
+Map<Point, string> p = {Point(1, 2): "first", Point(3, 4): "second"}
+print(p[Point(3, 4)], p.get_or(Point(0, 0), "none"), p.remove(Point(1, 2)), p.len())
+
+Map<Person, int> people = {}
+people[Person("Ada", 36, ["math"])] = 1
+people[Person("Ada", null, ["math"])] = 2
+people[Person("Ada", 36, ["math", "code"])] = 3
+print(people[Person("Ada", 36, ["ma" + "th"])], people[Person("Ada", null, ["math"])], people.len())
+
+Set<Shape> shapes = Set<Shape>()
+for i in 0..3 { shapes.add(Dot); shapes.add(Circle(1.5)); shapes.add(Named("x", Point(1, i / 2))) }
+print(shapes.len(), shapes.has(Circle(1.5)), shapes.has(Circle(1.25)), shapes.has(Named("x", Point(1, 1))))
+print(shapes)
+
+Map<Id, string> ids = {}
+ids[Id(1, "a")] = "one"
+ids[Id(1, "b")] = "uno"
+print(ids.len(), ids[Id(1, "c")])
+
+// objects without `equals` are equal only to themselves
+Plain a = Plain(1)
+Set<Plain> plain = Set<Plain>()
+plain.add(a)
+plain.add(a)
+plain.add(Plain(1))
+print(plain.len(), plain.has(a), plain.has(Plain(1)))
+
+Map<Cell, int> cells = {}
+cells[Cell(1, 2)] = 3
+print(cells[Cell(1, 2)])
+Map<char, int> letters = {}
+for c in "hello".char_list() { letters[c] = letters.get_or(c, 0) + 1 }
+print(letters)
+Map<Option<int>, int> options = {}
+options[Some(1)] = 1
+options[None] = 0
+print(options[None], options[Some(1)], options.has(Some(2)))
+Map<List<int>, string> lists = {}
+lists[[1, 2]] = "x"
+print(lists.has([1, 2]), lists.has([2, 1]))
+
+// many
+Map<(int, string), int> many = {}
+for i in 0..50000 { many[(i % 1000, "k{i % 777}")] = i }
+int found = 0
+for i in 0..50000 { if many.has((i % 1000, "k{i % 777}")) { found += 1 } }
+print(many.len(), found, many.has((1, "k2")))
+for i in 0..25000 { many.remove((i % 1000, "k{i % 777}")) }
+print(many.len(), many[(49999 % 1000, "k{49999 % 777}")])
+
+print(hash_of((1, "a")) == hash_of((1, "a")), hash_of(0.0) == hash_of(-0.0), hash_of("a") != hash_of("b"))
+print([Point(1, 1), Point(2, 2), Point(1, 1)].distinct().len())
+print(["ab", "c", "de"].group_by(w -> (w.len(), w.len() > 1)))

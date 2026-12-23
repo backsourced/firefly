@@ -634,6 +634,12 @@ bool __eq_list<T>(List<T> a, List<T> b) {
     return true
 }
 
+int __hash_list<T>(List<T> a) {
+    int h = a.len()
+    for x in a { h = __hash_mix(h, hash_of(x)) }
+    return h
+}
+
 bool __eq_arr<T>(T[] a, T[] b) {
     if a.len() != b.len() { return false }
     for i in 0..a.len() {

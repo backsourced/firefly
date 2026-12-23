@@ -1,0 +1,17 @@
+11 2 false true
+{("a", 1): 11, ("a", 2): 20}
+second none true 1
+1 2 3
+4 true false true
+{Dot, Circle(1.5), Named("x", Point { x: 1, y: 0 }), Named("x", Point { x: 1, y: 1 })}
+1 uno
+2 true false
+3
+{h: 1, e: 1, l: 2, o: 1}
+0 1 false
+true false
+50000 50000 false
+25000 49999
+true true true
+2
+{(2, true): ["ab", "de"], (1, false): ["c"]}

@@ -266,7 +266,13 @@ static u64 splitmix(u64 x) {
     x = (x ^ (x >> 27)) * 0x94D049BB133111EBull;
     return x ^ (x >> 31);
 }
+typedef struct {
+    i64 (*hash)(i64, i64);
+    i64 (*eq)(i64, i64, i64);
+} KeyFns;
+#define KEY_FNS(kind) ((KeyFns *)P((kind) >> 8))
 static u64 hash_key(i64 kind, i64 k) {
+    if ((kind & 0xff) == 3) return splitmix((u64)KEY_FNS(kind)->hash(0, k));
     if ((kind & 0xff) == 2) { /* boxed value-type key of (kind >> 8) bytes, compared bytewise */
         u64 h = 0xcbf29ce484222325ull;
         const u8 *b = (const u8 *)P(k);
@@ -289,6 +295,7 @@ static u64 hash_key(i64 kind, i64 k) {
     return splitmix((u64)k);
 }
 static int keys_eq(i64 kind, i64 a, i64 b) {
+    if ((kind & 0xff) == 3) return a == b || KEY_FNS(kind)->eq(0, a, b) != 0;
     if ((kind & 0xff) == 2) return memcmp(P(a), P(b), (size_t)(kind >> 8)) == 0;
     if (kind == 1) {
         size_t x, y;
@@ -361,6 +368,27 @@ i64 firefly_map_new(i64 kind, i64 kptr, i64 vptr) {
     alloc_tables(mo, 8);
     return p;
 }
+i64 firefly_map_new_by(i64 hash, i64 eq, i64 vptr) {
+    static KeyFns known[1024];
+    static int n = 0;
+    KeyFns f;
+    f.hash = (i64 (*)(i64, i64))P(((i64 *)P(hash))[0]);
+    f.eq = (i64 (*)(i64, i64, i64))P(((i64 *)P(eq))[0]);
+    int i = 0;
+    while (i < n && known[i].hash != f.hash) i++;
+    if (i == n) {
+        if (n == 1024) ff_rt_error(0, "a program can have maps with at most 1024 types of keys");
+        known[n++] = f;
+    }
+    return firefly_map_new(3 | W(&known[i]) << 8, 1, vptr);
+}
+i64 firefly_hash_str(i64 s) { return (i64)hash_key(1, s); }
+i64 firefly_hash_float(double x) {
+    i64 v = 0;
+    if (x != 0.0) memcpy(&v, &x, 8);
+    return v;
+}
+i64 firefly_hash_mix(i64 h, i64 x) { return (i64)splitmix((u64)h ^ splitmix((u64)x)); }
 i64 firefly_map_len(i64 mp) { return M(mp)->len; }
 i64 firefly_map_has(i64 mp, i64 key) { return map_find(M(mp), key) >= 0; }
 i64 firefly_map_find(i64 mp, i64 key) { return map_find(M(mp), key); }

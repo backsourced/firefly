@@ -26,6 +26,7 @@ mod reflect;
 mod serde;
 mod expr;
 mod stmt;
+mod hash;
 mod synth;
 mod nulls;
 mod units;
@@ -209,6 +210,9 @@ pub struct Checker {
     /// derived JSON encoders (true) and decoders (false) per type
     pub serde_cache: HashMap<(Ty, bool), usize>,
     pub eq_cache: HashMap<Ty, usize>,
+    pub hash_cache: HashMap<Ty, usize>,
+    /// key type -> its hash and equality functions for maps
+    pub map_key_cache: HashMap<Ty, [usize; 2]>,
     pub wrappers: HashMap<usize, usize>,
     /// class / interface name -> impl block holding its methods
     pub class_impl: HashMap<String, usize>,
@@ -288,6 +292,8 @@ impl Checker {
             repr_cache: HashMap::new(),
             serde_cache: HashMap::new(),
             eq_cache: HashMap::new(),
+            hash_cache: HashMap::new(),
+            map_key_cache: HashMap::new(),
             wrappers: HashMap::new(),
             class_impl: HashMap::new(),
             class_ids: HashMap::new(),

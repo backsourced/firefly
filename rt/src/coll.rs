@@ -121,7 +121,9 @@ struct MapObj {
     /// one byte per entry, nonzero = removed; 0 until something is removed
     dead: i64,
     idx: i64,
-    kind: i64, // 0 = compare keys as 64-bit values, 1 = strings by content, 2 | (n << 8) = n-byte boxed values bytewise
+    /// 0 = compare keys as 64-bit values, 1 = strings by content, 2 | (n << 8) = n-byte boxed
+    /// values bytewise, 3 | (p << 8) = with the functions of the `KeyFns` at address p
+    kind: i64,
     kptr: i64,
     vptr: i64,
     /// the entry found last: `m[k] = m[k] + 1` and loops over the map need no search
@@ -238,6 +240,17 @@ fn hash_bytes(b: &[u8]) -> u64 {
     fold(h, K0)
 }
 
+/// Compiled functions for keys of a type of the program. Their first argument is the closure
+/// they belong to, which they don't use.
+struct KeyFns {
+    hash: unsafe extern "C" fn(i64, i64) -> i64,
+    eq: unsafe extern "C" fn(i64, i64, i64) -> i64,
+}
+
+fn key_fns(kind: i64) -> &'static KeyFns {
+    unsafe { &*((kind >> 8) as *const KeyFns) }
+}
+
 /// The bytes of a boxed value-type key (map kind 2, see the compiler's vlayout.rs).
 fn value_key(kind: i64, k: i64) -> &'static [u8] {
     unsafe { std::slice::from_raw_parts(k as *const u8, (kind >> 8) as usize) }
@@ -248,6 +261,7 @@ fn hash_key(kind: i64, k: i64) -> u64 {
     match kind & 0xff {
         0 => fold(k as u64 ^ seed(), K0).wrapping_mul(K1).rotate_left(32),
         1 => hash_bytes(bytes(k)),
+        3 => fold(unsafe { (key_fns(kind).hash)(0, k) } as u64 ^ seed(), K0).wrapping_mul(K1).rotate_left(32),
         _ => hash_bytes(value_key(kind, k)),
     }
 }
@@ -256,6 +270,9 @@ fn hash_key(kind: i64, k: i64) -> u64 {
 fn keys_eq(kind: i64, a: i64, b: i64) -> bool {
     if kind & 0xff == 2 {
         return value_key(kind, a) == value_key(kind, b);
+    }
+    if kind & 0xff == 3 {
+        return a == b || unsafe { (key_fns(kind).eq)(0, a, b) } != 0;
     }
     if kind == 1 {
         bytes(a) == bytes(b)
@@ -772,6 +789,28 @@ crate::rt_functions! { table_coll;
             map_alloc_tables(mo, 0);
         }
         p
+    }
+    // a map whose keys are compared by the closures `hash` and `eq` (which capture nothing)
+    fn firefly_map_new_by(hash: i64, eq: i64, vptr: i64) -> i64 {
+        // one KeyFns per key type, for good
+        static KNOWN: std::sync::Mutex<std::collections::BTreeMap<usize, usize>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+        let (h, e) = unsafe { (*(hash as *const usize), *(eq as *const usize)) };
+        let p = *KNOWN.lock().unwrap_or_else(|e| e.into_inner()).entry(h).or_insert_with(|| {
+            // SAFETY: a closure is [fnptr, captures...]
+            let f = unsafe { KeyFns { hash: std::mem::transmute(h), eq: std::mem::transmute(e) } };
+            Box::into_raw(Box::new(f)) as usize
+        });
+        firefly_map_new(3 | (p as i64) << 8, 1, vptr)
+    }
+    fn firefly_hash_str(s: i64) -> i64 {
+        hash_bytes(bytes(s)) as i64
+    }
+    fn firefly_hash_float(x: f64) -> i64 {
+        // (0.0 and -0.0 are equal)
+        (if x == 0.0 { 0 } else { x.to_bits() }) as i64
+    }
+    fn firefly_hash_mix(h: i64, x: i64) -> i64 {
+        fold(h as u64 ^ K0, x as u64 ^ K1) as i64
     }
     fn firefly_map_len(mp: i64) -> i64 {
         unsafe { m(mp).len }
