@@ -6,11 +6,13 @@
 | Command | What it does |
 |---|---|
 | `firefly run [file] [args]` | compiles in memory and runs; without a file, runs the project |
+| `firefly run -e 'print(1 + 2)'` | runs a line of code |
 | `firefly run --target wasm file` | builds for the browser and runs it in Node.js |
 | `firefly repl` | an interactive session |
 | `firefly watch [run\|test\|build] [file]` | runs again whenever a source file is saved |
 | `firefly check [file]` | checks types without running; reports up to 20 errors |
-| `firefly test [files]` | runs `tests/*.ffx` and every function named `void test_...()` |
+| `firefly test [files]` | runs the [tests](#testing); `--filter`, `--coverage`, `--junit` and more |
+| `firefly bench [files]` | measures the `bench` blocks; `--save` and `--compare` show what became faster |
 
 ## Build
 
@@ -47,24 +49,29 @@ A `.ffb` file contains your source code.
 |---|---|
 | `firefly new <name>` | a new project; add `--app`, `--game` or `--web` for a template |
 | `firefly init` | turns this folder into a project |
-| `firefly dev [--port N]` | for websites: builds the browser part, runs the server, rebuilds on changes |
-| `firefly add <name> [path\|git:url[#version]]` | adds a package |
-| `firefly install` | fetches the packages in `firefly.lock` |
-| `firefly update [name]` | moves packages to their newest version |
-| `firefly search <word>` | searches the package registry |
+| `firefly dev [--port N]` | for websites: builds the browser part, runs the server, and reloads the page at each change; compile errors show on the page |
+| `firefly add <name>[@version]` | uses a [package](#packages); also `add <name> <folder>` and `add <name> git:<url>#<tag>` |
+| `firefly remove <name>` | stops using it |
+| `firefly install [--locked]` | fetches what `firefly.toml` lists; `--locked` never changes `firefly.lock` |
+| `firefly update [name]` | moves packages to newer versions that you accept |
+| `firefly outdated`, `firefly tree` | newer versions; what needs what |
+| `firefly search <word>` | searches the public package list |
+| `firefly publish [--dry-run]` | announces a version of your package |
+| `firefly audit` | known security holes in what the project uses |
+| `firefly sbom [-o file]` | a bill of materials, in the CycloneDX format |
 
 ## Tools
 
 | Command | What it does |
 |---|---|
-| `firefly fmt [--check] <files>` | tidies the layout of source files |
+| `firefly fmt [--check] [paths]` | tidies the layout of files, folders or the whole project |
 | `firefly lint [--deny] [paths]` | warns about likely bugs. See [Lint rules](#lint). |
 | `firefly explain [code]` | explains an error. See [Error codes](#error-codes). |
 | `firefly upgrade [--check]` | installs the newest Firefly; `--check` only says if there is one |
 | `firefly upgrade [--check] <paths>` | rewrites older code in these files or folders to the current syntax; `--check` only lists what would change |
-| `firefly profile [file] [-- args]` | shows the time spent in each function |
+| `firefly profile [file] [-- args]` | shows which functions and lines take the time, at normal speed; `--flame page.html` draws it |
 | `firefly debug <file> [--break file:line]` | opens the program in gdb or lldb |
-| `firefly doc <files> [-o out.md]` | makes documentation from `///` comments |
+| `firefly doc <paths> [-o out.md]` | makes documentation from `///` comments |
 | `firefly docs-site [-o site]` | makes a website from the documentation in the release |
 | `firefly playground [--port N]` | a local page for trying out code |
 | `firefly lsp` | the language server for editors |
@@ -95,7 +102,7 @@ Silence one line with a comment `// lint: allow L002`, or the whole file with `/
 |---|---|
 | `FIREFLY_HOME` | where Firefly keeps its own files; also searched for imports in `lib/` |
 | `FIREFLY_CACHE` | folder for the build cache |
-| `FIREFLY_REGISTRY` | the package registry: a git address or a folder |
+| `FIREFLY_REGISTRY` | another package list: a git address, with `#branch` for a branch |
 | `FIREFLY_LOG` | level for `Log`: `debug`, `info`, `warn`, `error` or `off` |
 | `FIREFLY_TRACE` | `0` switches off call stacks in error messages |
 | `FIREFLY_ZIG` | the zig program to use for browser and cross builds |
@@ -116,11 +123,12 @@ Silence one line with a comment `// lint: allow L002`, or the whole file with `/
 | `FIREFLY_AUDIO_OUT` | records a game's sound to a WAV file |
 | `FIREFLY_UPGRADE_URL` | another address for `firefly upgrade` to fetch new versions from |
 | `FIREFLY_CA_FILE` | certificates to trust for HTTPS |
+| `HTTPS_PROXY`, `http_proxy`, `ALL_PROXY`, `NO_PROXY` | the proxy that the HTTP client uses |
 
 === platforms | Reference | Platforms and limits | What has been tested, and what Firefly cannot do yet.
 A system counts as supported only after every test has run on a real machine of that kind.
 
-| System | Status in 0.9.1 |
+| System | Status in 1.0 |
 |---|---|
 | Linux, x86-64 and ARM64 | supported, with glibc 2.28 (2018) or newer |
 | Windows 10 and 11, x86-64 | supported; tested on Windows Server 2025, which shares its core with Windows 11 |
@@ -138,6 +146,8 @@ On each supported system the full tests ran on a real machine: the language, `fi
 @@limits@@
 
 === versions | Reference | Versions and upgrades | What a version number promises, and how to move to a new one.
+Firefly 1.0 is the first version with this promise: a program written for 1.0 keeps working in every 1.x.
+
 Versions are written `major.minor.patch`.
 
 | Change | Before 1.0 | From 1.0 |

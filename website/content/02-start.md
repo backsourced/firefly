@@ -47,7 +47,7 @@ Add it to your PATH, e.g. in ~/.bashrc or ~/.zshrc:
 
 ```out route="Windows"
 Added C:\Users\you\.firefly\bin to your PATH: open a new terminal to use it.
-Installed firefly 0.9.1 in C:\Users\you\.firefly\bin\firefly.exe
+Installed firefly 1.0.0 in C:\Users\you\.firefly\bin\firefly.exe
 ```
 
 <p data-route="Linux,Mac,Windows">This downloads about 30 MB and checks it before installing it. It needs no administrator rights, and everything goes into the folder <code>.firefly</code> in your home folder.</p>
@@ -86,7 +86,7 @@ cd firefly
 ```
 
 ```out route="Build it yourself"
-Installed firefly 0.9.1 in /home/you/.firefly/bin/firefly
+Installed firefly 1.0.0 in /home/you/.firefly/bin/firefly
 Add this line to ~/.bashrc (or ~/.zshrc), then open a new terminal:
     export PATH="/home/you/.firefly/bin:$PATH"
 ```
@@ -123,7 +123,7 @@ firefly --version
 ```
 
 ```out
-firefly 0.9.1
+firefly 1.0.0
 ```
 
 ## Step: Run your first program
@@ -187,7 +187,7 @@ Hello, world!
 
 ## Step: Set up your editor
 
-In VS Code, open Extensions, choose "Install from VSIX" in the "…" menu, and pick the file `firefly-lang-0.9.1.vsix` from the [releases](https://github.com/backsourced/firefly/releases). You get colours, errors while you type, completion, rename, formatting and a debugger (F5).
+In VS Code, open Extensions, choose "Install from VSIX" in the "…" menu, and pick the file `firefly-lang-1.0.0.vsix` from the [releases](https://github.com/backsourced/firefly/releases). You get colours, errors while you type, completion, rename, formatting and a debugger (F5).
 
 Any other editor that supports language servers can use `firefly lsp`.
 
@@ -274,15 +274,13 @@ This one counts words. It uses a function, a map and a loop.
 
 ```firefly
 Map<string, int> count_words(string text) {
-    Map<string, int> counts = Map<string, int>()
-    for word in text.lower().split(" ") {
-        counts[word] = counts.get_or(word, 0) + 1
-    }
+    Map<string, int> counts = {}
+    for word in text.to_lower().split(" ") { counts.add(word) }
     return counts
 }
 
 for word, n in count_words("the cat saw the other cat") {
-    print("{word.pad_right(6, " ")} {n}")
+    print("{word:<6} {n}")
 }
 ```
 
@@ -300,27 +298,88 @@ for word, n in count_words("the cat saw the other cat") {
 | Command | Starts |
 |---|---|
 | `firefly new myapp` | a program or library |
+| `firefly new --web shop` | a website with a server |
 | `firefly new --app notes` | a desktop and web app |
 | `firefly new --game coins` | a 2D game |
-| `firefly new --web shop` | a website with a server |
 
-Next: [Syntax basics](#syntax), then [Variables and types](#types).
+A project has its program in `src/main.ffx`, code that others can import in `src/lib.ffx`, and [tests](#testing) in `tests/`. `firefly watch test` runs the tests again each time you save.
+
+Next: [Syntax basics](#syntax), then [Variables and types](#types). If you know another language already, start with [the comparison](#coming-from). To build something real, follow [a web service from start to server](#guide-service).
+
+=== coming-from | Start | Coming from another language | What you know already, and what will surprise you.
+## Side by side
+
+| | C# | Python | Firefly |
+|---|---|---|---|
+| Print | `Console.WriteLine(x);` | `print(x)` | `print(x)` |
+| Variable | `var n = 1;` | `n = 1` | `int n = 1` or `var n = 1` |
+| Value in a text | `$"n = {n}"` | `f"n = {n}"` | `"n = {n}"` |
+| List | `new List<int> {1, 2}` | `[1, 2]` | `[1, 2]` |
+| Map | `new Dictionary<string, int>()` | `{"a": 1}` | `{"a": 1}` |
+| New object | `new Dog("Rex")` | `Dog("Rex")` | `Dog("Rex")` |
+| Data | `record P(int X);` | `@dataclass` | `data class P { int x }` |
+| Function value | `x => x * 2` | `lambda x: x * 2` | `x -> x * 2` |
+| Filter, map | `xs.Where(...).Select(...)` | `[f(x) for x in xs if ...]` | `xs.filter(...).map(...)` |
+| Loop | `for (int i = 0; i < n; i++)` | `for i in range(n):` | `for i in 0..n { }` |
+| Choice | `c ? a : b` | `a if c else b` | `if c { a } else { b }` |
+| No value | `string?` | `None` | `string?`, checked |
+| Default | `x ?? d` | `x or d` | `x ?? d` |
+| Close at the end | `using var f = ...` | `with ... as f:` | `using File f = ...` |
+| Generator | `yield return x` | `yield x` | `yield x` |
+| Many tasks | `async`/`await` | `asyncio` | `go_light(() -> ...)` |
+| Dependencies | NuGet | pip | `firefly add name` |
+| Tests | xUnit | pytest | `test "name" { }`, `firefly test` |
+
+## What surprises everyone
+
+- Conditions have no round brackets, blocks always have curly ones, and semicolons are optional.
+- `if` and `match` give a value: `string s = if n > 0 { "yes" } else { "no" }`.
+- Text is counted in characters, not in bytes: `"😀".len()` is 1.
+- A whole number that gets too large stops the program with an error instead of turning negative. Where wrapping is wanted, write `+%`, `-%` or `*%`.
+- There is no `++`. Write `i += 1`.
+- `null` is only possible where the type says so (`string?`), and the compiler wants to see a check.
+
+## C# and Firefly
+
+- There are no properties: use a field, or a method.
+- Extension methods, `ref`, `out`, events and the query form of LINQ don't exist. Return a tuple or a data class instead of `out`. Lists have the usual LINQ methods.
+- `value class` is C#'s `struct`. `async` functions run on threads. For thousands of waiting tasks use [light tasks](#concurrency), which need no `await`.
+
+## Python and Firefly
+
+- Types are written and checked before the program runs. A list holds one type of thing.
+- A plain loop over ten million numbers is fine, because the program is compiled.
+- Threads really run at the same time. Protect what they share with a `Mutex` or an `Atomic`.
+- `/` between whole numbers drops the fraction: `7 / 2` is 3 and `7 / 2.0` is 3.5.
+- Slices look like `xs[1..3]`, and `xs[-1..]` starts at the last one.
+
+## The same program
+
+Count the words of a text and print the most common ones.
+
+```firefly
+string text = "the cat and the dog and the bird"
+Map<string, int> counts = {}
+for word in text.split(" ") { counts.add(word) }
+for (word, n) in counts.items().sorted_by_key(p -> -p.1).take(2) {
+    print("{word:<5} {n}")
+}
+```
+
+In Python:
+
+```python
+from collections import Counter
+for word, n in Counter(text.split()).most_common(2):
+    print(f"{word:<5} {n}")
+```
 
 === speed | Start | How fast it is | Race Firefly against Rust, and see where it wins and where it loses.
-Firefly programs are compiled to machine code, like Rust programs. Here are five small programs, written the same way in both languages. Press **Race** to see them run.
+Firefly programs are compiled to machine code, like Rust programs. Here are 14 programs, written the same way in both languages. Press **Race** to see them run.
 
 @@race@@
 
-## What was measured
-
 @@measured@@
-
-The programs are in the [bench folder](https://github.com/backsourced/firefly/tree/main/bench), so you can run the race on your own computer. Your times will be different. Differences below 10% are too small to mean anything.
-
-## Where Firefly is slower
-
-- **Very short loops over small values**, like the planets above. Firefly checks more often than Rust whether memory should be cleaned up, and that shows when a loop has almost nothing else to do.
-- **Big tables of numbers**, by a smaller amount.
 
 ## In the browser
 
@@ -333,5 +392,6 @@ The code, the documentation and every earlier version are [on GitHub](https://gi
 
 - **Found a bug?** [Open an issue](https://github.com/backsourced/firefly/issues/new/choose) with the smallest program that shows it, and the output of `firefly info`.
 - **Have an idea?** Open an issue before you write code, and show how the new code would look.
+- **Found a security problem?** Report it [privately](https://github.com/backsourced/firefly/blob/main/SECURITY.md), not in an issue.
 - **Want to fix something?** The [contributing guide](https://github.com/backsourced/firefly/blob/main/CONTRIBUTING.md) explains how to build and test Firefly and send your change.
 - **Have a computer we have not tried?** The [platform table](#platforms) says what was tested. Tell us what works and what does not on yours.

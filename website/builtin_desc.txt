@@ -38,8 +38,8 @@ atan2|float atan2(float y, float x)|Angle of the point (x, y), in radians.|numbe
 sinh|float sinh(float x)|Hyperbolic sine.|numbers
 cosh|float cosh(float x)|Hyperbolic cosine.|numbers
 tanh|float tanh(float x)|Hyperbolic tangent.|numbers
-rand|float rand()|A random number from 0 up to but not including 1.|numbers
-seed|void seed(int n)|Starts the random numbers at a fixed point, so a run can be repeated.|numbers
+random_float|float random_float()|A random number from 0 up to but not including 1.|numbers
+random_seed|void random_seed(int n)|Starts the random numbers at a fixed point, so a run can be repeated.|numbers
 panic|panic(string msg)|Ends in a runtime error with your message. `catch` can handle it.|program
 exit|void exit(int code)|Ends the program; 0 means success.|program
 args|List<string> args()|The command-line arguments.|program
@@ -91,8 +91,8 @@ to_cstr|ptr to_cstr(string s)|Copies a string to C text; free it with `c_free`.|
 string.len|int len()|Number of characters.|m:string
 string.substr|string substr(int from, int to)|The part from character `from` up to but not including `to`.|m:string
 string.find_from|int find_from(string sub, int from)|Position of `sub`, searching from `from`; -1 when absent.|m:string
-string.upper|string upper()|Upper-case copy.|m:string
-string.lower|string lower()|Lower-case copy.|m:string
+string.to_upper|string to_upper()|Upper-case copy.|m:string
+string.to_lower|string to_lower()|Lower-case copy.|m:string
 string.trim|string trim()|Without spaces and line breaks at both ends.|m:string
 string.replace|string replace(string from, string to)|Every `from` replaced by `to`.|m:string
 string.split|List<string> split(string sep)|The pieces between separators.|m:string
@@ -123,3 +123,9 @@ string.byte_at|int byte_at(int i)|The byte at byte position `i`, 0 to 255.|m:str
 string.byte_slice|string byte_slice(int from, int to)|The bytes from `from` up to but not including `to`.|m:string
 string.starts_with|bool starts_with(string p)|Whether the text begins with `p`.|m:string
 string.ends_with|bool ends_with(string p)|Whether the text ends with `p`.|m:string
+string.byte_find|int byte_find(string sub, int from)|Byte position of `sub`, searching from byte `from`; -1 when absent.|m:string
+List<T>.reserve|void reserve(int n)|Makes room for `n` elements at once, so adding them is quicker.|m:List<T>
+List<T>.extend|void extend(List<T> other)|Adds all elements of `other` to the end.|m:List<T>
+stop_requested|bool stop_requested()|True once the program was asked to end, by Ctrl+C or by the system. A loop that runs forever can check it.|program
+os_name|string os_name()|The system: `linux`, `windows` or `macos`.|program
+join_url|string join_url(string base, string link)|The full address of a link found on the page `base`.|text

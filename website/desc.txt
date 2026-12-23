@@ -1124,3 +1124,139 @@ T[].is_empty: True when it has no elements.
 T[].copy: An independent copy.
 int[].sum float[].sum: The total of all elements.
 string[].join: One string with `sep` between the elements.
+
+# ---- 1.0
+Args.program: The name of the program.
+ArgParser.commands: Its commands, such as `add` in `git add`.
+Map<K, V>.map_values: A new map with the same keys and every value changed by `f`.
+Deque.len PriorityQueue.len SortedMap.len: How many elements it holds.
+Deque.is_empty PriorityQueue.is_empty SortedMap.is_empty: Holds nothing?
+Deque.index: `d[i]`: the element at a position from the front.
+Deque.index_set: `d[i] = x`: changes the element at a position.
+Deque.set: Changes the element at a position.
+Deque.first: The element at the front; a RuntimeError when there is none.
+Deque.last: The element at the back; a RuntimeError when there is none.
+Deque.clear PriorityQueue.clear SortedMap.clear: Removes everything.
+Deque.to_list: A list of the elements, front to back.
+Deque.iterator: Lets a `for` loop visit the elements.
+PriorityQueue.push: Adds an element at its place in the order.
+SortedMap.index: `m[k]`: the value of a key; a KeyError when it is missing.
+SortedMap.index_set: `m[k] = v`: sets the value of a key.
+SortedMap.set: Sets the value of a key.
+SortedMap.has: Is the key in the map?
+SortedMap.get_or: The value of a key, or `fallback` when it is missing.
+SortedMap.keys: All keys, smallest first.
+SortedMap.values: All values, in the order of their keys.
+List<T>.to_set: A set with the elements.
+string.equals_ignore_case: Is it the same text, apart from capital and small letters?
+string.is_utf8: Is every byte part of valid text? False for a file such as an image.
+MIN_INT: The smallest `int`.
+Iterator.any: Does at least one value pass the test? Stops at the first that does.
+Iterator.all: Do all values pass the test? Stops at the first that does not.
+*.from_json: Reads a value from JSON.
+*.to_json: The value as JSON.
+*.hash: A number for use as a map key; equal values have the same one.
+LightTask.id: The number of the task.
+LightTask.await: The same as `join`: waits for the task and gives its result.
+LightTask.is_done: Has it finished?
+parse_csv: Rows of text fields. Quoted fields may contain the separator and new lines.
+DbError.kind: What went wrong, in one word that is the same for every database.
+DbError.code: The code the database itself gives.
+string.to_float: The text as a decimal number; a ParseError when it is none.
+FileInfo.path: The path that was asked for.
+FileInfo.is_file: Is it an ordinary file?
+FileInfo.is_dir: Is it a folder?
+FileInfo.is_link: Is it a link to something else?
+FileInfo.name: The last part of the path.
+FileInfo.created: When it was made, in UTC.
+set_current_dir: Changes the folder in which relative paths start.
+File.path: The path it was opened with.
+File.write TcpConnection.write: Writes text or bytes.
+File.write_line TcpConnection.write_line Process.write_line: Writes a line.
+File.seek_end: Goes to the end of the file and gives that position.
+HttpError.status: The HTTP status, such as 404.
+FormPart.content_type: The kind of content the browser says it is, such as `image/png`.
+FormPart.chunks HttpStream.chunks: The content piece by piece, for a `for` loop.
+HttpClient.post HttpClient.put HttpClient.patch: Sends JSON to an address and gives the answer.
+HttpClient.delete: Sends a DELETE request.
+CookieStore.clear: Forgets all cookies.
+CookieStore.len: How many cookies it holds.
+HttpStream.status: The HTTP status of the answer.
+HttpStream.headers: The headers of the answer.
+HttpStream.ok: Is the status from 200 to 299?
+HttpStream.close TcpConnection.close UdpSocket.close: Closes the connection.
+Json.from_string: A JSON text from a string.
+Json.is_string: Is it text?
+Json.as_string: The text; an error when it is something else.
+Json.string_or: The text, or `fallback` when it is something else.
+TcpServer.port UdpSocket.port: The port it uses. Useful after asking for port 0, which picks a free one.
+TcpServer.close: Stops taking connections.
+Packet.data: What was sent.
+Packet.host Packet.port: Where it came from.
+UdpSocket.send: Sends one packet to an address.
+BigInt.is_zero Decimal.is_zero: Is it 0?
+BigInt.neg Decimal.neg: `-a`.
+BigInt.abs Decimal.abs Duration.abs: Without its sign.
+BigInt.cmp Decimal.cmp Duration.cmp Date.cmp: Below, equal to or above 0: which of the two is larger. Makes `<`, `>` and `sort` work.
+BigInt.equals Decimal.equals DateTime.equals: `a == b`.
+BigInt.add Decimal.add: `a + b`.
+BigInt.sub Decimal.sub: `a - b`.
+BigInt.mul Decimal.mul: `a * b`.
+BigInt.div Decimal.div: `a / b`.
+BigInt.rem Decimal.rem: `a % b`.
+BigInt.pow Decimal.pow: `a ** b`.
+BigInt.fits_int: Is it small enough for an `int`?
+BigInt.to_float: The nearest `float`.
+Decimal.parse: A number from text; a ParseError when it is none.
+Decimal.zero: The number 0.
+Decimal.sign: -1, 0 or 1.
+Decimal.floor: Rounded down to a whole number.
+Decimal.ceil: Rounded up to a whole number.
+Decimal.to_big_int: The whole part, as a `BigInt`.
+List<Decimal>.sum: The exact total.
+ProcessResult.output: What the program wrote to its output.
+ProcessResult.ok: Did it end with exit code 0?
+ProcessError.code: The exit code of the program.
+Command.name Process.name: The name of the program.
+Command.args: The arguments it gets.
+Process.read_error_line: The next line of its error output, or null at the end.
+Process.read_errors: The rest of its error output, until it ends.
+Process.running: Is it still running?
+TimeZone.utc: The zone without a difference or summer time.
+Date.year: The year.
+Date.month: The month, 1 to 12.
+Date.day: The day of the month, 1 to 31.
+Date.today: Today, by this computer's clock and time zone.
+Date.is_valid: Does this day exist? February 30 does not.
+Date.days_since_1970: Days since January 1, 1970.
+Date.plus_days: The date `n` days later, or earlier when `n` is negative.
+Date.plus_years: The date `n` years later.
+Date.is_weekend: Is it a Saturday or Sunday?
+Date.days_in_month: How many days its month has.
+Date.is_leap_year: Does its year have 366 days?
+Date.is_before: Is it earlier than the other date?
+Date.is_after: Is it later than the other date?
+DateTime.add: `t + d`: the moment that much later.
+DateTime.sub: `t - d` is the moment that much earlier, and `t - other` the time between two moments.
+Xml.name: The name of the element; empty for a piece of text.
+Xml.attributes: Its attributes, in the order they were written.
+Xml.is_text: Is it a piece of text instead of an element?
+Xml.attr: The value of an attribute, or `fallback` when it is missing.
+Xml.has_attr: Is there an attribute with this name?
+Xml.add: Adds an element inside and gives back this one, so calls can be chained.
+Xml.add_text: Adds text inside and gives back this element.
+List<T>: Elements in order. It grows and shrinks.
+List<int> int[]: Extra methods for whole numbers.
+List<float> float[]: Extra methods for decimal numbers.
+List<string> string[]: Extra methods for text.
+List<Decimal>: Extra methods for exact numbers.
+T[]: A fixed number of elements, packed tightly.
+Map<K, V>: Values looked up by key, in the order the keys were added.
+Map<K, int>: Extra methods for counting.
+string: Text. It never changes; every method gives a new one.
+char: One character.
+Option<T>: A value that may be missing: `Some(x)` or `None`.
+Result<T, E>: A value or an error: `Ok(x)` or `Err(e)`.
+Dual: A number together with its slope, for exact derivatives.
+Regex: A pattern to search text with.
+ProcessError: A program that ended with an error.

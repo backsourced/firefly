@@ -152,6 +152,8 @@ def parse(path):
         depth+=c.count('{')-c.count('}')
         if depth==0 and c.count('}'): cur=None
         i+=1
+    for x in M['items']:     # how a thread keeps its result; not for programs
+        if x['name'] in('Thread','LightTask'): x['members']=[y for y in x['members'] if y[1] not in('slot','failed')]
     M['items']=[x for x in M['items'] if not(x['kind']=='type' and not x['members'] and x['sig']==x['name'])]
     return M
 for f in sorted(os.listdir(root+'/src/std')):
