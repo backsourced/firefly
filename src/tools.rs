@@ -136,7 +136,7 @@ fn open_string(t: &str) -> Option<usize> {
 /// char literals and comments are left exactly as written.
 pub fn space_line(line: &str) -> String {
     const OPS: &[&str] = &[
-        "**=", "<<=", ">>=", "==", "!=", "<=", ">=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "&&", "||", "=>", "->", "=",
+        "**=", "+%=", "-%=", "*%=", "<<=", ">>=", "==", "!=", "<=", ">=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "&&", "||", "=>", "->", "=",
     ];
     let cs: Vec<char> = line.chars().collect();
     let mut out = String::new();
@@ -334,6 +334,7 @@ pub fn format_source(src: &str) -> String {
     let mut blank = 0;
     // inside r#"..."#, and the brackets opened before it
     let mut in_string = false;
+    let mut unfinished = false;
     let mut held = Vec::new();
     for raw in src.lines() {
         if in_string {
@@ -365,14 +366,16 @@ pub fn format_source(src: &str) -> String {
         // the line that closes `.map(x -> {` stands where that one does
         let mut back = 0;
         for _ in 0..leading {
-            back = indent.close().map_or(0, |o| o.steps - 1);
+            // (-1: the line still leaves some of the brackets open that it closes: `], x -> y)`)
+            back = indent.close().map_or(if indent.open.is_empty() { 0 } else { -1 }, |o| o.steps as i32 - 1);
         }
         // A line that goes on with the one before (`.map(...)`, `&& b`) stands one step further
         // in, and so does what its brackets hold; but not the block of an `if` over several lines.
-        let goes_on = !was_block && goes_on(t);
+        let goes_on = !was_block && (goes_on(t) || unfinished) && leading == 0;
+        unfinished = [" +", " -", " *", " /", " %", " &&", " ||", " ??", " ==", " !=", " <", " <=", " >=", " ="].iter().any(|o| t.ends_with(o));
         let within = leading == 0 && indent.open.last_mut().is_some_and(|o| *o.chain.get_or_insert(goes_on));
         let further = (goes_on && !within) as usize;
-        let ind = indent.steps() + back + further;
+        let ind = (indent.steps() as i32 + back).max(0) as usize + further;
         let brackets = &brackets[leading..];
         let block = t.ends_with('{') && !t.ends_with("-> {") && !t.starts_with('.');
         let steps = 1 + if block { 0 } else { further };
@@ -665,10 +668,45 @@ pub fn debug(args: &[String]) -> std::process::ExitCode {
 
 #[cfg(test)]
 mod tests {
+    /// Every program we have: the same tokens and line breaks before and after.
+    #[test]
+    fn formatting_changes_no_program() {
+        fn all(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for e in std::fs::read_dir(dir).unwrap() {
+                let p = e.unwrap().path();
+                if p.is_dir() {
+                    all(&p, out);
+                } else if p.extension().is_some_and(|x| x == "ffx") {
+                    out.push(p);
+                }
+            }
+        }
+        // (code in "{...}" knows its line and column)
+        fn without_places(s: &str) -> String {
+            s.split(", line: ").enumerate().map(|(i, p)| if i == 0 { p } else { p.split_once(" }").map_or("", |x| x.1) }).collect()
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut files = Vec::new();
+        for d in ["src/std", "examples", "tests", "bench"] {
+            all(&root.join(d), &mut files);
+        }
+        assert!(files.len() > 200);
+        for f in files {
+            let src = std::fs::read_to_string(&f).unwrap();
+            let tokens = |s: &str| crate::lexer::lex(s, 0).ok().map(|ts| ts.iter().map(|t| format!("{} {}", without_places(&format!("{:?}", t.tok)), t.nl_before)).collect::<Vec<_>>());
+            let Some(before) = tokens(&src) else { continue };
+            let formatted = super::format_source(&src);
+            let after = tokens(&formatted).unwrap_or_default();
+            let at = before.iter().zip(&after).position(|(a, b)| a != b);
+            assert!(at.is_none() && before.len() == after.len(), "{}: {:?}", f.display(), at.map(|i| (&before[i], &after[i])));
+            assert_eq!(super::format_source(&formatted), formatted, "{}", f.display());
+        }
+    }
+
     #[test]
     fn formatting_keeps_strings_and_indents_long_lines() {
-        let src = "use(r#\"\n  keep  this,that  \n\"#,()->{\nprint(\"{f(\"a,b\")}\",2)\n})\nint x=a\n+ b\nlist\n.map(x->{\nreturn x\n})\n.sum(g(h(1,\n2)))\nadd(el(1)\n.a(1)\n.b(2)\n)\nif a\n&& b {\nc()\n}\n.len()\nprint(1)\n";
-        let want = "use(r#\"\n  keep  this,that  \n\"#,()->{\n    print(\"{f(\"a,b\")}\", 2)\n})\nint x = a\n    + b\nlist\n    .map(x -> {\n        return x\n    })\n    .sum(g(h(1,\n        2)))\nadd(el(1)\n    .a(1)\n    .b(2)\n)\nif a\n    && b {\n    c()\n}\n    .len()\nprint(1)\n";
+        let src = "use(r#\"\n  keep  this,that  \n\"#,()->{\nprint(\"{f(\"a,b\")}\",2)\n})\nint x=a\n+ b\nlist\n.map(x->{\nreturn x\n})\n.sum(g(h(1,\n2)))\nint y = a +\nb +\nc\nform([\na\n], x)\nadd(el(1)\n.a(1)\n.b(2)\n)\nif a\n&& b {\nc()\n}\n.len()\nprint(1)\n";
+        let want = "use(r#\"\n  keep  this,that  \n\"#,()->{\n    print(\"{f(\"a,b\")}\", 2)\n})\nint x = a\n    + b\nlist\n    .map(x -> {\n        return x\n    })\n    .sum(g(h(1,\n        2)))\nint y = a +\n    b +\n    c\nform([\n    a\n], x)\nadd(el(1)\n    .a(1)\n    .b(2)\n)\nif a\n    && b {\n    c()\n}\n    .len()\nprint(1)\n";
         assert_eq!(super::format_source(src), want);
         assert_eq!(super::format_source(want), want);
     }

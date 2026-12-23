@@ -21,7 +21,7 @@ value class Box {
     Vec2 pos, Vec2 size
     bool hits(Box o) {
         return self.pos.x < o.pos.x + o.size.x && o.pos.x < self.pos.x + self.size.x &&
-               self.pos.y < o.pos.y + o.size.y && o.pos.y < self.pos.y + self.size.y
+            self.pos.y < o.pos.y + o.size.y && o.pos.y < self.pos.y + self.size.y
     }
     Vec2 center() { return self.pos + self.size * 0.5 }
 }

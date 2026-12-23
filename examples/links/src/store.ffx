@@ -11,7 +11,7 @@ class Store {
         db.migrate([
             "CREATE TABLE users (name VARCHAR(40) PRIMARY KEY, password VARCHAR(200) NOT NULL)",
             "CREATE TABLE links (code VARCHAR(40) PRIMARY KEY, owner VARCHAR(40) NOT NULL, url VARCHAR(2000) NOT NULL, " +
-            "clicks BIGINT NOT NULL, created BIGINT NOT NULL, FOREIGN KEY (owner) REFERENCES users (name))",
+                "clicks BIGINT NOT NULL, created BIGINT NOT NULL, FOREIGN KEY (owner) REFERENCES users (name))",
             "CREATE INDEX links_of_owner ON links (owner, created)"
         ])
     }
