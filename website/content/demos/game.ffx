@@ -1,8 +1,7 @@
 class Fireflies extends Game {
     Vec2[] flies = new Vec2[40]
     int caught = 0
-    Sound pop = Sound.load("pop.wav")
-    float[] notes = [1.0, 1.125, 1.333, 1.5, 1.667]
+    Sound tap = Sound.load("tap.wav")
 
     Vec2 somewhere() {
         return Vec2(rand() * 480.0, rand() * 330.0)
@@ -17,7 +16,7 @@ class Fireflies extends Game {
             flies[i] = fly + way * 28.0 * dt
             if fly.distance(mouse.position()) < 22.0 {
                 caught += 1
-                pop.play(0.5, notes[caught % 5])
+                tap.play(0.7, 0.95 + rand() * 0.1)
                 flies[i] = somewhere()
             }
         }

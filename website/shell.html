@@ -268,16 +268,16 @@ function ink(bar){                  // the line under the chosen button
   const put=()=>{const b=bar.querySelector('[aria-selected=true],[aria-pressed=true]');if(b&&b.offsetWidth)i.style.transform=`translate(${b.offsetLeft}px,${b.offsetTop+b.offsetHeight-2}px) scaleX(${b.offsetWidth})`};
   put();new ResizeObserver(()=>{i.classList.remove('go');put()}).observe(bar);return()=>{i.classList.add('go');put()}}
 const phone=matchMedia('(max-width:959px)');
-// ---- sounds: soft pops made by sounds.py, one every 0.6 s in this order. Quick presses climb the scale.
+// ---- sounds: deep, dry taps made by sounds.py, one every 0.3 s in this order
 const SOUNDS=['press0','press1','press2','press3','press4','press5','open','close','on','off','done','tick'];
-const sb=$('#sound');let sound=keep.get('firefly-sound')!=='off',ac=null,pops=null,note=0,lastPress=0;
-const fetchPops=()=>pops??=fetch('sounds.flac').then(r=>{if(!r.ok)throw 0;return r.arrayBuffer()}).then(b=>new OfflineAudioContext(1,1,44100).decodeAudioData(b)).then(b=>pops=b).catch(()=>{pops=null});
+const sb=$('#sound');let sound=keep.get('firefly-sound')!=='off',ac=null,taps=null,last=0;
+const fetchTaps=()=>taps??=fetch('sounds.flac').then(r=>{if(!r.ok)throw 0;return r.arrayBuffer()}).then(b=>new OfflineAudioContext(1,1,44100).decodeAudioData(b)).then(b=>taps=b).catch(()=>{taps=null});
 function play(name,vol=1){
   if(!sound)return;if(!ac){const C=window.AudioContext||window.webkitAudioContext;if(!C)return;ac=new C({latencyHint:'interactive'})}
   if(ac.state!=='running')ac.resume();
-  if(!(pops instanceof AudioBuffer)){fetchPops().then(ok=>ok&&play(name,vol));return}
-  if(name==='press'){const n=performance.now();note=n-lastPress<900?(note+1)%10:0;lastPress=n;name+=note<6?note:10-note}      // up the scale and back down
-  const s=ac.createBufferSource(),g=ac.createGain();s.buffer=pops;g.gain.value=vol;s.connect(g).connect(ac.destination);s.start(0,SOUNDS.indexOf(name)*.6,.59)}
+  if(!(taps instanceof AudioBuffer)){fetchTaps().then(ok=>ok&&play(name,vol));return}
+  if(name==='press')name+=last=(last+1+Math.floor(Math.random()*5))%6;      // never the same tap twice in a row
+  const s=ac.createBufferSource(),g=ac.createGain();s.buffer=taps;g.gain.value=vol;s.connect(g).connect(ac.destination);s.start(0,SOUNDS.indexOf(name)*.3,.295)}
 const tap=()=>play('press');
 // which sound fits what was pressed
 function soundOf(e){const b=e.target.closest?.('a,button,summary,.k,.w');if(!b)return null;
@@ -292,7 +292,7 @@ const tell=()=>document.querySelectorAll('.live iframe').forEach(f=>f.contentWin
 for(const ev of ['pointerup','keydown'])addEventListener(ev,tell,{once:true});   // browsers allow sound only after the first press
 addEventListener('message',e=>{if(e.origin===location.origin&&e.data?.press)tap()});
 // the speaker button turns sounds on and off
-function setSound(on){sound=on;keep.set('firefly-sound',on?'on':'off');sb.setAttribute('aria-pressed',on);sb.title=on?'Turn sounds off':'Turn sounds on';tell();if(on)fetchPops()}
+function setSound(on){sound=on;keep.set('firefly-sound',on?'on':'off');sb.setAttribute('aria-pressed',on);sb.title=on?'Turn sounds off':'Turn sounds on';tell();if(on)fetchTaps()}
 sb.onclick=()=>{setSound(!sound);if(sound){play('on');sb.classList.remove('hum');void sb.offsetWidth;sb.classList.add('hum')}};
 setSound(sound);
 const menu=o=>{if(side.classList.contains('open')===o)return;btn.setAttribute('aria-expanded',o);side.classList.toggle('open',o);

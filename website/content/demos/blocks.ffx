@@ -1,7 +1,7 @@
 class Blocks extends Game {
     World2D world = World2D()
     Body2D? held = null
-    Sound pop = Sound.load("pop.wav")
+    Sound tap = Sound.load("tap.wav")
     Color[] colours = [Color::hex(0xFCC440), Color::hex(0xD9A07A), Color::hex(0x8A7060), Color::hex(0xE6D8CC)]
 
     void add_block(Vec2 at) {
@@ -21,7 +21,7 @@ class Blocks extends Game {
         }
         world.on_begin(c -> {
             float speed = (c.a.velocity - c.b.velocity).length()
-            if speed > 60.0 { pop.play(min(speed / 250.0, 1.0), 0.85 + rand() * 0.25) }
+            if speed > 60.0 { tap.play(min(speed / 250.0, 1.0), 0.85 + rand() * 0.25) }
         })
     }
     void update(float dt) {

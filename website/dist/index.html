@@ -229,44 +229,43 @@ button,.act a{transition:color .15s,background .2s,border-color .2s,transform .1
   <div class="stage"><div class="pick" role="tablist" aria-label="Kind of program"><button role="tab" id="tab-game" aria-controls="show-game" aria-selected="true" tabindex="0">Game</button><button role="tab" id="tab-blocks" aria-controls="show-blocks" aria-selected="false" tabindex="-1">Blocks</button><button role="tab" id="tab-beats" aria-controls="show-beats" aria-selected="false" tabindex="-1">Beats</button><button role="tab" id="tab-app" aria-controls="show-app" aria-selected="false" tabindex="-1">App</button><button role="tab" id="tab-server" aria-controls="show-server" aria-selected="false" tabindex="-1">Server</button><button role="tab" id="tab-script" aria-controls="show-script" aria-selected="false" tabindex="-1">Script</button></div><div class="show" role="tabpanel" id="show-game" aria-labelledby="tab-game"><div class="src"><p>game.ffx<em>Drag an underlined value</em></p><div class="code ff" data-demo="game"><pre><code><em>class</em> <u>Fireflies</u> <em>extends</em> <u>Game</u> {
     <u>Vec2</u>[] flies = <em>new</em> <u>Vec2</u>[<b>40</b>]
     <u>int</u> caught = <b>0</b>
-    <u>Sound</u> pop = <u>Sound</u>.load(<s>"pop.wav"</s>)
-    <u>float</u>[] notes = [<b class="k" data-i="0" data-t="float">1.0</b>, <b class="k" data-i="1" data-t="float">1.125</b>, <b class="k" data-i="2" data-t="float">1.333</b>, <b class="k" data-i="3" data-t="float">1.5</b>, <b class="k" data-i="4" data-t="float">1.667</b>]
+    <u>Sound</u> tap = <u>Sound</u>.load(<s>"tap.wav"</s>)
 
     <u>Vec2</u> somewhere() {
-        <em>return</em> <u>Vec2</u>(rand() * <b class="k" data-i="5" data-t="float">480.0</b>, rand() * <b class="k" data-i="6" data-t="float">330.0</b>)
+        <em>return</em> <u>Vec2</u>(rand() * <b class="k" data-i="0" data-t="float">480.0</b>, rand() * <b class="k" data-i="1" data-t="float">330.0</b>)
     }
     <u>void</u> start() {
         <em>for</em> i <em>in</em> <b>0</b>..<b>40</b> { flies[i] = somewhere() }
     }
     <u>void</u> update(<u>float</u> dt) {
         <em>for</em> i, fly <em>in</em> flies {
-            <u>float</u> a = time() * <b class="k" data-i="7" data-t="float" data-live="1">0.7</b> + <u>float</u>(i) * <b class="k" data-i="8" data-t="float" data-live="1">2.4</b>
-            <u>Vec2</u> way = <u>Vec2</u>(cos(a), sin(a * <b class="k" data-i="9" data-t="float" data-live="1">1.3</b>))
-            flies[i] = fly + way * <b class="k" data-i="10" data-t="float" data-live="1">28.0</b> * dt
-            <em>if</em> fly.distance(mouse.position()) &lt; <b class="k" data-i="11" data-t="float" data-live="1">22.0</b> {
+            <u>float</u> a = time() * <b class="k" data-i="2" data-t="float" data-live="1">0.7</b> + <u>float</u>(i) * <b class="k" data-i="3" data-t="float" data-live="1">2.4</b>
+            <u>Vec2</u> way = <u>Vec2</u>(cos(a), sin(a * <b class="k" data-i="4" data-t="float" data-live="1">1.3</b>))
+            flies[i] = fly + way * <b class="k" data-i="5" data-t="float" data-live="1">28.0</b> * dt
+            <em>if</em> fly.distance(mouse.position()) &lt; <b class="k" data-i="6" data-t="float" data-live="1">22.0</b> {
                 caught += <b>1</b>
-                pop.play(<b class="k" data-i="12" data-t="float" data-live="1">0.5</b>, notes[caught % <b>5</b>])
+                tap.play(<b class="k" data-i="7" data-t="float" data-live="1">0.7</b>, <b class="k" data-i="8" data-t="float" data-live="1">0.95</b> + rand() * <b class="k" data-i="9" data-t="float" data-live="1">0.1</b>)
                 flies[i] = somewhere()
             }
         }
     }
     <u>void</u> draw(<u>Renderer</u> r) {
-        r.clear(<u>Color</u>::hex(<b class="k" data-i="13" data-t="color" data-live="1">0x211D1A</b>))
+        r.clear(<u>Color</u>::hex(<b class="k" data-i="10" data-t="color" data-live="1">0x211D1A</b>))
         <em>for</em> i, fly <em>in</em> flies {
-            <u>float</u> glow = <b class="k" data-i="14" data-t="float" data-live="1">0.55</b> + <b class="k" data-i="15" data-t="float" data-live="1">0.45</b> * sin(time() * <b class="k" data-i="16" data-t="float" data-live="1">1.8</b> + <u>float</u>(i))
-            <em>for</em> size <em>in</em> [<b class="k" data-i="17" data-t="float" data-live="1">14.0</b>, <b class="k" data-i="18" data-t="float" data-live="1">9.0</b>, <b class="k" data-i="19" data-t="float" data-live="1">5.0</b>, <b class="k" data-i="20" data-t="float" data-live="1">2.0</b>] {
-                <u>float</u> light = glow * <b class="k" data-i="21" data-t="float" data-live="1">0.7</b> / size
-                r.circle(fly, size, <u>Color</u>(<b class="k" data-i="22" data-t="float" data-live="1">0.99</b>, <b class="k" data-i="23" data-t="float" data-live="1">0.77</b>, <b class="k" data-i="24" data-t="float" data-live="1">0.25</b>, light))
+            <u>float</u> glow = <b class="k" data-i="11" data-t="float" data-live="1">0.55</b> + <b class="k" data-i="12" data-t="float" data-live="1">0.45</b> * sin(time() * <b class="k" data-i="13" data-t="float" data-live="1">1.8</b> + <u>float</u>(i))
+            <em>for</em> size <em>in</em> [<b class="k" data-i="14" data-t="float" data-live="1">14.0</b>, <b class="k" data-i="15" data-t="float" data-live="1">9.0</b>, <b class="k" data-i="16" data-t="float" data-live="1">5.0</b>, <b class="k" data-i="17" data-t="float" data-live="1">2.0</b>] {
+                <u>float</u> light = glow * <b class="k" data-i="18" data-t="float" data-live="1">0.7</b> / size
+                r.circle(fly, size, <u>Color</u>(<b class="k" data-i="19" data-t="float" data-live="1">0.99</b>, <b class="k" data-i="20" data-t="float" data-live="1">0.77</b>, <b class="k" data-i="21" data-t="float" data-live="1">0.25</b>, light))
             }
         }
-        <u>Color</u> green = <u>Color</u>::hex(<b class="k" data-i="25" data-t="color" data-live="1">0x4F4A35</b>)     <i>// grass</i>
+        <u>Color</u> green = <u>Color</u>::hex(<b class="k" data-i="22" data-t="color" data-live="1">0x4F4A35</b>)     <i>// grass</i>
         <em>for</em> i <em>in</em> <b>0</b>..<b>61</b> {
-            <u>float</u> x = <u>float</u>(i) * <b class="k" data-i="26" data-t="float" data-live="1">8.0</b>
-            <u>float</u> bend = sin(time() + x * <b class="k" data-i="27" data-t="float" data-live="1">0.02</b>) * <b class="k" data-i="28" data-t="float" data-live="1">6.0</b>
-            <u>float</u> top = <b class="k" data-i="29" data-t="float" data-live="1">358.0</b> - sin(x * <b class="k" data-i="30" data-t="float" data-live="1">1.7</b>) * <b class="k" data-i="31" data-t="float" data-live="1">22.0</b>
-            r.line(x, <b class="k" data-i="32" data-t="float" data-live="1">404.0</b>, x + bend, top, <b class="k" data-i="33" data-t="float" data-live="1">3.0</b>, green)
+            <u>float</u> x = <u>float</u>(i) * <b class="k" data-i="23" data-t="float" data-live="1">8.0</b>
+            <u>float</u> bend = sin(time() + x * <b class="k" data-i="24" data-t="float" data-live="1">0.02</b>) * <b class="k" data-i="25" data-t="float" data-live="1">6.0</b>
+            <u>float</u> top = <b class="k" data-i="26" data-t="float" data-live="1">358.0</b> - sin(x * <b class="k" data-i="27" data-t="float" data-live="1">1.7</b>) * <b class="k" data-i="28" data-t="float" data-live="1">22.0</b>
+            r.line(x, <b class="k" data-i="29" data-t="float" data-live="1">404.0</b>, x + bend, top, <b class="k" data-i="30" data-t="float" data-live="1">3.0</b>, green)
         }
-        r.text(<s>"{caught} caught"</s>, <b class="k" data-i="34" data-t="float" data-live="1">16.0</b>, <b class="k" data-i="35" data-t="float" data-live="1">14.0</b>, <b class="k" data-i="36" data-t="float" data-live="1">18.0</b>, <u>Color</u>::hex(<b class="k" data-i="37" data-t="color" data-live="1">0xE6D8CC</b>))
+        r.text(<s>"{caught} caught"</s>, <b class="k" data-i="31" data-t="float" data-live="1">16.0</b>, <b class="k" data-i="32" data-t="float" data-live="1">14.0</b>, <b class="k" data-i="33" data-t="float" data-live="1">18.0</b>, <u>Color</u>::hex(<b class="k" data-i="34" data-t="color" data-live="1">0xE6D8CC</b>))
     }
 }
 
@@ -278,7 +277,7 @@ game.virtual_height = <b>400</b>
 run_game(game)</code></pre></div></div><div class="res"><div class="live" data-src="demo/game.html" data-label="Fireflies, a small game"></div><p>The program, running in your browser. Catch the fireflies with your pointer.</p></div></div><div class="show" role="tabpanel" id="show-blocks" aria-labelledby="tab-blocks" hidden><div class="src"><p>blocks.ffx<em>Drag an underlined value</em></p><div class="code ff" data-demo="blocks"><pre><code><em>class</em> <u>Blocks</u> <em>extends</em> <u>Game</u> {
     <u>World2D</u> world = <u>World2D</u>()
     <u>Body2D</u>? held = <b>null</b>
-    <u>Sound</u> pop = <u>Sound</u>.load(<s>"pop.wav"</s>)
+    <u>Sound</u> tap = <u>Sound</u>.load(<s>"tap.wav"</s>)
     <u>Color</u>[] colours = [<u>Color</u>::hex(<b class="k" data-i="0" data-t="color">0xFCC440</b>), <u>Color</u>::hex(<b class="k" data-i="1" data-t="color">0xD9A07A</b>), <u>Color</u>::hex(<b class="k" data-i="2" data-t="color">0x8A7060</b>), <u>Color</u>::hex(<b class="k" data-i="3" data-t="color">0xE6D8CC</b>)]
 
     <u>void</u> add_block(<u>Vec2</u> at) {
@@ -298,7 +297,7 @@ run_game(game)</code></pre></div></div><div class="res"><div class="live" data-s
         }
         world.on_begin(c -&gt; {
             <u>float</u> speed = (c.a.velocity - c.b.velocity).length()
-            <em>if</em> speed &gt; <b class="k" data-i="23" data-t="float">60.0</b> { pop.play(min(speed / <b class="k" data-i="24" data-t="float">250.0</b>, <b class="k" data-i="25" data-t="float">1.0</b>), <b class="k" data-i="26" data-t="float">0.85</b> + rand() * <b class="k" data-i="27" data-t="float">0.25</b>) }
+            <em>if</em> speed &gt; <b class="k" data-i="23" data-t="float">60.0</b> { tap.play(min(speed / <b class="k" data-i="24" data-t="float">250.0</b>, <b class="k" data-i="25" data-t="float">1.0</b>), <b class="k" data-i="26" data-t="float">0.85</b> + rand() * <b class="k" data-i="27" data-t="float">0.25</b>) }
         })
     }
     <u>void</u> update(<u>float</u> dt) {
@@ -519,16 +518,16 @@ function ink(bar){                  // the line under the chosen button
   const put=()=>{const b=bar.querySelector('[aria-selected=true],[aria-pressed=true]');if(b&&b.offsetWidth)i.style.transform=`translate(${b.offsetLeft}px,${b.offsetTop+b.offsetHeight-2}px) scaleX(${b.offsetWidth})`};
   put();new ResizeObserver(()=>{i.classList.remove('go');put()}).observe(bar);return()=>{i.classList.add('go');put()}}
 const phone=matchMedia('(max-width:959px)');
-// ---- sounds: soft pops made by sounds.py, one every 0.6 s in this order. Quick presses climb the scale.
+// ---- sounds: deep, dry taps made by sounds.py, one every 0.3 s in this order
 const SOUNDS=['press0','press1','press2','press3','press4','press5','open','close','on','off','done','tick'];
-const sb=$('#sound');let sound=keep.get('firefly-sound')!=='off',ac=null,pops=null,note=0,lastPress=0;
-const fetchPops=()=>pops??=fetch('sounds.flac').then(r=>{if(!r.ok)throw 0;return r.arrayBuffer()}).then(b=>new OfflineAudioContext(1,1,44100).decodeAudioData(b)).then(b=>pops=b).catch(()=>{pops=null});
+const sb=$('#sound');let sound=keep.get('firefly-sound')!=='off',ac=null,taps=null,last=0;
+const fetchTaps=()=>taps??=fetch('sounds.flac').then(r=>{if(!r.ok)throw 0;return r.arrayBuffer()}).then(b=>new OfflineAudioContext(1,1,44100).decodeAudioData(b)).then(b=>taps=b).catch(()=>{taps=null});
 function play(name,vol=1){
   if(!sound)return;if(!ac){const C=window.AudioContext||window.webkitAudioContext;if(!C)return;ac=new C({latencyHint:'interactive'})}
   if(ac.state!=='running')ac.resume();
-  if(!(pops instanceof AudioBuffer)){fetchPops().then(ok=>ok&&play(name,vol));return}
-  if(name==='press'){const n=performance.now();note=n-lastPress<900?(note+1)%10:0;lastPress=n;name+=note<6?note:10-note}      // up the scale and back down
-  const s=ac.createBufferSource(),g=ac.createGain();s.buffer=pops;g.gain.value=vol;s.connect(g).connect(ac.destination);s.start(0,SOUNDS.indexOf(name)*.6,.59)}
+  if(!(taps instanceof AudioBuffer)){fetchTaps().then(ok=>ok&&play(name,vol));return}
+  if(name==='press')name+=last=(last+1+Math.floor(Math.random()*5))%6;      // never the same tap twice in a row
+  const s=ac.createBufferSource(),g=ac.createGain();s.buffer=taps;g.gain.value=vol;s.connect(g).connect(ac.destination);s.start(0,SOUNDS.indexOf(name)*.3,.295)}
 const tap=()=>play('press');
 // which sound fits what was pressed
 function soundOf(e){const b=e.target.closest?.('a,button,summary,.k,.w');if(!b)return null;
@@ -543,7 +542,7 @@ const tell=()=>document.querySelectorAll('.live iframe').forEach(f=>f.contentWin
 for(const ev of ['pointerup','keydown'])addEventListener(ev,tell,{once:true});   // browsers allow sound only after the first press
 addEventListener('message',e=>{if(e.origin===location.origin&&e.data?.press)tap()});
 // the speaker button turns sounds on and off
-function setSound(on){sound=on;keep.set('firefly-sound',on?'on':'off');sb.setAttribute('aria-pressed',on);sb.title=on?'Turn sounds off':'Turn sounds on';tell();if(on)fetchPops()}
+function setSound(on){sound=on;keep.set('firefly-sound',on?'on':'off');sb.setAttribute('aria-pressed',on);sb.title=on?'Turn sounds off':'Turn sounds on';tell();if(on)fetchTaps()}
 sb.onclick=()=>{setSound(!sound);if(sound){play('on');sb.classList.remove('hum');void sb.offsetWidth;sb.classList.add('hum')}};
 setSound(sound);
 const menu=o=>{if(side.classList.contains('open')===o)return;btn.setAttribute('aria-expanded',o);side.classList.toggle('open',o);
