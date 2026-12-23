@@ -50,9 +50,10 @@ if grep -Eq '^ *(100\.0|[5-9][0-9.]+)% +[0-9.]+%  (busy|main)$' "$work/out" && g
 if grep -Eq ' 1  busy$' "$work/out"; then echo "ok    profile --exact"; else echo "FAIL  profile --exact"; cat "$work/out"; bad=1; fi
 # a line of code without a file; text inside strings survives the formatter
 if [ "$("$FF" run -e 'print(1 + 2, args())' a b)" = '3 ["a", "b"]' ]; then echo "ok    run -e"; else echo "FAIL  run -e"; bad=1; fi
-printf 'string s=r#"\n  a,b  \n"#\nprint(s.len(),[1,2]\n.map(x->x+1))\n' > "$work/f.ffx"
+printf 'string s=r#"\n  a,b  \n"#\nprint(s.len(),[1,2]\n.map(x->x + 1))\n' > "$work/f.ffx"
 a=$("$FF" run "$work/f.ffx"); "$FF" fmt "$work/f.ffx" > /dev/null; b=$("$FF" run "$work/f.ffx")
-if [ "$a" = "$b" ] && [ "$(tail -1 "$work/f.ffx")" = "    .map(x -> x + 1))" ]; then echo "ok    fmt"; else echo "FAIL  fmt: $a / $b"; cat "$work/f.ffx"; bad=1; fi
+if [ "$a" = "$b" ] && [ "$(head -1 "$work/f.ffx")" = 'string s = r#"' ] && [ "$(tail -1 "$work/f.ffx")" = "    .map(x -> x + 1))" ]; then echo "ok    fmt"; else echo "FAIL  fmt: $a / $b"; cat "$work/f.ffx"; bad=1; fi
+(cd "$here/../../examples/logstat" && "$FF" test) > "$work/out" 2>&1 && echo "ok    examples/logstat" || { echo "FAIL  examples/logstat"; cat "$work/out"; bad=1; }
 # new projects pass their own tests
 for kind in "" --app --game --web; do
   (cd "$work" && "$FF" new $kind "p$kind" > /dev/null && cd "p$kind" && "$FF" test > "$work/out" 2>&1 && grep -q '0 failed' "$work/out") && echo "ok    new $kind" || { echo "FAIL  new $kind"; cat "$work/out"; bad=1; }

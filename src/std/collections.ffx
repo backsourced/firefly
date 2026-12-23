@@ -22,7 +22,9 @@ impl<T> List<T> {
     }
     /// One of the values, at random; None for an empty list.
     Option<T> random(self) { return if self.len() == 0 { None } else { Some(self[random_int(0, self.len())]) } }
-    /// This list followed by the values of another one.
+    /// The values one after the other, for functions that take an `Iterator`.
+    Iterator<T> iterator(self) { return __iter_list(self) }
+    /// This list followed by the values of another one; `a + b` says the same.
     List<T> concat(self, List<T> other) {
         List<T> out = self.copy()
         out.extend(other)
@@ -119,12 +121,42 @@ impl<T> List<T> {
         return out
     }
     /// Sorts by what `key` returns: `files.sort_by_key(f -> f.size)`. Equal ones keep their order.
-    void sort_by_key<K>(self, fn(T) -> K key) {
-        self.sort_by((a, b) -> {
-            K x = key(a)
-            K y = key(b)
-            return if x < y { -1 } else if y < x { 1 } else { 0 }
-        })
+    /// Several keys go into brackets: `people.sort_by_key(p -> (p.city, p.name))`.
+    /// `descending: true` puts the largest first.
+    void sort_by_key<K>(self, fn(T) -> K key, bool descending = false) {
+        List<K> keys = self.map(key)
+        List<int> order = range(0, self.len())
+        int before = if descending { 1 } else { -1 }
+        order.sort_by((a, b) -> if keys[a] < keys[b] { before } else if keys[b] < keys[a] { 0 - before } else { 0 })
+        List<T> old = self.copy()
+        for i, at in order { self[i] = old[at] }
+    }
+    /// A sorted copy: see `sort_by_key`.
+    List<T> sorted_by_key<K>(self, fn(T) -> K key, bool descending = false) {
+        List<T> out = self.copy()
+        out.sort_by_key(key, descending)
+        return out
+    }
+    /// Every `n` neighbours: `[1, 2, 3].windows(2)` is `[[1, 2], [2, 3]]`.
+    List<List<T>> windows(self, int n) {
+        List<List<T>> out = List<List<T>>()
+        if n < 1 { return out }
+        for i in 0..self.len() - n + 1 { out.push(self.slice(i, i + n)) }
+        return out
+    }
+    /// The smallest value; None for an empty list.
+    Option<T> min(self) {
+        if self.len() == 0 { return None }
+        T best = self[0]
+        for x in self { if x < best { best = x } }
+        return Some(best)
+    }
+    /// The largest value; None for an empty list.
+    Option<T> max(self) {
+        if self.len() == 0 { return None }
+        T best = self[0]
+        for x in self { if best < x { best = x } }
+        return Some(best)
     }
     /// The value with the smallest key; None for an empty list.
     Option<T> min_by<K>(self, fn(T) -> K key) {
@@ -193,6 +225,12 @@ impl<K, V> Map<K, V> {
     }
     /// Adds the entries of another map; its values win.
     void merge(self, Map<K, V> other) { for k, v in other { self.set(k, v) } }
+}
+
+impl<K> Map<K, int> {
+    /// Counts: adds to the number of a key; one that is not there yet counts from 0.
+    ///     for w in text.words() { counts.add(w) }
+    void add(self, K k, int n = 1) { self.set(k, self.get_or(k, 0) + n) }
 }
 
 /// A list that grows and shrinks at both ends in constant time.

@@ -663,11 +663,16 @@ impl Parser {
                 Tok::Ident(w) if w == "catch" => {
                     self.next();
                     let (mut ty, mut name) = (None, "_".to_string());
+                    let mut others = Vec::new();
                     if self.eat(&Tok::LParen) {
                         if matches!(self.peek().tok, Tok::Ident(_)) && matches!(self.peek_at(1), Tok::RParen) {
                             name = self.expect_ident("exception variable")?.0;
                         } else {
                             ty = Some(self.parse_type()?);
+                            // `catch (ValueError | IOError e)`
+                            while self.eat(&Tok::Pipe) {
+                                others.push(self.parse_type()?);
+                            }
                             name = self.expect_ident("exception variable")?.0;
                         }
                         self.expect(Tok::RParen, "')'")?;
@@ -676,7 +681,9 @@ impl Parser {
                         self.next();
                     }
                     let b = self.parse_block()?;
-                    catches.push(CatchClause { ty, name, body: b, line: t.line, col: t.col });
+                    for ty in std::iter::once(ty).chain(others.into_iter().map(Some)) {
+                        catches.push(CatchClause { ty, name: name.clone(), body: b.clone(), line: t.line, col: t.col });
+                    }
                 }
                 Tok::Ident(w) if w == "finally" && finally.is_none() => {
                     self.next();

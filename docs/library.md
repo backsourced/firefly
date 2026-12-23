@@ -25,6 +25,9 @@ print("caf\u{e9}".len(), "café".byte_len())
 // 4 5
 ```
 
+More: `starts_with ends_with find find_last count split_once lines remove_prefix remove_suffix trim_start
+trim_end pad_right reversed equals_ignore_case chars`.
+
 A value in text can have a format after a colon: `{value:format}`.
 
 ```firefly
@@ -91,12 +94,14 @@ print(seen, seen.union({3}))
 ```
 
 * `List`: `push pop insert remove remove_where contains index_of find any all count sort sort_by
-  sort_by_key sorted reversed concat take skip distinct chunks zip enumerate flat_map partition
-  group_by count_by index_by fold sum min_by max_by random shuffle`. Slices are `xs[1..3]` and
+  sort_by_key sorted sorted_by_key reversed concat take skip distinct chunks windows zip enumerate
+  flat_map partition group_by count_by index_by fold sum min max min_by max_by random shuffle`. `a + b` joins
+  two lists. Sorting by several things takes a tuple: `sort_by_key(p -> (p.city, p.name))`, and
+  `descending: true` turns the order around. Slices are `xs[1..3]` and
   `xs[-2..]`. Arrays (`int[]`) have the methods that don't change the length.
 * `Map` keeps the order in which keys were added. A key can be anything that `==` compares: text,
   whole numbers, tuples, data classes, enums, lists, and objects with `equals` and `hash`. `m[k]` for a
-  missing key is a `KeyError`.
+  missing key is a `KeyError`. To count things: `counts.add(word)` for a `Map<string, int>`.
 * `Deque<T>` is quick at both ends (`push push_front pop pop_front`), `PriorityQueue<T>` gives the
   smallest first (`PriorityQueue.ordered((a, b) -> ...)` for another order), and `SortedMap<K, V>`
   keeps its keys sorted (`first last at_or_above at_or_below range`).
@@ -252,7 +257,7 @@ match a.command {
 `--help` is made from this. A wrong option, a missing argument or a number that is none ends the program
 with a message and exit code 2.
 
-* `read_line()` reads what the user types, `eprint` writes to the error output, `env("HOME")` reads the
+* `read_line()` reads what the user types, `for line in stdin_lines()` all of it, `eprint` writes to the error output, `env("HOME")` reads the
   environment, and `exit(1)` ends the program after running what `at_exit(() -> ...)` left.
 * `Log.info("started")` and `debug`, `warn`, `error` write a time and a level to the error output;
   `Log.to_file("app.log")` keeps them. `FIREFLY_LOG=debug` shows everything.

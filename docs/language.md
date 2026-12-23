@@ -545,7 +545,7 @@ try {
 // integer division by zero
 ```
 
-* The first `catch` that fits runs. `catch e` and `catch (Exception e)` take everything.
+* The first `catch` that fits runs. `catch (ValueError | IOError e)` takes either; `catch e` and `catch (Exception e)` take everything.
 * `finally` always runs: after the block, after a `catch`, and before a `return`, `break` or error
   leaves the statement.
 * **Runtime errors** are the errors of the language itself: an index outside a list, a missing map

@@ -1785,7 +1785,7 @@ impl Checker {
                     return s.null_use_err(t, "this operator needs a value", line, col);
                 }
             }
-            err(line, col, format!("operator cannot be applied to {} and {}", s.show(&blt), s.show(&brt)))
+            err(line, col, format!("`{}` does not work on {} and {}", symbol(op), s.show(&blt), s.show(&brt)))
         };
 
         if matches!(op, AddW | SubW | MulW) {
@@ -1796,6 +1796,12 @@ impl Checker {
             }
         }
 
+        // `[1, 2] + more`: a new list
+        if let (Add, Ty::List(a), Ty::List(b)) = (op, &lt, &rt) {
+            if self.try_unify(a, b) {
+                return self.operator_method("concat", l, Some(r), line, col);
+            }
+        }
         // arrays: element-wise arithmetic
         if !is_cmp && (matches!(lt, Ty::Array(_)) || matches!(rt, Ty::Array(_))) {
             if !matches!(op, Add | Sub | Mul | Div) {
@@ -1951,6 +1957,20 @@ impl Checker {
                     return err(line, col, format!("cannot compare {} with {}", self.show(&lt), self.show(&rt)));
                 }
                 Ok(mk(TK::Intr(Intr::EqOp(op == Ne), vec![l, r]), Ty::Bool, line))
+            }
+            // by the first elements; where these are the same, by the next ones
+            (Ty::Tuple(a), Ty::Tuple(b)) if is_cmp && a.len() == b.len() && !a.is_empty() => {
+                let (x, y) = (self.new_var(lt.clone()), self.new_var(rt.clone()));
+                let part = |v: usize, t: &Ty, ts: &[Ty], i: usize| mk(TK::Field(bx(mk(TK::Var(v), t.clone(), line)), i), ts[i].clone(), line);
+                let last = a.len() - 1;
+                let mut all = self.bin_typed(op, part(x, &lt, a, last), part(y, &rt, b, last), line, col)?;
+                let strict = if matches!(op, Lt | Le) { Lt } else { Gt };
+                for i in (0..last).rev() {
+                    let same = self.bin_typed(Eq, part(x, &lt, a, i), part(y, &rt, b, i), line, col)?;
+                    let before = self.bin_typed(strict, part(x, &lt, a, i), part(y, &rt, b, i), line, col)?;
+                    all = mk(TK::Or(bx(before), bx(mk(TK::And(bx(same), bx(all)), Ty::Bool, line))), Ty::Bool, line);
+                }
+                Ok(mk(TK::Block(vec![TStmt::Let(x, Some(l)), TStmt::Let(y, Some(r))], bx(all)), Ty::Bool, line))
             }
             (Ty::Adt(..), _) if is_cmp => {
                 let c = self.operator_method("cmp", l, Some(r), line, col)?;
@@ -2218,4 +2238,33 @@ fn assert_block(cond: &Expr, line: u32, col: u32) -> Expr {
     stmts.push(st(StmtKind::Expr(ex(ExprKind::If { cond: Box::new(not), then_b: vec![fail], else_b: None }))));
     let yes = ex(ExprKind::Bool(true));
     ex(ExprKind::If { cond: Box::new(yes), then_b: stmts, else_b: None })
+}
+
+/// How an operator is written.
+pub fn symbol(op: BinOp) -> &'static str {
+    use BinOp::*;
+    match op {
+        Add => "+",
+        Sub => "-",
+        Mul => "*",
+        Div => "/",
+        Rem => "%",
+        Pow => "**",
+        AddW => "+%",
+        SubW => "-%",
+        MulW => "*%",
+        Lt => "<",
+        Le => "<=",
+        Gt => ">",
+        Ge => ">=",
+        Eq => "==",
+        Ne => "!=",
+        And => "&&",
+        Or => "||",
+        BitAnd => "&",
+        BitOr => "|",
+        BitXor => "^",
+        Shl => "<<",
+        Shr => ">>",
+    }
 }

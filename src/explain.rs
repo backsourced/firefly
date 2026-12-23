@@ -396,6 +396,49 @@ const OTHER_NAMES: &[(&str, &str)] = &[
     ("boolean", "bool"),
     ("double", "float"),
     ("long", "int"),
+    ("indexOf", "index_of"),
+    ("indexOf", "find"),
+    ("lastIndexOf", "find_last"),
+    ("charAt", "char_at"),
+    ("codePointAt", "char_at"),
+    ("isEmpty", "is_empty"),
+    ("strip", "trim"),
+    ("rstrip", "trim_end"),
+    ("lstrip", "trim_start"),
+    ("padStart", "pad_left"),
+    ("padEnd", "pad_right"),
+    ("zfill", "pad_left"),
+    ("entries", "items"),
+    ("entrySet", "items"),
+    ("keySet", "keys"),
+    ("containsValue", "contains"),
+    ("contains_key", "has"),
+    ("includes", "contains"),
+    ("getOrDefault", "get_or"),
+    ("computeIfAbsent", "get_or_put"),
+    ("putAll", "merge"),
+    ("put", "set"),
+    ("addAll", "extend"),
+    ("iter", "iterator"),
+    ("select", "map"),
+    ("where", "filter"),
+    ("fold", "reduce"),
+    ("inject", "reduce"),
+    ("forEach", "for_each"),
+    ("OrderBy", "sort_by_key"),
+    ("orderBy", "sort_by_key"),
+    ("every", "all"),
+    ("some", "any"),
+    ("toString", "to_string"),
+    ("tostring", "to_string"),
+    ("getMessage", "message"),
+    ("parseInt", "parse_int"),
+    ("currentTimeMillis", "unix_time_ms"),
+    ("sleep", "sleep_ms"),
+    ("puts", "print"),
+    ("echo", "print"),
+    ("input", "read_line"),
+    ("total_ms", "total_millis"),
 ];
 
 /// Library functions with another name before 1.0 (`firefly upgrade` converts them).
@@ -439,10 +482,9 @@ pub fn suggest<'a>(name: &str, candidates: impl Iterator<Item = &'a str>) -> Opt
         5..=7 => 2,
         _ => 3,
     };
-    let other = OTHER_NAMES.iter().find(|(n, _)| *n == name).map(|x| x.1).unwrap_or("");
     let mut best: Option<(usize, &str)> = None;
     for c in candidates {
-        if c == other {
+        if OTHER_NAMES.contains(&(name, c)) {
             return Some(c.to_string());
         }
         if c == name || c.starts_with("__") || c.contains('.') || c.contains('<') {

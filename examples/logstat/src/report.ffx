@@ -1,0 +1,84 @@
+// What the counts look like: as text, JSON or CSV.
+
+import stats.*
+
+class Report {
+    List<string> columns
+    List<List<string>> rows
+    Json json
+
+    Report(List<string> columns, List<List<string>> rows, Json json) {
+        this.columns = columns
+        this.rows = rows
+        this.json = json
+    }
+
+    string show(string format) throws {
+        return match format {
+            "text" => table(),
+            "json" => json.pretty(),
+            "csv" => to_csv([columns] + rows).trim(),
+            _ => throw ValueError("--format takes text, json or csv, not '{format}'")
+        }
+    }
+
+    // numbers to the right, everything else to the left
+    string table() {
+        List<List<string>> all = if columns.len() == 2 && columns[0] == "" { rows } else { [columns] + rows }
+        List<int> widths = range(0, columns.len()).map(c -> all.map(r -> r[c].len()).max().unwrap_or(0))
+        return all.map(r -> {
+            List<string> cells = range(0, columns.len()).map(c -> if columns[0] != "" && is_number(rows, c) { r[c].pad_left(widths[c]) } else { r[c].pad_right(widths[c]) })
+            return cells.join("  ").trim_end()
+        }).join("\n")
+    }
+}
+
+bool is_number(List<List<string>> rows, int column) {
+    return rows.all(r -> r[column] != "" && "0123456789".contains(r[column][0]))
+}
+
+Report summary_of(Stats s) {
+    int bad = s.count_status(500, 600)
+    int missing = s.count_status(400, 500)
+    var percent = (int n) -> "{n} ({n * 100.0 / max(s.requests, 1):.1}%)"
+    List<List<string>> rows = [
+        ["requests", "{s.requests}"],
+        ["visitors", "{s.visitors.len()}"],
+        ["traffic", size_text(s.bytes)],
+        ["client errors", percent(missing)],
+        ["server errors", percent(bad)]
+    ]
+    if s.requests > 0 { rows.push(["time", "{time_text(s.first)} to {time_text(s.last)} UTC"]) }
+    if s.skipped > 0 { rows.push(["other lines", "{s.skipped}"]) }
+    Json json = {
+        "requests": s.requests, "visitors": s.visitors.len(), "bytes": s.bytes,
+        "client_errors": missing, "server_errors": bad, "other_lines": s.skipped
+    }
+    return Report(["", "value"], rows, json)
+}
+
+Report top_of(Stats s, string by, int count) { return ranking(s.counted, by, count, s.requests) }
+
+Report errors_of(Stats s, int count) { return ranking(s.errors, "error", count, s.requests) }
+
+Report ranking(Map<string, int> counts, string name, int count, int total) {
+    var best = counts.items()
+    best.sort_by_key(e -> (0 - e.1, e.0))      // the most first, then by name
+    best = best.take(count)
+    return Report(
+        ["requests", "share", name],
+        best.map(e -> ["{e.1}", "{e.1 * 100.0 / total:.1}%", if e.0 == "" { "-" } else { e.0 }]),
+        best.map(e -> to_json({"requests": to_json(e.1), name: to_json(e.0)})).to_json()
+    )
+}
+
+string size_text(int bytes) {
+    float n = float(bytes)
+    for unit in ["bytes", "KB", "MB", "GB"] {
+        if n < 1000.0 { return if unit == "bytes" { "{bytes} bytes" } else { "{n:.1} {unit}" } }
+        n /= 1000.0
+    }
+    return "{n:.1} TB"
+}
+
+string time_text(int ms) { return DateTime.from_unix(ms / 1000).format("YYYY-MM-DD HH:mm") }

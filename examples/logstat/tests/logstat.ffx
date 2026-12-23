@@ -1,0 +1,49 @@
+import entry.*
+import stats.*
+import report.*
+
+string good = "203.0.113.7 - ada [23/Dec/2026:18:03:11 +0100] \"GET /shop?page=2 HTTP/1.1\" 200 5123 \"https://x.example/\" \"Mozilla/5.0 (X11)\""
+
+test "a line of the combined format" {
+    Entry e = parse_line(good)!!
+    assert_eq(e.address, "203.0.113.7")
+    assert_eq(e.time, DateTime.parse("2026-12-23T17:03:11Z").unix_ms)
+    assert_eq((e.method, e.path, e.status, e.size), ("GET", "/shop", 200, 5123))
+    assert_eq((e.referer, e.agent), ("https://x.example/", "Mozilla/5.0 (X11)"))
+}
+
+test "a line of the common format, without a size" {
+    Entry e = parse_line("::1 - - [01/Jan/2026:00:00:00 +0000] \"-\" 408 -")!!
+    assert_eq((e.address, e.path, e.status, e.size, e.agent), ("::1", "", 408, 0, ""))
+}
+
+test "other text is no entry" {
+    for line in ["hello", "[", "a [x] \"GET /\" 200 1", good.replace("200", "ok"), good.slice(0, 60)] {
+        assert(parse_line(line) == null, line)
+    }
+}
+
+test "several files, also packed ones, are added up" {
+    string dir = create_temp_dir()
+    defer delete_dir(dir, contents: true)
+    write_file(dir + "/a.log", good + "\n" + good.replace(" 200 ", " 500 ") + "\nnonsense\n")
+    write_file(dir + "/b.log.gz", gzip(good.replace("203.0.113.7", "::1") + "\n"))
+    List<string> files = [dir + "/a.log", dir + "/b.log.gz"]
+    Stats s = gather(files, 0, "address")
+    assert_eq((s.requests, s.visitors.len(), s.bytes, s.skipped), (3, 2, 15369, 1))
+    assert_eq(top_of(s, "address", 1).show("csv"), "requests,share,address\n2,66.7%,203.0.113.7")
+    assert_eq(errors_of(s, 5).show("text"), "requests  share          error\n       1  33.3%  500 GET /shop")
+    assert_eq(summary_of(s).json["server_errors"].as_int(), 1)
+    assert_eq(gather(files, since_ms("2026-12-24", 0), "").requests, 0)
+}
+
+test "since" {
+    assert_eq(since_ms("24h", 100000000), 13600000)
+    assert_eq(since_ms("1970-01-02", 0), 86400000)
+    assert_throws(() -> since_ms("soon", 0), "--since")
+}
+
+test "wrong options are explained" {
+    assert_throws(() -> gather([], 0, "color"), "--by takes")
+    assert_throws(() -> summary_of(Stats()).show("xml"), "--format takes")
+}

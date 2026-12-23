@@ -1,0 +1,14 @@
+print("[" + "  a b \n".trim_start() + "]", "[" + "  a b \t".trim_end() + "]", "[" + " \n ".trim_end() + "]")
+print("https://a.b/".remove_prefix("https://").remove_suffix("/"), "abc".remove_prefix("x"), "abc".remove_suffix("bcd"))
+print("banana".count("an"), "aaaa".count("aa"), "é-é".count("é"), "abc".count(""))
+print("key=a=b".split_once("="), "key".split_once("="), "größe: 5".split_once(": "))
+print("Grüße".equals_ignore_case("GRÜSSE"), "Ab".equals_ignore_case("aB"))
+print("7".pad_left(3) + "|" + "7".pad_right(3) + "|" + "7".pad_left(3, "0"))
+List<int> xs = [5, 2, 8, 1]
+print(xs.sorted_by_key(x -> x, descending: true), xs)
+var (even, odd) = xs.partition(x -> x % 2 == 0)
+print(even, odd, xs.windows(2), xs.windows(9), xs.windows(0))
+Map<string, int> counts = {"a": 1}
+for w in ["a", "b", "a"] { counts.add(w) }
+counts.add("c", 5)
+print(counts)

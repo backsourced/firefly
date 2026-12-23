@@ -387,7 +387,7 @@ pub fn format_source(src: &str) -> String {
                 Some(at) => {
                     let code = space_line(&t[..at]);
                     out.push_str(&code);
-                    if t[..at].ends_with(' ') {
+                    if t[..at].ends_with(' ') || code.ends_with(['=', ',']) {
                         out.push(' ');
                     }
                     out.push_str(&raw.trim_start()[at..]);

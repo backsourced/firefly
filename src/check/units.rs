@@ -207,7 +207,7 @@ impl Checker {
             }
         };
         let (Some(dl), Some(dr)) = (dims(&lt), dims(&rt)) else {
-            return err(line, col, format!("operator cannot be applied to {} and {}", self.show(&lt), self.show(&rt)));
+            return err(line, col, format!("`{}` does not work on {} and {}", super::expr::symbol(op), self.show(&lt), self.show(&rt)));
         };
         let name = |d: &Dims, t: &Ty| if d.is_empty() { format!("a plain {}", t.display()) } else { t.display() };
         match op {

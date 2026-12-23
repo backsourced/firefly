@@ -538,28 +538,38 @@ data class DateTime {
         int? offset = null
         int at = 0
         fn(string) -> ParseError bad = what -> ParseError("'{text}' is not a time like '{pattern}': {what}")
-        for tok in __time_tokens(pattern) {
-            int len = 0
-            fn(int, int) -> int number = (least, most) -> {
-                int v = 0
-                len = 0
-                while len < most && at < text.byte_len() && text.byte_at(at) >= 48 && text.byte_at(at) <= 57 {
-                    v = v * 10 + text.byte_at(at) - 48
-                    at += 1
-                    len += 1
-                }
-                return if len < least { -1 } else { v }
+        int len = 0
+        fn(int, int) -> int number = (least, most) -> {
+            int v = 0
+            len = 0
+            while len < most && at < text.byte_len() && text.byte_at(at) >= 48 && text.byte_at(at) <= 57 {
+                v = v * 10 + text.byte_at(at) - 48
+                at += 1
+                len += 1
             }
-            fn(List<string>, bool) -> int name = (names, short) -> {
-                for i, n in names {
-                    string w = if short { n.substr(0, 3) } else { n }
-                    if text.byte_slice(at, min(at + w.byte_len(), text.byte_len())).to_lower() == w.to_lower() {
-                        at += w.byte_len()
-                        return i + 1
-                    }
+            return if len < least { -1 } else { v }
+        }
+        fn(List<string>, bool) -> int name = (names, short) -> {
+            string rest = text.byte_slice(min(at, text.byte_len()), min(at + 9, text.byte_len())).to_lower()
+            for i, n in names {
+                int size = if short { 3 } else { n.byte_len() }
+                if rest.byte_len() < size { continue }
+                int k = 0
+                // (all names are plain ASCII; 32 makes a letter small)
+                while k < size && rest.byte_at(k) == (n.byte_at(k) | 32) { k += 1 }
+                if k == size {
+                    at += size
+                    return i + 1
                 }
-                return -1
             }
+            return -1
+        }
+        __TimePattern p = __TimePattern.last
+        if p.text != pattern {
+            p = __TimePattern(pattern, __time_tokens(pattern))
+            __TimePattern.last = p
+        }
+        for tok in p.tokens {
             int got = 0
             match tok {
                 "YYYY" => { year = number(4, 4); got = year },
@@ -731,6 +741,17 @@ data class DateTime {
 
 const List<string> __weekdays = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 const List<string> __months = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+
+// The parts of the pattern used last: the lines of a file mostly have the same one.
+class __TimePattern {
+    string text
+    List<string> tokens
+    static __TimePattern last = __TimePattern("", [])
+    __TimePattern(string text, List<string> tokens) {
+        this.text = text
+        this.tokens = tokens
+    }
+}
 
 /// A pattern in pieces: runs of one letter, "[text]", other characters one by one.
 List<string> __time_tokens(string pattern) {

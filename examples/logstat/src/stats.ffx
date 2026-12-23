@@ -1,0 +1,90 @@
+// Counting: each file on its own, all at the same time, then added up.
+
+import entry.*
+
+class Stats {
+    int requests = 0
+    int skipped = 0
+    int bytes = 0
+    int first = int.MAX
+    int last = 0
+    Map<string, int> visitors = {}
+    Map<int, int> by_status = {}
+    Map<string, int> errors = {}
+    Map<string, int> counted = {}
+
+    void add(Entry e, string by) throws {
+        requests += 1
+        bytes += e.size
+        first = min(first, e.time)
+        last = max(last, e.time)
+        visitors.add(e.address)
+        by_status.add(e.status)
+        if e.status >= 400 { errors.add("{e.status} {e.method} {e.path}") }
+        if by != "" { counted.add(value_of(e, by)) }
+    }
+    void merge(Stats o) {
+        requests += o.requests
+        skipped += o.skipped
+        bytes += o.bytes
+        first = min(first, o.first)
+        last = max(last, o.last)
+        for k, n in o.visitors { visitors.add(k, n) }
+        for k, n in o.by_status { by_status.add(k, n) }
+        for k, n in o.errors { errors.add(k, n) }
+        for k, n in o.counted { counted.add(k, n) }
+    }
+    int count_status(int from, int to) {
+        int n = 0
+        for s, c in by_status { if s >= from && s < to { n += c } }
+        return n
+    }
+}
+
+string value_of(Entry e, string by) throws {
+    return match by {
+        "path" => e.path,
+        "address" => e.address,
+        "status" => "{e.status}",
+        "agent" => e.agent,
+        "referer" => e.referer,
+        "hour" => DateTime.from_unix(e.time / 1000).format("HH:00"),
+        _ => throw ValueError("--by takes path, address, status, agent, referer or hour, not '{by}'")
+    }
+}
+
+Stats count(Iterator<string> lines, int since, string by) throws {
+    Stats s = Stats()
+    for line in lines {
+        if line == "" { continue }
+        Entry? e = parse_line(line)
+        if e == null { s.skipped += 1; continue }
+        if e.time >= since { s.add(e, by) }
+    }
+    return s
+}
+
+Stats count_file(string path, int since, string by) throws {
+    if path.ends_with(".gz") { return count(gunzip(read_file(path)).split("\n").iterator(), since, by) }
+    using File f = File.open(path)
+    return count(f.lines(), since, by)
+}
+
+Stats gather(List<string> files, int since, string by) throws {
+    if by != "" { value_of(Entry("", 0, "", "", 0, 0, "", ""), by) }
+    if files.len() == 0 { return count(stdin_lines(), since, by) }
+    Stats all = Stats()
+    for s in parallel_map(files, f -> count_file(f, since, by)) { all.merge(s) }
+    return all
+}
+
+/// `24h`, `7d` before `now`, or a date.
+int since_ms(string text, int now) throws {
+    if text == "" { return 0 }
+    Duration? ago = try Duration.parse(text)
+    if ago != null { return now - ago.total_millis() }
+    Date? day = try Date.parse(text)
+    if day != null { return day.at(0, 0).unix_ms }
+    DateTime? t = try DateTime.parse(text)
+    return t?.unix_ms ?? throw ValueError("--since takes a date such as 2026-12-01 or a time such as 24h, not '{text}'")
+}

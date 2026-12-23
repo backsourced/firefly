@@ -1,0 +1,10 @@
+true false true false true false
+["Bob", "Dan", "Ada", "Eve"]
+["Bob", "Ada", "Eve", "Dan"]
+["Bob", "Ada", "Eve", "Dan"]
+[(1, "y"), (2, "a"), (2, "x")] Some((2, "x")) Some((2, "a"))
+[1, 2, 3] ["a", "b", "c"]
+[1, 2, 3]
+1 3 -1
+5 [12, 14]
+Some(9) Some(3) Some("a") None

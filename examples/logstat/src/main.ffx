@@ -1,0 +1,40 @@
+// Answers questions about the log files of web servers: nginx, Apache, Caddy and others that write
+// the "common" or "combined" format. Reads many files at once, also ones packed with gzip.
+//
+//   logstat summary access.log*
+//   logstat top access.log --by path --count 20
+//   logstat errors access.log --format json
+//   cat access.log | logstat summary
+
+import report.*
+import stats.*
+
+ArgParser parser = ArgParser("logstat", "Answers questions about the log files of web servers")
+void with_common(ArgParser p) {
+    p.option("format", "f", "text", "text, json or csv")
+    p.option("since", "s", "", "leave out what is older, for example 2026-12-01 or 24h")
+    p.positional("files", "log files, also .gz; without any, standard input is read", required: false, many: true)
+}
+ArgParser summary = parser.command("summary", "requests, visitors, errors and traffic")
+with_common(summary)
+ArgParser top = parser.command("top", "what occurs most often")
+top.option("by", "b", "path", "path, address, status, agent, referer or hour")
+top.option("count", "n", "10", "how many lines")
+with_common(top)
+ArgParser errors = parser.command("errors", "addresses on your site that answer with an error")
+errors.option("count", "n", "10", "how many lines")
+with_common(errors)
+
+Args a = parser.parse(args())
+try {
+    int since = since_ms(a.get("since"), unix_time_ms())
+    Report r = match a.command {
+        "summary" => summary_of(gather(a.list("files"), since, "")),
+        "top" => top_of(gather(a.list("files"), since, a.get("by")), a.get("by"), a.get_int("count")),
+        _ => errors_of(gather(a.list("files"), since, ""), a.get_int("count"))
+    }
+    print(r.show(a.get("format")))
+} catch (ValueError | IOError e) {
+    eprint("logstat: {e.message}")
+    exit(1)
+}

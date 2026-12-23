@@ -1,0 +1,23 @@
+// tuples compare by their first elements, then by the next ones
+print((1, "b") < (1, "c"), (2, "a") < (1, "z"), (1, 2) <= (1, 2), (1, 2) < (1, 2), (3, 1.5) > (3, 1), (1, 2, 3) >= (1, 2, 4))
+data class Person { string name, string city, int age }
+List<Person> all = [Person("Eve", "Rome", 30), Person("Bob", "Oslo", 40), Person("Ada", "Rome", 30), Person("Dan", "Oslo", 20)]
+all.sort_by_key(p -> (p.city, p.name))
+print(all.map(p -> p.name))
+all.sort_by_key(p -> p.age, descending: true)
+print(all.map(p -> p.name))
+all.sort_by_key(p -> (0 - p.age, p.name))
+print(all.map(p -> p.name))
+List<(int, string)> xs = [(2, "x"), (1, "y"), (2, "a")]
+xs.sort()
+print(xs, xs.max(), xs.min_by(x -> (x.1, x.0)))
+// joining lists
+print([1, 2] + [3] + [], ["a"] + "b c".split(" "))
+List<int> more = [1]
+more += [2, 3]
+print(more)
+print("banana".find("an"), "banana".find("an", 2), "banana".find("an", 4))
+Iterator<int> it = [5, 6, 7].iterator()
+print(it.next(), it.map(x -> x * 2).to_list())
+int[] arr = [3, 9, 4]
+print(arr.max(), arr.min(), ["b", "c", "a"].min(), List<float>().max())
