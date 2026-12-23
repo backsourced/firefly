@@ -39,6 +39,6 @@ A platform is **supported** only after the full test suite has run on a real mac
 | Linux, x86-64 | **Supported.** The full test suite was run for this release. The ready-to-run download needs glibc 2.28 or newer. |
 | Web browsers and Node (WebAssembly) | **Tested in Chrome and Node** on Linux. Firefox and Safari are untested. |
 | Linux, ARM64 | Untested in 0.8. Earlier versions were run only in an emulator. |
-| Windows, x86-64 | **Not supported yet.** On a real machine Firefly builds and `firefly run` works, but `firefly build` failed to link programs. |
-| macOS, ARM64 | **Not supported yet.** On a real Mac `firefly run` and `firefly build` work, but the full test suite has not passed. |
+| Windows, x86-64 | **Not supported yet, but close.** On a real machine the runtime tests and all language test programs pass, with `firefly run` and `firefly build`. The server, database, full-stack and bundle test suites have not run there, no window has been opened, and there is no ready-to-run download. Needs clang (LLVM) and the Visual Studio build tools. |
+| macOS, ARM64 | **Not supported yet, but close.** On a real Mac the runtime tests and all language test programs pass, with `firefly run` and `firefly build`. The server, database, full-stack and bundle test suites have not run there, no window has been opened, and there is no ready-to-run download. |
 | macOS, Intel | Untested. |

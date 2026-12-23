@@ -115,7 +115,7 @@ Get `firefly-linux-x64.tar.gz` from the [latest release](https://github.com/back
 
 ```
 tar xf firefly-linux-x64.tar.gz
-cd firefly-v0.8.0-linux-x64
+cd firefly-v0.8.1-linux-x64
 ./install.sh                   # into ~/.firefly; prints the PATH line to add, if needed
 firefly --version
 ```
@@ -148,8 +148,8 @@ irm https://raw.githubusercontent.com/backsourced/firefly/main/packaging/install
 `packaging/` also holds a `.deb` script and a Homebrew formula. `packaging/linux-release.sh` makes the
 ready-to-run Linux download.
 
-Supported on Linux x86-64. There is code for macOS, Windows and ARM64, but they do not
-fully work yet: see [compatibility.md](docs/compatibility.md#platforms). `firefly build` produces a binary for the machine it
+Supported on Linux x86-64. macOS (ARM64) and Windows pass the language tests on real
+machines but are not supported yet: see [compatibility.md](docs/compatibility.md#platforms). `firefly build` produces a binary for the machine it
 runs on; the portable `.ffb` bundle runs anywhere Firefly is installed.
 
 ## The language in one page
@@ -790,7 +790,7 @@ or `registry = "<url>"` in `~/.firefly/config`. There is no central hosted regis
 first —, hover with signatures and `///` docs, completion, go to definition including into the
 standard library, document outline, formatting). `editors/vscode` is a VS Code extension using
 it (syntax highlighting, commands to run/build the current file); install the packaged
-`firefly-lang-0.8.0.vsix` with `code --install-extension`. `firefly fmt` fixes indentation,
+`firefly-lang-0.8.1.vsix` with `code --install-extension`. `firefly fmt` fixes indentation,
 blank lines and spacing inside lines (strings, chars and comments are left as written).
 
 ### Modules
@@ -839,7 +839,7 @@ dependency and `$FIREFLY_HOME/lib`.
 | `firefly fmt`, `firefly doc`, `firefly repl`, `firefly lsp` | formatter, API docs, interactive session, language server |
 | `firefly debug file.ffx` | a debug build in gdb/lldb; in VS Code, press F5 on a `.ffx` file (type "Firefly") |
 
-The VS Code extension (`editors/vscode`, `firefly-lang-0.8.0.vsix`) provides:
+The VS Code extension (`editors/vscode`, `firefly-lang-0.8.1.vsix`) provides:
 
 * highlighting, completion, hover, go-to-definition, find references, rename;
 * quick fixes, parameter hints, formatting;
@@ -1098,8 +1098,8 @@ in exactly the pattern that loses objects without a barrier. It crashes with
 
 If you build on macOS or Windows and hit a problem, it is almost certainly in the linker flags
 in `src/driver.rs` (`link_libs`) rather than the language itself. The GitHub Actions workflow
-`.github/workflows/ci.yml` builds and tests on real Linux, Windows and macOS runners. Push the
-repository to GitHub to get those results. It has not run yet, so these systems are untested, not supported.
+`.github/workflows/ci.yml` builds and tests on real Linux, Windows and macOS runners
+at every push to `main`.
 
 ## WebAssembly
 
