@@ -1,7 +1,7 @@
 class Blocks extends Game {
     World2D world = World2D()
     Body2D? held = null
-    Sound thock = Sound.from_samples(knock(), 1, 44100)
+    Sound thock = Sound.load("thock.wav")
     Color[] colours = [Color::hex(0xFCC440), Color::hex(0xD9A07A), Color::hex(0x8A7060), Color::hex(0xE6D8CC)]
 
     void add_block(Vec2 at) {
@@ -21,7 +21,7 @@ class Blocks extends Game {
         }
         world.on_begin(c -> {
             float speed = (c.a.velocity - c.b.velocity).length()
-            if speed > 60.0 { thock.play(min(speed / 450.0, 1.0), 0.85 + rand() * 0.25) }
+            if speed > 60.0 { thock.play(min(speed / 250.0, 1.0), 0.85 + rand() * 0.25) }
         })
     }
     void update(float dt) {
@@ -45,16 +45,6 @@ class Blocks extends Game {
                 r.rect_rotated(b.position, Vec2(44.0, 44.0), b.angle, colours[b.tag])
             }
         }
-    }
-
-    // a short, low knock: two sine waves that fade out
-    float[] knock() {
-        float[] wave = new float[12000]
-        for i in 0..12000 {
-            float t = float(i) / 44100.0
-            wave[i] = 0.8 * sin(t * 680.0) * exp(-t * 24.0) + 0.4 * sin(t * 1500.0) * exp(-t * 60.0)
-        }
-        return wave
     }
 }
 

@@ -22,13 +22,13 @@ a{color:var(--gold);text-decoration-color:var(--soft);text-underline-offset:3px}
 aside{background:var(--side)}
 .top{position:relative;display:flex;align-items:center;gap:12px;padding:14px 16px}
 .brand{font-size:22px;color:var(--hi);text-decoration:none;display:flex;align-items:center;gap:10px}
-.brand i{width:8px;height:8px;border-radius:50%;background:var(--gold);box-shadow:0 0 12px var(--gold)}
+.brand img{display:block;width:86px;height:28px;image-rendering:pixelated}   /* drawn on a 43 x 14 grid: only whole multiples stay crisp */
 .ver{font-size:14px;color:var(--mut);margin-left:auto}
 #sound{width:44px;height:44px;margin:0 -8px 0 -6px;display:grid;place-items:center;background:none;border:0;border-radius:4px;color:var(--gold);cursor:pointer;flex:none}
 #sound:hover{color:var(--hi)}#sound .no{display:none}#sound.mute{color:var(--mut)}#sound.mute .wv{display:none}#sound.mute .no{display:block}
 #soundbox{position:absolute;right:16px;top:100%;margin-top:-4px;display:flex;gap:6px;padding:10px 10px 12px;background:var(--deep);border:1px solid var(--soft);border-radius:6px;z-index:9;flex-wrap:wrap;max-width:calc(100% - 32px)}#soundbox[hidden]{display:none}
 #soundbox button{font:14.5px var(--sans);min-height:38px;padding:0 11px;border-radius:5px;border:1px solid var(--soft);border-bottom-width:4px;background:var(--bg);color:var(--ink);cursor:pointer}
-#soundbox button:hover{color:var(--hi);border-color:var(--ochre)}#soundbox button[aria-pressed=true]{background:var(--gold);border-color:#a87a1c;color:#292521}
+#soundbox p{flex-basis:100%;margin:2px 0 0;font-size:13px;line-height:1.4;color:var(--mut)}#soundbox button:hover{color:var(--hi);border-color:var(--ochre)}#soundbox button[aria-pressed=true]{background:var(--gold);border-color:#a87a1c;color:#292521}
 #menu{font:inherit;font-size:15px;min-height:44px;padding:0 14px;background:none;border:1px solid var(--line);border-radius:4px;color:var(--ink);cursor:pointer}
 .find{padding:0 16px 14px;position:relative}
 #q{width:100%;height:44px;font:16px var(--sans);background:var(--deep);border:1px solid var(--line);border-radius:4px;color:var(--hi);padding:0 12px}
@@ -104,7 +104,7 @@ ul.api span code{font-size:.86em;color:var(--ink)}
 @media(min-width:960px){
 body{display:grid;grid-template-columns:280px minmax(0,1fr)}
 aside{position:sticky;top:0;height:100vh;overflow-y:auto}
-#menu{display:none}nav.side{display:block}.top{padding-top:28px;position:sticky;top:0;background:var(--side);z-index:5}#soundbox{left:16px}.find{position:sticky;top:82px;background:var(--side);z-index:4}
+#menu{display:none}.brand img{width:129px;height:42px}nav.side{display:block}.top{padding-top:28px;position:sticky;top:0;background:var(--side);z-index:5}#soundbox{left:16px}.find{position:sticky;top:82px;background:var(--side);z-index:4}
 main{padding:52px 48px 96px;margin:0 auto;width:100%}}
 /* front page */
 #home{--w:1120px}
@@ -184,7 +184,6 @@ nav.side{position:relative}
 @media print{.wait{opacity:1!important;transform:none!important}}
 @media(prefers-reduced-motion:no-preference){
 html{scroll-behavior:smooth}
-.brand i{animation:glow 3.2s ease-in-out infinite}
 .wv{transition:opacity .2s}#sound.hum .wv{animation:glow .45s ease-out}
 #home,#page{transition:opacity .13s ease-in,transform .13s ease-in}
 .out-now{opacity:0;transform:translateY(-6px)}
@@ -219,7 +218,7 @@ button,.act a{transition:color .15s,background .2s,border-color .2s,transform .1
 </head>
 <body>
 <aside id="side">
-  <div class="top"><a class="brand" href="#home"><i></i>Firefly</a><a class="ver" href="#timeline" style="text-decoration:none">v0.8.0</a><button id="sound" type="button" aria-expanded="false" aria-controls="soundbox" aria-label="Choose the button sound"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path class="wv" d="M15.5 9.2a4 4 0 0 1 0 5.6"/><path class="wv" d="M18 6.6a7.6 7.6 0 0 1 0 10.8"/><path class="no" d="M16 9.5l5 5m0-5l-5 5"/></svg></button><button id="menu" aria-expanded="false" aria-controls="nav">Contents</button><div id="soundbox" role="group" aria-label="Button sound" hidden></div></div>
+  <div class="top"><a class="brand" href="#home"><img src="firefly-logo.png" alt="Firefly" width="86" height="28"></a><a class="ver" href="#timeline" style="text-decoration:none">v0.8.0</a><button id="sound" type="button" aria-expanded="false" aria-controls="soundbox" aria-label="Choose the button sound"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path class="wv" d="M15.5 9.2a4 4 0 0 1 0 5.6"/><path class="wv" d="M18 6.6a7.6 7.6 0 0 1 0 10.8"/><path class="no" d="M16 9.5l5 5m0-5l-5 5"/></svg></button><button id="menu" aria-expanded="false" aria-controls="nav">Contents</button><div id="soundbox" role="group" aria-label="Button sound" hidden></div></div>
   <div class="find"><input id="q" type="search" placeholder="Search everything" aria-label="Search the documentation" autocomplete="off"><ul id="hits" hidden></ul></div>
   <nav class="side" id="nav" aria-label="Contents"><i id="bug"></i><details open><summary>Start</summary><div><a href="#install">Install</a><a href="#first-program">Your first program</a><a href="#contribute">Contribute</a></div></details><details open><summary>Language</summary><div><a href="#syntax">Syntax basics</a><a href="#types">Variables and types</a><a href="#operators">Operators</a><a href="#strings">Strings and text</a><a href="#output">Output and input</a><a href="#control-flow">Choices: if and match</a><a href="#loops">Loops</a><a href="#functions">Functions</a><a href="#classes">Classes</a><a href="#collections">Collections</a><a href="#generics">Generics</a><a href="#null-safety">Null safety</a><a href="#errors">Errors</a><a href="#concurrency">Concurrency</a><a href="#modules">Modules and projects</a><a href="#units">Units of measure</a><a href="#autodiff">Automatic differentiation</a><a href="#reflection">Reflection and macros</a><a href="#c-interop">C libraries and raw memory</a><a href="#old-syntax">Older syntax</a></div></details><details><summary>Guides</summary><div><a href="#guide-ui">Apps and websites</a><a href="#guide-window">Simple windows</a><a href="#guide-games">Games</a><a href="#guide-gfx">Game engine</a><a href="#guide-services">Servers and databases</a><a href="#guide-server">Server limits and speed</a><a href="#guide-fullstack">Full-stack websites</a><a href="#guide-wasm">In the browser</a><a href="#cross-compiling">Cross-compiling</a><a href="#debugging">Debugging</a><a href="#repl">Trying things out</a><a href="#performance">Speed</a><a href="#memory">Memory</a></div></details><details><summary>Library</summary><div><a href="#lib-builtins">Built-in functions</a><a href="#lib-core">Text, lists and maps</a><a href="#lib-exceptions">Exceptions</a><a href="#lib-time">Dates and times</a><a href="#lib-regex">Regular expressions</a><a href="#lib-json">JSON</a><a href="#lib-csv">CSV</a><a href="#lib-compress">Compression</a><a href="#lib-cli">Command-line tools</a><a href="#lib-http">HTTP server and client</a><a href="#lib-websocket">WebSockets</a><a href="#lib-web">Web requests from apps</a><a href="#lib-db">Databases</a><a href="#lib-auth">Logins and security</a><a href="#lib-html">HTML</a><a href="#lib-app">App components</a><a href="#lib-components">Widgets</a><a href="#lib-style">Styles and themes</a><a href="#lib-ui">Simple windows</a><a href="#lib-gfx">Game engine</a><a href="#lib-game">Game kit</a><a href="#lib-physics2d">Physics in 2D</a><a href="#lib-physics3d">Physics in 3D</a><a href="#lib-model">3D models</a><a href="#lib-audio">Sound</a><a href="#lib-assets">Game files</a><a href="#lib-math3d">Vectors and matrices</a><a href="#lib-autodiff">Automatic differentiation</a><a href="#lib-gc">Memory control</a></div></details><details><summary>Reference</summary><div><a href="#cli">Command line</a><a href="#error-codes">Error codes</a><a href="#lint">Lint rules</a><a href="#environment">Environment variables</a><a href="#platforms">Platforms and limits</a><a href="#versions">Versions and upgrades</a></div></details><details open><summary>Versions</summary><div><a href="#timeline">Timeline</a></div></details></nav>
 </aside>
@@ -233,8 +232,8 @@ button,.act a{transition:color .15s,background .2s,border-color .2s,transform .1
   <div class="stage"><div class="pick" role="tablist" aria-label="Kind of program"><button role="tab" id="tab-game" aria-controls="show-game" aria-selected="true" tabindex="0">Game</button><button role="tab" id="tab-blocks" aria-controls="show-blocks" aria-selected="false" tabindex="-1">Blocks</button><button role="tab" id="tab-beats" aria-controls="show-beats" aria-selected="false" tabindex="-1">Beats</button><button role="tab" id="tab-app" aria-controls="show-app" aria-selected="false" tabindex="-1">App</button><button role="tab" id="tab-server" aria-controls="show-server" aria-selected="false" tabindex="-1">Server</button><button role="tab" id="tab-script" aria-controls="show-script" aria-selected="false" tabindex="-1">Script</button></div><div class="show" role="tabpanel" id="show-game" aria-labelledby="tab-game"><div class="src"><p>game.ffx<em>Drag an underlined value</em></p><div class="code ff" data-demo="game"><pre><code><em>class</em> <u>Fireflies</u> <em>extends</em> <u>Game</u> {
     <u>Vec2</u>[] flies = <em>new</em> <u>Vec2</u>[<b>40</b>]
     <u>int</u> caught = <b>0</b>
-    <u>Sound</u> thock = knock()
-    <u>float</u>[] notes = [<b class="k" data-i="0" data-t="float">1.0</b>, <b class="k" data-i="1" data-t="float">1.125</b>, <b class="k" data-i="2" data-t="float">1.25</b>, <b class="k" data-i="3" data-t="float">1.5</b>, <b class="k" data-i="4" data-t="float">1.667</b>]
+    <u>Sound</u> thock = <u>Sound</u>.load(<s>"thock.wav"</s>)
+    <u>float</u>[] notes = [<b class="k" data-i="0" data-t="float">0.9</b>, <b class="k" data-i="1" data-t="float">1.0</b>, <b class="k" data-i="2" data-t="float">1.1</b>, <b class="k" data-i="3" data-t="float">1.2</b>, <b class="k" data-i="4" data-t="float">1.3</b>]
 
     <u>Vec2</u> somewhere() {
         <em>return</em> <u>Vec2</u>(rand() * <b class="k" data-i="5" data-t="float">480.0</b>, rand() * <b class="k" data-i="6" data-t="float">330.0</b>)
@@ -272,14 +271,6 @@ button,.act a{transition:color .15s,background .2s,border-color .2s,transform .1
         }
         r.text(<s>"{caught} caught"</s>, <b class="k" data-i="34" data-t="float" data-live="1">16.0</b>, <b class="k" data-i="35" data-t="float" data-live="1">14.0</b>, <b class="k" data-i="36" data-t="float" data-live="1">18.0</b>, <u>Color</u>::hex(<b class="k" data-i="37" data-t="color" data-live="1">0xE6D8CC</b>))
     }
-    <u>Sound</u> knock() {                           <i>// low and short, like wood</i>
-        <u>float</u>[] wave = <em>new</em> <u>float</u>[<b>12000</b>]
-        <em>for</em> i <em>in</em> <b>0</b>..<b>12000</b> {
-            <u>float</u> t = <u>float</u>(i) / <b class="k" data-i="38" data-t="float">44100.0</b>
-            wave[i] = <b class="k" data-i="39" data-t="float">0.7</b> * sin(t * <b class="k" data-i="40" data-t="float">820.0</b>) * exp(-t * <b class="k" data-i="41" data-t="float">26.0</b>) + <b class="k" data-i="42" data-t="float">0.3</b> * sin(t * <b class="k" data-i="43" data-t="float">1750.0</b>) * exp(-t * <b class="k" data-i="44" data-t="float">60.0</b>)
-        }
-        <em>return</em> <u>Sound</u>.from_samples(wave, <b>1</b>, <b>44100</b>)
-    }
 }
 
 <u>Fireflies</u> game = <u>Fireflies</u>()
@@ -290,7 +281,7 @@ game.virtual_height = <b>400</b>
 run_game(game)</code></pre></div></div><div class="res"><div class="live" data-src="demo/game.html" data-label="Fireflies, a small game"></div><p>The program, running in your browser. Catch the fireflies with your pointer.</p></div></div><div class="show" role="tabpanel" id="show-blocks" aria-labelledby="tab-blocks" hidden><div class="src"><p>blocks.ffx<em>Drag an underlined value</em></p><div class="code ff" data-demo="blocks"><pre><code><em>class</em> <u>Blocks</u> <em>extends</em> <u>Game</u> {
     <u>World2D</u> world = <u>World2D</u>()
     <u>Body2D</u>? held = <b>null</b>
-    <u>Sound</u> thock = <u>Sound</u>.from_samples(knock(), <b>1</b>, <b>44100</b>)
+    <u>Sound</u> thock = <u>Sound</u>.load(<s>"thock.wav"</s>)
     <u>Color</u>[] colours = [<u>Color</u>::hex(<b class="k" data-i="0" data-t="color">0xFCC440</b>), <u>Color</u>::hex(<b class="k" data-i="1" data-t="color">0xD9A07A</b>), <u>Color</u>::hex(<b class="k" data-i="2" data-t="color">0x8A7060</b>), <u>Color</u>::hex(<b class="k" data-i="3" data-t="color">0xE6D8CC</b>)]
 
     <u>void</u> add_block(<u>Vec2</u> at) {
@@ -310,7 +301,7 @@ run_game(game)</code></pre></div></div><div class="res"><div class="live" data-s
         }
         world.on_begin(c -&gt; {
             <u>float</u> speed = (c.a.velocity - c.b.velocity).length()
-            <em>if</em> speed &gt; <b class="k" data-i="23" data-t="float">60.0</b> { thock.play(min(speed / <b class="k" data-i="24" data-t="float">450.0</b>, <b class="k" data-i="25" data-t="float">1.0</b>), <b class="k" data-i="26" data-t="float">0.85</b> + rand() * <b class="k" data-i="27" data-t="float">0.25</b>) }
+            <em>if</em> speed &gt; <b class="k" data-i="23" data-t="float">60.0</b> { thock.play(min(speed / <b class="k" data-i="24" data-t="float">250.0</b>, <b class="k" data-i="25" data-t="float">1.0</b>), <b class="k" data-i="26" data-t="float">0.85</b> + rand() * <b class="k" data-i="27" data-t="float">0.25</b>) }
         })
     }
     <u>void</u> update(<u>float</u> dt) {
@@ -334,16 +325,6 @@ run_game(game)</code></pre></div></div><div class="res"><div class="live" data-s
                 r.rect_rotated(b.position, <u>Vec2</u>(<b class="k" data-i="35" data-t="float" data-live="1">44.0</b>, <b class="k" data-i="36" data-t="float" data-live="1">44.0</b>), b.angle, colours[b.tag])
             }
         }
-    }
-
-    <i>// a short, low knock: two sine waves that fade out</i>
-    <u>float</u>[] knock() {
-        <u>float</u>[] wave = <em>new</em> <u>float</u>[<b>12000</b>]
-        <em>for</em> i <em>in</em> <b>0</b>..<b>12000</b> {
-            <u>float</u> t = <u>float</u>(i) / <b class="k" data-i="37" data-t="float">44100.0</b>
-            wave[i] = <b class="k" data-i="38" data-t="float">0.8</b> * sin(t * <b class="k" data-i="39" data-t="float">680.0</b>) * exp(-t * <b class="k" data-i="40" data-t="float">24.0</b>) + <b class="k" data-i="41" data-t="float">0.4</b> * sin(t * <b class="k" data-i="42" data-t="float">1500.0</b>) * exp(-t * <b class="k" data-i="43" data-t="float">60.0</b>)
-        }
-        <em>return</em> wave
     }
 }
 
@@ -413,7 +394,7 @@ run_game(game)</code></pre></div></div><div class="res"><div class="live" data-s
         <em>return</em> <u>Sound</u>.from_samples(samples, <b>1</b>, <b>44100</b>)
     }
     <u>Sound</u> wood(<u>float</u> pitch) {
-        <em>return</em> make(t -&gt; <b class="k" data-i="49" data-t="float">0.6</b> * sin(t * pitch * <u>TAU</u>) * exp(-t * <b class="k" data-i="50" data-t="float">17.0</b>) + <b class="k" data-i="51" data-t="float">0.15</b> * sin(t * pitch * <b class="k" data-i="52" data-t="float">2.0</b> * <u>TAU</u>) * exp(-t * <b class="k" data-i="53" data-t="float">45.0</b>))
+        <em>return</em> make(t -&gt; <b class="k" data-i="49" data-t="float">0.6</b> * sin(t * pitch * <u>TAU</u>) * exp(-t * <b class="k" data-i="50" data-t="float">17.0</b>) + <b class="k" data-i="51" data-t="float">0.3</b> * sin(t * pitch * <b class="k" data-i="52" data-t="float">3.9</b> * <u>TAU</u>) * exp(-t * <b class="k" data-i="53" data-t="float">70.0</b>))
     }
     <u>Sound</u> tap() { <em>return</em> make(t -&gt; <b class="k" data-i="54" data-t="float">0.5</b> * sin(t * <b class="k" data-i="55" data-t="float">2100.0</b>) * exp(-t * <b class="k" data-i="56" data-t="float">70.0</b>) + <b class="k" data-i="57" data-t="float">0.12</b> * (rand() * <b class="k" data-i="58" data-t="float">2.0</b> - <b class="k" data-i="59" data-t="float">1.0</b>) * exp(-t * <b class="k" data-i="60" data-t="float">90.0</b>)) }
     <u>Sound</u> drum() { <em>return</em> make(t -&gt; <b class="k" data-i="61" data-t="float">0.9</b> * sin(t * <b class="k" data-i="62" data-t="float">380.0</b> + <b class="k" data-i="63" data-t="float">22.0</b> * (<b class="k" data-i="64" data-t="float">1.0</b> - exp(-t * <b class="k" data-i="65" data-t="float">30.0</b>))) * exp(-t * <b class="k" data-i="66" data-t="float">15.0</b>)) }
@@ -541,31 +522,16 @@ function ink(bar){                  // the line under the chosen button
   const put=()=>{const b=bar.querySelector('[aria-selected=true],[aria-pressed=true]');if(b&&b.offsetWidth)i.style.transform=`translate(${b.offsetLeft}px,${b.offsetTop+b.offsetHeight-2}px) scaleX(${b.offsetWidth})`};
   put();new ResizeObserver(()=>{i.classList.remove('go');put()}).observe(bar);return()=>{i.classList.add('go');put()}}
 const phone=matchMedia('(max-width:959px)');
-// ---- sounds: a mechanical keyboard, made here; nothing is downloaded.
-// Each key is a burst of noise ringing through a few body tones, as [pitch in Hz, fade in ms, loudness].
-const keysets={
-  Deep:{low:1900,body:[[122,22,.45],[198,22,1],[322,15,1],[560,8,.6],[960,5,.3]],soft:2,tap:.12},
-  Creamy:{low:2500,body:[[185,16,.6],[292,18,1],[455,13,.8],[790,7,.4],[1400,4,.2]],soft:1.7,tap:.12},
-  Wooden:{low:3600,body:[[215,14,.45],[410,22,1],[690,10,.7],[1180,6,.4],[2050,4,.2]],soft:1,tap:.2},
-  Marble:{low:6000,body:[[260,12,.5],[520,11,.9],[980,8,.8],[1760,5,.5],[3100,3,.3]],soft:.6,tap:.3}};
-function strike(set,up,rate){       // one press (or release) as samples
-  const n=Math.round(rate*.2),x=new Float32Array(n),y=new Float32Array(n),rnd=()=>Math.random()*2-1,at=Math.round(rate*(up?.001:.004)),vary=.98+Math.random()*.04;
-  for(let i=at;i<n;i++){const t=(i-at)/rate*1000;if(t>14)break;x[i]=rnd()*Math.exp(-t/(set.soft*(up?.6:1)))*Math.min(1,t/.25)}     // the key hits the plate
-  for(const[f,ms,v]of set.body){const w=2*Math.PI*f*vary*(up?1.32:1)*(.985+Math.random()*.03)/rate,q=Math.exp(-1/(rate*ms*(up?.55:1)/1000)),a=2*q*Math.cos(w),b=q*q;let y1=0,y2=0,pk=0;const z=new Float32Array(n);
-    for(let i=0;i<n;i++){const o=x[i]+a*y1-b*y2;y2=y1;y1=o;z[i]=o;pk=Math.max(pk,Math.abs(o))}
-    for(let i=0;i<n;i++)y[i]+=z[i]/pk*v*(up&&f<200?.4:1)}
-  for(let i=0;i<at*2&&i<n;i++)y[i]+=rnd()*set.tap*Math.exp(-i/rate*1500);                    // the finger touches the key
-  const d1=Math.round(rate*.0067),d2=Math.round(rate*.0113);for(let i=n-1;i>=d2;i--)y[i]+=y[i-d1]*.16+y[i-d2]*.1;   // the desk underneath
-  const k=1-Math.exp(-2*Math.PI*set.low/rate);let l1=0,l2=0,pk=0;for(let i=0;i<n;i++){l1+=k*(y[i]-l1);l2+=k*(l1-l2);y[i]=l2*Math.min(1,(n-i)/(rate*.02));pk=Math.max(pk,Math.abs(y[i]))}
-  for(let i=0;i<n;i++)y[i]*=(up?.15:.5)/pk;
-  return y}
-const sb=$('#sound'),sbox=$('#soundbox');let sound=keep.get('firefly-sound')||'Deep',ac=null,made={},turn=0;
-if(sound!=='off'&&!keysets[sound])sound='Deep';
-function key(up,vol=1){             // plays one of six slightly different presses or releases
+// ---- sounds: recordings of real keyboards (assets/keys/CREDITS.txt). Each file holds 8 presses, then 6 releases, 0.16 s apart.
+const keysets=['Topre','Oreo','Red','Purple'],sb=$('#sound'),sbox=$('#soundbox');let sound=keep.get('firefly-sound')||'Topre',ac=null,made={},last=[0,0];
+if(sound!=='off'&&!keysets.includes(sound))sound='Topre';
+const fetchKeys=n=>made[n]??=fetch('keys/'+n+'.flac').then(r=>{if(!r.ok)throw 0;return r.arrayBuffer()}).then(b=>new OfflineAudioContext(1,1,44100).decodeAudioData(b)).then(b=>made[n]=b).catch(()=>{delete made[n]});
+function key(up,vol=1){
   if(sound==='off')return;if(!ac){const C=window.AudioContext||window.webkitAudioContext;if(!C)return;ac=new C({latencyHint:'interactive'})}
   if(ac.state!=='running')ac.resume();
-  const m=made[sound]??=[false,true].map(u=>Array.from({length:6},()=>{const d=strike(keysets[sound],u,ac.sampleRate),b=ac.createBuffer(1,d.length,ac.sampleRate);b.copyToChannel(d,0);return b}));
-  const s=ac.createBufferSource(),g=ac.createGain();s.buffer=m[+up][turn=(turn+1+Math.floor(Math.random()*4))%6];g.gain.value=vol*(.9+Math.random()*.15);s.connect(g).connect(ac.destination);s.start()}
+  const b=made[sound];if(!(b instanceof AudioBuffer)){fetchKeys(sound).then(ok=>ok&&key(up,vol));return}
+  const n=up?6:8,i=last[+up]=(last[+up]+1+Math.floor(Math.random()*(n-1)))%n;      // never the same recording twice in a row
+  const s=ac.createBufferSource(),g=ac.createGain();s.buffer=b;s.playbackRate.value=.98+Math.random()*.04;g.gain.value=vol*(.9+Math.random()*.1);s.connect(g).connect(ac.destination);s.start(0,(up?8+i:i)*.16,.156)}
 const tap=vol=>{key(false,vol);setTimeout(()=>key(true,vol),85)};
 // it sounds when a button goes down, and again when it comes up
 const keyish=e=>e.target.closest?.('a,button,summary,.k,.w');let down=false,finger=false;
@@ -577,9 +543,9 @@ const tell=()=>document.querySelectorAll('.live iframe').forEach(f=>f.contentWin
 for(const ev of ['pointerup','keydown'])addEventListener(ev,tell,{once:true});   // browsers allow sound only after the first press
 addEventListener('message',e=>{if(e.origin===location.origin&&e.data?.press)tap()});
 // the speaker button opens the choice of sounds
-const names=['off',...Object.keys(keysets)].map(n=>{const b=document.createElement('button');b.type='button';b.textContent=n==='off'?'Off':n;b.onclick=()=>setSound(n);b.dataset.n=n;return b});sbox.append(...names);
-function setSound(n){const was=sound;sound=n;keep.set('firefly-sound',n);names.forEach(b=>b.setAttribute('aria-pressed',b.dataset.n===n));sb.classList.toggle('mute',n==='off');sb.title=n==='off'?'Sounds are off':'Sound: '+n;tell();if(was!==n&&n!=='off'){tap();sb.classList.remove('hum');void sb.offsetWidth;sb.classList.add('hum')}}
-const showBox=o=>{sbox.hidden=!o;sb.setAttribute('aria-expanded',o)};
+const names=['off',...keysets].map(n=>{const b=document.createElement('button');b.type='button';b.textContent=n==='off'?'Off':n;b.onclick=()=>setSound(n);b.dataset.n=n;return b});sbox.append(...names);sbox.insertAdjacentHTML('beforeend','<p>Real keyboards, recorded by <a href="https://mechvibes.com">Mechvibes</a> (<a href="keys/CREDITS.txt">CC BY 4.0</a>)</p>');
+function setSound(n){const was=sound;sound=n;keep.set('firefly-sound',n);names.forEach(b=>b.setAttribute('aria-pressed',b.dataset.n===n));sb.classList.toggle('mute',n==='off');sb.title=n==='off'?'Sounds are off':'Sound: '+n;tell();if(n!=='off')fetchKeys(n);if(was!==n&&n!=='off'){tap();sb.classList.remove('hum');void sb.offsetWidth;sb.classList.add('hum')}}
+const showBox=o=>{if(o)keysets.forEach(fetchKeys);sbox.hidden=!o;sb.setAttribute('aria-expanded',o)};
 sb.onclick=()=>showBox(sbox.hidden);
 document.addEventListener('click',e=>{if(!e.target.closest('#sound,#soundbox'))showBox(false)});
 addEventListener('keydown',e=>{if(e.key==='Escape'&&!sbox.hidden){showBox(false);sb.focus()}});

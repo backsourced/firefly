@@ -59,7 +59,7 @@ class BeatMaker extends Game {
         return Sound.from_samples(samples, 1, 44100)
     }
     Sound wood(float pitch) {
-        return make(t -> 0.6 * sin(t * pitch * TAU) * exp(-t * 17.0) + 0.15 * sin(t * pitch * 2.0 * TAU) * exp(-t * 45.0))
+        return make(t -> 0.6 * sin(t * pitch * TAU) * exp(-t * 17.0) + 0.3 * sin(t * pitch * 3.9 * TAU) * exp(-t * 70.0))
     }
     Sound tap() { return make(t -> 0.5 * sin(t * 2100.0) * exp(-t * 70.0) + 0.12 * (rand() * 2.0 - 1.0) * exp(-t * 90.0)) }
     Sound drum() { return make(t -> 0.9 * sin(t * 380.0 + 22.0 * (1.0 - exp(-t * 30.0))) * exp(-t * 15.0)) }

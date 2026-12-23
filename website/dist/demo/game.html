@@ -31,7 +31,7 @@ if(window.AudioContext){const Real=AudioContext;window.AudioContext=class extend
 addEventListener('message',e=>{if(e.source!==parent||typeof e.data?.sound!=='boolean')return;wanted=e.data.sound;outs.forEach(o=>{if(wanted)o.ctx.resume();level(o)})});
 document.addEventListener('click',e=>{if(e.target.closest('button'))parent.postMessage({press:true},location.origin)});
 const fail=()=>{document.getElementById('ui-root').innerHTML='<p>This browser could not start the program. The games need WebGL 2.</p>'};
-let args=["1.0", "1.125", "1.25", "1.5", "1.667", "480.0", "330.0", "0.7", "2.4", "1.3", "28.0", "22.0", "0.5", "2170138", "0.55", "0.45", "1.8", "14.0", "9.0", "5.0", "2.0", "0.7", "0.99", "0.77", "0.25", "5196341", "8.0", "0.02", "6.0", "358.0", "1.7", "22.0", "404.0", "3.0", "16.0", "14.0", "18.0", "15128780", "44100.0", "0.7", "820.0", "26.0", "0.3", "1750.0", "60.0"];try{const h=JSON.parse(decodeURIComponent(location.hash.slice(1)));if(h.length===args.length)args=h}catch(e){}
+let args=["0.9", "1.0", "1.1", "1.2", "1.3", "480.0", "330.0", "0.7", "2.4", "1.3", "28.0", "22.0", "0.5", "2170138", "0.55", "0.45", "1.8", "14.0", "9.0", "5.0", "2.0", "0.7", "0.99", "0.77", "0.25", "5196341", "8.0", "0.02", "6.0", "358.0", "1.7", "22.0", "404.0", "3.0", "16.0", "14.0", "18.0", "15128780"];try{const h=JSON.parse(decodeURIComponent(location.hash.slice(1)));if(h.length===args.length)args=h}catch(e){}
 try{const {load}=await import('./game.js'),app=await load({args,stdout(){},stderr:t=>console.warn(t),stdin:''});app.main();
   window.setKnob=(i,v)=>app.exports.set_knob?.(i,v);
   const c=document.querySelector('canvas'),away=()=>c.dispatchEvent(new PointerEvent('pointermove',{clientX:-9999,clientY:-9999}));
