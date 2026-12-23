@@ -174,7 +174,7 @@ class Log {
 }
 
 int __log_level_from(string name) {
-    string n = name.lower()
+    string n = name.to_lower()
     if n == "debug" { return 0 }
     if n == "warn" || n == "warning" { return 2 }
     if n == "error" { return 3 }

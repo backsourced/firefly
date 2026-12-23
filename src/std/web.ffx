@@ -33,9 +33,9 @@ class FetchResponse {
     /// The body parsed as JSON.
     Json json() throws {
         if error != "" { throw IOError(error) }
-        return json_parse(body)
+        return parse_json(body)
     }
-    string header(string name) { return headers.get_or(name.lower(), "") }
+    string header(string name) { return headers.get_or(name.to_lower(), "") }
     string to_string() {
         if error != "" { return "FetchResponse(error: {error})" }
         return "FetchResponse({status}, {body.byte_len()} bytes)"
@@ -97,7 +97,7 @@ void __fetch_pump() {
         FetchResponse resp = FetchResponse(parse_int(r[1]).unwrap_or(0), r[3], r[2])
         int i = 4
         while i + 1 < r.len() {
-            string k = r[i].lower()
+            string k = r[i].to_lower()
             if resp.headers.has(k) {
                 resp.headers[k] = resp.headers.get(k) + ", " + r[i + 1]
             } else {
@@ -121,7 +121,7 @@ void fetch(string url, FetchOptions opts, fn(FetchResponse) -> void on_done) {
         hs.push(v)
     }
     bool background = __Fetch.ui_depth > 0
-    int id = __fetch_start(opts.method.upper(), __fetch_url(url), hs, opts.body, () -> __fetch_pump(), background)
+    int id = __fetch_start(opts.method.to_upper(), __fetch_url(url), hs, opts.body, () -> __fetch_pump(), background)
     __Fetch.callbacks[id] = on_done
     if !background { __fetch_pump() }
 }

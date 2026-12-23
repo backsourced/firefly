@@ -68,7 +68,7 @@ int frames = env_int("FRAMES", 600)
 int fps = env_int("FPS", 0)
 string mode = env("GC_MODE")
 if mode != "" { gc_set_mode(mode) }
-seed(42)
+random_seed(42)
 
 // ---- the long-lived heap: ~280 bytes per node (node, vector, name, child list, data array, index)
 int nnodes = live_mb * 1024 * 1024 / 280
@@ -79,7 +79,7 @@ Node root = Node("root", Vec3(0.0, 0.0, 0.0))
 all.push(root)
 index[0] = root
 for i in 1..nnodes {
-    Node n = Node("node{i}", Vec3(rand(), rand(), rand()))
+    Node n = Node("node{i}", Vec3(random_float(), random_float(), random_float()))
     Node parent = all[(i - 1) / 8]
     parent.children.push(n)
     all.push(n)
@@ -99,9 +99,9 @@ for f in 0..frames {
     float t0 = clock()
     // spawn
     for k in 0..1000 {
-        Vec3 p = Vec3(rand() * 100.0, rand() * 100.0, 0.0)
-        Vec3 v = Vec3(rand() - 0.5, rand() - 0.5, 1.0)
-        particles.push(Particle(p, v, 2 + int(rand() * 18.0), "p{f}_{k}"))
+        Vec3 p = Vec3(random_float() * 100.0, random_float() * 100.0, 0.0)
+        Vec3 v = Vec3(random_float() - 0.5, random_float() - 0.5, 1.0)
+        particles.push(Particle(p, v, 2 + int(random_float() * 18.0), "p{f}_{k}"))
     }
     // update and cull
     List<Particle> alive = List<Particle>()
@@ -113,7 +113,7 @@ for f in 0..frames {
     particles = alive
     // mutate the old heap
     for k in 0..2000 {
-        Node n = index[int(rand() * float(nnodes - 1))]
+        Node n = index[int(random_float() * float(nnodes - 1))]
         n.pos = Vec3(n.pos.x + 0.01, n.pos.y, n.pos.z)
         n.data[k % 4] += 1
     }

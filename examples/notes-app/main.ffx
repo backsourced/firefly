@@ -57,8 +57,8 @@ class NotesStore extends Store {
         save()
     }
     List<Note> visible() {
-        string q = query.get().lower()
-        return notes.get().filter(n -> q == "" || n.title.lower().contains(q) || n.body.lower().contains(q))
+        string q = query.get().to_lower()
+        return notes.get().filter(n -> q == "" || n.title.to_lower().contains(q) || n.body.to_lower().contains(q))
     }
 }
 

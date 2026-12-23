@@ -31,7 +31,7 @@ print(d.pop(), d.pop_front(), d)
 // against a list
 Deque<int> e = Deque([1, 2, 3])
 List<int> model = [1, 2, 3]
-seed(5)
+random_seed(5)
 bool same = true
 for i in 0..20000 {
     int what = random_int(0, 5)

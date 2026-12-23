@@ -196,7 +196,7 @@ app.use_rate_limit(100, 60000)                 // per client IP; 429 + Retry-Aft
 app.use_cors(["https://app.example.com"])      // preflight + headers; ["*"] for any origin
 app.post("/login", req -> {
     Row u = db.query_one("SELECT * FROM users WHERE name = ?", [name])?...
-    if !verify_password(password, u.get_str("hash")) { return Response.error(401, "no") }
+    if !verify_password(password, u.get_string("hash")) { return Response.error(401, "no") }
     req.session.set("user", name)              // req.session.get/has/remove/clear
     return Response.redirect("/")
 })

@@ -15,7 +15,7 @@ Db db = Db.open("mysql://app:secret@db.example.com/shop", 20)   // up to 20 conn
 data class User { int id; string name; int? age }
 
 db.exec("INSERT INTO users (name, age) VALUES (?, ?)", ["Ada", 36])     // rows changed
-for row in db.query("SELECT * FROM users WHERE age > ?", [30]) { print(row.get_str("name")) }
+for row in db.query("SELECT * FROM users WHERE age > ?", [30]) { print(row.get_string("name")) }
 List<User> all = db.select("SELECT * FROM users")        // columns and fields go together by name
 User? ada = db.select_one("SELECT * FROM users WHERE name = ?", ["Ada"])
 ```
@@ -24,7 +24,7 @@ Write `?` where a value goes (PostgreSQL's `$1` works too). Values never become 
 so they cannot break it. They can be numbers, texts, booleans, null, `Decimal`, `Date`, `DateTime`
 and `Json`.
 
-A `Row` has `get_int`, `get_float`, `get_str`, `get_bool`, `get_decimal`, `get_time`, `get_date`,
+A `Row` has `get_int`, `get_float`, `get_string`, `get_bool`, `get_decimal`, `get_time`, `get_date`,
 `is_null`, `get` (as `Json`) and `to_json`. For an exact NUMERIC or DECIMAL column use `get_decimal`.
 
 `db.last_insert_id()` gives the id of the row this thread just inserted. PostgreSQL has no such

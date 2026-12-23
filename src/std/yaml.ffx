@@ -1,17 +1,17 @@
 // ------------------------------------------------------------------ YAML
-// YAML 1.2 as Json values: `Settings s = from_json(yaml_parse(read_file("app.yaml")))`. Only
+// YAML 1.2 as Json values: `Settings s = from_json(parse_yaml(read_file("app.yaml")))`. Only
 // `true` and `false` are bools and only numbers are numbers, so `no` and `1.2.3` stay text.
 // Anchors, aliases and `<<` work; tags of a program's own are skipped.
 
 /// Reads one YAML document. The message of the ParseError says which line is wrong.
-Json yaml_parse(string text) throws {
-    List<Json> all = yaml_parse_all(text)
-    if all.len() > 1 { throw ParseError("the text holds {all.len()} YAML documents: use yaml_parse_all") }
+Json parse_yaml(string text) throws {
+    List<Json> all = parse_yaml_all(text)
+    if all.len() > 1 { throw ParseError("the text holds {all.len()} YAML documents: use parse_yaml_all") }
     return if all.len() == 0 { JNull } else { all[0] }
 }
 
 /// Reads all documents of a text, which are divided by `---` lines.
-List<Json> yaml_parse_all(string text) throws { return __Yaml(text).documents() }
+List<Json> parse_yaml_all(string text) throws { return __Yaml(text).documents() }
 
 /// A value as YAML text.
 string to_yaml(Json value) {
@@ -831,7 +831,7 @@ class __YamlOut {
             plain = b >= 48 && b <= 57 || b >= 65 && b <= 90 || b >= 97 && b <= 122 || b >= 128 || b == 47 || b == 95 || b == 40 || b == 46 && !s.starts_with("...")
         }
         // words other readers take for something else, and what looks like a number or a time
-        if plain { plain = __yaml_value(s).is_str() && !["yes", "no", "on", "off", "y", "n"].contains(s.lower()) && !(s.byte_at(0) >= 48 && s.byte_at(0) <= 57 && (s.contains(":") || s.contains("-") || s.contains("_"))) }
+        if plain { plain = __yaml_value(s).is_string() && !["yes", "no", "on", "off", "y", "n"].contains(s.to_lower()) && !(s.byte_at(0) >= 48 && s.byte_at(0) <= 57 && (s.contains(":") || s.contains("-") || s.contains("_"))) }
         return if plain { s } else { __json_quote(s) }
     }
 }

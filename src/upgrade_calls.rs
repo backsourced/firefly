@@ -175,6 +175,14 @@ fn rewrite(src: &str, calls: &HashSet<OldCall>) -> (String, usize) {
     let mut n = 0;
     let mut seen = HashSet::new();
     for call in calls {
+        if let Old::Renamed(new) = call.how {
+            let at = text.streams.iter().find_map(|s| s.iter().position(|t| (t.line & 0xF_FFFF, t.col) == (call.line & 0xF_FFFF, call.col)).map(|i| &s[i]));
+            if let Some((from, Tok::Ident(old))) = at.map(|t| (text.at(t), &t.tok)) {
+                edits.push((from, from + old.len(), new.into(), 0));
+                n += 1;
+            }
+            continue;
+        }
         let found = text.streams.iter().find_map(|s| {
             let i = s.iter().position(|t| (t.line & 0xF_FFFF, t.col) == (call.line & 0xF_FFFF, call.col))?;
             Some((s, i))
@@ -320,11 +328,19 @@ mod tests {
         check("write_file(\"a\", \"b\")\nprint(read_file(\"a\").is_ok())\n", "try write_file(\"a\", \"b\")\nprint(attempt(() -> read_file(\"a\")).is_ok())\n");
         check(
             "match json_parse(\"1\") {\n    Ok(j) => print(j),\n    Err(e) => print(e)\n}\n",
-            "match attempt(() -> json_parse(\"1\")) {\n    Ok(j) => print(j),\n    Err(e) => print(e)\n}\n",
+            "match attempt(() -> parse_json(\"1\")) {\n    Ok(j) => print(j),\n    Err(e) => print(e)\n}\n",
         );
         // where nothing can be thrown it still ends the program
         check("string f() { return read_file(\"a\").unwrap() }\n", "string f() { return attempt(() -> read_file(\"a\")).unwrap() }\n");
         check("print(\"{read_file(\"a\").unwrap_or(\"-\")}!\")\n", "print(\"{(try read_file(\"a\") ?? \"-\")}!\")\n");
+    }
+
+    #[test]
+    fn new_names() {
+        check("print(\"a\".upper(), \"{\"B\".lower()}\")\n", "print(\"a\".to_upper(), \"{\"B\".to_lower()}\")\n");
+        check("Json j = Json.from_str(\"x\")\nprint(j.as_str(), j.str_or(\"\"), rand() < 1.0)\n", "Json j = Json.from_string(\"x\")\nprint(j.as_string(), j.string_or(\"\"), random_float() < 1.0)\n");
+        check("print(json_parse(\"[1]\").unwrap()[0].as_int())\n", "print(parse_json(\"[1]\")[0].as_int())\n");
+        check("float rand() { return 0.5 }\nclass Style { string upper() { return \"x\" } }\nprint(rand(), Style().upper())\nprint(\"a\".upper())\n", "float rand() { return 0.5 }\nclass Style { string upper() { return \"x\" } }\nprint(rand(), Style().upper())\nprint(\"a\".to_upper())\n");
     }
 
     #[test]

@@ -130,7 +130,7 @@ line 2: this does not belong to what is above it (check the indentation)
 line 2: the key 'a' is there twice (above this line)
 line 2: a tab can't be used to indent: use blanks
 line 1: there is no anchor '&x' before this
-the text holds 2 YAML documents: use yaml_parse_all
+the text holds 2 YAML documents: use parse_yaml_all
 line 1: unknown escape \q in text (for a backslash write \\, or use '...')
 line 1: a value can't start with '@' (put it in quotes)
 line 3: this does not belong to what is above it (check the indentation)

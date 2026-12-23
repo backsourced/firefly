@@ -43,12 +43,12 @@ print(Duration.minutes(150), Duration.millis(250), Duration.seconds(-90), Durati
 print(DateTime.now().unix_ms > 0)
 
 // ---- CSV
-List<List<string>> rows = csv_parse("name,quote\r\nAda,\"says \"\"hi\"\", ok\"\nBob,\"two\nlines\"\n")
+List<List<string>> rows = parse_csv("name,quote\r\nAda,\"says \"\"hi\"\", ok\"\nBob,\"two\nlines\"\n")
 print(rows.len(), rows[1][1], rows[2][1].contains("\n"))
-List<Map<string, string>> people = csv_records("name,age\nAda,36\nBob,41")
+List<Map<string, string>> people = parse_csv_records("name,age\nAda,36\nBob,41")
 print(people[1]["name"], people[1]["age"])
-print(csv_write([["a", "b,c"], ["d\"e", " f"]]))
-print(csv_parse(csv_write(rows)) == rows)
+print(to_csv([["a", "b,c"], ["d\"e", " f"]]))
+print(parse_csv(to_csv(rows)) == rows)
 
 // ---- arguments
 ArgParser ap = ArgParser("resize", "Resize images")

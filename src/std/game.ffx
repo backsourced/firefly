@@ -454,16 +454,16 @@ class ParticleEmitter {
         if count >= capacity { return }
         int i = count
         count += 1
-        px[i] = at.x + (rand() - 0.5) * area.x
-        py[i] = at.y + (rand() - 0.5) * area.y
-        float a = direction + (rand() - 0.5) * spread
-        float s = speed + (rand() * 2.0 - 1.0) * speed_var
+        px[i] = at.x + (random_float() - 0.5) * area.x
+        py[i] = at.y + (random_float() - 0.5) * area.y
+        float a = direction + (random_float() - 0.5) * spread
+        float s = speed + (random_float() * 2.0 - 1.0) * speed_var
         vx[i] = cos(a) * s
         vy[i] = sin(a) * s
         age[i] = 0.0
-        life[i] = max(0.01, lifetime + (rand() * 2.0 - 1.0) * lifetime_var)
-        rot[i] = rand() * 2.0 * PI
-        vrot[i] = (rand() * 2.0 - 1.0) * spin
+        life[i] = max(0.01, lifetime + (random_float() * 2.0 - 1.0) * lifetime_var)
+        rot[i] = random_float() * 2.0 * PI
+        vrot[i] = (random_float() * 2.0 - 1.0) * spin
     }
     // Emit `n` particles at once at `at`.
     void burst(int n, Vec2 at) {
@@ -900,33 +900,33 @@ class Tilemap {
     // property collision=true) makes every non-empty tile solid and is hidden.
     static Tilemap load(string path) {
         string text = asset_text(path)
-        Json j = match attempt(() -> json_parse(text)) {
+        Json j = match attempt(() -> parse_json(text)) {
             Ok(v) => v,
             Err(e) => panic("cannot load map '{path}': {e}")
         }
         string dir = __path_dir(path)
         Tilemap m = Tilemap(j["width"].int_or(0), j["height"].int_or(0), j["tilewidth"].int_or(16), j["tileheight"].int_or(16))
         m.props = __tiled_props(j["properties"])
-        string bg = j["backgroundcolor"].str_or("")
+        string bg = j["backgroundcolor"].string_or("")
         if bg.len() == 9 { bg = "#" + bg.substr(3, 9) + bg.substr(1, 3) }      // Tiled writes #AARRGGBB
         if bg != "" { m.background = Color.parse(bg).unwrap_or(Color(0.0, 0.0, 0.0, 0.0)) }
         for ts in j["tilesets"].items() {
             int first = ts["firstgid"].int_or(1)
             Json tj = ts
             string tdir = dir
-            string src = ts["source"].str_or("")
+            string src = ts["source"].string_or("")
             if src != "" {
                 string tpath = __path_join(dir, src)
                 tdir = __path_dir(tpath)
-                tj = match attempt(() -> json_parse(asset_text(tpath))) {
+                tj = match attempt(() -> parse_json(asset_text(tpath))) {
                     Ok(v) => v,
                     Err(e) => panic("cannot load tileset '{tpath}': {e}")
                 }
             }
-            string img = tj["image"].str_or("")
-            if img == "" { panic("tileset '{tj["name"].str_or("?")}' in '{path}' has no single image (image collections are not supported)") }
+            string img = tj["image"].string_or("")
+            if img == "" { panic("tileset '{tj["name"].string_or("?")}' in '{path}' has no single image (image collections are not supported)") }
             Tileset t = Tileset(assets.texture(__path_join(tdir, img)), tj["tilewidth"].int_or(m.tile_w), tj["tileheight"].int_or(m.tile_h))
-            t.name = tj["name"].str_or("")
+            t.name = tj["name"].string_or("")
             t.first_gid = first
             t.margin = tj["margin"].int_or(0)
             t.spacing = tj["spacing"].int_or(0)
@@ -954,19 +954,19 @@ class Tilemap {
 
 void __tiled_layers(Tilemap m, Json layers, Vec2 base) {
     for lj in layers.items() {
-        string kind = lj["type"].str_or("")
+        string kind = lj["type"].string_or("")
         Vec2 off = base + Vec2(lj["offsetx"].float_or(0.0), lj["offsety"].float_or(0.0))
         if kind == "group" {
             __tiled_layers(m, lj["layers"], off)
         } else if kind == "tilelayer" {
-            TileLayer l = TileLayer(lj["name"].str_or(""), lj["width"].int_or(m.width), lj["height"].int_or(m.height))
+            TileLayer l = TileLayer(lj["name"].string_or(""), lj["width"].int_or(m.width), lj["height"].int_or(m.height))
             l.visible = lj["visible"].bool_or(true)
             l.opacity = lj["opacity"].float_or(1.0)
             l.offset = off
             Json data = lj["data"]
-            if data.is_str() {
-                if lj["compression"].str_or("") != "" { panic("compressed Tiled layers are not supported: save the map with CSV or uncompressed Base64 layer data") }
-                string raw = __asset_b64(data.as_str())
+            if data.is_string() {
+                if lj["compression"].string_or("") != "" { panic("compressed Tiled layers are not supported: save the map with CSV or uncompressed Base64 layer data") }
+                string raw = __asset_b64(data.as_string())
                 for i in 0..min(len(l.tiles), raw.byte_len() / 4) {
                     l.tiles[i] = raw.byte_at(i * 4) | (raw.byte_at(i * 4 + 1) << 8) | (raw.byte_at(i * 4 + 2) << 16) | (raw.byte_at(i * 4 + 3) << 24)
                 }
@@ -975,7 +975,7 @@ void __tiled_layers(Tilemap m, Json layers, Vec2 base) {
                 for i in 0..min(len(l.tiles), xs.len()) { l.tiles[i] = xs[i].int_or(0) }
             }
             Map<string, string> p = __tiled_props(lj["properties"])
-            if l.name.lower() == "collision" || p.get_or("collision", "") == "true" {
+            if l.name.to_lower() == "collision" || p.get_or("collision", "") == "true" {
                 // every tile of this layer is solid; it is not drawn
                 l.visible = false
                 int f = Tile.SOLID
@@ -989,9 +989,9 @@ void __tiled_layers(Tilemap m, Json layers, Vec2 base) {
             for oj in lj["objects"].items() {
                 MapObject o = MapObject()
                 o.id = oj["id"].int_or(0)
-                o.name = oj["name"].str_or("")
-                o.type = oj["type"].str_or(oj["class"].str_or(""))
-                o.layer = lj["name"].str_or("")
+                o.name = oj["name"].string_or("")
+                o.type = oj["type"].string_or(oj["class"].string_or(""))
+                o.layer = lj["name"].string_or("")
                 o.x = oj["x"].float_or(0.0) + off.x
                 o.y = oj["y"].float_or(0.0) + off.y
                 o.width = oj["width"].float_or(0.0)
@@ -1015,7 +1015,7 @@ Map<string, string> __tiled_props(Json ps) {
             JFloat(f) => "{f}",
             _ => ""
         }
-        out[p["name"].str_or("")] = s
+        out[p["name"].string_or("")] = s
     }
     return out
 }

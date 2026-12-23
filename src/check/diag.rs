@@ -45,6 +45,8 @@ pub enum Old {
     Stuck,
     /// a method that is now written as an index
     Index,
+    /// a function or method with a new name
+    Renamed(&'static str),
 }
 
 thread_local! {

@@ -45,7 +45,7 @@ int idle(int n) { return n + 1 }
 print(busy(150000000) + idle(1))
 P
 "$FF" profile --flame "$work/flame.html" "$work/busy.ffx" > "$work/out" 2>&1
-if grep -Eq '^ *[5-9][0-9.]+% +[0-9.]+%  (busy|main)$' "$work/out" && grep -Eq '%  .*busy.ffx:4 ' "$work/out" && grep -q '"busy"\|"main"' "$work/flame.html"; then echo "ok    profile"; else echo "FAIL  profile"; cat "$work/out"; bad=1; fi
+if grep -Eq '^ *(100\.0|[5-9][0-9.]+)% +[0-9.]+%  (busy|main)$' "$work/out" && grep -Eq '%  .*busy.ffx:4 ' "$work/out" && grep -q '"busy"\|"main"' "$work/flame.html"; then echo "ok    profile"; else echo "FAIL  profile"; cat "$work/out"; bad=1; fi
 "$FF" profile --exact "$work/busy.ffx" > "$work/out" 2>&1
 if grep -Eq ' 1  busy$' "$work/out"; then echo "ok    profile --exact"; else echo "FAIL  profile --exact"; cat "$work/out"; bad=1; fi
 # new projects pass their own tests

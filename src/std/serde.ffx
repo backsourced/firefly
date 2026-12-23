@@ -55,7 +55,7 @@ void __jd_fail(__JsonDec d, string path, string want, Json j) {
 }
 Json __jd_parse(__JsonDec d, string text) {
     try {
-        return json_parse(text)
+        return parse_json(text)
     } catch (ParseError e) {
         if d.err == "" { d.err = "invalid JSON: " + e.message }
         return JNull

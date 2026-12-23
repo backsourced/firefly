@@ -1,10 +1,10 @@
 // ------------------------------------------------------------------ TOML
 // Settings files. A TOML document is read as a Json value, so everything that works with Json
-// works here too: `Settings s = from_json(toml_parse(read_file("app.toml")))`. Dates and times
+// works here too: `Settings s = from_json(parse_toml(read_file("app.toml")))`. Dates and times
 // become ISO text, which DateTime and Date read.
 
 /// Reads TOML 1.1. The message of the ParseError says which line is wrong.
-Json toml_parse(string text) throws { return __Toml(text).document() }
+Json parse_toml(string text) throws { return __Toml(text).document() }
 
 /// A Json object as TOML text. (TOML has no null: such members are left out.)
 string to_toml(Json value) throws {

@@ -42,7 +42,7 @@ class Viewer extends Game {
         orbit.apply()
         world.add_box(Vec3(0.0, -0.5, 0.0), Vec3(30.0, 1.0, 30.0), Body3D.STATIC)
         world.add_box(Vec3(0.0, 0.1, 0.0), Vec3(1.2, 0.2, 1.2), Body3D.STATIC)      // the robot's base
-        seed(11)
+        random_seed(11)
         drop_crates(6)
         sparks.rate = 40.0
         sparks.lifetime = 0.8
@@ -58,8 +58,8 @@ class Viewer extends Game {
 
     void drop_crates(int n) {
         for i in 0..n {
-            Body3D b = world.add_box(Vec3(-2.6 + rand() * 1.4, 2.0 + float(i) * 1.1, -1.4 + rand() * 1.2), Vec3(0.6, 0.6, 0.6), Body3D.DYNAMIC)
-            b.rotation = Quat.from_euler(rand() * 3.0, rand(), rand())
+            Body3D b = world.add_box(Vec3(-2.6 + random_float() * 1.4, 2.0 + float(i) * 1.1, -1.4 + random_float() * 1.2), Vec3(0.6, 0.6, 0.6), Body3D.DYNAMIC)
+            b.rotation = Quat.from_euler(random_float() * 3.0, random_float(), random_float())
             b.restitution = 0.25
             crates.push(b)
         }

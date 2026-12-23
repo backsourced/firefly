@@ -101,14 +101,14 @@ class Request {
         return __form_parts(m)
     }
     /// Header value ("" when missing); the name is case-insensitive.
-    string header(string name) { return headers.get_or(name.lower(), "") }
-    bool has_header(string name) { return headers.has(name.lower()) }
+    string header(string name) { return headers.get_or(name.to_lower(), "") }
+    bool has_header(string name) { return headers.has(name.to_lower()) }
     /// Route parameter ("" when missing).
     string param(string name) { return params.get_or(name, "") }
     /// Query parameter, or `fallback` when missing.
     string query_param(string name, string fallback = "") { return query.get_or(name, fallback) }
     /// The body parsed as JSON.
-    Json json() throws { return json_parse(body) }
+    Json json() throws { return parse_json(body) }
     /// Cookies sent by the client.
     Map<string, string> cookies() {
         Map<string, string> out = Map<string, string>()
@@ -121,7 +121,7 @@ class Request {
     string cookie(string name) { return cookies().get_or(name, "") }
     /// The fields of an HTML form. For one with files see `parts`; here you get their names.
     Map<string, string> form() throws {
-        if !header("content-type").lower().starts_with("multipart/form-data") { return parse_query(body) }
+        if !header("content-type").to_lower().starts_with("multipart/form-data") { return parse_query(body) }
         Map<string, string> out = Map<string, string>()
         for p in parts() { out[p.name] = if p.filename != "" { p.filename } else { p.text() } }
         return out
@@ -255,7 +255,7 @@ class __Multipart {
         string file = ""
         string type = "text/plain"
         for line in head.split("\r\n") {
-            string low = line.lower()
+            string low = line.to_lower()
             if low.starts_with("content-disposition:") {
                 name = __header_option(line, "name")
                 file = __header_option(line, "filename")
@@ -287,7 +287,7 @@ string __header_option(string value, string name) {
         int start = i
         while i < n && value.byte_at(i) != 61 && value.byte_at(i) != 59 { i += 1 }
         if i >= n || value.byte_at(i) == 59 { continue }
-        string key = value.byte_slice(start, i).trim().lower()
+        string key = value.byte_slice(start, i).trim().to_lower()
         i += 1
         string v = ""
         if i < n && value.byte_at(i) == 34 {
@@ -479,8 +479,8 @@ class Response {
     }
     /// Sets a header (replacing one of the same name, whatever its case).
     Response with_header(string name, string value) {
-        string low = name.lower()
-        for k in headers.keys() { if k.lower() == low { headers.remove(k) } }
+        string low = name.to_lower()
+        for k in headers.keys() { if k.to_lower() == low { headers.remove(k) } }
         headers[name] = value
         return this
     }
@@ -493,18 +493,18 @@ class Response {
     }
     /// Header value ("" when missing); the name is case-insensitive.
     string header(string name) {
-        string low = name.lower()
-        for k, v in headers { if k.lower() == low { return v } }
+        string low = name.to_lower()
+        for k, v in headers { if k.to_lower() == low { return v } }
         return ""
     }
     bool has_header(string name) {
-        string low = name.lower()
-        for k in headers.keys() { if k.lower() == low { return true } }
+        string low = name.to_lower()
+        for k in headers.keys() { if k.to_lower() == low { return true } }
         return false
     }
     /// The body parsed as JSON (for client responses).
     Json json_body() throws {
-        try { return json_parse(body) } catch (ParseError e) { throw HttpError(400, "invalid JSON: " + e.message) }
+        try { return parse_json(body) } catch (ParseError e) { throw HttpError(400, "invalid JSON: " + e.message) }
     }
     bool ok() { return status >= 200 && status < 300 }
     /// An HttpError if this is not a success: `api.get("/x").check().body`.
@@ -552,7 +552,7 @@ string content_type_for(string path) {
         i -= 1
     }
     if dot < 0 { return "application/octet-stream" }
-    string ext = path.substr(dot + 1, path.len()).lower()
+    string ext = path.substr(dot + 1, path.len()).to_lower()
     return match ext {
         "html" | "htm" => "text/html; charset=utf-8",
         "css" => "text/css; charset=utf-8",
@@ -635,7 +635,7 @@ Request __http_request(List<string> m, string remote) { return __http_request_at
 /// name, value, ..., body.
 Request __http_request_at(List<string> m, int at, string remote) {
     Request req = Request()
-    req.method = m[at].upper()
+    req.method = m[at].to_upper()
     req.target = m[at + 1]
     req.version = m[at + 2]
     int q = req.target.find("?")
@@ -649,7 +649,7 @@ Request __http_request_at(List<string> m, int at, string remote) {
     int n = m.len()
     int i = at + 3
     while i + 1 < n - 1 {
-        string k = m[i].lower()
+        string k = m[i].to_lower()
         if req.headers.has(k) {
             string sep = if k == "cookie" { "; " } else { ", " }
             req.headers[k] = req.headers.get(k) + sep + m[i + 1]
@@ -676,7 +676,7 @@ List<string> __http_head(Response r, bool keep_alive) {
     List<string> out = List<string>()
     out.push("HTTP/1.1 {r.status} {http_status_text(r.status)}\r\n")
     for k, v in r.headers {
-        string low = k.lower()
+        string low = k.to_lower()
         if low != "content-length" && low != "connection" && low != "transfer-encoding" {
             out.push(k)
             out.push(": ")
@@ -812,7 +812,7 @@ class Server {
     }
     /// Adds a route. Patterns: "/users/:id" (named segment), "/files/*path" (rest of the path).
     void route(string method, string pattern, fn(Request) -> Response handler) {
-        routes.push(__Route(method.upper(), __path_segments(pattern), handler))
+        routes.push(__Route(method.to_upper(), __path_segments(pattern), handler))
     }
     void get(string pattern, fn(Request) -> Response h) { route("GET", pattern, h) }
     void post(string pattern, fn(Request) -> Response h) { route("POST", pattern, h) }
@@ -824,7 +824,7 @@ class Server {
     /// client is slowed down to the handler's speed. `max_upload` limits the size.
     void upload(string pattern, fn(Request) -> Response h, string method = "POST") {
         route(method, pattern, h)
-        __uploads.push(method.upper())
+        __uploads.push(method.to_upper())
         __uploads.push(pattern)
     }
     /// Sends texts (HTML, CSS, JavaScript, JSON, SVG...) of at least `min_size` bytes
@@ -841,7 +841,7 @@ class Server {
         if !(type.starts_with("text/") || type.contains("json") || type.contains("javascript") || type.contains("xml") || type.contains("wasm")) { return }
         r.with_header("Vary", if r.has_header("vary") { r.header("vary") + ", Accept-Encoding" } else { "Accept-Encoding" })
         for e in req.header("accept-encoding").split(",") {
-            string x = e.trim().lower()
+            string x = e.trim().to_lower()
             if x == "gzip" || (x.starts_with("gzip;") && !x.ends_with("q=0")) {
                 r.body = gzip(r.body, 5)
                 r.with_header("Content-Encoding", "gzip")
@@ -1025,7 +1025,7 @@ class Server {
                 return if p.len() == 0 { "" } else { p[0] }
             })
         }
-        if ws_routes.len() > 0 && req.header("upgrade").lower() == "websocket" {
+        if ws_routes.len() > 0 && req.header("upgrade").to_lower() == "websocket" {
             List<string> segs = __path_segments(req.path)
             for r in ws_routes {
                 Map<string, string> params = Map<string, string>()
@@ -1037,7 +1037,7 @@ class Server {
             }
         }
         Response resp = handle(req)
-        string c = req.header("connection").lower()
+        string c = req.header("connection").to_lower()
         bool keep = if req.version == "HTTP/1.0" { c == "keep-alive" } else { c != "close" }
         int n = served.add(1)
         if max_requests > 0 && n >= max_requests { keep = false }
@@ -1277,7 +1277,7 @@ Response __http_answer_of(List<string> m) {
     r.url = m[2]
     int i = 3
     while i < m.len() - 1 {
-        string k = m[i].lower()
+        string k = m[i].to_lower()
         if k == "set-cookie" {
             r.set_cookies.push(m[i + 1])
         } else if r.headers.has(k) {
@@ -1355,14 +1355,14 @@ class HttpClient {
         Map<string, string> all = Map<string, string>()
         for k, v in headers { all[k] = v }
         for k, v in own {
-            for o in all.keys() { if o.lower() == k.lower() { all.remove(o) } }
+            for o in all.keys() { if o.to_lower() == k.to_lower() { all.remove(o) } }
             all[k] = v
         }
         return all
     }
     /// Any request. `own` headers replace the common ones of the same name.
     Response request(string method, string url, string body = "", Map<string, string> own = {}) throws {
-        string m = method.upper()
+        string m = method.to_upper()
         int tries = if m == "GET" || m == "HEAD" || m == "PUT" || m == "DELETE" || m == "OPTIONS" { retries } else { 0 }
         Map<string, string> hs = __with(own)
         int wait = retry_wait_ms
@@ -1460,7 +1460,7 @@ class HttpStream {
         __h = parse_int(r.body).unwrap_or(0)
     }
     /// Header value ("" when missing); the name is case-insensitive.
-    string header(string name) { return headers.get_or(name.lower(), "") }
+    string header(string name) { return headers.get_or(name.to_lower(), "") }
     bool ok() { return status >= 200 && status < 300 }
     /// An HttpError if the service did not answer with success.
     HttpStream check() throws {

@@ -24,7 +24,7 @@ services:
       if x:
         y
 "#
-Json j = yaml_parse(text)
+Json j = parse_yaml(text)
 print(j.pretty())
 data class Item { string name, string image = "none", string script = "" }
 data class App { string name, string version, string country, int replicas, float ratio, string? on_error, List<Item> services }
@@ -32,14 +32,14 @@ App a = from_json(j)
 print(a)
 string back = to_yaml(j)
 print(back)
-print(yaml_parse(back).to_string() == j.to_string())
-Json hard = json_parse(r#"{"a": ["yes", "12", "1.5", "null", "", " x", "x ", "a: b", "a #b", "- x", "\u0023 c", "12:30", "2026-01-01", "tab\t", "\u0001", "l1\nl2", "l1\n\nl2\n", "\n", "x\n\n", " a\nb", "'", "\"", "é", "true", "@x", "a:"], "e": {}, "l": [], "n": null, "nn": [[1, [2]], {"x": {"y": 1}}, [], {}], "key: 1": 1.0, "": 2}"#)
+print(parse_yaml(back).to_string() == j.to_string())
+Json hard = parse_json(r#"{"a": ["yes", "12", "1.5", "null", "", " x", "x ", "a: b", "a #b", "- x", "\u0023 c", "12:30", "2026-01-01", "tab\t", "\u0001", "l1\nl2", "l1\n\nl2\n", "\n", "x\n\n", " a\nb", "'", "\"", "é", "true", "@x", "a:"], "e": {}, "l": [], "n": null, "nn": [[1, [2]], {"x": {"y": 1}}, [], {}], "key: 1": 1.0, "": 2}"#)
 print(to_yaml(hard))
-print(yaml_parse(to_yaml(hard)).to_string() == hard.to_string())
-print(yaml_parse("42"), yaml_parse(""), to_yaml(JStr("x")), yaml_parse_all("a: 1\n---\n- b\n...\n"))
+print(parse_yaml(to_yaml(hard)).to_string() == hard.to_string())
+print(parse_yaml("42"), parse_yaml(""), to_yaml(JStr("x")), parse_yaml_all("a: 1\n---\n- b\n...\n"))
 for bad in ["a: 1\n b: 2", "a: b: c", "a: [1, 2", "a: \"x", "- a\nb: 1", "a: 1\na: 2", "a:\n\t- b", "a: *x", "a: 1\n---\nb: 2", "x: \"\\q\"", "a: @b", "a:\n  b: 1\n c: 2", "\{a: 1, b", "key\nother: 1"] {
-    try { print(yaml_parse(bad)) } catch (ParseError e) { print(e.message) }
+    try { print(parse_yaml(bad)) } catch (ParseError e) { print(e.message) }
 }
 string bomb = "a: &a [x,x,x,x,x,x,x,x,x,x]\n"
 for i in 1..9 { bomb = bomb + "{chr(97 + i)}: &{chr(97 + i)} [" + "*{chr(96 + i)},".repeat(10) + "]\n" }
-try { yaml_parse(bomb); print("no limit") } catch (ParseError e) { print(e.message) }
+try { parse_yaml(bomb); print("no limit") } catch (ParseError e) { print(e.message) }

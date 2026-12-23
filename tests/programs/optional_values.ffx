@@ -48,7 +48,7 @@ i32? small = 7
 string? name = null
 print(name, name ?? "nobody", small)
 name = "Ann"
-print(name, name == "Ann", name?.len(), name?.upper() ?? "")
+print(name, name == "Ann", name?.len(), name?.to_upper() ?? "")
 bool? flag = false
 char? ch = 'x'
 print(flag, ch, flag == false)

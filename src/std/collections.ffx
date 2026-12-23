@@ -8,7 +8,7 @@
 /// A random whole number from `from` up to, but not including, `to`.
 int random_int(int from, int to) {
     if to <= from { panic("random_int: {from} to {to} is an empty range") }
-    return min(from + int(rand() * float(to - from)), to - 1)
+    return min(from + int(random_float() * float(to - from)), to - 1)
 }
 
 impl<T> List<T> {

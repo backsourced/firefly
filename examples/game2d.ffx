@@ -35,7 +35,7 @@ class Slime {
     }
 }
 
-Vec2 random_spot() { return Vec2(16.0 + rand() * 280.0, 16.0 + rand() * 140.0) }
+Vec2 random_spot() { return Vec2(16.0 + random_float() * 280.0, 16.0 + random_float() * 140.0) }
 
 class CoinGame extends Game {
     Texture? hero_tex = null
@@ -122,7 +122,7 @@ class CoinGame extends Game {
     }
 
     void reset() {
-        seed(7)
+        random_seed(7)
         hero = Box(Vec2(150.0, 85.0), Vec2(12.0, 14.0))
         for i in 0..len(coins) { coins[i] = Box(random_spot(), Vec2(8.0, 8.0)) }
         slimes = [Slime(Vec2(20.0, 20.0), Vec2(40.0, 25.0)), Slime(Vec2(280.0, 150.0), Vec2(-30.0, -35.0)), Slime(Vec2(40.0, 150.0), Vec2(50.0, -20.0))]

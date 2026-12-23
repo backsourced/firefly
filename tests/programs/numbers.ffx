@@ -17,18 +17,18 @@ try { print(a / 0) } catch (RuntimeError e) { print(e.message) }
 try { a.to_int() } catch (RuntimeError e) { print(e.message) }
 
 // (q * d + r) gives the number back, for many sizes
-seed(3)
+random_seed(3)
 BigInt random(int digits) {
     string s = "{random_int(1, 10)}"
-    while s.byte_len() < digits { s = s + (if rand() < 0.2 { "999999999" } else if rand() < 0.2 { "000000000" } else { "{random_int(0, 1000000)}" }) }
+    while s.byte_len() < digits { s = s + (if random_float() < 0.2 { "999999999" } else if random_float() < 0.2 { "000000000" } else { "{random_int(0, 1000000)}" }) }
     return BigInt(s)
 }
 int bad = 0
 for i in 0..3000 {
     BigInt n = random(random_int(1, 120))
     BigInt d = random(random_int(1, 70))
-    if rand() < 0.5 { n = -n }
-    if rand() < 0.5 { d = -d }
+    if random_float() < 0.5 { n = -n }
+    if random_float() < 0.5 { d = -d }
     var (q, r) = n.div_rem(d)
     if q * d + r != n || r.abs() >= d.abs() || (r.sign() != 0 && r.sign() != n.sign()) { bad += 1 }
     if (n + d) - d != n || BigInt("{n}") != n { bad += 1 }

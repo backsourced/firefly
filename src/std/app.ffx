@@ -216,7 +216,7 @@ class Event {
     /// "Ctrl+S", "Shift+Tab", "Enter": the key with its modifiers.
     string combo() {
         string k = key
-        if k.len() == 1 { k = k.upper() }
+        if k.len() == 1 { k = k.to_upper() }
         if k == " " { k = "Space" }
         string m = ""
         if ctrl || meta { m = m + "Ctrl+" }

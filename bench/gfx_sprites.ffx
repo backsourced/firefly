@@ -26,12 +26,12 @@ class Bench extends Game {
         ys = new float[n]
         vx = new float[n]
         vy = new float[n]
-        seed(1)
+        random_seed(1)
         for i in 0..n {
-            xs[i] = rand() * 960.0
-            ys[i] = rand() * 540.0
-            vx[i] = rand() * 200.0 - 100.0
-            vy[i] = rand() * 200.0 - 100.0
+            xs[i] = random_float() * 960.0
+            ys[i] = random_float() * 540.0
+            vx[i] = random_float() * 200.0 - 100.0
+            vy[i] = random_float() * 200.0 - 100.0
         }
     }
     void update(float dt) {

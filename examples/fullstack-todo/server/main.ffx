@@ -5,7 +5,7 @@ string db_path = if env("TODO_DB") != "" { env("TODO_DB") } else { "todos.db" }
 Db db = Db.open(db_path)
 db.exec("CREATE TABLE IF NOT EXISTS todos (id INTEGER PRIMARY KEY, title TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0)")
 
-Todo row_todo(Row r) { return Todo(r.get_int("id"), r.get_str("title"), r.get_int("done") != 0) }
+Todo row_todo(Row r) { return Todo(r.get_int("id"), r.get_string("title"), r.get_int("done") != 0) }
 
 Option<Todo> find(int id) {
     return match attempt(() -> db.query_one("SELECT id, title, done FROM todos WHERE id = ?", [id])).unwrap() {

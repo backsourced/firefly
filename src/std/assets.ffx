@@ -50,7 +50,7 @@ class assets { // lint: allow L006 (used like a namespace: assets.texture(...))
     }
     static string text(string path) { return asset_text(path) }
     static Json json(string path) {
-        return match attempt(() -> json_parse(asset_text(path))) {
+        return match attempt(() -> parse_json(asset_text(path))) {
             Ok(v) => v,
             Err(e) => panic("cannot parse '{path}': {e}")
         }
@@ -135,7 +135,7 @@ string __path_ext(string p) {
     int i = p.len() - 1
     while i >= 0 {
         string c = p.char_at(i)
-        if c == "." { return p.substr(i + 1, p.len()).lower() }
+        if c == "." { return p.substr(i + 1, p.len()).to_lower() }
         if c == "/" { return "" }
         i -= 1
     }

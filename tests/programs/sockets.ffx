@@ -4,7 +4,7 @@ int port = server.port()
 Thread<void> serving = spawn(() -> server.serve(c -> {
     for line in c.lines() {
         if line == "fail" { throw StateError("asked to") }
-        c.write_line(line.upper())
+        c.write_line(line.to_upper())
     }
 }))
 

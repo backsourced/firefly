@@ -1,6 +1,6 @@
 // ------------------------------------------------------------------ XML
 // An XML document as a tree:
-//     Xml doc = xml_parse(read_file("orders.xml"))
+//     Xml doc = parse_xml(read_file("orders.xml"))
 //     for o in doc.all("order") { print(o.attr("id"), o.text("customer/name")) }
 // Prefixes stay part of the names ("soap:Body"). Entities a document defines for itself and
 // files it points to are not read, so a document can neither grow without bound nor reach for
@@ -8,7 +8,7 @@
 
 /// Reads a document and returns its outermost element. The message of the ParseError says which
 /// line is wrong.
-Xml xml_parse(string text) throws { return __XmlReader(text).document() }
+Xml parse_xml(string text) throws { return __XmlReader(text).document() }
 
 /// `<`, `>`, `&` and quotes written so that they are text in XML.
 string xml_escape(string s) {

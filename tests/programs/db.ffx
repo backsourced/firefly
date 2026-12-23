@@ -11,7 +11,7 @@ db.exec("INSERT INTO users (name, age) VALUES (?, ?)", [evil, 10])
 print(db.last_insert_id(), db.changes())
 
 for r in db.query("SELECT id, name, age, score, bio FROM users ORDER BY id") {
-    print(r.get_int("id"), r.get_str("name"), r.get_int("age"), r.get_float("score"), r.is_null("bio"), r.get_str("bio"))
+    print(r.get_int("id"), r.get_string("name"), r.get_int("age"), r.get_float("score"), r.is_null("bio"), r.get_string("bio"))
 }
 List<Row> rows = db.query("SELECT name, age FROM users WHERE age > ? ORDER BY age DESC", [20])
 print(rows.len(), rows[0].columns(), rows[0].to_json(), rows_to_json(rows))
@@ -44,7 +44,7 @@ var panicked = attempt(() -> db.transaction(() -> {
 }))
 print(ok, failed.is_err(), panicked.is_err(), db.in_transaction())
 List<string> names = []
-for r in db.query("SELECT name FROM users ORDER BY id") { names.push(r.get_str("name")) }
+for r in db.query("SELECT name FROM users ORDER BY id") { names.push(r.get_string("name")) }
 print(names)
 
 // manual transactions and booleans / blobs-as-text
@@ -53,7 +53,7 @@ db.exec("CREATE TABLE flags (k TEXT, on_ INT)")
 db.exec("INSERT INTO flags VALUES (?, ?), (?, ?)", ["a", true, "b", false])
 print(db.in_transaction())
 db.commit()
-for r in db.query("SELECT k, on_ FROM flags") { print(r.get_str("k"), r.get_bool("on_")) }
+for r in db.query("SELECT k, on_ FROM flags") { print(r.get_string("k"), r.get_bool("on_")) }
 
 // file databases persist (a table of its own, so parallel test runs do not collide)
 string path = "/tmp/firefly_db_test.sqlite"
@@ -63,7 +63,7 @@ f.exec("CREATE TABLE {table} (k TEXT PRIMARY KEY, v TEXT)")
 f.exec("INSERT INTO {table} VALUES (?, ?)", ["greeting", "héllo wörld"])
 f.close()
 Db g = Db.open(path)
-print(g.query("SELECT v FROM {table} WHERE k = ?", ["greeting"])[0].get_str("v"))
+print(g.query("SELECT v FROM {table} WHERE k = ?", ["greeting"])[0].get_string("v"))
 g.exec("DROP TABLE {table}")
 g.close()
 print(attempt(() -> Db.open("/nonexistent/dir/x.db")).is_err())

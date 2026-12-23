@@ -616,7 +616,7 @@ app.get("/notes/:id", req -> {
 })
 app.post("/notes", req -> {
     Json body = req.json()                     // a panicking handler answers 500
-    db.exec("INSERT INTO notes (text) VALUES (?)", [body["text"].as_str()])
+    db.exec("INSERT INTO notes (text) VALUES (?)", [body["text"].as_string()])
     return Response.json(Json.object().set("id", db.last_insert_id())).with_status(201)
 })
 app.get("/", req -> Response.html(Html.el("h1").text("<escaped> automatically").render()))
@@ -624,7 +624,7 @@ app.static_dir("/assets", "public")
 app.listen(8080)                                        // or listen_tls(443, "cert.pem", "key.pem"); start(0)/stop()
 
 Response r = http_get("http://localhost:8080/notes/1")  // also http_post, http_request; https
-Json j = json_parse(r.body)                    // j["a"][0].as_int(), j.pretty(), Json.object().set(...)
+Json j = parse_json(r.body)                    // j["a"][0].as_int(), j.pretty(), Json.object().set(...)
 ```
 
 `examples/todo_server.ffx` is a complete JSON + HTML to-do service. Middleware: `app.before`,
@@ -659,7 +659,7 @@ string h = hash_password("hunter2")                     // argon2id; verify_pass
 print(sha256("abc"), hmac_sha256(key, msg), base64_encode(s), random_token(), uuid())
 
 Db db = Db.open("postgres://app:secret@localhost/app")  // or "mysql://...", or "app.db" (SQLite)
-for row in db.query("SELECT * FROM users WHERE age > ?", [30]) { print(row.get_str("name")) }
+for row in db.query("SELECT * FROM users WHERE age > ?", [30]) { print(row.get_string("name")) }
 List<User> users = db.select("SELECT * FROM users")     // rows as objects, by field name
 db.transaction(tx -> { tx.exec("UPDATE ...") })
 ```

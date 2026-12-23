@@ -2,8 +2,8 @@
 // A JSON value. Objects keep their keys in insertion order. Plain values convert to Json
 // automatically wherever a Json is expected:
 //     Json user = Json.object().set("name", "Ada").set("age", 36).set("tags", ["a", "b"])
-//     Json doc = json_parse(text)?
-//     print(doc["users"][0]["name"].as_str(), doc.pretty())
+//     Json doc = parse_json(text)
+//     print(doc["users"][0]["name"].as_string(), doc.pretty())
 
 // (rt/src/json.rs builds and reads these values itself: the order of the variants matters.)
 enum Json { JNull, JBool(bool), JInt(int), JFloat(float), JStr(string), JArr(List<Json>), JObj(Map<string, Json>) }
@@ -68,7 +68,7 @@ Json __json_build(__JsonTape t) {
 }
 
 /// Parses JSON text. Errors name the line and column.
-Json json_parse(string text) throws {
+Json parse_json(string text) throws {
     if __json_native() {
         Json j = __json_tree(text)
         if __is_null(j) { throw ParseError(__json_error()) }
@@ -137,7 +137,7 @@ impl Json {
     Json null_value() { return JNull }
     Json from_int(int v) { return JInt(v) }
     Json from_float(float v) { return JFloat(v) }
-    Json from_str(string v) { return JStr(v) }
+    Json from_string(string v) { return JStr(v) }
     Json from_bool(bool v) { return JBool(v) }
 
     /// Sets a key of an object (returns the object, so calls chain).
@@ -213,7 +213,7 @@ impl Json {
     bool is_bool(self) { return match self { JBool(_) => true, _ => false } }
     bool is_int(self) { return match self { JInt(_) => true, _ => false } }
     bool is_number(self) { return match self { JInt(_) => true, JFloat(_) => true, _ => false } }
-    bool is_str(self) { return match self { JStr(_) => true, _ => false } }
+    bool is_string(self) { return match self { JStr(_) => true, _ => false } }
     bool is_array(self) { return match self { JArr(_) => true, _ => false } }
     bool is_object(self) { return match self { JObj(_) => true, _ => false } }
 
@@ -232,7 +232,7 @@ impl Json {
             _ => panic("Json: expected a number, found " + self.kind())
         }
     }
-    string as_str(self) {
+    string as_string(self) {
         return match self { JStr(s) => s, _ => panic("Json: expected a string, found " + self.kind()) }
     }
     bool as_bool(self) {
@@ -244,7 +244,7 @@ impl Json {
     float float_or(self, float fallback) {
         return match self { JInt(i) => float(i), JFloat(f) => f, _ => fallback }
     }
-    string str_or(self, string fallback) { return match self { JStr(s) => s, _ => fallback } }
+    string string_or(self, string fallback) { return match self { JStr(s) => s, _ => fallback } }
     bool bool_or(self, bool fallback) { return match self { JBool(b) => b, _ => fallback } }
 
     /// Compact JSON text.
@@ -264,4 +264,3 @@ impl Json {
 }
 
 /// JSON text for a value (same as `j.to_string()`).
-string json_stringify(Json j) { return j.to_string() }

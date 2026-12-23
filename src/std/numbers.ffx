@@ -451,7 +451,7 @@ class Decimal {
         return d
     }
     static Decimal? __read(string text) {
-        string s = text.trim().lower()
+        string s = text.trim().to_lower()
         int exp = 0
         int e = s.find("e")
         if e >= 0 {

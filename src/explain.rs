@@ -384,10 +384,8 @@ const OTHER_NAMES: &[(&str, &str)] = &[
     ("push_back", "push"),
     ("substring", "substr"),
     ("reverse", "reversed"),
-    ("toUpperCase", "upper"),
-    ("toLowerCase", "lower"),
-    ("to_upper", "upper"),
-    ("to_lower", "lower"),
+    ("toUpperCase", "to_upper"),
+    ("toLowerCase", "to_lower"),
     ("startsWith", "starts_with"),
     ("endsWith", "ends_with"),
     ("containsKey", "has"),
@@ -399,6 +397,40 @@ const OTHER_NAMES: &[(&str, &str)] = &[
     ("double", "float"),
     ("long", "int"),
 ];
+
+/// Library functions with another name before 1.0 (`firefly upgrade` converts them).
+const RENAMED: &[(&str, &str)] = &[
+    ("json_parse", "parse_json"),
+    ("json_stringify", "str"),
+    ("csv_parse", "parse_csv"),
+    ("csv_records", "parse_csv_records"),
+    ("csv_write", "to_csv"),
+    ("toml_parse", "parse_toml"),
+    ("yaml_parse", "parse_yaml"),
+    ("yaml_parse_all", "parse_yaml_all"),
+    ("xml_parse", "parse_xml"),
+    ("rand", "random_float"),
+    ("seed", "random_seed"),
+];
+
+/// The same for methods: type, old name, new name.
+const RENAMED_METHODS: &[(&str, &str, &str)] = &[
+    ("string", "upper", "to_upper"),
+    ("string", "lower", "to_lower"),
+    ("Json", "as_str", "as_string"),
+    ("Json", "is_str", "is_string"),
+    ("Json", "str_or", "string_or"),
+    ("Json", "from_str", "from_string"),
+    ("Row", "get_str", "get_string"),
+];
+
+pub fn renamed(name: &str) -> Option<&'static str> {
+    RENAMED.iter().find(|r| r.0 == name).map(|r| r.1)
+}
+
+pub fn renamed_method(ty: &str, name: &str) -> Option<&'static str> {
+    RENAMED_METHODS.iter().find(|r| r.0 == ty && r.1 == name).map(|r| r.2)
+}
 
 /// The closest of `candidates` to `name`, if close enough to be a likely typo.
 pub fn suggest<'a>(name: &str, candidates: impl Iterator<Item = &'a str>) -> Option<String> {

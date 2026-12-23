@@ -5,7 +5,7 @@ print(pg.exec("INSERT INTO ff_users (name, age, score, admin, bio) VALUES (?, ?,
 Row r = pg.query_one("INSERT INTO ff_users (name, age, admin) VALUES ($1, $2, $3) RETURNING id", ["Bob", 41, false]).unwrap()
 print("new id", r.get_int("id"))
 for row in pg.query("SELECT * FROM ff_users WHERE age > ? ORDER BY id", [30]) {
-    print(row.get_int("id"), row.get_str("name"), row.get_int("age"), row.get_float("score"), row.get_bool("admin"), row.is_null("bio"), row.get_str("bio"))
+    print(row.get_int("id"), row.get_string("name"), row.get_int("age"), row.get_float("score"), row.get_bool("admin"), row.is_null("bio"), row.get_string("bio"))
 }
 print(rows_to_json(pg.query("SELECT name, admin, score FROM ff_users ORDER BY id")))
 print(pg.exec("UPDATE ff_users SET age = age + 1"), pg.changes())
@@ -31,7 +31,7 @@ Result<bool, string> rp = attempt(() -> pg.transaction(tx -> {
     return
 }))
 print(rp.is_err())
-print(pg.query("SELECT string_agg(name, ',' ORDER BY id) AS names FROM ff_users")[0].get_str("names"))
+print(pg.query("SELECT string_agg(name, ',' ORDER BY id) AS names FROM ff_users")[0].get_string("names"))
 // the pool from many threads at once
 pg.exec("CREATE TEMP TABLE IF NOT EXISTS t (x INT)")
 List<Thread<int>> ts = []

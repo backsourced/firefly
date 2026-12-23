@@ -268,7 +268,7 @@ class MyGame extends Game {
         pos = Vec2(clamp(pos.x, 20.0, 940.0), clamp(pos.y, 20.0, 520.0))
         if (pos - coin).length() < 36.0 {
             score += 1
-            coin = Vec2(40.0 + rand() * 880.0, 40.0 + rand() * 460.0)
+            coin = Vec2(40.0 + random_float() * 880.0, 40.0 + random_float() * 460.0)
         }
     }
 

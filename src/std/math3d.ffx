@@ -338,7 +338,7 @@ value class Color {
         }
         if t.len() != 6 && t.len() != 8 { return None }
         int v = 0
-        string lo = t.lower()
+        string lo = t.to_lower()
         for k in 0..lo.len() {
             int d = "0123456789abcdef".find(lo.substr(k, k + 1))
             if d < 0 { return None }

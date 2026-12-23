@@ -16,7 +16,7 @@ Iterator<string> words(string text) {
     for w in text.split(" ") {
         if w.len() == 0 { continue }
         if w == "stop" { return }
-        yield w.upper()
+        yield w.to_upper()
     }
     yield "END"
 }

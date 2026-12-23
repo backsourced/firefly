@@ -81,12 +81,12 @@ void __load_session(Server app, Request req) {
         Some(v) => {
             match base64_decode(v) {
                 Some(text) => {
-                    match attempt(() -> json_parse(text)) {
+                    match attempt(() -> parse_json(text)) {
                         Ok(j) => {
                             if j["e"].int_or(0) < unix_time_ms() { return }
                             Json vals = j["v"]
                             match vals {
-                                JObj(m) => { for k, x in m { req.session.values[k] = x.str_or("") } },
+                                JObj(m) => { for k, x in m { req.session.values[k] = x.string_or("") } },
                                 _ => {}
                             }
                         },

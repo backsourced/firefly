@@ -25,7 +25,7 @@ Environment: `FIREFLY_WASM_STACK` (C shadow-stack bytes, default 16 MiB),
 
 Everything in the language and the standard library that does not need threads, sockets,
 SQLite or machine code: classes, closures, generics, exceptions, collections, strings,
-units, autodiff, maps, unsafe raw memory, **JSON** (`json_parse`, builders, pretty printing,
+units, autodiff, maps, unsafe raw memory, **JSON** (`parse_json`, builders, pretty printing,
 `html_escape`, URL encoding), files (Node: the real file system; browser: an in-memory map),
 stdin, args, env, time, random numbers, and the **GUI library** (`ui_app`, below).
 

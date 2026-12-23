@@ -14,7 +14,7 @@ print(db.exec("INSERT INTO ff_users (name, age, score, admin, bio, price, born, 
 print("new id", db.last_insert_id())
 print(db.exec("INSERT INTO ff_users (name) VALUES (?)", ["Bob"]), db.last_insert_id(), db.changes())
 for r in db.query("SELECT * FROM ff_users ORDER BY id") {
-    print(r.get_int("id"), r.get_str("name"), r.is_null("age"), r.get_float("score"), r.get_int("admin"), r.get_str("bio"))
+    print(r.get_int("id"), r.get_string("name"), r.is_null("age"), r.get_float("score"), r.get_int("admin"), r.get_string("bio"))
 }
 Row ada = db.query_one("SELECT * FROM ff_users WHERE name = ?", ["Ada"]).unwrap()
 print(ada.get_decimal("price"), ada.get_date("born"), ada.get_time("seen"))
@@ -42,10 +42,10 @@ print(attempt(() -> db.transaction(tx -> {
     tx.exec("INSERT INTO ff_users (name) VALUES ('Dee')")
     throw DbError("changed my mind")
 })))
-print(db.query_one("SELECT GROUP_CONCAT(name ORDER BY id) AS names FROM ff_users").unwrap().get_str("names"))
+print(db.query_one("SELECT GROUP_CONCAT(name ORDER BY id) AS names FROM ff_users").unwrap().get_string("names"))
 // a long text, more than one packet of the network
 string long = "0123456789".repeat(200000)
-print(db.query_one("SELECT ? AS t, LENGTH(?) AS n", [long, long]).unwrap().get_str("t") == long)
+print(db.query_one("SELECT ? AS t, LENGTH(?) AS n", [long, long]).unwrap().get_string("t") == long)
 // the pool from threads and from light tasks
 List<Thread<int>> ts = []
 for i in 0..16 {

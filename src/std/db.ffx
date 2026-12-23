@@ -4,7 +4,7 @@
 //     Db db = Db.open("app.db")        // or "postgres://user:password@host/app", "mysql://..."
 //     db.exec("CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, name TEXT, age INT)")
 //     db.exec("INSERT INTO users (name, age) VALUES (?, ?)", ["Ada", 36])
-//     for row in db.query("SELECT * FROM users WHERE age > ?", [30]) { print(row.get_str("name")) }
+//     for row in db.query("SELECT * FROM users WHERE age > ?", [30]) { print(row.get_string("name")) }
 //     List<User> users = db.select("SELECT name, age FROM users")
 //     db.transaction(tx -> { tx.exec(...); tx.exec(...) })
 // A `Db` of a server is a pool of connections: any number of threads and light tasks can use it
@@ -47,9 +47,9 @@ class Row {
     /// Time column. Without a zone it counts as UTC.
     DateTime get_time(string name) throws { return DateTime.from_json(get(name)) }
     /// Date column.
-    Date get_date(string name) throws { return Date.parse(get_str(name).substr(0, 10)) }
+    Date get_date(string name) throws { return Date.parse(get_string(name).substr(0, 10)) }
     /// Text column ("" for NULL; numbers are formatted).
-    string get_str(string name) {
+    string get_string(string name) {
         Json v = vals[__col(name)]
         return match v { JStr(s) => s, JNull => "", _ => v.to_string() }
     }
@@ -248,7 +248,7 @@ class Db {
         List<Row> done = query("SELECT step, script FROM firefly_migrations ORDER BY step")
         if done.len() > steps.len() { throw DbError("the database has seen {done.len()} steps, but this program knows only {steps.len()}: it is older than the database") }
         for i, r in done {
-            if r.get_str("script") != steps[i] { throw DbError("step {i + 1} was changed after it ran: add a new step instead") }
+            if r.get_string("script") != steps[i] { throw DbError("step {i + 1} was changed after it ran: add a new step instead") }
         }
         for i in done.len()..steps.len() {
             transaction(tx -> {

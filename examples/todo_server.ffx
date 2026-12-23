@@ -21,7 +21,7 @@ db.exec("CREATE TABLE IF NOT EXISTS todos (" +
 Json todo_json(Row r) {
     return Json.object()
         .set("id", r.get_int("id"))
-        .set("title", r.get_str("title"))
+        .set("title", r.get_string("title"))
         .set("done", r.get_bool("done"))
         .set("created_at", r.get_int("created_at"))
 }
@@ -71,8 +71,8 @@ app.post("/api/todos", req -> {
         Ok(j) => j,
         Err(e) => { return json_error(400, "invalid JSON: " + e) }
     }
-    if !body["title"].is_str() { return json_error(422, "\"title\" (a string) is required") }
-    return match create_todo(body["title"].as_str()) {
+    if !body["title"].is_string() { return json_error(422, "\"title\" (a string) is required") }
+    return match create_todo(body["title"].as_string()) {
         Ok(id) => Response.json(todo_json(find_todo(id).unwrap())).with_status(201).with_header("Location", "/api/todos/{id}"),
         Err(e) => json_error(422, e)
     }
@@ -103,7 +103,7 @@ Html todo_item(Row r) {
     Html remove = Html.el("form").attr("method", "post").attr("action", "/todos/{id}/delete")
         .add(Html.el("button").attr("title", "delete").text("✕"))
     return Html.el("li").cls(if done { "done" } else { "open" })
-        .add(toggle).add(Html.el("span").cls("grow").text(r.get_str("title"))).add(remove)
+        .add(toggle).add(Html.el("span").cls("grow").text(r.get_string("title"))).add(remove)
 }
 
 app.get("/", req -> {

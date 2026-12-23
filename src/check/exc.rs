@@ -26,7 +26,7 @@ pub const TRY_LABEL: &str = "\u{0}try";
 /// Library functions that returned a `Result` before 1.0 (for `firefly upgrade`).
 #[rustfmt::skip]
 const RETURNED_RESULT: &[&str] = &[
-    "read_file", "write_file", "append_file", "gunzip", "inflate", "json_parse", "parse", "json", "json_body",
+    "read_file", "write_file", "append_file", "gunzip", "inflate", "parse_json", "parse", "json", "json_body",
     "http_request", "http_get", "http_post", "http_post_json", "bind", "bind_host", "use_tls",
     "open", "connect", "exec", "exec_script", "query", "query_one", "begin", "commit", "rollback", "transaction",
 ];

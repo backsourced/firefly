@@ -215,7 +215,7 @@ class LevelScene extends Scene {
             body.vel.y = -300.0
             buffer = 0.0
             coyote = 0.0
-            Sfx.jump.play(1.0, 0.95 + rand() * 0.1)
+            Sfx.jump.play(1.0, 0.95 + random_float() * 0.1)
         }
         bool held = keys.down("Space") || keys.down("Up") || keys.down("W") || keys.down("Z") || pad.down("A")
         if body.vel.y < 0.0 && !held { body.vel.y += 1400.0 * dt }        // short hops
@@ -347,8 +347,8 @@ class WinScene extends Scene {
         fireworks.start_size = 3.0
         fireworks.end_size = 1.0
         every(0.4, () -> {
-            fireworks.start_color = hue(rand())
-            fireworks.burst(40, Vec2(80.0 + rand() * 320.0, 40.0 + rand() * 90.0))
+            fireworks.start_color = hue(random_float())
+            fireworks.burst(40, Vec2(80.0 + random_float() * 320.0, 40.0 + random_float() * 90.0))
         })
     }
     void update(float dt) {

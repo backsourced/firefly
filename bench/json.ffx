@@ -7,7 +7,7 @@ for i in 0..200000 {
 string source = "[" + rows.join(",") + "]"
 int n = 0
 for round in 0..3 {
-    Json doc = json_parse(source)
+    Json doc = parse_json(source)
     n += doc.len()
     n += doc.to_string().len()
 }

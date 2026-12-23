@@ -62,8 +62,8 @@ class Garden extends Game {
             blade.scale = Vec3(0.6, 4.0, 0.1)
             blade.tint = Color.hex(0xFF6040).lerp(Color.white(), float(i) / 4.0)
         }
-        seed(3)
-        for i in 0..5 { balls.push(Ball(Vec3(rand() * 6.0 - 1.0, 3.0 + rand() * 4.0, rand() * 6.0 - 3.0), Color.rgb(int(rand() * 255.0), 120, 200))) }
+        random_seed(3)
+        for i in 0..5 { balls.push(Ball(Vec3(random_float() * 6.0 - 1.0, 3.0 + random_float() * 4.0, random_float() * 6.0 - 3.0), Color.rgb(int(random_float() * 255.0), 120, 200))) }
         // a ring of crystals drawn as one instanced draw call
         for i in 0..400 {
             float a = float(i) / 400.0 * 2.0 * PI
@@ -83,7 +83,7 @@ class Garden extends Game {
         }
         if keys.pressed("Escape") { quit() }
         if flying { fly.update(keys, mouse, dt) } else { orbit.update(keys, mouse, dt) }
-        if keys.pressed("Space") || mouse.pressed(1) { balls.push(Ball(Vec3(rand() * 4.0 - 2.0, 8.0, rand() * 4.0 - 2.0), Color.rgb(255, int(rand() * 200.0), 80))) }
+        if keys.pressed("Space") || mouse.pressed(1) { balls.push(Ball(Vec3(random_float() * 4.0 - 2.0, 8.0, random_float() * 4.0 - 2.0), Color.rgb(255, int(random_float() * 200.0), 80))) }
         rotor.rotate(Vec3.unit_z(), dt * 1.2)
         for b in balls {
             b.vel.y -= 9.81 * dt

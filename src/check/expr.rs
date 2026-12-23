@@ -962,6 +962,13 @@ impl Checker {
                 if let Some(r) = self.check_builtin_call(name, args, e.line, e.col, hint)? {
                     return Ok(r);
                 }
+                if let Some(new) = crate::explain::renamed(name) {
+                    if diag::note_old_call(diag::OldCall { line: callee.line, col: callee.col, how: diag::Old::Renamed(new) }) {
+                        let callee = Expr { kind: ExprKind::Ident(new.into()), line: callee.line, col: callee.col };
+                        return self.check_call(&callee, args, e, hint);
+                    }
+                    return err(callee.line, callee.col, format!("undefined function '{name}'; since 1.0 it is called '{new}' (`firefly upgrade` converts old code)"));
+                }
                 err(callee.line, callee.col, format!("undefined function '{name}'{}", self.hint_called(name)))
             }
             ExprKind::Super => self.call_super(None, args, e),
@@ -990,6 +997,12 @@ impl Checker {
                     // derived: `T::from_json(json_or_text) -> Result<T, string>`
                     let v = self.check_expr(&args[0].value, None)?;
                     return self.serde_from_json(&ty, v, e.line, e.col);
+                }
+                if let Some(new) = crate::explain::renamed_method(&self.show(&ty), &p[1]) {
+                    if diag::note_old_call(diag::OldCall { line: e.line, col: e.col, how: diag::Old::Renamed(new) }) {
+                        let callee = Expr { kind: ExprKind::Path(vec![p[0].clone(), new.into()]), line: callee.line, col: callee.col };
+                        return self.check_call(&callee, args, e, hint);
+                    }
                 }
                 err(callee.line, callee.col, format!("type '{}' has no function or variant '{}'", self.show(&ty), p[1]))
             }
@@ -1360,6 +1373,12 @@ impl Checker {
                 diag::note_old_call(diag::OldCall { line: e.line, col: e.col, how: diag::Old::Index });
                 let index = Expr { kind: ExprKind::Index(Box::new(recv.clone()), Box::new(args[0].value.clone())), line: e.line, col: e.col };
                 return self.check_expr(&index, None);
+            }
+            if let Some(new) = crate::explain::renamed_method(&self.show(&rt), name) {
+                if diag::note_old_call(diag::OldCall { line: e.line, col: e.col, how: diag::Old::Renamed(new) }) {
+                    return self.method_on(r, recv, new, args, e);
+                }
+                return err(e.line, e.col, format!("type '{}' has no method '{name}'; since 1.0 it is called '{new}' (`firefly upgrade` converts old code)", self.show(&rt)));
             }
             err(e.line, e.col, format!("type '{}' has no method '{name}'{h}", self.show(&rt)))
         }
