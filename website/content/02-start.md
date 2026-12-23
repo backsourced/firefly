@@ -324,7 +324,7 @@ The programs are in the [bench folder](https://github.com/backsourced/firefly/tr
 
 ## In the browser
 
-A Firefly program in a web page runs as WebAssembly, which is not the same as the machine code raced above. The Swarm, Blocks and Game programs on the [front page](#home) have a speed test under them. Hold **Add more**, or press **Find the limit**, and it adds things until the picture stops being smooth.
+A Firefly program in a web page runs as WebAssembly, which is not the same as the machine code raced above. The Game, Blocks and Swarm programs on the [front page](#home) have a speed test under them. Hold **Add more**, or press **Find the limit**, and it adds things until the picture stops being smooth.
 
 The milliseconds shown there are measured in your browser. They are the time the program needs for one frame: moving everything and sending the drawing commands. The graphics card's own work is not included. A picture is smooth at 60 frames a second, which leaves 16.7 ms for each.
 

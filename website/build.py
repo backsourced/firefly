@@ -357,13 +357,13 @@ live=lambda n,label:f'<div class="live" data-src="demo/{n}.html" data-label="{la
 WHAT=dict(game='fireflies',blocks='blocks',swarm='fireflies')      # demos with a speed test under them
 term=lambda s:'<pre class="term">'+s+'</pre>'
 curl=[('curl localhost:8080/notes','[{"id":1,"text":"Water the plants"}]'),('curl -d "Buy milk" localhost:8080/notes','saved'),('curl localhost:8080/notes/2','{"id":2,"text":"Buy milk"}'),('curl localhost:8080/notes/9','Not Found')]
-SHOW=[('App','shopping.ffx',R('content/demos/app.ffx'),live('app','A shopping list app'),'The program, running in your browser. The same code opens a window on the desktop.'),
- ('Server','notes.ffx',R('content/demos/server.ffx'),term(''.join(f'<b>$ {esc(c)}</b>\n{esc(o)}\n\n' for c,o in curl).rstrip()),'What the server answers.'),
- ('Script','tasks.ffx',script,term(esc(sout.rstrip())),'What it prints.'),
- ('Swarm','swarm.ffx',R('content/demos/swarm.ffx'),live('swarm','A swarm to push around'),'Push the swarm with your pointer, then see how big it can get.'),
+SHOW=[('Game','game.ffx',R('content/demos/game.ffx'),live('game','Fireflies, a small game'),'The program, running in your browser. Catch the fireflies with your pointer.'),
  ('Blocks','blocks.ffx',R('content/demos/blocks.ffx'),live('blocks','Blocks to stack and throw'),'Drag a block to throw it. Press an empty spot to add one.'),
+ ('Swarm','swarm.ffx',R('content/demos/swarm.ffx'),live('swarm','A swarm to push around'),'Push the swarm with your pointer, then see how big it can get.'),
  ('Beats','beat.ffx',R('content/demos/beat.ffx'),live('beat','A beat maker'),'Press squares to build a beat, then press Play. Every sound is made by the code.'),
- ('Game','game.ffx',R('content/demos/game.ffx'),live('game','Fireflies, a small game'),'The program, running in your browser. Catch the fireflies with your pointer.')]
+ ('App','shopping.ffx',R('content/demos/app.ffx'),live('app','A shopping list app'),'The program, running in your browser. The same code opens a window on the desktop.'),
+ ('Server','notes.ffx',R('content/demos/server.ffx'),term(''.join(f'<b>$ {esc(c)}</b>\n{esc(o)}\n\n' for c,o in curl).rstrip()),'What the server answers.'),
+ ('Script','tasks.ffx',script,term(esc(sout.rstrip())),'What it prints.')]
 stage='<div class="stage"><div class="pick" role="tablist" aria-label="Kind of program">'+''.join(f'<button role="tab" id="tab-{k.lower()}" aria-controls="show-{k.lower()}" aria-selected="{"true" if i==0 else "false"}" tabindex="{0 if i==0 else -1}">{k}</button>' for i,(k,*_) in enumerate(SHOW))+'</div>'
 for i,(k,f,c,o,n) in enumerate(SHOW):
     stage+=f'<div class="show" role="tabpanel" id="show-{k.lower()}" aria-labelledby="tab-{k.lower()}"{"" if i==0 else " hidden"}><div class="src"><p>{f}{HINT if demo(f) else ""}</p>{codeblock(c,"firefly",knobs=play["demos"].get(demo(f)) or (play["examples"].get(home_k) if k=="Script" else None),run=f' data-demo="{demo(f)}"' if demo(f) else f' data-run="{home_k}"' if k=="Script" else "")}</div><div class="res">{o}<p>{n}</p></div></div>'

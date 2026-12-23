@@ -237,7 +237,267 @@ button,.act a{transition:color .15s,background .2s,border-color .2s,transform .1
   <p class="lede">Firefly is an all-in-one, object-oriented programming language for every use case. It is fast, and easy to learn and use.</p>
   <p class="act"><a href="#install">Install Firefly</a><a href="#syntax">Learn the language</a><a href="https://github.com/backsourced/firefly">Source code</a></p>
   </div>
-  <div class="stage"><div class="pick" role="tablist" aria-label="Kind of program"><button role="tab" id="tab-app" aria-controls="show-app" aria-selected="true" tabindex="0">App</button><button role="tab" id="tab-server" aria-controls="show-server" aria-selected="false" tabindex="-1">Server</button><button role="tab" id="tab-script" aria-controls="show-script" aria-selected="false" tabindex="-1">Script</button><button role="tab" id="tab-swarm" aria-controls="show-swarm" aria-selected="false" tabindex="-1">Swarm</button><button role="tab" id="tab-blocks" aria-controls="show-blocks" aria-selected="false" tabindex="-1">Blocks</button><button role="tab" id="tab-beats" aria-controls="show-beats" aria-selected="false" tabindex="-1">Beats</button><button role="tab" id="tab-game" aria-controls="show-game" aria-selected="false" tabindex="-1">Game</button></div><div class="show" role="tabpanel" id="show-app" aria-labelledby="tab-app"><div class="src"><p>shopping.ffx<em>Drag an underlined value</em></p><div class="code ff" data-demo="app"><pre><code><em>class</em> <u>Shopping</u> <em>extends</em> <u>Component</u> {
+  <div class="stage"><div class="pick" role="tablist" aria-label="Kind of program"><button role="tab" id="tab-game" aria-controls="show-game" aria-selected="true" tabindex="0">Game</button><button role="tab" id="tab-blocks" aria-controls="show-blocks" aria-selected="false" tabindex="-1">Blocks</button><button role="tab" id="tab-swarm" aria-controls="show-swarm" aria-selected="false" tabindex="-1">Swarm</button><button role="tab" id="tab-beats" aria-controls="show-beats" aria-selected="false" tabindex="-1">Beats</button><button role="tab" id="tab-app" aria-controls="show-app" aria-selected="false" tabindex="-1">App</button><button role="tab" id="tab-server" aria-controls="show-server" aria-selected="false" tabindex="-1">Server</button><button role="tab" id="tab-script" aria-controls="show-script" aria-selected="false" tabindex="-1">Script</button></div><div class="show" role="tabpanel" id="show-game" aria-labelledby="tab-game"><div class="src"><p>game.ffx<em>Drag an underlined value</em></p><div class="code ff" data-demo="game"><pre><code><em>class</em> <u>Fireflies</u> <em>extends</em> <u>Game</u> {
+    <u>List</u>&lt;<u>Vec2</u>&gt; flies = []
+    <u>Vec2</u>[] winds = <em>new</em> <u>Vec2</u>[<b>32</b>]
+    <u>float</u>[] glows = <em>new</em> <u>float</u>[<b>32</b>]
+    <u>int</u> caught = <b>0</b>
+    <u>Sound</u> tap = <u>Sound</u>.load(<s>"tap.wav"</s>)
+
+    <u>Vec2</u> somewhere() {
+        <em>return</em> <u>Vec2</u>(rand() * <b class="k" data-i="0" data-t="float">480.0</b>, rand() * <b class="k" data-i="1" data-t="float">330.0</b>)
+    }
+    <u>void</u> add(<u>int</u> more) {
+        <em>for</em> i <em>in</em> <b>0</b>..more { flies.push(somewhere()) }
+    }
+    <u>int</u> size() { <em>return</em> flies.len() }
+
+    <u>void</u> start() { add(<b>40</b>) }
+    <u>void</u> update(<u>float</u> dt) {
+        <em>for</em> i <em>in</em> <b>0</b>..<b>32</b> {
+            <u>float</u> a = time() * <b class="k" data-i="2" data-t="float" data-live="1">0.7</b> + <u>float</u>(i) * <b class="k" data-i="3" data-t="float" data-live="1">2.4</b>
+            winds[i] = <u>Vec2</u>(cos(a), sin(a * <b class="k" data-i="4" data-t="float" data-live="1">1.3</b>)) * <b class="k" data-i="5" data-t="float" data-live="1">28.0</b>
+            glows[i] = <b class="k" data-i="6" data-t="float" data-live="1">0.55</b> + <b class="k" data-i="7" data-t="float" data-live="1">0.45</b> * sin(time() * <b class="k" data-i="8" data-t="float" data-live="1">1.8</b> + <u>float</u>(i))
+        }
+        <u>Vec2</u> net = mouse.position()
+        <u>int</u> before = caught
+        <em>for</em> i, fly <em>in</em> flies {
+            flies[i] = fly + winds[i % <b>32</b>] * dt
+            <em>if</em> fly.distance(net) &lt; <b class="k" data-i="9" data-t="float" data-live="1">22.0</b> {
+                caught += <b>1</b>
+                flies[i] = somewhere()
+            }
+        }
+        <em>if</em> caught &gt; before { tap.play(<b class="k" data-i="10" data-t="float" data-live="1">0.7</b>, <b class="k" data-i="11" data-t="float" data-live="1">0.95</b> + rand() * <b class="k" data-i="12" data-t="float" data-live="1">0.1</b>) }
+    }
+    <u>void</u> draw(<u>Renderer</u> r) {
+        r.clear(<u>Color</u>::hex(<b class="k" data-i="13" data-t="color" data-live="1">0x211D1A</b>))
+        <em>for</em> i, fly <em>in</em> flies {
+            <em>for</em> size <em>in</em> [<b class="k" data-i="14" data-t="float" data-live="1">14.0</b>, <b class="k" data-i="15" data-t="float" data-live="1">9.0</b>, <b class="k" data-i="16" data-t="float" data-live="1">5.0</b>, <b class="k" data-i="17" data-t="float" data-live="1">2.0</b>] {
+                <u>float</u> light = glows[i % <b>32</b>] * <b class="k" data-i="18" data-t="float" data-live="1">0.7</b> / size
+                r.circle(fly, size, <u>Color</u>(<b class="k" data-i="19" data-t="float" data-live="1">0.99</b>, <b class="k" data-i="20" data-t="float" data-live="1">0.77</b>, <b class="k" data-i="21" data-t="float" data-live="1">0.25</b>, light))
+            }
+        }
+        <u>Color</u> green = <u>Color</u>::hex(<b class="k" data-i="22" data-t="color" data-live="1">0x4F4A35</b>)     <i>// grass</i>
+        <em>for</em> i <em>in</em> <b>0</b>..<b>61</b> {
+            <u>float</u> x = <u>float</u>(i) * <b class="k" data-i="23" data-t="float" data-live="1">8.0</b>
+            <u>float</u> bend = sin(time() + x * <b class="k" data-i="24" data-t="float" data-live="1">0.02</b>) * <b class="k" data-i="25" data-t="float" data-live="1">6.0</b>
+            <u>float</u> top = <b class="k" data-i="26" data-t="float" data-live="1">358.0</b> - sin(x * <b class="k" data-i="27" data-t="float" data-live="1">1.7</b>) * <b class="k" data-i="28" data-t="float" data-live="1">22.0</b>
+            r.line(x, <b class="k" data-i="29" data-t="float" data-live="1">404.0</b>, x + bend, top, <b class="k" data-i="30" data-t="float" data-live="1">3.0</b>, green)
+        }
+        r.text(<s>"{caught} caught"</s>, <b class="k" data-i="31" data-t="float" data-live="1">16.0</b>, <b class="k" data-i="32" data-t="float" data-live="1">14.0</b>, <b class="k" data-i="33" data-t="float" data-live="1">18.0</b>, <u>Color</u>::hex(<b class="k" data-i="34" data-t="color" data-live="1">0xE6D8CC</b>))
+    }
+}
+
+<u>Fireflies</u> game = <u>Fireflies</u>()
+game.width = <b>960</b>
+game.height = <b>800</b>
+game.virtual_width = <b>480</b>
+game.virtual_height = <b>400</b>
+run_game(game)</code></pre></div></div><div class="res"><div class="live" data-src="demo/game.html" data-label="Fireflies, a small game"></div><div class="load" data-what="fireflies"></div><p>The program, running in your browser. Catch the fireflies with your pointer.</p></div></div><div class="show" role="tabpanel" id="show-blocks" aria-labelledby="tab-blocks" hidden><div class="src"><p>blocks.ffx<em>Drag an underlined value</em></p><div class="code ff" data-demo="blocks"><pre><code><em>class</em> <u>Blocks</u> <em>extends</em> <u>Game</u> {
+    <u>World2D</u> world = <u>World2D</u>()
+    <u>Body2D</u>? held = <b>null</b>
+    <u>Sound</u> tap = <u>Sound</u>.load(<s>"tap.wav"</s>)
+    <u>Color</u>[] colours = [<u>Color</u>::hex(<b class="k" data-i="0" data-t="color">0xFCC440</b>), <u>Color</u>::hex(<b class="k" data-i="1" data-t="color">0xD9A07A</b>), <u>Color</u>::hex(<b class="k" data-i="2" data-t="color">0x8A7060</b>), <u>Color</u>::hex(<b class="k" data-i="3" data-t="color">0xE6D8CC</b>)]
+
+    <u>int</u>[] sizes = [<b>44</b>, <b>14</b>]
+
+    <u>void</u> add_block(<u>Vec2</u> at, <u>int</u> small) {
+        <u>float</u> side = <u>float</u>(sizes[small]) + <b class="k" data-i="4" data-t="float">2.0</b>
+        <u>Body2D</u> b = world.add_box(at, <u>Vec2</u>(side, side), <u>Body2D</u>.<u>DYNAMIC</u>)
+        b.tag = small * <b>4</b> + world.bodies.len() % <b>4</b>
+        b.friction = <b class="k" data-i="5" data-t="float">0.7</b>
+    }
+    <u>void</u> add(<u>int</u> more) {
+        <em>for</em> i <em>in</em> <b>0</b>..more { add_block(<u>Vec2</u>(<b class="k" data-i="6" data-t="float">20.0</b> + rand() * <b class="k" data-i="7" data-t="float">440.0</b>, rand() * -<b class="k" data-i="8" data-t="float">300.0</b>), <b>1</b>) }
+    }
+    <u>int</u> size() { <em>return</em> world.bodies.len() - <b>3</b> }
+
+    <u>void</u> start() {
+        world.gravity = <u>Vec2</u>(<b>0.0</b>, <b class="k" data-i="9" data-t="float">900.0</b>)
+        world.add_box(<u>Vec2</u>(<b class="k" data-i="10" data-t="float">240.0</b>, <b class="k" data-i="11" data-t="float">420.0</b>), <u>Vec2</u>(<b class="k" data-i="12" data-t="float">900.0</b>, <b class="k" data-i="13" data-t="float">80.0</b>), <u>Body2D</u>.<u>STATIC</u>)     <i>// floor</i>
+        world.add_box(<u>Vec2</u>(-<b class="k" data-i="14" data-t="float">20.0</b>, <b>0.0</b>), <u>Vec2</u>(<b class="k" data-i="15" data-t="float">40.0</b>, <b class="k" data-i="16" data-t="float">2000.0</b>), <u>Body2D</u>.<u>STATIC</u>)      <i>// walls</i>
+        world.add_box(<u>Vec2</u>(<b class="k" data-i="17" data-t="float">500.0</b>, <b>0.0</b>), <u>Vec2</u>(<b class="k" data-i="18" data-t="float">40.0</b>, <b class="k" data-i="19" data-t="float">2000.0</b>), <u>Body2D</u>.<u>STATIC</u>)
+        <em>for</em> row <em>in</em> <b>0</b>..<b>4</b> {
+            <em>for</em> i <em>in</em> <b>0</b>..(<b>4</b> - row) {
+                add_block(<u>Vec2</u>(<b class="k" data-i="20" data-t="float">171.0</b> + <u>float</u>(row) * <b class="k" data-i="21" data-t="float">23.0</b> + <u>float</u>(i) * <b class="k" data-i="22" data-t="float">46.5</b>, <b class="k" data-i="23" data-t="float">356.0</b> - <u>float</u>(row) * <b class="k" data-i="24" data-t="float">46.5</b>), <b>0</b>)
+            }
+        }
+        world.on_begin(c -&gt; {
+            <u>float</u> speed = (c.a.velocity - c.b.velocity).length()
+            <em>if</em> speed &gt; <b class="k" data-i="25" data-t="float">60.0</b> { tap.play(min(speed / <b class="k" data-i="26" data-t="float">250.0</b>, <b class="k" data-i="27" data-t="float">1.0</b>), <b class="k" data-i="28" data-t="float">0.85</b> + rand() * <b class="k" data-i="29" data-t="float">0.25</b>) }
+        })
+    }
+    <u>void</u> update(<u>float</u> dt) {
+        <u>Vec2</u> at = mouse.position()
+        <em>if</em> mouse.clicked() {
+            <em>for</em> b <em>in</em> world.query_point(at) { <em>if</em> b.is_dynamic() { held = b } }
+            <em>if</em> held == <b>null</b> { add_block(at, <b>0</b>) }
+        }
+        <em>if</em> !mouse.left() { held = <b>null</b> }
+        <em>if</em> <em>let</em> b = held {
+            b.velocity = (at - b.position) * <b class="k" data-i="30" data-t="float" data-live="1">14.0</b>        <i>// follow the pointer</i>
+            b.angular_velocity *= <b class="k" data-i="31" data-t="float" data-live="1">0.9</b>
+        }
+        world.<em>step</em>(dt)
+    }
+    <u>void</u> draw(<u>Renderer</u> r) {
+        r.clear(<u>Color</u>::hex(<b class="k" data-i="32" data-t="color" data-live="1">0x211D1A</b>))
+        r.rect(<b>0.0</b>, <b class="k" data-i="33" data-t="float" data-live="1">380.0</b>, <b class="k" data-i="34" data-t="float" data-live="1">480.0</b>, <b class="k" data-i="35" data-t="float" data-live="1">20.0</b>, <u>Color</u>::hex(<b class="k" data-i="36" data-t="color" data-live="1">0x4F4A35</b>))
+        <em>for</em> b <em>in</em> world.bodies {
+            <em>if</em> b.is_dynamic() {
+                <u>float</u> side = <u>float</u>(sizes[b.tag / <b>4</b>])
+                r.rect_rotated(b.position, <u>Vec2</u>(side, side), b.angle, colours[b.tag % <b>4</b>])
+            }
+        }
+    }
+}
+
+<u>Blocks</u> game = <u>Blocks</u>()
+game.width = <b>960</b>
+game.height = <b>800</b>
+game.virtual_width = <b>480</b>
+game.virtual_height = <b>400</b>
+run_game(game)</code></pre></div></div><div class="res"><div class="live" data-src="demo/blocks.html" data-label="Blocks to stack and throw"></div><div class="load" data-what="blocks"></div><p>Drag a block to throw it. Press an empty spot to add one.</p></div></div><div class="show" role="tabpanel" id="show-swarm" aria-labelledby="tab-swarm" hidden><div class="src"><p>swarm.ffx<em>Drag an underlined value</em></p><div class="code ff" data-demo="swarm"><pre><code><em>class</em> <u>Swarm</u> <em>extends</em> <u>Game</u> {
+    <u>int</u> count = <b>0</b>
+    <u>float</u>[] x = <em>new</em> <u>float</u>[<b>200000</b>]
+    <u>float</u>[] y = <em>new</em> <u>float</u>[<b>200000</b>]
+    <u>float</u>[] vx = <em>new</em> <u>float</u>[<b>200000</b>]
+    <u>float</u>[] vy = <em>new</em> <u>float</u>[<b>200000</b>]
+    <u>Color</u>[] colours = [<u>Color</u>::hex(<b class="k" data-i="0" data-t="color">0xFCC440</b>), <u>Color</u>::hex(<b class="k" data-i="1" data-t="color">0xE0A95A</b>), <u>Color</u>::hex(<b class="k" data-i="2" data-t="color">0xD9A07A</b>), <u>Color</u>::hex(<b class="k" data-i="3" data-t="color">0xFFE9A8</b>)]
+
+    <u>void</u> add(<u>int</u> more) {
+        <em>for</em> i <em>in</em> count..min(count + more, <b>200000</b>) {
+            <u>float</u> a = rand() * <u>TAU</u>
+            <u>float</u> d = rand() * <b class="k" data-i="4" data-t="float">170.0</b>
+            x[i] = <b class="k" data-i="5" data-t="float">240.0</b> + cos(a) * d
+            y[i] = <b class="k" data-i="6" data-t="float">200.0</b> + sin(a) * d
+            vx[i] = cos(a) * d
+            vy[i] = sin(a) * d
+            count = i + <b>1</b>
+        }
+    }
+    <u>int</u> size() { <em>return</em> count }
+
+    <u>void</u> start() { add(<b>3000</b>) }
+    <u>void</u> update(<u>float</u> dt) {
+        <u>Vec2</u> at = mouse.position()
+        <u>float</u> t = time()
+        <u>Vec2</u> left = <u>Vec2</u>(<b class="k" data-i="7" data-t="float" data-live="1">140.0</b> + <b class="k" data-i="8" data-t="float" data-live="1">50.0</b> * sin(t * <b class="k" data-i="9" data-t="float" data-live="1">0.7</b>), <b class="k" data-i="10" data-t="float" data-live="1">195.0</b> + <b class="k" data-i="11" data-t="float" data-live="1">60.0</b> * cos(t * <b class="k" data-i="12" data-t="float" data-live="1">0.9</b>))
+        <u>Vec2</u> right = <u>Vec2</u>(<b class="k" data-i="13" data-t="float" data-live="1">340.0</b> + <b class="k" data-i="14" data-t="float" data-live="1">50.0</b> * cos(t * <b class="k" data-i="15" data-t="float" data-live="1">0.6</b>), <b class="k" data-i="16" data-t="float" data-live="1">195.0</b> + <b class="k" data-i="17" data-t="float" data-live="1">60.0</b> * sin(t * <b class="k" data-i="18" data-t="float" data-live="1">0.8</b>))
+        <u>float</u> drag = <b class="k" data-i="19" data-t="float" data-live="1">1.0</b> - <b class="k" data-i="20" data-t="float" data-live="1">0.9</b> * dt
+        <em>for</em> i <em>in</em> <b>0</b>..count {
+            <u>float</u> px = x[i]
+            <u>float</u> py = y[i]
+            <i>// two slow whirls, and a pull towards the middle</i>
+            <u>float</u> lx = px - left.x
+            <u>float</u> ly = py - left.y
+            <u>float</u> rx = px - right.x
+            <u>float</u> ry = py - right.y
+            <u>float</u> spin_l = <b class="k" data-i="21" data-t="float" data-live="1">60000.0</b> / (lx * lx + ly * ly + <b class="k" data-i="22" data-t="float" data-live="1">3000.0</b>)
+            <u>float</u> spin_r = <b class="k" data-i="23" data-t="float" data-live="1">60000.0</b> / (rx * rx + ry * ry + <b class="k" data-i="24" data-t="float" data-live="1">3000.0</b>)
+            <u>float</u> pull = <b class="k" data-i="25" data-t="float" data-live="1">1.6</b> + <u>float</u>(i % <b>32</b>) * <b class="k" data-i="26" data-t="float" data-live="1">0.05</b>
+            <u>float</u> ax = ry * spin_r - ly * spin_l + (<b class="k" data-i="27" data-t="float" data-live="1">240.0</b> - px) * pull
+            <u>float</u> ay = lx * spin_l - rx * spin_r + (<b class="k" data-i="28" data-t="float" data-live="1">200.0</b> - py) * pull
+            <i>// the pointer pushes them away</i>
+            <u>float</u> dx = px - at.x
+            <u>float</u> dy = py - at.y
+            <u>float</u> near = dx * dx + dy * dy
+            <em>if</em> near &lt; <b class="k" data-i="29" data-t="float" data-live="1">4900.0</b> {
+                <u>float</u> push = (<b class="k" data-i="30" data-t="float" data-live="1">4900.0</b> - near) * <b class="k" data-i="31" data-t="float" data-live="1">0.35</b> / (sqrt(near) + <b class="k" data-i="32" data-t="float" data-live="1">4.0</b>)
+                ax += dx * push
+                ay += dy * push
+            }
+            vx[i] = (vx[i] + ax * dt) * drag
+            vy[i] = (vy[i] + ay * dt) * drag
+            x[i] = px + vx[i] * dt
+            y[i] = py + vy[i] * dt
+        }
+    }
+    <u>void</u> draw(<u>Renderer</u> r) {
+        r.clear(<u>Color</u>::hex(<b class="k" data-i="33" data-t="color" data-live="1">0x211D1A</b>))
+        <em>for</em> i <em>in</em> <b>0</b>..count { r.rect(x[i], y[i], <b class="k" data-i="34" data-t="float" data-live="1">2.0</b>, <b class="k" data-i="35" data-t="float" data-live="1">2.0</b>, colours[i % <b>4</b>]) }
+    }
+}
+
+<u>Swarm</u> game = <u>Swarm</u>()
+game.width = <b>960</b>
+game.height = <b>800</b>
+game.virtual_width = <b>480</b>
+game.virtual_height = <b>400</b>
+run_game(game)</code></pre></div></div><div class="res"><div class="live" data-src="demo/swarm.html" data-label="A swarm to push around"></div><div class="load" data-what="fireflies"></div><p>Push the swarm with your pointer, then see how big it can get.</p></div></div><div class="show" role="tabpanel" id="show-beats" aria-labelledby="tab-beats" hidden><div class="src"><p>beat.ffx<em>Drag an underlined value</em></p><div class="code ff" data-demo="beat"><pre><code><em>class</em> <u>BeatMaker</u> <em>extends</em> <u>Game</u> {
+    <u>bool</u>[] on = <em>new</em> <u>bool</u>[<b>40</b>]                  <i>// five sounds, eight steps</i>
+    <u>Sound</u>[] sounds = [wood(<b class="k" data-i="0" data-t="float">294.0</b>), wood(<b class="k" data-i="1" data-t="float">220.0</b>), wood(<b class="k" data-i="2" data-t="float">165.0</b>), tap(), drum()]
+    <u>Color</u>[] colours = [<u>Color</u>::hex(<b class="k" data-i="3" data-t="color">0xFCC440</b>), <u>Color</u>::hex(<b class="k" data-i="4" data-t="color">0xE0A95A</b>), <u>Color</u>::hex(<b class="k" data-i="5" data-t="color">0xD9A07A</b>), <u>Color</u>::hex(<b class="k" data-i="6" data-t="color">0xB59A86</b>), <u>Color</u>::hex(<b class="k" data-i="7" data-t="color">0x8A7060</b>)]
+    <u>bool</u> playing = <b>false</b>
+    <u>bool</u> painting = <b>true</b>
+    <u>int</u> <em>step</em> = <b>7</b>
+    <u>int</u> last = -<b>1</b>
+    <u>float</u> wait = <b>0.0</b>
+
+    <u>void</u> start() {
+        <em>for</em> i <em>in</em> [<b>0</b>, <b>5</b>, <b>11</b>, <b>14</b>, <b>18</b>, <b>23</b>, <b>26</b>, <b>30</b>, <b>32</b>, <b>36</b>, <b>37</b>] { on[i] = <b>true</b> }
+    }
+    <u>void</u> update(<u>float</u> dt) {
+        <u>float</u> tempo = <b class="k" data-i="8" data-t="float" data-live="1">112.0</b>                   <i>// beats per minute</i>
+        <u>Vec2</u> at = mouse.position()
+        <u>int</u> cell = -<b>1</b>
+        <em>if</em> at.x &gt; <b class="k" data-i="9" data-t="float" data-live="1">20.0</b> &amp;&amp; at.x &lt; <b class="k" data-i="10" data-t="float" data-live="1">460.0</b> &amp;&amp; at.y &gt; <b class="k" data-i="11" data-t="float" data-live="1">20.0</b> &amp;&amp; at.y &lt; <b class="k" data-i="12" data-t="float" data-live="1">320.0</b> {
+            cell = <u>int</u>((at.y - <b class="k" data-i="13" data-t="float" data-live="1">20.0</b>) / <b class="k" data-i="14" data-t="float" data-live="1">60.0</b>) * <b>8</b> + <u>int</u>((at.x - <b class="k" data-i="15" data-t="float" data-live="1">20.0</b>) / <b class="k" data-i="16" data-t="float" data-live="1">55.0</b>)
+        }
+        <em>if</em> mouse.clicked() {
+            <em>if</em> cell &gt;= <b>0</b> { painting = !on[cell] }
+            <em>else</em> <em>if</em> at.y &gt; <b class="k" data-i="17" data-t="float" data-live="1">330.0</b> { playing = !playing; <em>step</em> = <b>7</b>; wait = <b>0.0</b> }
+        }
+        <em>if</em> mouse.left() &amp;&amp; cell &gt;= <b>0</b> &amp;&amp; cell != last &amp;&amp; on[cell] != painting {
+            on[cell] = painting
+            <em>if</em> painting { sounds[cell / <b>8</b>].play(<b class="k" data-i="18" data-t="float" data-live="1">0.6</b>) }
+        }
+        last = <em>if</em> mouse.left() { cell } <em>else</em> { -<b>1</b> }
+
+        <em>if</em> playing {
+            wait -= dt
+            <em>if</em> wait &lt;= <b>0.0</b> {
+                wait += <b class="k" data-i="19" data-t="float" data-live="1">30.0</b> / tempo
+                <em>step</em> = (<em>step</em> + <b>1</b>) % <b>8</b>
+                <em>for</em> row <em>in</em> <b>0</b>..<b>5</b> { <em>if</em> on[row * <b>8</b> + <em>step</em>] { sounds[row].play(<b class="k" data-i="20" data-t="float" data-live="1">0.6</b>) } }
+            }
+        }
+    }
+    <u>void</u> draw(<u>Renderer</u> r) {
+        r.clear(<u>Color</u>::hex(<b class="k" data-i="21" data-t="color" data-live="1">0x211D1A</b>))
+        <em>for</em> i <em>in</em> <b>0</b>..<b>40</b> {
+            <u>float</u> x = <b class="k" data-i="22" data-t="float" data-live="1">20.0</b> + <u>float</u>(i % <b>8</b>) * <b class="k" data-i="23" data-t="float" data-live="1">55.0</b>
+            <u>float</u> y = <b class="k" data-i="24" data-t="float" data-live="1">20.0</b> + <u>float</u>(i / <b>8</b>) * <b class="k" data-i="25" data-t="float" data-live="1">60.0</b>
+            <u>bool</u> now = playing &amp;&amp; i % <b>8</b> == <em>step</em>
+            <u>Color</u> c = <em>if</em> on[i] { colours[i / <b>8</b>] } <em>else</em> <em>if</em> now { <u>Color</u>::hex(<b class="k" data-i="26" data-t="color" data-live="1">0x453C36</b>) } <em>else</em> { <u>Color</u>::hex(<b class="k" data-i="27" data-t="color" data-live="1">0x322C28</b>) }
+            <u>float</u> grow = <em>if</em> now &amp;&amp; on[i] { <b class="k" data-i="28" data-t="float" data-live="1">3.0</b> } <em>else</em> { <b>0.0</b> }
+            r.rect(x + <b class="k" data-i="29" data-t="float" data-live="1">3.0</b> - grow, y + <b class="k" data-i="30" data-t="float" data-live="1">3.0</b> - grow, <b class="k" data-i="31" data-t="float" data-live="1">49.0</b> + grow * <b class="k" data-i="32" data-t="float" data-live="1">2.0</b>, <b class="k" data-i="33" data-t="float" data-live="1">54.0</b> + grow * <b class="k" data-i="34" data-t="float" data-live="1">2.0</b>, c)
+        }
+        r.rect(<b class="k" data-i="35" data-t="float" data-live="1">23.0</b>, <b class="k" data-i="36" data-t="float" data-live="1">340.0</b>, <b class="k" data-i="37" data-t="float" data-live="1">434.0</b>, <b class="k" data-i="38" data-t="float" data-live="1">44.0</b>, <u>Color</u>::hex(<b class="k" data-i="39" data-t="color" data-live="1">0xFCC440</b>))
+        <u>string</u> label = <em>if</em> playing { <s>"<span class="k" data-i="40" data-t="str">Stop</span>"</s> } <em>else</em> { <s>"<span class="k" data-i="41" data-t="str">Play</span>"</s> }
+        r.text(label, <b class="k" data-i="42" data-t="float" data-live="1">240.0</b> - r.text_width(label, <b class="k" data-i="43" data-t="float" data-live="1">20.0</b>) / <b class="k" data-i="44" data-t="float" data-live="1">2.0</b>, <b class="k" data-i="45" data-t="float" data-live="1">350.0</b>, <b class="k" data-i="46" data-t="float" data-live="1">20.0</b>, <u>Color</u>::hex(<b class="k" data-i="47" data-t="color" data-live="1">0x292521</b>))
+    }
+
+    <i>// every sound is made from a formula: t is the time in seconds</i>
+    <u>Sound</u> make(<em>fn</em>(<u>float</u>) -&gt; <u>float</u> wave) {
+        <u>float</u>[] samples = <em>new</em> <u>float</u>[<b>20000</b>]
+        <em>for</em> i <em>in</em> <b>0</b>..<b>20000</b> { samples[i] = wave(<u>float</u>(i) / <b class="k" data-i="48" data-t="float">44100.0</b>) }
+        <em>return</em> <u>Sound</u>.from_samples(samples, <b>1</b>, <b>44100</b>)
+    }
+    <u>Sound</u> wood(<u>float</u> pitch) {
+        <em>return</em> make(t -&gt; <b class="k" data-i="49" data-t="float">0.6</b> * sin(t * pitch * <u>TAU</u>) * exp(-t * <b class="k" data-i="50" data-t="float">17.0</b>) + <b class="k" data-i="51" data-t="float">0.3</b> * sin(t * pitch * <b class="k" data-i="52" data-t="float">3.9</b> * <u>TAU</u>) * exp(-t * <b class="k" data-i="53" data-t="float">70.0</b>))
+    }
+    <u>Sound</u> tap() { <em>return</em> make(t -&gt; <b class="k" data-i="54" data-t="float">0.5</b> * sin(t * <b class="k" data-i="55" data-t="float">2100.0</b>) * exp(-t * <b class="k" data-i="56" data-t="float">70.0</b>) + <b class="k" data-i="57" data-t="float">0.12</b> * (rand() * <b class="k" data-i="58" data-t="float">2.0</b> - <b class="k" data-i="59" data-t="float">1.0</b>) * exp(-t * <b class="k" data-i="60" data-t="float">90.0</b>)) }
+    <u>Sound</u> drum() { <em>return</em> make(t -&gt; <b class="k" data-i="61" data-t="float">0.9</b> * sin(t * <b class="k" data-i="62" data-t="float">380.0</b> + <b class="k" data-i="63" data-t="float">22.0</b> * (<b class="k" data-i="64" data-t="float">1.0</b> - exp(-t * <b class="k" data-i="65" data-t="float">30.0</b>))) * exp(-t * <b class="k" data-i="66" data-t="float">15.0</b>)) }
+}
+
+<u>BeatMaker</u> game = <u>BeatMaker</u>()
+game.width = <b>960</b>
+game.height = <b>800</b>
+game.virtual_width = <b>480</b>
+game.virtual_height = <b>400</b>
+run_game(game)</code></pre></div></div><div class="res"><div class="live" data-src="demo/beat.html" data-label="A beat maker"></div><p>Press squares to build a beat, then press Play. Every sound is made by the code.</p></div></div><div class="show" role="tabpanel" id="show-app" aria-labelledby="tab-app" hidden><div class="src"><p>shopping.ffx<em>Drag an underlined value</em></p><div class="code ff" data-demo="app"><pre><code><em>class</em> <u>Shopping</u> <em>extends</em> <u>Component</u> {
     <u>State</u>&lt;<u>List</u>&lt;<u>string</u>&gt;&gt; items = state([<s>"<span class="k" data-i="0" data-t="str">Bread</span>"</s>, <s>"<span class="k" data-i="1" data-t="str">Apples</span>"</s>])
     <u>State</u>&lt;<u>string</u>&gt; entry = state(<s>""</s>)
 
@@ -312,267 +572,7 @@ Not Found</pre><p>What the server answers.</p></div></div><div class="show" role
 <u>float</u>&lt;km/hour&gt; speed = <b>100</b> m / <b>9.58</b> s
 print(<s>"a sprinter runs {speed.to(km/hour):.1} km/h"</s>)</code></pre></div></div><div class="res"><pre class="term">[x] write code
 [ ] ship it
-a sprinter runs 37.6 km/h</pre><p>What it prints.</p></div></div><div class="show" role="tabpanel" id="show-swarm" aria-labelledby="tab-swarm" hidden><div class="src"><p>swarm.ffx<em>Drag an underlined value</em></p><div class="code ff" data-demo="swarm"><pre><code><em>class</em> <u>Swarm</u> <em>extends</em> <u>Game</u> {
-    <u>int</u> count = <b>0</b>
-    <u>float</u>[] x = <em>new</em> <u>float</u>[<b>200000</b>]
-    <u>float</u>[] y = <em>new</em> <u>float</u>[<b>200000</b>]
-    <u>float</u>[] vx = <em>new</em> <u>float</u>[<b>200000</b>]
-    <u>float</u>[] vy = <em>new</em> <u>float</u>[<b>200000</b>]
-    <u>Color</u>[] colours = [<u>Color</u>::hex(<b class="k" data-i="0" data-t="color">0xFCC440</b>), <u>Color</u>::hex(<b class="k" data-i="1" data-t="color">0xE0A95A</b>), <u>Color</u>::hex(<b class="k" data-i="2" data-t="color">0xD9A07A</b>), <u>Color</u>::hex(<b class="k" data-i="3" data-t="color">0xFFE9A8</b>)]
-
-    <u>void</u> add(<u>int</u> more) {
-        <em>for</em> i <em>in</em> count..min(count + more, <b>200000</b>) {
-            <u>float</u> a = rand() * <u>TAU</u>
-            <u>float</u> d = rand() * <b class="k" data-i="4" data-t="float">170.0</b>
-            x[i] = <b class="k" data-i="5" data-t="float">240.0</b> + cos(a) * d
-            y[i] = <b class="k" data-i="6" data-t="float">200.0</b> + sin(a) * d
-            vx[i] = cos(a) * d
-            vy[i] = sin(a) * d
-            count = i + <b>1</b>
-        }
-    }
-    <u>int</u> size() { <em>return</em> count }
-
-    <u>void</u> start() { add(<b>3000</b>) }
-    <u>void</u> update(<u>float</u> dt) {
-        <u>Vec2</u> at = mouse.position()
-        <u>float</u> t = time()
-        <u>Vec2</u> left = <u>Vec2</u>(<b class="k" data-i="7" data-t="float" data-live="1">140.0</b> + <b class="k" data-i="8" data-t="float" data-live="1">50.0</b> * sin(t * <b class="k" data-i="9" data-t="float" data-live="1">0.7</b>), <b class="k" data-i="10" data-t="float" data-live="1">195.0</b> + <b class="k" data-i="11" data-t="float" data-live="1">60.0</b> * cos(t * <b class="k" data-i="12" data-t="float" data-live="1">0.9</b>))
-        <u>Vec2</u> right = <u>Vec2</u>(<b class="k" data-i="13" data-t="float" data-live="1">340.0</b> + <b class="k" data-i="14" data-t="float" data-live="1">50.0</b> * cos(t * <b class="k" data-i="15" data-t="float" data-live="1">0.6</b>), <b class="k" data-i="16" data-t="float" data-live="1">195.0</b> + <b class="k" data-i="17" data-t="float" data-live="1">60.0</b> * sin(t * <b class="k" data-i="18" data-t="float" data-live="1">0.8</b>))
-        <u>float</u> drag = <b class="k" data-i="19" data-t="float" data-live="1">1.0</b> - <b class="k" data-i="20" data-t="float" data-live="1">0.9</b> * dt
-        <em>for</em> i <em>in</em> <b>0</b>..count {
-            <u>float</u> px = x[i]
-            <u>float</u> py = y[i]
-            <i>// two slow whirls, and a pull towards the middle</i>
-            <u>float</u> lx = px - left.x
-            <u>float</u> ly = py - left.y
-            <u>float</u> rx = px - right.x
-            <u>float</u> ry = py - right.y
-            <u>float</u> spin_l = <b class="k" data-i="21" data-t="float" data-live="1">60000.0</b> / (lx * lx + ly * ly + <b class="k" data-i="22" data-t="float" data-live="1">3000.0</b>)
-            <u>float</u> spin_r = <b class="k" data-i="23" data-t="float" data-live="1">60000.0</b> / (rx * rx + ry * ry + <b class="k" data-i="24" data-t="float" data-live="1">3000.0</b>)
-            <u>float</u> pull = <b class="k" data-i="25" data-t="float" data-live="1">1.6</b> + <u>float</u>(i % <b>32</b>) * <b class="k" data-i="26" data-t="float" data-live="1">0.05</b>
-            <u>float</u> ax = ry * spin_r - ly * spin_l + (<b class="k" data-i="27" data-t="float" data-live="1">240.0</b> - px) * pull
-            <u>float</u> ay = lx * spin_l - rx * spin_r + (<b class="k" data-i="28" data-t="float" data-live="1">200.0</b> - py) * pull
-            <i>// the pointer pushes them away</i>
-            <u>float</u> dx = px - at.x
-            <u>float</u> dy = py - at.y
-            <u>float</u> near = dx * dx + dy * dy
-            <em>if</em> near &lt; <b class="k" data-i="29" data-t="float" data-live="1">4900.0</b> {
-                <u>float</u> push = (<b class="k" data-i="30" data-t="float" data-live="1">4900.0</b> - near) * <b class="k" data-i="31" data-t="float" data-live="1">0.35</b> / (sqrt(near) + <b class="k" data-i="32" data-t="float" data-live="1">4.0</b>)
-                ax += dx * push
-                ay += dy * push
-            }
-            vx[i] = (vx[i] + ax * dt) * drag
-            vy[i] = (vy[i] + ay * dt) * drag
-            x[i] = px + vx[i] * dt
-            y[i] = py + vy[i] * dt
-        }
-    }
-    <u>void</u> draw(<u>Renderer</u> r) {
-        r.clear(<u>Color</u>::hex(<b class="k" data-i="33" data-t="color" data-live="1">0x211D1A</b>))
-        <em>for</em> i <em>in</em> <b>0</b>..count { r.rect(x[i], y[i], <b class="k" data-i="34" data-t="float" data-live="1">2.0</b>, <b class="k" data-i="35" data-t="float" data-live="1">2.0</b>, colours[i % <b>4</b>]) }
-    }
-}
-
-<u>Swarm</u> game = <u>Swarm</u>()
-game.width = <b>960</b>
-game.height = <b>800</b>
-game.virtual_width = <b>480</b>
-game.virtual_height = <b>400</b>
-run_game(game)</code></pre></div></div><div class="res"><div class="live" data-src="demo/swarm.html" data-label="A swarm to push around"></div><div class="load" data-what="fireflies"></div><p>Push the swarm with your pointer, then see how big it can get.</p></div></div><div class="show" role="tabpanel" id="show-blocks" aria-labelledby="tab-blocks" hidden><div class="src"><p>blocks.ffx<em>Drag an underlined value</em></p><div class="code ff" data-demo="blocks"><pre><code><em>class</em> <u>Blocks</u> <em>extends</em> <u>Game</u> {
-    <u>World2D</u> world = <u>World2D</u>()
-    <u>Body2D</u>? held = <b>null</b>
-    <u>Sound</u> tap = <u>Sound</u>.load(<s>"tap.wav"</s>)
-    <u>Color</u>[] colours = [<u>Color</u>::hex(<b class="k" data-i="0" data-t="color">0xFCC440</b>), <u>Color</u>::hex(<b class="k" data-i="1" data-t="color">0xD9A07A</b>), <u>Color</u>::hex(<b class="k" data-i="2" data-t="color">0x8A7060</b>), <u>Color</u>::hex(<b class="k" data-i="3" data-t="color">0xE6D8CC</b>)]
-
-    <u>int</u>[] sizes = [<b>44</b>, <b>14</b>]
-
-    <u>void</u> add_block(<u>Vec2</u> at, <u>int</u> small) {
-        <u>float</u> side = <u>float</u>(sizes[small]) + <b class="k" data-i="4" data-t="float">2.0</b>
-        <u>Body2D</u> b = world.add_box(at, <u>Vec2</u>(side, side), <u>Body2D</u>.<u>DYNAMIC</u>)
-        b.tag = small * <b>4</b> + world.bodies.len() % <b>4</b>
-        b.friction = <b class="k" data-i="5" data-t="float">0.7</b>
-    }
-    <u>void</u> add(<u>int</u> more) {
-        <em>for</em> i <em>in</em> <b>0</b>..more { add_block(<u>Vec2</u>(<b class="k" data-i="6" data-t="float">20.0</b> + rand() * <b class="k" data-i="7" data-t="float">440.0</b>, rand() * -<b class="k" data-i="8" data-t="float">300.0</b>), <b>1</b>) }
-    }
-    <u>int</u> size() { <em>return</em> world.bodies.len() - <b>3</b> }
-
-    <u>void</u> start() {
-        world.gravity = <u>Vec2</u>(<b>0.0</b>, <b class="k" data-i="9" data-t="float">900.0</b>)
-        world.add_box(<u>Vec2</u>(<b class="k" data-i="10" data-t="float">240.0</b>, <b class="k" data-i="11" data-t="float">420.0</b>), <u>Vec2</u>(<b class="k" data-i="12" data-t="float">900.0</b>, <b class="k" data-i="13" data-t="float">80.0</b>), <u>Body2D</u>.<u>STATIC</u>)     <i>// floor</i>
-        world.add_box(<u>Vec2</u>(-<b class="k" data-i="14" data-t="float">20.0</b>, <b>0.0</b>), <u>Vec2</u>(<b class="k" data-i="15" data-t="float">40.0</b>, <b class="k" data-i="16" data-t="float">2000.0</b>), <u>Body2D</u>.<u>STATIC</u>)      <i>// walls</i>
-        world.add_box(<u>Vec2</u>(<b class="k" data-i="17" data-t="float">500.0</b>, <b>0.0</b>), <u>Vec2</u>(<b class="k" data-i="18" data-t="float">40.0</b>, <b class="k" data-i="19" data-t="float">2000.0</b>), <u>Body2D</u>.<u>STATIC</u>)
-        <em>for</em> row <em>in</em> <b>0</b>..<b>4</b> {
-            <em>for</em> i <em>in</em> <b>0</b>..(<b>4</b> - row) {
-                add_block(<u>Vec2</u>(<b class="k" data-i="20" data-t="float">171.0</b> + <u>float</u>(row) * <b class="k" data-i="21" data-t="float">23.0</b> + <u>float</u>(i) * <b class="k" data-i="22" data-t="float">46.5</b>, <b class="k" data-i="23" data-t="float">356.0</b> - <u>float</u>(row) * <b class="k" data-i="24" data-t="float">46.5</b>), <b>0</b>)
-            }
-        }
-        world.on_begin(c -&gt; {
-            <u>float</u> speed = (c.a.velocity - c.b.velocity).length()
-            <em>if</em> speed &gt; <b class="k" data-i="25" data-t="float">60.0</b> { tap.play(min(speed / <b class="k" data-i="26" data-t="float">250.0</b>, <b class="k" data-i="27" data-t="float">1.0</b>), <b class="k" data-i="28" data-t="float">0.85</b> + rand() * <b class="k" data-i="29" data-t="float">0.25</b>) }
-        })
-    }
-    <u>void</u> update(<u>float</u> dt) {
-        <u>Vec2</u> at = mouse.position()
-        <em>if</em> mouse.clicked() {
-            <em>for</em> b <em>in</em> world.query_point(at) { <em>if</em> b.is_dynamic() { held = b } }
-            <em>if</em> held == <b>null</b> { add_block(at, <b>0</b>) }
-        }
-        <em>if</em> !mouse.left() { held = <b>null</b> }
-        <em>if</em> <em>let</em> b = held {
-            b.velocity = (at - b.position) * <b class="k" data-i="30" data-t="float" data-live="1">14.0</b>        <i>// follow the pointer</i>
-            b.angular_velocity *= <b class="k" data-i="31" data-t="float" data-live="1">0.9</b>
-        }
-        world.<em>step</em>(dt)
-    }
-    <u>void</u> draw(<u>Renderer</u> r) {
-        r.clear(<u>Color</u>::hex(<b class="k" data-i="32" data-t="color" data-live="1">0x211D1A</b>))
-        r.rect(<b>0.0</b>, <b class="k" data-i="33" data-t="float" data-live="1">380.0</b>, <b class="k" data-i="34" data-t="float" data-live="1">480.0</b>, <b class="k" data-i="35" data-t="float" data-live="1">20.0</b>, <u>Color</u>::hex(<b class="k" data-i="36" data-t="color" data-live="1">0x4F4A35</b>))
-        <em>for</em> b <em>in</em> world.bodies {
-            <em>if</em> b.is_dynamic() {
-                <u>float</u> side = <u>float</u>(sizes[b.tag / <b>4</b>])
-                r.rect_rotated(b.position, <u>Vec2</u>(side, side), b.angle, colours[b.tag % <b>4</b>])
-            }
-        }
-    }
-}
-
-<u>Blocks</u> game = <u>Blocks</u>()
-game.width = <b>960</b>
-game.height = <b>800</b>
-game.virtual_width = <b>480</b>
-game.virtual_height = <b>400</b>
-run_game(game)</code></pre></div></div><div class="res"><div class="live" data-src="demo/blocks.html" data-label="Blocks to stack and throw"></div><div class="load" data-what="blocks"></div><p>Drag a block to throw it. Press an empty spot to add one.</p></div></div><div class="show" role="tabpanel" id="show-beats" aria-labelledby="tab-beats" hidden><div class="src"><p>beat.ffx<em>Drag an underlined value</em></p><div class="code ff" data-demo="beat"><pre><code><em>class</em> <u>BeatMaker</u> <em>extends</em> <u>Game</u> {
-    <u>bool</u>[] on = <em>new</em> <u>bool</u>[<b>40</b>]                  <i>// five sounds, eight steps</i>
-    <u>Sound</u>[] sounds = [wood(<b class="k" data-i="0" data-t="float">294.0</b>), wood(<b class="k" data-i="1" data-t="float">220.0</b>), wood(<b class="k" data-i="2" data-t="float">165.0</b>), tap(), drum()]
-    <u>Color</u>[] colours = [<u>Color</u>::hex(<b class="k" data-i="3" data-t="color">0xFCC440</b>), <u>Color</u>::hex(<b class="k" data-i="4" data-t="color">0xE0A95A</b>), <u>Color</u>::hex(<b class="k" data-i="5" data-t="color">0xD9A07A</b>), <u>Color</u>::hex(<b class="k" data-i="6" data-t="color">0xB59A86</b>), <u>Color</u>::hex(<b class="k" data-i="7" data-t="color">0x8A7060</b>)]
-    <u>bool</u> playing = <b>false</b>
-    <u>bool</u> painting = <b>true</b>
-    <u>int</u> <em>step</em> = <b>7</b>
-    <u>int</u> last = -<b>1</b>
-    <u>float</u> wait = <b>0.0</b>
-
-    <u>void</u> start() {
-        <em>for</em> i <em>in</em> [<b>0</b>, <b>5</b>, <b>11</b>, <b>14</b>, <b>18</b>, <b>23</b>, <b>26</b>, <b>30</b>, <b>32</b>, <b>36</b>, <b>37</b>] { on[i] = <b>true</b> }
-    }
-    <u>void</u> update(<u>float</u> dt) {
-        <u>float</u> tempo = <b class="k" data-i="8" data-t="float" data-live="1">112.0</b>                   <i>// beats per minute</i>
-        <u>Vec2</u> at = mouse.position()
-        <u>int</u> cell = -<b>1</b>
-        <em>if</em> at.x &gt; <b class="k" data-i="9" data-t="float" data-live="1">20.0</b> &amp;&amp; at.x &lt; <b class="k" data-i="10" data-t="float" data-live="1">460.0</b> &amp;&amp; at.y &gt; <b class="k" data-i="11" data-t="float" data-live="1">20.0</b> &amp;&amp; at.y &lt; <b class="k" data-i="12" data-t="float" data-live="1">320.0</b> {
-            cell = <u>int</u>((at.y - <b class="k" data-i="13" data-t="float" data-live="1">20.0</b>) / <b class="k" data-i="14" data-t="float" data-live="1">60.0</b>) * <b>8</b> + <u>int</u>((at.x - <b class="k" data-i="15" data-t="float" data-live="1">20.0</b>) / <b class="k" data-i="16" data-t="float" data-live="1">55.0</b>)
-        }
-        <em>if</em> mouse.clicked() {
-            <em>if</em> cell &gt;= <b>0</b> { painting = !on[cell] }
-            <em>else</em> <em>if</em> at.y &gt; <b class="k" data-i="17" data-t="float" data-live="1">330.0</b> { playing = !playing; <em>step</em> = <b>7</b>; wait = <b>0.0</b> }
-        }
-        <em>if</em> mouse.left() &amp;&amp; cell &gt;= <b>0</b> &amp;&amp; cell != last &amp;&amp; on[cell] != painting {
-            on[cell] = painting
-            <em>if</em> painting { sounds[cell / <b>8</b>].play(<b class="k" data-i="18" data-t="float" data-live="1">0.6</b>) }
-        }
-        last = <em>if</em> mouse.left() { cell } <em>else</em> { -<b>1</b> }
-
-        <em>if</em> playing {
-            wait -= dt
-            <em>if</em> wait &lt;= <b>0.0</b> {
-                wait += <b class="k" data-i="19" data-t="float" data-live="1">30.0</b> / tempo
-                <em>step</em> = (<em>step</em> + <b>1</b>) % <b>8</b>
-                <em>for</em> row <em>in</em> <b>0</b>..<b>5</b> { <em>if</em> on[row * <b>8</b> + <em>step</em>] { sounds[row].play(<b class="k" data-i="20" data-t="float" data-live="1">0.6</b>) } }
-            }
-        }
-    }
-    <u>void</u> draw(<u>Renderer</u> r) {
-        r.clear(<u>Color</u>::hex(<b class="k" data-i="21" data-t="color" data-live="1">0x211D1A</b>))
-        <em>for</em> i <em>in</em> <b>0</b>..<b>40</b> {
-            <u>float</u> x = <b class="k" data-i="22" data-t="float" data-live="1">20.0</b> + <u>float</u>(i % <b>8</b>) * <b class="k" data-i="23" data-t="float" data-live="1">55.0</b>
-            <u>float</u> y = <b class="k" data-i="24" data-t="float" data-live="1">20.0</b> + <u>float</u>(i / <b>8</b>) * <b class="k" data-i="25" data-t="float" data-live="1">60.0</b>
-            <u>bool</u> now = playing &amp;&amp; i % <b>8</b> == <em>step</em>
-            <u>Color</u> c = <em>if</em> on[i] { colours[i / <b>8</b>] } <em>else</em> <em>if</em> now { <u>Color</u>::hex(<b class="k" data-i="26" data-t="color" data-live="1">0x453C36</b>) } <em>else</em> { <u>Color</u>::hex(<b class="k" data-i="27" data-t="color" data-live="1">0x322C28</b>) }
-            <u>float</u> grow = <em>if</em> now &amp;&amp; on[i] { <b class="k" data-i="28" data-t="float" data-live="1">3.0</b> } <em>else</em> { <b>0.0</b> }
-            r.rect(x + <b class="k" data-i="29" data-t="float" data-live="1">3.0</b> - grow, y + <b class="k" data-i="30" data-t="float" data-live="1">3.0</b> - grow, <b class="k" data-i="31" data-t="float" data-live="1">49.0</b> + grow * <b class="k" data-i="32" data-t="float" data-live="1">2.0</b>, <b class="k" data-i="33" data-t="float" data-live="1">54.0</b> + grow * <b class="k" data-i="34" data-t="float" data-live="1">2.0</b>, c)
-        }
-        r.rect(<b class="k" data-i="35" data-t="float" data-live="1">23.0</b>, <b class="k" data-i="36" data-t="float" data-live="1">340.0</b>, <b class="k" data-i="37" data-t="float" data-live="1">434.0</b>, <b class="k" data-i="38" data-t="float" data-live="1">44.0</b>, <u>Color</u>::hex(<b class="k" data-i="39" data-t="color" data-live="1">0xFCC440</b>))
-        <u>string</u> label = <em>if</em> playing { <s>"<span class="k" data-i="40" data-t="str">Stop</span>"</s> } <em>else</em> { <s>"<span class="k" data-i="41" data-t="str">Play</span>"</s> }
-        r.text(label, <b class="k" data-i="42" data-t="float" data-live="1">240.0</b> - r.text_width(label, <b class="k" data-i="43" data-t="float" data-live="1">20.0</b>) / <b class="k" data-i="44" data-t="float" data-live="1">2.0</b>, <b class="k" data-i="45" data-t="float" data-live="1">350.0</b>, <b class="k" data-i="46" data-t="float" data-live="1">20.0</b>, <u>Color</u>::hex(<b class="k" data-i="47" data-t="color" data-live="1">0x292521</b>))
-    }
-
-    <i>// every sound is made from a formula: t is the time in seconds</i>
-    <u>Sound</u> make(<em>fn</em>(<u>float</u>) -&gt; <u>float</u> wave) {
-        <u>float</u>[] samples = <em>new</em> <u>float</u>[<b>20000</b>]
-        <em>for</em> i <em>in</em> <b>0</b>..<b>20000</b> { samples[i] = wave(<u>float</u>(i) / <b class="k" data-i="48" data-t="float">44100.0</b>) }
-        <em>return</em> <u>Sound</u>.from_samples(samples, <b>1</b>, <b>44100</b>)
-    }
-    <u>Sound</u> wood(<u>float</u> pitch) {
-        <em>return</em> make(t -&gt; <b class="k" data-i="49" data-t="float">0.6</b> * sin(t * pitch * <u>TAU</u>) * exp(-t * <b class="k" data-i="50" data-t="float">17.0</b>) + <b class="k" data-i="51" data-t="float">0.3</b> * sin(t * pitch * <b class="k" data-i="52" data-t="float">3.9</b> * <u>TAU</u>) * exp(-t * <b class="k" data-i="53" data-t="float">70.0</b>))
-    }
-    <u>Sound</u> tap() { <em>return</em> make(t -&gt; <b class="k" data-i="54" data-t="float">0.5</b> * sin(t * <b class="k" data-i="55" data-t="float">2100.0</b>) * exp(-t * <b class="k" data-i="56" data-t="float">70.0</b>) + <b class="k" data-i="57" data-t="float">0.12</b> * (rand() * <b class="k" data-i="58" data-t="float">2.0</b> - <b class="k" data-i="59" data-t="float">1.0</b>) * exp(-t * <b class="k" data-i="60" data-t="float">90.0</b>)) }
-    <u>Sound</u> drum() { <em>return</em> make(t -&gt; <b class="k" data-i="61" data-t="float">0.9</b> * sin(t * <b class="k" data-i="62" data-t="float">380.0</b> + <b class="k" data-i="63" data-t="float">22.0</b> * (<b class="k" data-i="64" data-t="float">1.0</b> - exp(-t * <b class="k" data-i="65" data-t="float">30.0</b>))) * exp(-t * <b class="k" data-i="66" data-t="float">15.0</b>)) }
-}
-
-<u>BeatMaker</u> game = <u>BeatMaker</u>()
-game.width = <b>960</b>
-game.height = <b>800</b>
-game.virtual_width = <b>480</b>
-game.virtual_height = <b>400</b>
-run_game(game)</code></pre></div></div><div class="res"><div class="live" data-src="demo/beat.html" data-label="A beat maker"></div><p>Press squares to build a beat, then press Play. Every sound is made by the code.</p></div></div><div class="show" role="tabpanel" id="show-game" aria-labelledby="tab-game" hidden><div class="src"><p>game.ffx<em>Drag an underlined value</em></p><div class="code ff" data-demo="game"><pre><code><em>class</em> <u>Fireflies</u> <em>extends</em> <u>Game</u> {
-    <u>List</u>&lt;<u>Vec2</u>&gt; flies = []
-    <u>Vec2</u>[] winds = <em>new</em> <u>Vec2</u>[<b>32</b>]
-    <u>float</u>[] glows = <em>new</em> <u>float</u>[<b>32</b>]
-    <u>int</u> caught = <b>0</b>
-    <u>Sound</u> tap = <u>Sound</u>.load(<s>"tap.wav"</s>)
-
-    <u>Vec2</u> somewhere() {
-        <em>return</em> <u>Vec2</u>(rand() * <b class="k" data-i="0" data-t="float">480.0</b>, rand() * <b class="k" data-i="1" data-t="float">330.0</b>)
-    }
-    <u>void</u> add(<u>int</u> more) {
-        <em>for</em> i <em>in</em> <b>0</b>..more { flies.push(somewhere()) }
-    }
-    <u>int</u> size() { <em>return</em> flies.len() }
-
-    <u>void</u> start() { add(<b>40</b>) }
-    <u>void</u> update(<u>float</u> dt) {
-        <em>for</em> i <em>in</em> <b>0</b>..<b>32</b> {
-            <u>float</u> a = time() * <b class="k" data-i="2" data-t="float" data-live="1">0.7</b> + <u>float</u>(i) * <b class="k" data-i="3" data-t="float" data-live="1">2.4</b>
-            winds[i] = <u>Vec2</u>(cos(a), sin(a * <b class="k" data-i="4" data-t="float" data-live="1">1.3</b>)) * <b class="k" data-i="5" data-t="float" data-live="1">28.0</b>
-            glows[i] = <b class="k" data-i="6" data-t="float" data-live="1">0.55</b> + <b class="k" data-i="7" data-t="float" data-live="1">0.45</b> * sin(time() * <b class="k" data-i="8" data-t="float" data-live="1">1.8</b> + <u>float</u>(i))
-        }
-        <u>Vec2</u> net = mouse.position()
-        <u>int</u> before = caught
-        <em>for</em> i, fly <em>in</em> flies {
-            flies[i] = fly + winds[i % <b>32</b>] * dt
-            <em>if</em> fly.distance(net) &lt; <b class="k" data-i="9" data-t="float" data-live="1">22.0</b> {
-                caught += <b>1</b>
-                flies[i] = somewhere()
-            }
-        }
-        <em>if</em> caught &gt; before { tap.play(<b class="k" data-i="10" data-t="float" data-live="1">0.7</b>, <b class="k" data-i="11" data-t="float" data-live="1">0.95</b> + rand() * <b class="k" data-i="12" data-t="float" data-live="1">0.1</b>) }
-    }
-    <u>void</u> draw(<u>Renderer</u> r) {
-        r.clear(<u>Color</u>::hex(<b class="k" data-i="13" data-t="color" data-live="1">0x211D1A</b>))
-        <em>for</em> i, fly <em>in</em> flies {
-            <em>for</em> size <em>in</em> [<b class="k" data-i="14" data-t="float" data-live="1">14.0</b>, <b class="k" data-i="15" data-t="float" data-live="1">9.0</b>, <b class="k" data-i="16" data-t="float" data-live="1">5.0</b>, <b class="k" data-i="17" data-t="float" data-live="1">2.0</b>] {
-                <u>float</u> light = glows[i % <b>32</b>] * <b class="k" data-i="18" data-t="float" data-live="1">0.7</b> / size
-                r.circle(fly, size, <u>Color</u>(<b class="k" data-i="19" data-t="float" data-live="1">0.99</b>, <b class="k" data-i="20" data-t="float" data-live="1">0.77</b>, <b class="k" data-i="21" data-t="float" data-live="1">0.25</b>, light))
-            }
-        }
-        <u>Color</u> green = <u>Color</u>::hex(<b class="k" data-i="22" data-t="color" data-live="1">0x4F4A35</b>)     <i>// grass</i>
-        <em>for</em> i <em>in</em> <b>0</b>..<b>61</b> {
-            <u>float</u> x = <u>float</u>(i) * <b class="k" data-i="23" data-t="float" data-live="1">8.0</b>
-            <u>float</u> bend = sin(time() + x * <b class="k" data-i="24" data-t="float" data-live="1">0.02</b>) * <b class="k" data-i="25" data-t="float" data-live="1">6.0</b>
-            <u>float</u> top = <b class="k" data-i="26" data-t="float" data-live="1">358.0</b> - sin(x * <b class="k" data-i="27" data-t="float" data-live="1">1.7</b>) * <b class="k" data-i="28" data-t="float" data-live="1">22.0</b>
-            r.line(x, <b class="k" data-i="29" data-t="float" data-live="1">404.0</b>, x + bend, top, <b class="k" data-i="30" data-t="float" data-live="1">3.0</b>, green)
-        }
-        r.text(<s>"{caught} caught"</s>, <b class="k" data-i="31" data-t="float" data-live="1">16.0</b>, <b class="k" data-i="32" data-t="float" data-live="1">14.0</b>, <b class="k" data-i="33" data-t="float" data-live="1">18.0</b>, <u>Color</u>::hex(<b class="k" data-i="34" data-t="color" data-live="1">0xE6D8CC</b>))
-    }
-}
-
-<u>Fireflies</u> game = <u>Fireflies</u>()
-game.width = <b>960</b>
-game.height = <b>800</b>
-game.virtual_width = <b>480</b>
-game.virtual_height = <b>400</b>
-run_game(game)</code></pre></div></div><div class="res"><div class="live" data-src="demo/game.html" data-label="Fireflies, a small game"></div><div class="load" data-what="fireflies"></div><p>The program, running in your browser. Catch the fireflies with your pointer.</p></div></div></div>
+a sprinter runs 37.6 km/h</pre><p>What it prints.</p></div></div></div>
   <ul class="go">
     <li><a href="#first-program">Your first program</a><span>From an empty file to a finished executable</span></li>
     <li><a href="#syntax">The language</a><span>Types, functions, classes, loops, output</span></li>
