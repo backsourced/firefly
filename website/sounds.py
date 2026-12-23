@@ -12,7 +12,8 @@ def pop(f,long=.05,at=0.,vol=1.):
 n=int(.22*R); room=sosfilt(butter(2,1800,fs=R,output='sos'),rng.standard_normal(n)*np.exp(-np.arange(n)/R/.05)*np.minimum(np.arange(n)/300,1)); room/=np.sqrt((room**2).sum())
 def finish(y,peak):
     y=y+.13*fftconvolve(y,room)[:N]; y=np.tanh(1.2*y/np.abs(y).max()); y[-2500:]*=np.linspace(1,0,2500); return y/np.abs(y).max()*peak
-D,E,G,A,B,D2,E2,G2=293.7,329.6,392.0,440.0,493.9,587.3,659.3,784.0        # five notes that always fit together
+LOWER=2**(-4/12)        # the whole family, four piano keys down
+D,E,G,A,B,D2,G2=[f*LOWER for f in (293.7,329.6,392.0,440.0,493.9,587.3,784.0)]        # notes that always fit together
 SOUNDS={**{f'press{i}':finish(pop(f),.5) for i,f in enumerate((D,E,G,A,B,D2))},
  'open':finish(pop(G,.04,0,.8)+pop(D2,.06,.065),.5),'close':finish(pop(D2,.04,0,.8)+pop(G,.06,.065),.46),
  'on':finish(pop(D,.05,0,.8)+pop(A,.05,.08,.9)+pop(D2,.11,.16),.52),'off':finish(pop(A,.05,0,.9)+pop(D,.09,.09),.48),
