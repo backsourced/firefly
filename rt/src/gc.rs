@@ -49,7 +49,10 @@ const F_ALLOC: u8 = 1;
 const F_SCAN: u8 = 2;
 /// Largest piece of one object scanned at once (big pointer arrays are scanned in pieces).
 const SCAN_PIECE: usize = 16 << 10;
-const ADDR_LIMIT: usize = 1 << 47;
+/// Programs get addresses up to here: 47 bits, and 48 on ARM64 (Linux really hands out the upper half).
+const ADDR_BITS: usize = if cfg!(target_arch = "aarch64") { 48 } else { 47 };
+const ADDR_LIMIT: usize = 1 << ADDR_BITS;
+const DIR_LEN: usize = 1 << (ADDR_BITS - 32);
 
 const fn size_classes() -> ([u32; 64], usize) {
     let mut t = [0u32; 64];
@@ -112,12 +115,12 @@ struct Block {
 }
 
 type Leaf = [AtomicPtr<Block>; 1 << 16];
-static DIR: [AtomicPtr<Leaf>; 1 << 15] = [const { AtomicPtr::new(null_mut()) }; 1 << 15];
+static DIR: [AtomicPtr<Leaf>; DIR_LEN] = [const { AtomicPtr::new(null_mut()) }; DIR_LEN];
 
 #[inline(always)]
 fn page_get(addr: usize) -> *mut Block {
     let pn = addr >> 16;
-    let d = DIR[(pn >> 16) & 0x7fff].load(Acquire);
+    let d = DIR[(pn >> 16) & (DIR_LEN - 1)].load(Acquire);
     if d.is_null() {
         return null_mut();
     }
@@ -127,7 +130,7 @@ fn page_get(addr: usize) -> *mut Block {
 /// Only called with the heap lock held.
 fn page_set(addr: usize, b: *mut Block) {
     let pn = addr >> 16;
-    let slot = &DIR[(pn >> 16) & 0x7fff];
+    let slot = &DIR[(pn >> 16) & (DIR_LEN - 1)];
     let mut d = slot.load(Acquire);
     if d.is_null() {
         if b.is_null() {
@@ -1373,6 +1376,17 @@ mod tests {
         }
         assert_eq!(unsafe { *(keep as *const i64) }, 12345);
         assert!(heap_bytes() < 64 << 20, "heap grew to {}", heap_bytes());
+    }
+
+    /// The highest addresses have their own entries in the block table.
+    #[test]
+    fn block_table_covers_all_addresses() {
+        let (high, b) = (ADDR_LIMIT - BLOCK, 0x1000 as *mut Block);
+        let _heap = lock_heap();
+        page_set(high, b);
+        assert_eq!(page_get(high), b);
+        assert!(page_get(high & (ADDR_LIMIT / 2 - 1)).is_null());
+        page_set(high, null_mut());
     }
 
     #[test]

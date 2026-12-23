@@ -32,7 +32,7 @@ var c = Counter()
 string got = ""
 after(800, () -> { c.clicks.set(1) })
 after(1000, () -> fetch("http://127.0.0.1:1/", r -> { got = "request answered" }))
-after(3000, () -> { quit_app() })
+after(6000, () -> { quit_app() })   // Windows takes 2 s to refuse a connection
 run_app(c, title: "Window test")
 print("ui ended, state {c.clicks.peek()}, {got}")
 P
