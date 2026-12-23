@@ -544,6 +544,9 @@ impl Checker {
             return self.check_expr(&fe, hint);
         }
         if let Some(m) = self.static_in_scope(name) {
+            if let Some(c) = self.current_class() {
+                crate::index::member((e.line, e.col), &c, name);
+            }
             return self.check_ident(&m, e, hint);
         }
         if self.gstatics.contains_key(name) {
@@ -669,11 +672,13 @@ impl Checker {
             let cands = self.method_cands(&ty, &p[1]);
             if cands.len() > 1 {
                 let (decl, vars) = self.pick_fn_value(cands, hint, &p[1], e.line, e.col)?;
+                crate::index::call(e, &p[1], self.decl_at(decl));
                 let (targs, ps, r) = self.decl_sig(decl, vars)?;
                 return Ok(mk(TK::FuncValue(FnRef::Pending(decl, targs)), Ty::Fn(ps, Box::new(r)), e.line));
             }
         }
         if let Some((decl, vars)) = self.find_method(&ty, &p[1]) {
+            crate::index::call(e, &p[1], self.decl_at(decl));
             let (targs, ps, r) = self.decl_sig(decl, vars)?;
             return Ok(mk(TK::FuncValue(FnRef::Pending(decl, targs)), Ty::Fn(ps, Box::new(r)), e.line));
         }
@@ -695,6 +700,7 @@ impl Checker {
         }
         let AdtInfo::Enum { variants, .. } = self.adt_info(&ty)? else { unreachable!() };
         let (vname, ftys) = variants[vi].clone();
+        crate::index::member_after((line, col), en, &vname);
         let given = args.map(|a| a.len()).unwrap_or(0);
         if given != ftys.len() {
             return match args {
@@ -737,6 +743,11 @@ impl Checker {
             }
             given = &full[..];
         }
+        for a in args {
+            if let Some(n) = &a.name {
+                crate::index::named_field(&a.value, name, n);
+            }
+        }
         let ordered = self.order_args(&names, given, line, col, &format!("'{name}'"))?;
         let mut vals = Vec::new();
         for (x, (_, t)) in ordered.iter().zip(&fields) {
@@ -763,6 +774,9 @@ impl Checker {
             };
             if vals[i].is_some() {
                 return err(a.value.line, a.value.col, format!("'{}' is given twice", fields[i].0));
+            }
+            if let (Some(n), Ty::Adt(owner, _)) = (&a.name, self.shallow(&ty)) {
+                crate::index::named_field(&a.value, &owner, n);
             }
             let t = fields[i].1.clone();
             let v = self.check_to(&a.value, &t)?;
@@ -1037,6 +1051,14 @@ impl Checker {
         name: &str,
     ) -> Result<TExpr> {
         let (targs, ptys, ret) = self.decl_sig(decl, impl_vars)?;
+        crate::index::call(e, name, self.decl_at(decl));
+        for a in args {
+            if let Some(n) = &a.name {
+                if let Some(p) = self.fns[decl].item.params.iter().find(|p| p.name == *n) {
+                    crate::index::named_arg(&a.value, n, (p.line, p.col));
+                }
+            }
+        }
         // the expected type can say what the arguments (lambdas, above all) are about:
         // `Queue<Job> q = Queue.ordered((a, b) -> a.urgent)`
         if let Some((_, want)) = self.call_hint.take().filter(|(at, _)| *at == e as *const Expr as usize) {
@@ -1061,6 +1083,11 @@ impl Checker {
             xs.push(self.check_to(x, p)?);
         }
         Ok(mk(TK::Call(FnRef::Pending(decl, targs), xs), ret, e.line))
+    }
+
+    /// Where a function or method is declared.
+    pub fn decl_at(&self, decl: usize) -> crate::index::Pos {
+        (self.fns[decl].item.line, self.fns[decl].item.col)
     }
 
     /// Inside a class method, a bare field name means `self.name`.
@@ -1319,6 +1346,7 @@ impl Checker {
     // ------------------------------------------------------ fields, index
 
     fn check_field(&mut self, obj: &Expr, name: &str, e: &Expr) -> Result<TExpr> {
+        self.note_static(obj, name, e);
         if let ExprKind::TypeName(te) = &obj.kind {
             return match self.static_via_type(te, name, e.line, e.col)? {
                 Some((g, t)) => Ok(mk(TK::Global(g), t, e.line)),
@@ -1328,6 +1356,18 @@ impl Checker {
         if let Some(m) = self.static_via_class(obj, name) {
             let id = Expr { kind: ExprKind::Ident(m), line: e.line, col: e.col };
             return self.check_expr(&id, None);
+        }
+        // `Color.Red`
+        if let ExprKind::Ident(en) = &obj.kind {
+            if let Some(AdtKind::Enum(vs)) = self.adts.get(en).map(|d| &d.kind) {
+                let known = vs.iter().map(|v| v.name.clone()).collect::<Vec<_>>().join(", ");
+                if self.lookup_var(en).is_none() && self.implicit_field(en, obj).is_none() {
+                    return match self.variant_index(en, name) {
+                        Some(vi) => self.make_variant(en, vi, None, None, e.line, e.col),
+                        None => err(e.line, e.col, format!("enum '{en}' has no value '{name}'; it has {known}")),
+                    };
+                }
+            }
         }
         if let ExprKind::Try(inner) = &obj.kind {
             let scalar_ok = std::mem::take(&mut self.null_scalar_ok);
@@ -1343,12 +1383,25 @@ impl Checker {
         self.field_on(o, obj, name, e)
     }
 
+    /// For the editor: `Class.name` is a static field.
+    pub fn note_static(&mut self, obj: &Expr, name: &str, e: &Expr) {
+        let c = match &obj.kind {
+            ExprKind::Ident(c) if self.is_class(c) && self.lookup_var(c).is_none() => c.clone(),
+            ExprKind::TypeName(crate::ast::TypeExpr { kind: TyKind::Named(c, _), .. }) => c.clone(),
+            _ => return,
+        };
+        if self.static_mangled(&c, name).is_some() {
+            crate::index::member((e.line, e.col), &c, name);
+        }
+    }
+
     /// `o.name` on an already-checked object.
     fn field_on(&mut self, o: TExpr, obj: &Expr, name: &str, e: &Expr) -> Result<TExpr> {
         let t = self.shallow(&o.ty);
         match &t {
             Ty::Nullable(_) => self.null_use_err(&t, &format!("cannot read field '{name}'"), obj.line, obj.col),
             Ty::Adt(n, _) if self.is_struct_like(n) => {
+                crate::index::member((e.line, e.col), n, name);
                 let AdtInfo::Struct { fields, .. } = self.adt_info(&t)? else { unreachable!() };
                 if name == "__vt" {
                     return err(e.line, e.col, format!("type '{n}' has no field '{name}'{}", self.hint_field(&t, name)));

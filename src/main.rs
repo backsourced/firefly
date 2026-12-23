@@ -12,6 +12,7 @@ mod debuginfo;
 mod driver;
 mod error;
 mod hir;
+mod index;
 mod lexer;
 mod lsp;
 mod minijson;

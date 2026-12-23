@@ -345,6 +345,9 @@ print(show(Move(3, 4)), show(Quit), Key('a'))
 // move 3,4 quit Key(a)
 ```
 
+`Event.Quit` and `Event.Move(3, 4)` work too, in a `match` as well. Write the name of the enum
+in front when two enums share a value name.
+
 ### Operators on your own types
 
 | Method | Used by |

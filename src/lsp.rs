@@ -30,6 +30,8 @@ const KEYWORDS: &[&str] = &[
     "as", "true", "false", "public", "private", "protected", "static", "abstract", "final", "override", "async",
     "await", "unsafe", "extern", "link", "macro", "unit", "try", "catch", "finally", "throw", "throws",
 ];
+/// Words with a meaning in some places only.
+const SOFT: &[&str] = &["test", "bench", "before", "after", "measure", "null", "None", "yield", "using", "defer", "select", "case", "default", "data", "value", "get", "set", "let", "do", "switch", "where", "sizeof", "when", "assert"];
 const TYPES: &[&str] = &[
     "int", "float", "bool", "string", "void", "char", "byte", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64",
     "f32", "f64", "List", "Map", "Set", "Option", "Result",
@@ -54,6 +56,8 @@ struct Server {
     std_uri: String,
     std_syms: Vec<Sym>,
     prelude_units: HashSet<String>,
+    /// the names of the file last asked about, until a document changes
+    names: std::sync::Mutex<Option<(String, std::sync::Arc<Index>)>>,
 }
 
 // ---------------------------------------------------------------- transport
@@ -186,11 +190,14 @@ fn qualifier_at(text: &str, line: usize, ch: usize) -> String {
 // ---------------------------------------------------------------- indexing
 
 fn src_line(text: &str, line: u32) -> String {
-    text.lines().nth(line.saturating_sub(1) as usize).unwrap_or("").trim().trim_end_matches('{').trim().to_string()
+    line_text(&text.lines().skip(line.saturating_sub(1) as usize).take(1).collect::<Vec<_>>(), 1)
 }
 
-fn doc_above(text: &str, line: u32) -> String {
-    let lines: Vec<&str> = text.lines().collect();
+fn line_text(lines: &[&str], line: u32) -> String {
+    lines.get(line.saturating_sub(1) as usize).copied().unwrap_or("").trim().trim_end_matches('{').trim().to_string()
+}
+
+fn doc_above(lines: &[&str], line: u32) -> String {
     let mut docs = Vec::new();
     let mut i = line as i64 - 2;
     while i >= 0 {
@@ -214,6 +221,7 @@ fn parse_items(text: &str, units: &HashSet<String>) -> Option<ast::Program> {
 
 fn index_text(uri: &str, text: &str, units: &HashSet<String>) -> Vec<Sym> {
     let mut out = Vec::new();
+    let lines: Vec<&str> = text.lines().collect();
     // macros are removed by expansion: find them textually
     for (i, l) in text.lines().enumerate() {
         let t = l.trim_start();
@@ -221,7 +229,7 @@ fn index_text(uri: &str, text: &str, units: &HashSet<String>) -> Vec<Sym> {
             let name: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
             if !name.is_empty() {
                 let col = (l.len() - t.len() + 7) as u32;
-                out.push(Sym { name, kind: K_FUNCTION, sig: t.to_string(), doc: doc_above(text, i as u32 + 1), uri: uri.into(), line: i as u32 + 1, col, container: None });
+                out.push(Sym { name, kind: K_FUNCTION, sig: t.to_string(), doc: doc_above(&lines, i as u32 + 1), uri: uri.into(), line: i as u32 + 1, col, container: None });
             }
         }
     }
@@ -232,8 +240,8 @@ fn index_text(uri: &str, text: &str, units: &HashSet<String>) -> Vec<Sym> {
         out.push(Sym {
             name: name.to_string(),
             kind,
-            sig: src_line(text, ln),
-            doc: doc_above(text, ln),
+            sig: line_text(&lines, ln),
+            doc: doc_above(&lines, ln),
             uri: uri.to_string(),
             line: ln,
             col,
@@ -453,6 +461,9 @@ impl Server {
         if word.is_empty() {
             return None;
         }
+        if let Some(found) = self.meant(uri, line, ch) {
+            return Some(found);
+        }
         if !dot {
             // nearest local declaration above the cursor
             let mut best: Option<(String, u32, String)> = None;
@@ -491,6 +502,23 @@ impl Server {
             ));
         }
         None
+    }
+
+    /// The declaration the checker found for the name at the cursor.
+    fn meant(&self, uri: &str, line: usize, ch: usize) -> Option<(Sym, bool)> {
+        let (col, name) = self.name_at(uri, line, ch)?;
+        let ix = self.file_index(uri);
+        let (u, l, c) = ix.uses.get(&(uri.to_string(), line as u32 + 1, col + 1))?.clone();
+        if u == self.std_uri {
+            return self.std_syms.iter().find(|y| y.line == l && y.name == name).map(|y| (y.clone(), y.container.is_some()));
+        }
+        let text = ix.texts.get(&u)?;
+        // the item itself, else a variable: its line
+        let own = index_text(&u, text, &self.prelude_units).into_iter().find(|y| y.name == name && (y.line == l || y.kind == K_MEMBER) && y.col <= c);
+        let mut sym = own.unwrap_or_else(|| Sym { name, kind: 13, sig: src_line(text, l), doc: String::new(), uri: u, line: l, col: c, container: None });
+        (sym.line, sym.col) = (l, c);
+        let member = sym.container.is_some();
+        Some((sym, member))
     }
 
     fn hover(&self, uri: &str, line: usize, ch: usize) -> J {
@@ -637,7 +665,7 @@ pub fn run() {
         }
     }
     let std_syms = index_text(&std_uri, driver::PRELUDE, &prelude_units);
-    let mut sv = Server { docs: HashMap::new(), loaded: HashMap::new(), std_uri, std_syms, prelude_units };
+    let mut sv = Server { docs: HashMap::new(), loaded: HashMap::new(), std_uri, std_syms, prelude_units, names: Default::default() };
     let stdin = std::io::stdin();
     let mut input = stdin.lock();
     let stdout = std::io::stdout();
@@ -656,6 +684,9 @@ pub fn run() {
                 notify(out, "textDocument/publishDiagnostics", obj(vec![("uri", s(u)), ("diagnostics", ds)]));
             }
         };
+        if method.starts_with("textDocument/did") || method.starts_with("workspace/did") {
+            sv.names.lock().unwrap().take();
+        }
         match method.as_str() {
             "initialize" => {
                 let caps = obj(vec![
@@ -666,7 +697,8 @@ pub fn run() {
                     ("documentFormattingProvider", J::Bool(true)),
                     ("completionProvider", obj(vec![("triggerCharacters", J::Arr(vec![s(".")]))])),
                     ("referencesProvider", J::Bool(true)),
-                    ("renameProvider", J::Bool(true)),
+                    ("renameProvider", obj(vec![("prepareProvider", J::Bool(true))])),
+                    ("documentHighlightProvider", J::Bool(true)),
                     ("codeActionProvider", J::Bool(true)),
                     ("signatureHelpProvider", obj(vec![("triggerCharacters", J::Arr(vec![s("("), s(",")]))])),
                 ]);
@@ -719,8 +751,24 @@ pub fn run() {
                 respond(&mut out, &id, r)
             }
             "textDocument/references" => {
-                let r = sv.references(&uri, line, ch);
+                let with_decl = !matches!(params.get("context").get("includeDeclaration"), J::Bool(false));
+                let r = sv.references(&uri, line, ch, with_decl);
                 respond(&mut out, &id, r)
+            }
+            "textDocument/documentHighlight" => {
+                let r = sv.highlights(&uri, line, ch);
+                respond(&mut out, &id, r)
+            }
+            "textDocument/prepareRename" => {
+                let found = sv.name_at(&uri, line, ch).ok_or("no name here".to_string()).and_then(|(col, word)| {
+                    let ix = sv.project_index(&uri, &sv.docs, Some(&word));
+                    sv.rename_places(&ix, &(uri.clone(), line as u32 + 1, col + 1), &word)?;
+                    Ok(obj(vec![("range", range(line as u32 + 1, col + 1, word.chars().count())), ("placeholder", s(word))]))
+                });
+                match found {
+                    Ok(r) => respond(&mut out, &id, r),
+                    Err(e) => send(&mut out, &obj(vec![("jsonrpc", s("2.0")), ("id", id.clone()), ("error", obj(vec![("code", n(-32803)), ("message", s(e))]))])),
+                }
             }
             "textDocument/rename" => {
                 let new_name = params.get("newName").str().unwrap_or("").to_string();
@@ -804,21 +852,108 @@ fn module_of(root: &Path, file: &Path) -> String {
     rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join(".")
 }
 
-/// (0-based line, 0-based char column) of every identifier token equal to `name`.
-fn ident_positions(text: &str, name: &str) -> Vec<(u32, u32)> {
-    let Ok(toks) = lexer::lex(text, 0) else { return vec![] };
-    toks.iter()
-        .filter(|t| matches!(&t.tok, lexer::Tok::Ident(x) if x == name))
-        .map(|t| ((t.line & 0xF_FFFF).saturating_sub(1), t.col.saturating_sub(1)))
-        .collect()
-}
-
 fn lsp_range(l: u32, c: u32, len: usize) -> J {
     range(l + 1, c + 1, len)
 }
 
 fn text_edit(l: u32, c: u32, len: usize, new_text: &str) -> J {
     obj(vec![("range", lsp_range(l, c, len)), ("newText", s(new_text.to_string()))])
+}
+
+/// A name in a file: address, line and column, both counted from 1.
+type Place = (String, u32, u32);
+
+/// What the names of a project mean (see index.rs).
+#[derive(Default)]
+struct Index {
+    uses: HashMap<Place, Place>,
+    /// declarations that share one name, as a union-find forest
+    up: HashMap<Place, Place>,
+    texts: HashMap<String, String>,
+    /// the project's own files
+    own: HashSet<String>,
+    errors: Vec<(String, u32, String)>,
+}
+
+/// What checking one program found out.
+struct Checked {
+    uris: Vec<String>,
+    texts: Vec<String>,
+    errors: Vec<(String, u32, String)>,
+    /// None: it could not be parsed or linked
+    found: Option<crate::index::Found>,
+}
+
+impl Index {
+    /// Add one checked program; the files whose names are known now.
+    fn add(&mut self, c: Checked) -> Vec<String> {
+        for e in c.errors {
+            if !self.errors.contains(&e) {
+                self.errors.push(e);
+            }
+        }
+        let Some(found) = c.found else { return vec![] };
+        let place = |p: &crate::index::Pos| -> Place { (c.uris[file_of(p.0)].clone(), line_of(p.0), p.1) };
+        for (u, d) in &found.uses {
+            self.uses.insert(place(u), place(d));
+        }
+        for (a, b) in &found.same {
+            self.join(place(a), place(b));
+        }
+        for (i, t) in c.texts.into_iter().enumerate().filter(|(i, _)| *i != 1) {
+            self.texts.entry(c.uris[i].clone()).or_insert(t);
+        }
+        c.uris
+    }
+
+    fn root(&self, p: &Place) -> Place {
+        let mut p = p;
+        while let Some(q) = self.up.get(p) {
+            p = q;
+        }
+        p.clone()
+    }
+
+    fn join(&mut self, a: Place, b: Place) {
+        let (a, b) = (self.root(&a), self.root(&b));
+        if a != b {
+            self.up.insert(a, b);
+        }
+    }
+
+    fn group(&self, at: &Place) -> Option<Place> {
+        self.uses.get(at).map(|d| self.root(d))
+    }
+
+    fn places(&self, group: &Place, with_decl: bool) -> Vec<Place> {
+        let mut v: Vec<Place> = self.uses.iter().filter(|(u, d)| (with_decl || u != d) && self.root(d) == *group).map(|(u, _)| u.clone()).collect();
+        v.sort();
+        v
+    }
+
+    /// The file of a declaration in the group that is not one of the project's.
+    fn decls_outside(&self, group: &Place) -> Option<String> {
+        let all = self.uses.values().chain(self.up.keys()).chain(std::iter::once(group));
+        all.filter(|d| !self.own.contains(&d.0) && self.root(d) == *group).map(|d| d.0.clone()).next()
+    }
+
+    /// Macros and units of measure have no declaration here: their name wherever nothing else has it.
+    fn unresolved(&self, word: &str, units: &HashSet<String>) -> Vec<Place> {
+        let named = |t: &String| index_text("", t, units).iter().any(|x| x.name == word && x.container.as_deref().map_or(x.sig.starts_with("macro "), |c| c == "unit"));
+        if !self.texts.iter().any(|(u, t)| self.own.contains(u) && named(t)) {
+            return vec![];
+        }
+        let mut v = Vec::new();
+        for (u, t) in self.texts.iter().filter(|(u, _)| self.own.contains(*u)) {
+            v.extend(crate::index::names(t, 0).into_iter().filter(|(_, w, _)| w == word).map(|(p, _, _)| (u.clone(), p.0, p.1)).filter(|p| !self.uses.contains_key(p)));
+        }
+        v.sort();
+        v
+    }
+}
+
+fn file_name(uri: &str) -> String {
+    uri_to_path(uri).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_else(|| uri.to_string())
 }
 
 impl Server {
@@ -828,7 +963,7 @@ impl Server {
         let mut seen = HashSet::new();
         let mut out = Vec::new();
         for f in files {
-            let u = path_to_uri(&driver::display_path(&f));
+            let u = self.open_uri(&f.canonicalize().map(|p| driver::display_path(&p)).unwrap_or_else(|_| driver::display_path(&f)));
             let t = self.docs.get(&u).cloned().or_else(|| std::fs::read_to_string(&f).ok());
             if let Some(t) = t {
                 seen.insert(u.clone());
@@ -843,47 +978,210 @@ impl Server {
         out
     }
 
-    fn references(&self, uri: &str, line: usize, ch: usize) -> J {
-        let Some(text) = self.docs.get(uri) else { return J::Arr(vec![]) };
-        let (word, _, _) = word_at(text, line, ch);
-        if word.is_empty() {
-            return J::Arr(vec![]);
-        }
-        let mut locs = Vec::new();
-        for (u, t) in self.project_texts(uri) {
-            for (l, c) in ident_positions(&t, &word) {
-                locs.push(obj(vec![("uri", s(u.clone())), ("range", lsp_range(l, c, word.chars().count()))]));
-            }
-        }
-        J::Arr(locs)
+    /// The name at a cursor: its start (0-based column) and spelling.
+    fn name_at(&self, uri: &str, line: usize, ch: usize) -> Option<(u32, String)> {
+        let (word, _, prefix) = word_at(self.docs.get(uri)?, line, ch);
+        (!word.is_empty()).then(|| ((ch.saturating_sub(prefix.chars().count())) as u32, word))
     }
 
-    /// Rename every occurrence of the identifier in the project (token-based: strings and
-    /// comments are untouched). Names defined by the standard library are refused.
+    fn references(&self, uri: &str, line: usize, ch: usize, with_decl: bool) -> J {
+        let Some((col, word)) = self.name_at(uri, line, ch) else { return J::Arr(vec![]) };
+        let ix = self.project_index(uri, &self.docs, Some(&word));
+        let at = (uri.to_string(), line as u32 + 1, col + 1);
+        let places = match ix.group(&at) {
+            Some(g) => ix.places(&g, with_decl),
+            None => ix.unresolved(&word, &self.prelude_units),
+        };
+        J::Arr(places.iter().map(|(u, l, c)| obj(vec![("uri", s(u.clone())), ("range", range(*l, *c, word.chars().count()))])).collect())
+    }
+
+    /// The other places in this file that mean the same.
+    fn highlights(&self, uri: &str, line: usize, ch: usize) -> J {
+        let Some((col, word)) = self.name_at(uri, line, ch) else { return J::Arr(vec![]) };
+        let ix = self.file_index(uri);
+        let Some(g) = ix.group(&(uri.to_string(), line as u32 + 1, col + 1)) else { return J::Arr(vec![]) };
+        J::Arr(ix.places(&g, true).iter().filter(|p| p.0 == uri).map(|(_, l, c)| obj(vec![("range", range(*l, *c, word.chars().count()))])).collect())
+    }
+
+    /// Rename what the name at the cursor means, everywhere in the project. The project is
+    /// checked again with the new name first, so a rename never breaks it.
     fn rename(&self, uri: &str, line: usize, ch: usize, new_name: &str) -> Result<J, String> {
-        let text = self.docs.get(uri).ok_or("document not open")?;
-        let (word, _, _) = word_at(text, line, ch);
-        if word.is_empty() {
-            return Err("no name here".into());
-        }
+        self.docs.get(uri).ok_or("document not open")?;
+        let (col, word) = self.name_at(uri, line, ch).ok_or("no name here")?;
         let ok_name = new_name.chars().next().is_some_and(|c| c.is_alphabetic() || c == '_') && new_name.chars().all(|c| c.is_alphanumeric() || c == '_');
-        if !ok_name || KEYWORDS.contains(&new_name) {
+        if !ok_name || KEYWORDS.contains(&new_name) || TYPES.contains(&new_name) {
             return Err(format!("'{new_name}' is not a valid name"));
         }
-        let texts = self.project_texts(uri);
-        let in_project = texts.iter().any(|(u, t)| index_text(u, t, &self.prelude_units).iter().any(|sy| sy.name == word))
-            || crate::lsp::locals(text).iter().any(|(n, _, _)| n == &word);
-        if !in_project {
-            return Err(format!("'{word}' is not defined in this project (built-in or standard library names cannot be renamed)"));
+        let at: Place = (uri.to_string(), line as u32 + 1, col + 1);
+        let ix = self.project_index(uri, &self.docs, Some(&word));
+        let places = self.rename_places(&ix, &at, &word)?;
+        let texts: HashMap<String, String> = ix.texts.clone();
+        let mut changes: Vec<(String, Vec<J>)> = Vec::new();
+        let mut docs = self.docs.clone();
+        let len = word.chars().count();
+        // where each renamed place ends up (names before it on its line move it)
+        let mut moved: HashSet<Place> = HashSet::new();
+        let mut now = at.clone();
+        for (u, text) in &texts {
+            let mut mine: Vec<(u32, u32)> = places.iter().filter(|p| p.0 == *u).map(|p| (p.1, p.2)).collect();
+            if mine.is_empty() {
+                continue;
+            }
+            mine.sort();
+            let mut lines: Vec<Vec<char>> = text.split('\n').map(|l| l.chars().collect()).collect();
+            let shift = new_name.chars().count() as i64 - len as i64;
+            for (i, (l, c)) in mine.iter().enumerate() {
+                let earlier = mine[..i].iter().filter(|m| m.0 == *l).count() as i64;
+                let place = (u.clone(), *l, (*c as i64 + shift * earlier) as u32);
+                if at == (u.clone(), *l, *c) {
+                    now = place.clone();
+                }
+                moved.insert(place);
+            }
+            for (l, c) in mine.iter().rev() {
+                let row = &mut lines[*l as usize - 1];
+                row.splice(*c as usize - 1..*c as usize - 1 + len, new_name.chars());
+            }
+            docs.insert(u.clone(), lines.iter().map(|l| l.iter().collect::<String>()).collect::<Vec<_>>().join("\n"));
+            changes.push((u.clone(), mine.iter().map(|(l, c)| obj(vec![("range", range(*l, *c, len)), ("newText", s(new_name.to_string()))])).collect()));
         }
-        let mut changes: Vec<(&str, J)> = Vec::new();
-        for (u, t) in &texts {
-            let edits: Vec<J> = ident_positions(t, &word).into_iter().map(|(l, c)| text_edit(l, c, word.chars().count(), new_name)).collect();
-            if !edits.is_empty() {
-                changes.push((u.as_str(), J::Arr(edits)));
+        let after = self.project_index(uri, &docs, None);
+        let key = |e: &(String, u32, String)| (e.0.clone(), e.1);
+        let old: HashSet<(String, u32)> = ix.errors.iter().map(key).collect();
+        let in_changed = |e: &&(String, u32, String)| !old.contains(&key(e)) && (places.iter().any(|p| p.0 == e.0) || e.2.contains(&word) || e.2.contains(new_name));
+        if let Some((u, l, msg)) = after.errors.iter().find(in_changed) {
+            return Err(format!("renaming to '{new_name}' would break {}:{l}: {msg}", file_name(u)));
+        }
+        if let Some(g) = after.group(&now) {
+            let got: HashSet<Place> = after.places(&g, true).into_iter().collect();
+            if let Some((u, l, _)) = got.symmetric_difference(&moved).min() {
+                return Err(format!("'{new_name}' already means something else at {}:{l}", file_name(u)));
             }
         }
-        Ok(obj(vec![("changes", obj(changes))]))
+        changes.sort_by(|a, b| a.0.cmp(&b.0));
+        Ok(obj(vec![("changes", obj(changes.iter().map(|(u, e)| (u.as_str(), J::Arr(e.clone()))).collect()))]))
+    }
+
+    /// The places a rename of `word` at `at` has to change, or why it can't be renamed.
+    fn rename_places(&self, ix: &Index, at: &Place, word: &str) -> Result<Vec<Place>, String> {
+        let foreign = || format!("'{word}' is not defined in this project (built-in or standard library names cannot be renamed)");
+        let Some(g) = ix.group(at) else {
+            let places = ix.unresolved(word, &self.prelude_units);
+            if !places.is_empty() {
+                return Ok(places);
+            }
+            if KEYWORDS.contains(&word) || SOFT.contains(&word) {
+                return Err(format!("'{word}' is part of the language"));
+            }
+            return Err(match ix.errors.iter().find(|e| e.0 == at.0) {
+                Some((_, l, msg)) => format!("fix the errors in this file first (line {l}: {msg})"),
+                None if TYPES.contains(&word) || self.std_syms.iter().any(|x| x.name == word) || crate::check::builtin_names().contains(&word) => foreign(),
+                None if ix.texts.get(&at.0).is_some_and(|t| t.lines().any(|l| l.trim_start().starts_with("import ") && l.split(|c: char| !(c.is_alphanumeric() || c == '_')).any(|w| w == word))) => {
+                    format!("'{word}' is a module: rename its file and the imports of it")
+                }
+                None => format!("Firefly can't tell what '{word}' refers to here"),
+            });
+        };
+        if let Some(d) = ix.decls_outside(&g) {
+            return Err(if d == self.std_uri {
+                format!("'{word}' comes from the standard library (or replaces a method of it) and cannot be renamed")
+            } else {
+                format!("'{word}' comes from {}, which is outside this project", file_name(&d))
+            });
+        }
+        let places = ix.places(&g, true);
+        // a file with errors may use the name in a way nobody can see yet
+        for (u, text) in &ix.texts {
+            let Some((_, l, msg)) = ix.errors.iter().find(|e| e.0 == *u) else { continue };
+            let hidden = crate::index::names(text, 0).into_iter().any(|(p, w, _)| w == word && !ix.uses.contains_key(&(u.clone(), p.0, p.1)));
+            if hidden {
+                return Err(format!("{}:{l} has an error, so some uses of '{word}' there can't be told apart; fix it first: {msg}", file_name(u)));
+            }
+        }
+        Ok(places)
+    }
+
+    /// Check one file (with `docs` in place of what is on disk) and learn its names.
+    fn check_names(&self, uri: &str, text: &str, docs: &HashMap<String, String>) -> Option<Checked> {
+        let path = uri_to_path(uri);
+        let key = path.canonicalize().map(|p| driver::display_path(&p)).unwrap_or_else(|_| driver::display_path(&path));
+        let fs = Overlay { docs, disk: DiskSource { search: project::search_dirs(&path) } };
+        let run = || -> (Vec<FireflyError>, Vec<(String, String)>, Option<crate::index::Found>) {
+            crate::index::record(|| match driver::load_raw(&key, text.to_string(), &fs, false) {
+                Err((es, srcs)) => (es, srcs, None),
+                Ok(l) => {
+                    let es = crate::check::check_program_diagnostics(l.program);
+                    let found = crate::index::finish(&l.sources);
+                    (es, l.sources, Some(found))
+                }
+            })
+        };
+        let (errs, srcs, found) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).ok()?;
+        let uris: Vec<String> = srcs.iter().enumerate().map(|(i, (k, _))| if i == 0 { uri.to_string() } else if i == 1 { self.std_uri.clone() } else { self.open_uri(k) }).collect();
+        let errors = errs.into_iter().map(|e| (uris.get(file_of(e.line)).cloned().unwrap_or_else(|| uri.to_string()), line_of(e.line), e.msg)).collect();
+        Some(Checked { uris, texts: srcs.into_iter().map(|x| x.1).collect(), errors, found })
+    }
+
+    /// The address the editor knows a file by.
+    fn open_uri(&self, key: &str) -> String {
+        let u = path_to_uri(key);
+        if self.docs.contains_key(&u) {
+            return u;
+        }
+        let same = |d: &&String| uri_to_path(d).canonicalize().is_ok_and(|p| driver::display_path(&p) == key);
+        self.docs.keys().find(same).cloned().unwrap_or(u)
+    }
+
+    /// The names of one file and what it imports.
+    fn file_index(&self, uri: &str) -> std::sync::Arc<Index> {
+        if let Some((_, ix)) = self.names.lock().unwrap().as_ref().filter(|x| x.0 == uri) {
+            return ix.clone();
+        }
+        let mut ix = Index::default();
+        if let Some(t) = self.docs.get(uri) {
+            if let Some(c) = self.check_names(uri, t, &self.docs) {
+                ix.add(c);
+            }
+        }
+        let ix = std::sync::Arc::new(ix);
+        *self.names.lock().unwrap() = Some((uri.to_string(), ix.clone()));
+        ix
+    }
+
+    /// The names of the project of `uri`. With `word`, only files that contain it are looked at.
+    fn project_index(&self, uri: &str, docs: &HashMap<String, String>, word: Option<&str>) -> Index {
+        let mut ix = Index::default();
+        let mut texts = self.project_texts(uri);
+        ix.own = texts.iter().map(|t| t.0.clone()).collect();
+        for (u, t) in texts.iter_mut() {
+            if let Some(d) = docs.get(u) {
+                *t = d.clone();
+            }
+            ix.texts.insert(u.clone(), t.clone());
+        }
+        // programs first: checking one covers the files it imports
+        let imports: Vec<String> = texts.iter().flat_map(|(_, t)| t.lines()).filter(|l| l.trim_start().starts_with("import ")).map(|l| l.to_string()).collect();
+        let imported = |u: &str| {
+            let stem = file_name(u);
+            let stem = stem.trim_end_matches(".ffx");
+            imports.iter().any(|l| l.split(|c: char| !(c.is_alphanumeric() || c == '_')).any(|w| w == stem))
+        };
+        let mut todo: Vec<(bool, String, String)> = texts.into_iter().filter(|(u, t)| u == uri || word.map_or(true, |w| t.contains(w))).map(|(u, t)| (u != uri && imported(&u), u, t)).collect();
+        todo.sort_by_key(|x| (x.0, x.1 != uri));
+        let mut seen: HashSet<String> = HashSet::new();
+        let at_once = std::thread::available_parallelism().map_or(2, |n| n.get());
+        while !todo.is_empty() {
+            let now: Vec<_> = todo.drain(..at_once.min(todo.len())).filter(|x| !seen.contains(&x.1)).collect();
+            let done: Vec<Option<Checked>> = std::thread::scope(|sc| {
+                let runs: Vec<_> = now.iter().map(|(_, u, t)| std::thread::Builder::new().stack_size(64 << 20).spawn_scoped(sc, move || self.check_names(u, t, docs))).collect();
+                runs.into_iter().map(|h| h.ok().and_then(|h| h.join().ok()).flatten()).collect()
+            });
+            for c in done.into_iter().flatten() {
+                seen.extend(ix.add(c));
+            }
+        }
+        ix.errors.retain(|e| ix.own.contains(&e.0));
+        ix
     }
 
     /// Lint warnings for an open document, as LSP diagnostics (severity 2).

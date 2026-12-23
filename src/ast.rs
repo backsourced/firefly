@@ -145,6 +145,8 @@ impl Format {
 #[derive(Clone, Debug)]
 pub struct LParam {
     pub name: String,
+    pub line: u32,
+    pub col: u32,
     pub ty: Option<TypeExpr>,
 }
 
@@ -276,6 +278,8 @@ pub struct CatchClause {
 #[derive(Clone, Debug)]
 pub struct GenericParam {
     pub name: String,
+    pub line: u32,
+    pub col: u32,
     /// head name of each bound (`Comparable` for `Comparable<T>`)
     pub bounds: Vec<String>,
     /// the bounds as written: `T extends Number & Comparable<T>` or `T: Shape + Named`
@@ -351,6 +355,8 @@ pub struct FieldNote {
 #[derive(Clone, Debug)]
 pub struct VariantItem {
     pub name: String,
+    pub line: u32,
+    pub col: u32,
     pub json: Option<String>,
     pub fields: Vec<TypeExpr>,
 }

@@ -849,7 +849,7 @@ impl Parser {
         self.expect(Tok::Lt, "'<'")?;
         let mut gs = Vec::new();
         loop {
-            let (name, _, _) = self.expect_ident("a type parameter name")?;
+            let (name, line, col) = self.expect_ident("a type parameter name")?;
             let mut bound_types = Vec::new();
             // `T extends A & B` / `T implements A` (Java style) or `T: A + B`
             let java = matches!(&self.peek().tok, Tok::Ident(w) if w == "extends" || w == "implements");
@@ -869,7 +869,7 @@ impl Parser {
                     _ => String::new(),
                 })
                 .collect();
-            gs.push(GenericParam { name, bounds, bound_types });
+            gs.push(GenericParam { name, line, col, bounds, bound_types });
             if !self.eat(&Tok::Comma) {
                 break;
             }
@@ -973,7 +973,7 @@ impl Parser {
             });
             stmts.splice(0..0, own.collect::<Vec<_>>());
             let gty = TypeExpr { kind: TyKind::Named("__Generator".into(), vec![item]), line, col };
-            let lambda = Expr { kind: ExprKind::Lambda { params: vec![LParam { name: "__g".into(), ty: Some(gty) }], body: LambdaBody::Block(stmts) }, line, col };
+            let lambda = Expr { kind: ExprKind::Lambda { params: vec![LParam { name: "__g".into(), line, col, ty: Some(gty) }], body: LambdaBody::Block(stmts) }, line, col };
             body = Some(vec![Stmt { kind: StmtKind::Return(Some(call_ident("__generator", vec![lambda], line, col))), line, col }]);
         }
         if is_async {
@@ -1063,7 +1063,7 @@ impl Parser {
                 return self.err("unexpected end of file in enum");
             }
             let note = self.parse_json_note()?;
-            let (vname, _, _) = self.expect_ident("variant name")?;
+            let (vname, vline, vcol) = self.expect_ident("variant name")?;
             let json = Self::json_name(note, style, &vname);
             let mut fields = Vec::new();
             if self.eat(&Tok::LParen) {
@@ -1077,7 +1077,7 @@ impl Parser {
                 }
                 self.expect(Tok::RParen, "')'")?;
             }
-            variants.push(VariantItem { name: vname, json, fields });
+            variants.push(VariantItem { name: vname, line: vline, col: vcol, json, fields });
             if !self.eat(&Tok::Comma) {
                 self.eat(&Tok::Semi);
             }
@@ -1900,7 +1900,7 @@ impl Parser {
                     return Ok(mk(PatKind::Wild));
                 }
                 let mut path = vec![name];
-                while self.eat(&Tok::ColonColon) {
+                while self.eat(&Tok::ColonColon) || self.eat(&Tok::Dot) {
                     path.push(self.expect_ident_or_new("a name after '::'")?.0);
                 }
                 if self.eat(&Tok::LParen) {
@@ -2403,7 +2403,7 @@ impl Parser {
                     self.next();
                     self.next();
                     let body = self.parse_lambda_body()?;
-                    return Ok(mk(ExprKind::Lambda { params: vec![LParam { name, ty: None }], body }));
+                    return Ok(mk(ExprKind::Lambda { params: vec![LParam { name, line, col, ty: None }], body }));
                 }
                 if matches!(self.peek_at(1), Tok::Ident(w) if w == "throws") && matches!(self.peek_at(2), Tok::Arrow) {
                     // `x throws -> body`
@@ -2411,7 +2411,7 @@ impl Parser {
                     self.next();
                     self.next();
                     let body = self.parse_lambda_body()?;
-                    let lam = mk(ExprKind::Lambda { params: vec![LParam { name, ty: None }], body });
+                    let lam = mk(ExprKind::Lambda { params: vec![LParam { name, line, col, ty: None }], body });
                     return Ok(throwing_lambda(lam));
                 }
                 if matches!(self.peek_at(1), Tok::Lt) && name.trim_start_matches('_').starts_with(|c: char| c.is_ascii_uppercase()) {
@@ -2475,12 +2475,12 @@ impl Parser {
                             if matches!(self.peek().tok, Tok::Ident(_))
                                 && matches!(self.peek_at(1), Tok::Comma | Tok::RParen)
                             {
-                                let (n, _, _) = self.expect_ident("parameter name")?;
-                                params.push(LParam { name: n, ty: None });
+                                let (n, line, col) = self.expect_ident("parameter name")?;
+                                params.push(LParam { name: n, line, col, ty: None });
                             } else {
                                 let ty = self.parse_type()?;
-                                let (n, _, _) = self.expect_ident("parameter name")?;
-                                params.push(LParam { name: n, ty: Some(ty) });
+                                let (n, line, col) = self.expect_ident("parameter name")?;
+                                params.push(LParam { name: n, line, col, ty: Some(ty) });
                             }
                             if !self.eat(&Tok::Comma) {
                                 break;

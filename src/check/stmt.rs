@@ -252,6 +252,9 @@ impl Checker {
                         return self.check_assign(&fe, op, value, s, out);
                     }
                     if let Some(m) = self.static_in_scope(name) {
+                        if let Some(c) = self.current_class() {
+                            crate::index::member((target.line, target.col), &c, name);
+                        }
                         let id = Expr { kind: ExprKind::Ident(m), line: target.line, col: target.col };
                         return self.check_assign(&id, op, value, s, out);
                     }
@@ -399,6 +402,7 @@ impl Checker {
                 }
             }
             ExprKind::Field(obj, name) => {
+                self.note_static(obj, name, target);
                 if let ExprKind::TypeName(te) = &obj.kind {
                     let Some((g, _)) = self.static_via_type(te, name, target.line, target.col)? else {
                         return err(target.line, target.col, format!("no static field '{name}' here"));
@@ -428,6 +432,9 @@ impl Checker {
                 }
                 if !is_struct {
                     return err(target.line, target.col, format!("type '{}' has no assignable field '{name}'", self.show(&ot)));
+                }
+                if let Ty::Adt(n, _) = &ot {
+                    crate::index::member((target.line, target.col), n, name);
                 }
                 let AdtInfo::Struct { fields, .. } = self.adt_info(&ot)? else { unreachable!() };
                 let Some(i) = fields.iter().position(|f| &f.0 == name) else {
@@ -893,6 +900,7 @@ impl Checker {
             }
             PatKind::Ident(name) => match self.unit_variant_of(name, ty) {
                 Some((en, vi)) => {
+                    crate::index::member((line, col), &en, name);
                     let aty = self.fresh_adt(&en);
                     if !self.try_unify(&aty, ty) {
                         return mismatch(self, "variant");
@@ -949,6 +957,9 @@ impl Checker {
                     }
                     _ => return err(line, col, "variant patterns have the form Variant(..) or Enum::Variant(..)"),
                 };
+                if let Some(v) = path.last() {
+                    crate::index::member_after((line, col), &en, v);
+                }
                 let aty = self.fresh_adt(&en);
                 if !self.try_unify(&aty, ty) {
                     return mismatch(self, "variant");
