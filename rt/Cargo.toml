@@ -9,6 +9,7 @@ crate-type = ["rlib", "staticlib"]
 
 # == gui: desktop window backend (pure Rust; X11/Wayland libraries are loaded at run time) ==
 [dependencies]
+memchr = "2"
 fontdue = { version = "0.9", default-features = false, features = ["std"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

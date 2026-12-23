@@ -463,16 +463,26 @@ static size_t find_sub(const u8 *h, size_t hn, const u8 *nd, size_t nn, size_t f
 
 /* ------------------------------------------------------------ runtime API */
 
-i64 firefly_str_concat(i64 a, i64 b) {
+static i64 joined(const i64 *parts, int k) {
     ff_gc_poll();
-    size_t x, y;
-    const u8 *pa = ff_bytes(a, &x), *pb = ff_bytes(b, &y);
-    char *p = ff_alloc(8 + x + y, 0);
-    *(i64 *)p = (i64)(x + y);
-    memcpy(p + 8, pa, x);
-    memcpy(p + 8 + x, pb, y);
+    size_t n = 0, x;
+    for (int i = 0; i < k; i++) {
+        ff_bytes(parts[i], &x);
+        n += x;
+    }
+    char *p = ff_alloc(8 + n, 0);
+    *(i64 *)p = (i64)n;
+    char *to = p + 8;
+    for (int i = 0; i < k; i++) {
+        const u8 *b = ff_bytes(parts[i], &x);
+        memcpy(to, b, x);
+        to += x;
+    }
     return W(p);
 }
+i64 firefly_str_concat(i64 a, i64 b) { return joined((i64[]){a, b}, 2); }
+i64 firefly_str_concat3(i64 a, i64 b, i64 c) { return joined((i64[]){a, b, c}, 3); }
+i64 firefly_str_concat4(i64 a, i64 b, i64 c, i64 d) { return joined((i64[]){a, b, c, d}, 4); }
 i64 firefly_str_eq(i64 a, i64 b) {
     size_t x, y;
     const u8 *pa = ff_bytes(a, &x), *pb = ff_bytes(b, &y);

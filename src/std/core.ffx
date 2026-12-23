@@ -452,12 +452,13 @@ impl string[] {
 impl<K, V> Map<K, V> {
     bool is_empty(self) { return self.len() == 0 }
     Option<V> find(self, K k) {
-        if self.has(k) { return Some(self.get(k)) }
-        return None
+        int e = self.__find(k)
+        if e < 0 { return None }
+        return Some(self.__at(e))
     }
     V get_or(self, K k, V fallback) {
-        if self.has(k) { return self.get(k) }
-        return fallback
+        int e = self.__find(k)
+        return if e < 0 { fallback } else { self.__at(e) }
     }
     List<(K, V)> items(self) {
         List<(K, V)> out = List<(K, V)>()

@@ -718,6 +718,7 @@ dependencies = [
  "image",
  "libc",
  "libloading",
+ "memchr",
  "mio",
  "regex",
  "ring",

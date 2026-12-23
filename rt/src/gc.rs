@@ -552,6 +552,17 @@ unsafe fn zero(p: usize, n: usize) {
     }
 }
 
+/// Ask the processor to fetch the memory at `a`, without waiting for it.
+#[inline(always)]
+fn prefetch(a: usize) {
+    unsafe {
+        #[cfg(target_arch = "x86_64")]
+        std::arch::x86_64::_mm_prefetch(a as *const i8, std::arch::x86_64::_MM_HINT_T0);
+        #[cfg(target_arch = "aarch64")]
+        std::arch::asm!("prfm pldl1keep, [{}]", in(reg) a, options(nostack, readonly, preserves_flags));
+    }
+}
+
 /// Take a free object from an owned block (no lock); 0 if the block is full.
 #[inline(always)]
 unsafe fn take(b: *mut Block, scan: bool) -> usize {
@@ -983,7 +994,24 @@ impl Heap {
     fn mark(&mut self, budget: usize, deadline: Option<Instant>) -> bool {
         let mut done = 0usize;
         let mut since_check = 0usize;
-        while let Some((start, len)) = self.gray.pop() {
+        // Objects wait here for a few turns while the processor fetches them from memory: most
+        // of the time of marking is waiting for objects that are not in the cache.
+        const AHEAD: usize = 8;
+        let mut queue = [(0usize, 0usize); AHEAD];
+        let (mut head, mut n) = (0usize, 0usize);
+        loop {
+            while n < AHEAD {
+                let Some(x) = self.gray.pop() else { break };
+                prefetch(x.0);
+                queue[(head + n) % AHEAD] = x;
+                n += 1;
+            }
+            if n == 0 {
+                break;
+            }
+            let (start, len) = queue[head];
+            head = (head + 1) % AHEAD;
+            n -= 1;
             let piece = len.min(SCAN_PIECE);
             if len > piece {
                 self.gray.push((start + piece, len - piece));
@@ -991,12 +1019,12 @@ impl Heap {
             self.scan_range(start, start + piece);
             done += piece;
             self.scanned += piece;
-            // a scanned word costs up to a cache miss or two: look at the clock every ~2 KiB
-            since_check += piece + 256;
+            // a scanned object costs up to a cache miss or two: look at the clock about every 10 us
+            since_check += piece + 64;
             if done >= budget {
                 break;
             }
-            if since_check >= 2048 {
+            if since_check >= 8192 {
                 since_check = 0;
                 if let Some(d) = deadline {
                     if Instant::now() >= d {
@@ -1004,6 +1032,9 @@ impl Heap {
                     }
                 }
             }
+        }
+        for k in 0..n {
+            self.gray.push(queue[(head + k) % AHEAD]);
         }
         self.gray.is_empty()
     }
@@ -1310,11 +1341,8 @@ impl Heap {
 #[cold]
 #[inline(never)]
 fn wb_slow(slot: usize) {
-    if no_barrier() {
-        return;
-    }
     let old = unsafe { std::ptr::read_volatile(slot as *const usize) };
-    if !(0x10000..ADDR_LIMIT).contains(&old) {
+    if !(0x10000..ADDR_LIMIT).contains(&old) || no_barrier() {
         return;
     }
     if buffered() {

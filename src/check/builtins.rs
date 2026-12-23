@@ -107,6 +107,8 @@ pub const TABLE: &[Entry] = &[
     // maps
     ("has", "firefly_map_has", "M<A,B>,A->b", false, true),
     ("get", "firefly_map_get", "M<A,B>,A->B", true, true),
+    ("__find", "firefly_map_find", "M<A,B>,A->i", false, true),
+    ("__at", "firefly_map_at", "M<A,B>,i->B", false, true),
     ("set", "firefly_map_set", "M<A,B>,A,B->v", false, true),
     ("remove", "firefly_map_remove", "M<A,B>,A->b", false, true),
     ("clear", "firefly_map_clear", "M<A,B>->v", false, true),
@@ -133,6 +135,9 @@ pub const TABLE: &[Entry] = &[
     ("__gc_set_mode", "firefly_gc_set_mode", "i->b", false, false),
     ("__gc_set_pause_target_us", "firefly_gc_set_pause_target_us", "i->v", false, false),
     // == section: net/json/db ==
+    ("__json_tree", "firefly_json_tree", "s->A", false, false),
+    ("__json_text", "firefly_json_text", "A,i->s", false, false),
+    ("__json_native", "firefly_json_native", "->b", false, false),
     ("__json_parse", "firefly_json_parse", "s,L<s>->L<i>", false, false),
     ("__json_error", "firefly_json_error", "->s", false, false),
     ("__json_quote", "firefly_json_quote", "s->s", false, false),

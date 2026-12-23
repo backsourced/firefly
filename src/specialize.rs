@@ -18,6 +18,48 @@ use std::collections::HashMap;
 const MAX_STMTS: usize = 120;
 const MAX_COPIES: usize = 4000;
 
+/// `a + b + c + d` on texts, and `"{a} and {b}"`: one join of all the parts instead of a new text
+/// for every `+`.
+pub fn join_texts(prog: &mut Program) {
+    fn parts(e: TExpr, out: &mut Vec<TExpr>) {
+        match e.kind {
+            TK::Intr(Intr::Rt("firefly_str_concat", _), args) => args.into_iter().for_each(|a| parts(a, out)),
+            _ => out.push(e),
+        }
+    }
+    for f in &mut prog.funcs {
+        stmts_mut(&mut f.body, &mut |e| {
+            let is_join = |e: &TExpr| matches!(e.kind, TK::Intr(Intr::Rt("firefly_str_concat", _), _));
+            if !is_join(e) || !kids(e).into_iter().any(is_join) {
+                return;
+            }
+            let (ty, line) = (e.ty.clone(), e.line);
+            let mut ps = Vec::new();
+            parts(std::mem::replace(e, TExpr { kind: TK::Unit, ty: Ty::Void, line }), &mut ps);
+            let join = |ps: Vec<TExpr>| {
+                let name = match ps.len() {
+                    2 => "firefly_str_concat",
+                    3 => "firefly_str_concat3",
+                    _ => "firefly_str_concat4",
+                };
+                TExpr { kind: TK::Intr(Intr::Rt(name, false), ps), ty: ty.clone(), line }
+            };
+            // four at a time, from the left, so that they are worked out in order
+            let mut rest = ps.into_iter();
+            let mut acc = join(rest.by_ref().take(4).collect());
+            loop {
+                let mut next: Vec<TExpr> = rest.by_ref().take(3).collect();
+                if next.is_empty() {
+                    break;
+                }
+                next.insert(0, acc);
+                acc = join(next);
+            }
+            *e = acc;
+        });
+    }
+}
+
 pub fn specialize(prog: &mut Program) {
     if std::env::var_os("FIREFLY_NO_SPECIALIZE").is_some() {
         return;

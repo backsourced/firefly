@@ -5,6 +5,7 @@
 //     Json doc = json_parse(text)?
 //     print(doc["users"][0]["name"].as_str(), doc.pretty())
 
+// (rt/src/json.rs builds and reads these values itself: the order of the variants matters.)
 enum Json { JNull, JBool(bool), JInt(int), JFloat(float), JStr(string), JArr(List<Json>), JObj(Map<string, Json>) }
 
 Json __json_from_int(int v) { return JInt(v) }
@@ -68,6 +69,11 @@ Json __json_build(__JsonTape t) {
 
 /// Parses JSON text. Errors name the line and column.
 Result<Json, string> json_parse(string text) {
+    if __json_native() {
+        Json j = __json_tree(text)
+        if __is_null(j) { return Err(__json_error()) }
+        return Ok(j)
+    }
     List<string> strs = List<string>()
     List<int> tape = __json_parse(text, strs)
     if tape.len() == 0 { return Err(__json_error()) }
@@ -243,12 +249,14 @@ impl Json {
 
     /// Compact JSON text.
     string to_string(self) {
+        if __json_native() { return __json_text(self, 0) }
         List<string> out = List<string>()
         __json_write(self, out, 0, 0, List<string>())
         return concat_all(out)
     }
     /// Indented JSON text (2 spaces).
     string pretty(self) {
+        if __json_native() { return __json_text(self, 2) }
         List<string> out = List<string>()
         __json_write(self, out, 2, 0, List<string>())
         return concat_all(out)

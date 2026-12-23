@@ -171,7 +171,7 @@ fn is_ptr(t: &Ty) -> bool {
 /// Runtime functions whose `i64` result is never a heap pointer.
 const RT_NUMERIC: &[&str] = &[
     "firefly_str_len", "firefly_str_byte_len", "firefly_str_byte_at", "firefly_str_starts_with", "firefly_str_ends_with", "firefly_str_eq", "firefly_str_cmp", "firefly_str_find", "firefly_str_code", "firefly_str_is_int",
-    "firefly_str_to_int", "firefly_str_is_float", "firefly_map_len", "firefly_map_has", "firefly_map_remove",
+    "firefly_str_to_int", "firefly_str_is_float", "firefly_map_len", "firefly_map_has", "firefly_map_find", "firefly_map_remove",
     "firefly_is_instance", "firefly_ipow", "firefly_heap_bytes", "firefly_args_count", "firefly_now_ms",
     "firefly_unix_time_ms", "firefly_cpu_count", "firefly_thread_current", "firefly_write_file", "firefly_file_exists",
     "firefly_sum_i", "firefly_dot_i", "firefly_load8",
@@ -268,7 +268,7 @@ const NO_GC: &[&str] = &[
     "ff_urem", "ff_f2i", "ff_f2u", "ff_smin", "ff_smax", "ff_umin", "ff_umax", "ff_clamp", "ff_iabs", "ff_fmin", "ff_fmax",
     "INT64_C", "UNLIKELY", "FF_POLL", "FF_WB", "fmod", "pow", "sqrt", "floor", "ceil", "firefly_str_len", "firefly_str_byte_len", "firefly_str_byte_at", "firefly_str_starts_with", "firefly_str_ends_with", "firefly_str_eq", "firefly_str_cmp",
     "firefly_str_find", "firefly_str_code", "firefly_str_is_int", "firefly_str_to_int", "firefly_str_is_float",
-    "firefly_str_to_float", "firefly_map_len", "firefly_map_has", "firefly_map_get", "firefly_map_remove",
+    "firefly_str_to_float", "firefly_map_len", "firefly_map_has", "firefly_map_get", "firefly_map_find", "firefly_map_at", "firefly_map_remove",
     "firefly_list_pop", "firefly_list_remove", "firefly_list_clear", "firefly_is_instance", "firefly_class_cast",
     "firefly_sum_i", "firefly_sum_f", "firefly_dot_i", "firefly_dot_f", "firefly_ipow", "firefly_gc_add_root",
     "firefly_heap_bytes", "firefly_now_ms", "firefly_unix_time_ms", "firefly_clock", "firefly_rand", "firefly_seed",

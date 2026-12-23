@@ -1432,6 +1432,7 @@ fn check_program_with(mut prog: Program_, prior: Option<&[(String, Ty)]>, rs: Op
     prog.vl = crate::vlayout::Layout::new(&prog.adts, &ck.values);
     crate::faults::outline(&mut prog);
     crate::specialize::specialize(&mut prog);
+    crate::specialize::join_texts(&mut prog);
     crate::gpromote::promote(&mut prog);
     crate::bce::optimize(&mut prog);
     Ok((prog, names))

@@ -12,7 +12,7 @@ use crate::gc::{alloc, alloc_elems, free_now, store_ptr, wb};
 use crate::sys::rt_error;
 use crate::text::bytes;
 use crate::thread::multi;
-use std::sync::atomic::{AtomicU32, Ordering::*};
+use std::sync::atomic::{AtomicI64, AtomicU32, AtomicU64, Ordering::*};
 
 #[inline]
 unsafe fn rd(p: i64, word: usize) -> i64 {
@@ -108,21 +108,31 @@ fn idiv(line: i64, x: i64, y: i64) -> i64 {
 
 // ------------------------------------------------------------------ maps
 
+/// Entries are stored in the order they were added: `[key, value]` pairs in `ents`. `idx` is an
+/// open-addressing table of `hash tag << 32 | entry + 1` (0 = empty, `GONE` = removed), so a
+/// lookup reads an entry only when 32 bits of the hash agree.
 #[repr(C)]
 struct MapObj {
     len: i64,
     used: i64,
     cap_e: i64,
     cap_i: i64,
-    keys: i64,
-    vals: i64,
-    live: i64,
+    ents: i64,
+    /// one byte per entry, nonzero = removed; 0 until something is removed
+    dead: i64,
     idx: i64,
     kind: i64, // 0 = compare keys as 64-bit values, 1 = strings by content, 2 | (n << 8) = n-byte boxed values bytewise
     kptr: i64,
     vptr: i64,
+    /// the entry found last: `m[k] = m[k] + 1` and loops over the map need no search
+    last: AtomicI64,
     busy: AtomicU32, // see `Writing`
 }
+
+/// A map of up to this many entries has no `idx`: comparing them all is as fast, and most maps
+/// (the fields of an object, the headers of a request) are small.
+const SMALL_MAP: i64 = 8;
+const GONE: u64 = 0xffff_ffff;
 
 // ------------------------------------------------- misuse from several threads
 
@@ -172,11 +182,60 @@ unsafe fn check_map_read(mp: i64) {
     }
 }
 
-fn splitmix(mut x: u64) -> u64 {
-    x = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    x ^ (x >> 31)
+/// Random, chosen when the program makes its first map: whoever picks the keys (say, the fields
+/// of a web request) cannot make them all collide. The order of a map does not depend on it.
+static SEED: AtomicU64 = AtomicU64::new(0);
+
+#[cold]
+fn new_seed() -> u64 {
+    use std::hash::{BuildHasher, Hasher};
+    let s = std::collections::hash_map::RandomState::new().build_hasher().finish() | 1;
+    // two threads can get here at once: the first one wins
+    match SEED.compare_exchange(0, s, Relaxed, Relaxed) {
+        Ok(_) => s,
+        Err(first) => first,
+    }
+}
+
+#[inline(always)]
+fn seed() -> u64 {
+    match SEED.load(Relaxed) {
+        0 => new_seed(),
+        s => s,
+    }
+}
+
+/// Both halves of the 128-bit product, folded together.
+#[inline(always)]
+fn fold(a: u64, b: u64) -> u64 {
+    let p = a as u128 * b as u128;
+    p as u64 ^ (p >> 64) as u64
+}
+
+const K0: u64 = 0x9E37_79B9_7F4A_7C15;
+const K1: u64 = 0xD1B5_4A32_D192_ED03;
+
+#[inline]
+fn hash_bytes(b: &[u8]) -> u64 {
+    let word = |i: usize| unsafe { (b.as_ptr().add(i) as *const u64).read_unaligned() };
+    let n = b.len();
+    let mut h = seed() ^ (n as u64).wrapping_mul(K0);
+    if n >= 8 {
+        let mut i = 0;
+        while i + 8 < n {
+            h = fold(h ^ word(i), K1);
+            i += 8;
+        }
+        // the last eight bytes, which may overlap the ones before
+        h = fold(h ^ word(n - 8), K1);
+    } else {
+        let mut w = 0u64;
+        for &x in b {
+            w = w << 8 | x as u64;
+        }
+        h = fold(h ^ w, K1);
+    }
+    fold(h, K0)
 }
 
 /// The bytes of a boxed value-type key (map kind 2, see the compiler's vlayout.rs).
@@ -184,27 +243,16 @@ fn value_key(kind: i64, k: i64) -> &'static [u8] {
     unsafe { std::slice::from_raw_parts(k as *const u8, (kind >> 8) as usize) }
 }
 
+#[inline]
 fn hash_key(kind: i64, k: i64) -> u64 {
-    if kind & 0xff == 2 {
-        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-        for &b in value_key(kind, k) {
-            h ^= b as u64;
-            h = h.wrapping_mul(0x100_0000_01b3);
-        }
-        return splitmix(h);
-    }
-    if kind == 1 {
-        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-        for &b in bytes(k) {
-            h ^= b as u64;
-            h = h.wrapping_mul(0x100_0000_01b3);
-        }
-        splitmix(h)
-    } else {
-        splitmix(k as u64)
+    match kind & 0xff {
+        0 => fold(k as u64 ^ seed(), K0).wrapping_mul(K1).rotate_left(32),
+        1 => hash_bytes(bytes(k)),
+        _ => hash_bytes(value_key(kind, k)),
     }
 }
 
+#[inline]
 fn keys_eq(kind: i64, a: i64, b: i64) -> bool {
     if kind & 0xff == 2 {
         return value_key(kind, a) == value_key(kind, b);
@@ -221,75 +269,185 @@ unsafe fn m(p: i64) -> &'static mut MapObj {
 }
 
 unsafe fn map_alloc_tables(mo: &mut MapObj, cap_e: i64) {
+    if cap_e >= GONE as i64 {
+        rt_error(0, "a map cannot hold more than 4 billion entries");
+    }
     mo.cap_e = cap_e;
-    mo.cap_i = ((cap_e * 2) as u64).next_power_of_two() as i64;
-    let keys = alloc(cap_e as usize * 8, mo.kptr != 0) as i64;
-    let vals = alloc(cap_e as usize * 8, mo.vptr != 0) as i64;
-    let live = alloc(cap_e as usize, false) as i64;
-    let idx = alloc(mo.cap_i as usize * 8, false) as i64;
+    let ents = if cap_e == 0 { 0 } else { alloc(cap_e as usize * 16, mo.kptr != 0 || mo.vptr != 0) as i64 };
+    let idx = if cap_e <= SMALL_MAP {
+        mo.cap_i = 0;
+        0
+    } else {
+        mo.cap_i = ((cap_e * 2) as u64).next_power_of_two() as i64;
+        alloc(mo.cap_i as usize * 8, false) as i64
+    };
     // the old tables (map_clear) may only be reachable from here: the barrier logs them
-    store_ptr(&mut mo.keys, keys);
-    store_ptr(&mut mo.vals, vals);
-    store_ptr(&mut mo.live, live);
+    store_ptr(&mut mo.ents, ents);
+    store_ptr(&mut mo.dead, 0);
     store_ptr(&mut mo.idx, idx);
     mo.used = 0;
+    mo.last.store(0, Relaxed);
 }
 
-unsafe fn map_find(mo: &MapObj, key: i64) -> Option<usize> {
+#[inline(always)]
+unsafe fn key_at(mo: &MapObj, e: usize) -> *mut i64 {
+    (mo.ents as *mut i64).add(2 * e)
+}
+
+#[inline(always)]
+unsafe fn val_at(mo: &MapObj, e: usize) -> *mut i64 {
+    (mo.ents as *mut i64).add(2 * e + 1)
+}
+
+#[inline(always)]
+unsafe fn is_dead(mo: &MapObj, e: usize) -> bool {
+    mo.dead != 0 && *(mo.dead as *const u8).add(e) != 0
+}
+
+/// The entry for `key` in a map without `idx`.
+#[inline]
+unsafe fn map_scan(mo: &MapObj, key: i64) -> Option<usize> {
+    (0..mo.used as usize).find(|&e| !is_dead(mo, e) && keys_eq(mo.kind, *key_at(mo, e), key))
+}
+
+/// The hash of `key`, or 0 when the map does not need it.
+#[inline(always)]
+fn hash_for(mo: &MapObj, key: i64) -> u64 {
+    if mo.idx == 0 {
+        0
+    } else {
+        hash_key(mo.kind, key)
+    }
+}
+
+/// The place in `idx` of the entry for `key`, given its hash.
+#[inline]
+unsafe fn map_slot(mo: &MapObj, key: i64, h: u64) -> Option<usize> {
     let mask = (mo.cap_i - 1) as usize;
-    let mut i = hash_key(mo.kind, key) as usize & mask;
+    let mut i = h as usize & mask;
     loop {
-        let e = *(mo.idx as *const i64).add(i);
+        let e = *(mo.idx as *const u64).add(i);
         if e == 0 {
             return None;
         }
-        let ei = (e - 1) as usize;
-        if *(mo.live as *const u8).add(ei) != 0 && keys_eq(mo.kind, *(mo.keys as *const i64).add(ei), key) {
-            return Some(ei);
+        if (e ^ h) >> 32 == 0 && e & GONE != GONE && keys_eq(mo.kind, *key_at(mo, (e & GONE) as usize - 1), key) {
+            return Some(i);
         }
         i = (i + 1) & mask;
     }
 }
 
-unsafe fn map_index_entry(mo: &mut MapObj, ei: usize) {
+/// The entry for `key`, if it is the one found last or the one after it.
+#[inline(always)]
+unsafe fn map_recent(mo: &MapObj, key: i64) -> Option<usize> {
+    if mo.kind & 0xff == 2 {
+        return None; // boxed keys: each lookup makes its own box
+    }
+    let e = mo.last.load(Relaxed) as usize;
+    let used = mo.used as usize;
+    if e < used && *key_at(mo, e) == key && !is_dead(mo, e) {
+        return Some(e);
+    }
+    if e + 1 < used && *key_at(mo, e + 1) == key && !is_dead(mo, e + 1) {
+        mo.last.store(e as i64 + 1, Relaxed);
+        return Some(e + 1);
+    }
+    None
+}
+
+#[inline]
+unsafe fn map_find(mo: &MapObj, key: i64) -> Option<usize> {
+    if let Some(e) = map_recent(mo, key) {
+        return Some(e);
+    }
+    map_find_hash(mo, key, hash_for(mo, key))
+}
+
+#[inline]
+unsafe fn map_find_hash(mo: &MapObj, key: i64, h: u64) -> Option<usize> {
+    let e = if mo.idx == 0 {
+        map_scan(mo, key)?
+    } else {
+        (*(mo.idx as *const u64).add(map_slot(mo, key, h)?) & GONE) as usize - 1
+    };
+    if !multi() {
+        // (with several threads this write would make readers slow each other down)
+        mo.last.store(e as i64, Relaxed);
+    }
+    Some(e)
+}
+
+unsafe fn map_index_entry(mo: &mut MapObj, ei: usize, h: u64) {
     let mask = (mo.cap_i - 1) as usize;
-    let key = *(mo.keys as *const i64).add(ei);
-    let mut i = hash_key(mo.kind, key) as usize & mask;
-    while *(mo.idx as *const i64).add(i) != 0 {
+    let mut i = h as usize & mask;
+    while *(mo.idx as *const u64).add(i) != 0 {
         i = (i + 1) & mask;
     }
-    *(mo.idx as *mut i64).add(i) = ei as i64 + 1;
+    *(mo.idx as *mut u64).add(i) = h >> 32 << 32 | (ei as u64 + 1);
+}
+
+/// Every (key, value) of a map that nothing changes meanwhile, in order.
+pub fn map_each(mp: i64, mut f: impl FnMut(i64, i64)) {
+    unsafe {
+        check_map_read(mp);
+        let mo = m(mp);
+        for e in 0..mo.used as usize {
+            if !is_dead(mo, e) {
+                f(*key_at(mo, e), *val_at(mo, e));
+            }
+        }
+    }
+}
+
+/// The keys (`which` = 0) or values (1) as a list.
+unsafe fn map_column(mp: i64, which: usize) -> i64 {
+    check_map_read(mp);
+    let l = firefly_list_new(if which == 0 { m(mp).kptr } else { m(mp).vptr });
+    list_reserve(l, m(mp).len);
+    let mo = m(mp);
+    let to = rd(l, 2) as *mut i64;
+    let mut n = 0;
+    for e in 0..mo.used as usize {
+        if !is_dead(mo, e) {
+            *to.add(n) = *key_at(mo, e).add(which);
+            n += 1;
+        }
+    }
+    wr(l, 0, n as i64);
+    l
 }
 
 unsafe fn map_rebuild(mp: i64, new_cap: i64) {
-    let (old_keys, old_vals, old_live, old_used) = {
+    let (old_ents, old_dead, old_idx, old_used) = {
         let mo = m(mp);
-        (mo.keys, mo.vals, mo.live, mo.used)
+        (mo.ents, mo.dead, mo.idx, mo.used)
     };
     // the old tables stay referenced from this frame while we allocate
-    let mut tmp = MapObj { ..std::ptr::read(m(mp)) };
+    let mut tmp = std::ptr::read(m(mp));
     map_alloc_tables(&mut tmp, new_cap);
     let mut n = 0usize;
     for e in 0..old_used as usize {
-        if *(old_live as *const u8).add(e) != 0 {
-            *(tmp.keys as *mut i64).add(n) = *(old_keys as *const i64).add(e);
-            *(tmp.vals as *mut i64).add(n) = *(old_vals as *const i64).add(e);
-            *(tmp.live as *mut u8).add(n) = 1;
+        if !is_dead(m(mp), e) {
+            let from = (old_ents as *const i64).add(2 * e);
+            *key_at(&tmp, n) = *from;
+            *val_at(&tmp, n) = *from.add(1);
+            if tmp.idx != 0 {
+                let h = hash_key(tmp.kind, *from);
+                map_index_entry(&mut tmp, n, h);
+            }
             n += 1;
         }
     }
     tmp.used = n as i64;
-    for e in 0..n {
-        map_index_entry(&mut tmp, e);
-    }
     // the old tables were copied into new (unscanned) ones: log them for the marker
     let mo = m(mp);
-    wb(&mo.keys);
-    wb(&mo.vals);
-    wb(&mo.live);
+    wb(&mo.ents);
+    wb(&mo.dead);
     wb(&mo.idx);
     std::ptr::write(m(mp), tmp);
-    std::hint::black_box((old_keys, old_vals, old_live));
+    free_now(old_ents as usize);
+    free_now(old_idx as usize);
+    std::hint::black_box((old_ents, old_dead, old_idx));
 }
 
 #[inline(always)]
@@ -611,7 +769,7 @@ crate::rt_functions! { table_coll;
             mo.kptr = kptr;
             mo.vptr = vptr;
             mo.len = 0;
-            map_alloc_tables(mo, 8);
+            map_alloc_tables(mo, 0);
         }
         p
     }
@@ -628,46 +786,75 @@ crate::rt_functions! { table_coll;
         unsafe {
             check_map_read(mp);
             match map_find(m(mp), key) {
-                Some(e) => *(m(mp).vals as *const i64).add(e),
+                Some(e) => *val_at(m(mp), e),
                 None => rt_error(line, "key not found in map"),
             }
         }
     }
+    // the entry number for a key, or -1; good until the map changes
+    fn firefly_map_find(mp: i64, key: i64) -> i64 {
+        unsafe {
+            check_map_read(mp);
+            map_find(m(mp), key).map_or(-1, |e| e as i64)
+        }
+    }
+    fn firefly_map_at(mp: i64, e: i64) -> i64 {
+        unsafe { *val_at(m(mp), e as usize) }
+    }
     fn firefly_map_set(mp: i64, key: i64, val: i64) {
         unsafe {
             let _w = Writing::map(mp);
-            if let Some(e) = map_find(m(mp), key) {
-                store_ptr((m(mp).vals as *mut i64).add(e), val);
+            if let Some(e) = map_recent(m(mp), key) {
+                store_ptr(val_at(m(mp), e), val);
+                return;
+            }
+            let mut h = hash_for(m(mp), key);
+            if let Some(e) = map_find_hash(m(mp), key, h) {
+                store_ptr(val_at(m(mp), e), val);
                 return;
             }
             if m(mp).used == m(mp).cap_e {
                 let cap = m(mp).cap_e;
-                let ncap = if m(mp).len * 2 > cap { cap * 2 } else { cap };
+                let ncap = if m(mp).len * 2 > cap { cap * 2 } else { cap.max(4) };
                 map_rebuild(mp, ncap);
+                h = hash_for(m(mp), key);
             }
             let mo = m(mp);
             let e = mo.used as usize;
-            *(mo.keys as *mut i64).add(e) = key;
-            *(mo.vals as *mut i64).add(e) = val;
-            *(mo.live as *mut u8).add(e) = 1;
+            *key_at(mo, e) = key;
+            *val_at(mo, e) = val;
             mo.used += 1;
             mo.len += 1;
-            map_index_entry(mo, e);
+            if mo.idx != 0 {
+                map_index_entry(mo, e, h);
+            }
         }
     }
     fn firefly_map_remove(mp: i64, key: i64) -> i64 {
         unsafe {
             let _w = Writing::map(mp);
-            match map_find(m(mp), key) {
-                Some(e) => {
-                    let mo = m(mp);
-                    *(mo.live as *mut u8).add(e) = 0;
-                    store_ptr((mo.vals as *mut i64).add(e), 0);
-                    mo.len -= 1;
-                    1
-                }
-                None => 0,
+            let mo = m(mp);
+            let e = if mo.idx == 0 {
+                let Some(e) = map_scan(mo, key) else { return 0 };
+                e
+            } else {
+                let Some(i) = map_slot(mo, key, hash_key(mo.kind, key)) else { return 0 };
+                let slot = (mo.idx as *mut u64).add(i);
+                let e = (*slot & GONE) as usize - 1;
+                *slot |= GONE;
+                e
+            };
+            if mo.dead == 0 {
+                let d = alloc(mo.cap_e as usize, false) as i64;
+                store_ptr(&mut mo.dead, d);
             }
+            *(mo.dead as *mut u8).add(e) = 1;
+            if mo.kptr != 0 {
+                store_ptr(key_at(mo, e), 0);
+            }
+            store_ptr(val_at(mo, e), 0);
+            mo.len -= 1;
+            1
         }
     }
     fn firefly_map_clear(mp: i64) {
@@ -675,29 +862,13 @@ crate::rt_functions! { table_coll;
             let _w = Writing::map(mp);
             let mo = m(mp);
             mo.len = 0;
-            map_alloc_tables(mo, 8);
+            map_alloc_tables(mo, 0);
         }
     }
     fn firefly_map_keys(mp: i64) -> i64 {
-        unsafe {
-            let l = firefly_list_new(m(mp).kptr);
-            for e in 0..m(mp).used as usize {
-                if *(m(mp).live as *const u8).add(e) != 0 {
-                    firefly_list_push(l, *(m(mp).keys as *const i64).add(e));
-                }
-            }
-            l
-        }
+        unsafe { map_column(mp, 0) }
     }
     fn firefly_map_values(mp: i64) -> i64 {
-        unsafe {
-            let l = firefly_list_new(m(mp).vptr);
-            for e in 0..m(mp).used as usize {
-                if *(m(mp).live as *const u8).add(e) != 0 {
-                    firefly_list_push(l, *(m(mp).vals as *const i64).add(e));
-                }
-            }
-            l
-        }
+        unsafe { map_column(mp, 1) }
     }
 }

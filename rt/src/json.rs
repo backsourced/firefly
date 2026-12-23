@@ -1,13 +1,14 @@
 //! JSON support for `std/json.ffx`, plus small text helpers used by the web libraries
 //! (fast concatenation of many pieces, HTML escaping, URL decoding).
 //!
-//! Parsing produces a flat "tape" (a list of ints) and a list of strings, which the Firefly
-//! side turns into a `Json` tree in one linear pass:
-//!   0 null | 1 false | 2 true | 3 int, value | 4 float, bits | 5 string, index
-//!   6 array, count, items... | 7 object, count, (key index, value)...
+//! A `Json` value is an ordinary Firefly enum value: `[variant, payload]`, with the variants
+//! numbered as declared in `std/json.ffx` (see `node`). Parsing builds them directly and writing
+//! walks them, without going through Firefly code. (The C runtime for WebAssembly and other
+//! targets has a parser of its own that the Firefly code in `std/json.ffx` finishes.)
 //! Pure Rust, no OS calls: works on every target.
 
-use crate::coll::{firefly_list_new, firefly_list_push};
+use crate::gc::alloc;
+use crate::coll::{firefly_list_new, firefly_list_push, firefly_map_new, firefly_map_set, map_each};
 use crate::text::{bytes, mk_str, mk_string};
 use std::cell::RefCell;
 
@@ -15,12 +16,31 @@ thread_local! {
     static JSON_ERR: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
+const NULL: i64 = 0;
+const BOOL: i64 = 1;
+const INT: i64 = 2;
+const FLOAT: i64 = 3;
+const STR: i64 = 4;
+const ARR: i64 = 5;
+const OBJ: i64 = 6;
+
+fn node(variant: i64, payload: i64) -> i64 {
+    let p = alloc(16, variant >= STR) as *mut i64;
+    unsafe {
+        *p = variant;
+        *p.add(1) = payload;
+    }
+    p as i64
+}
+
+/// Lives on the stack while parsing, where the collector sees the texts in `keys`. The values
+/// under construction are in the frames of `value`.
 struct Parser<'a> {
     s: &'a [u8],
     i: usize,
-    tape: Vec<i64>,
-    strs: Vec<Vec<u8>>,
     depth: usize,
+    /// recent object keys: the objects of a list mostly have the same ones
+    keys: [i64; 64],
 }
 
 const MAX_DEPTH: usize = 2000;
@@ -59,37 +79,31 @@ impl<'a> Parser<'a> {
             }
         }
     }
-    fn value(&mut self) -> Result<(), String> {
+    fn value(&mut self) -> Result<i64, String> {
         self.ws();
         let Some(&c) = self.s.get(self.i) else {
             return self.fail(self.i, "unexpected end of input, expected a value");
         };
         match c {
-            b'n' => self.lit(b"null", 0),
-            b't' => self.lit(b"true", 2),
-            b'f' => self.lit(b"false", 1),
+            b'n' => self.lit(b"null", NULL, 0),
+            b't' => self.lit(b"true", BOOL, 1),
+            b'f' => self.lit(b"false", BOOL, 0),
             b'"' => {
-                let s = self.string()?;
-                self.tape.push(5);
-                self.tape.push(self.strs.len() as i64);
-                self.strs.push(s);
-                Ok(())
+                let s = self.string(false)?;
+                Ok(node(STR, s))
             }
             b'-' | b'0'..=b'9' => self.number(),
             b'[' => {
                 self.enter()?;
                 self.i += 1;
-                self.tape.push(6);
-                let at = self.tape.len();
-                self.tape.push(0);
-                let mut n = 0;
+                let list = firefly_list_new(1);
                 self.ws();
                 if self.s.get(self.i) == Some(&b']') {
                     self.i += 1;
                 } else {
                     loop {
-                        self.value()?;
-                        n += 1;
+                        let v = self.value()?;
+                        firefly_list_push(list, v);
                         self.ws();
                         match self.s.get(self.i) {
                             Some(b',') => self.i += 1,
@@ -101,17 +115,13 @@ impl<'a> Parser<'a> {
                         }
                     }
                 }
-                self.tape[at] = n;
                 self.depth -= 1;
-                Ok(())
+                Ok(node(ARR, list))
             }
             b'{' => {
                 self.enter()?;
                 self.i += 1;
-                self.tape.push(7);
-                let at = self.tape.len();
-                self.tape.push(0);
-                let mut n = 0;
+                let map = firefly_map_new(1, 1, 1);
                 self.ws();
                 if self.s.get(self.i) == Some(&b'}') {
                     self.i += 1;
@@ -121,16 +131,14 @@ impl<'a> Parser<'a> {
                         if self.s.get(self.i) != Some(&b'"') {
                             return self.fail(self.i, &format!("expected a string key in object, found {}", self.found()));
                         }
-                        let k = self.string()?;
-                        self.tape.push(self.strs.len() as i64);
-                        self.strs.push(k);
+                        let k = self.string(true)?;
                         self.ws();
                         if self.s.get(self.i) != Some(&b':') {
                             return self.fail(self.i, &format!("expected ':' after object key, found {}", self.found()));
                         }
                         self.i += 1;
-                        self.value()?;
-                        n += 1;
+                        let v = self.value()?;
+                        firefly_map_set(map, k, v);
                         self.ws();
                         match self.s.get(self.i) {
                             Some(b',') => self.i += 1,
@@ -142,9 +150,8 @@ impl<'a> Parser<'a> {
                         }
                     }
                 }
-                self.tape[at] = n;
                 self.depth -= 1;
-                Ok(())
+                Ok(node(OBJ, map))
             }
             _ => self.fail(self.i, &format!("unexpected {}, expected a value", self.found())),
         }
@@ -156,16 +163,15 @@ impl<'a> Parser<'a> {
         }
         Ok(())
     }
-    fn lit(&mut self, word: &[u8], code: i64) -> Result<(), String> {
+    fn lit(&mut self, word: &[u8], variant: i64, payload: i64) -> Result<i64, String> {
         if self.s[self.i..].starts_with(word) {
             self.i += word.len();
-            self.tape.push(code);
-            Ok(())
+            Ok(node(variant, payload))
         } else {
             self.fail(self.i, &format!("unexpected {}, expected a value", self.found()))
         }
     }
-    fn number(&mut self) -> Result<(), String> {
+    fn number(&mut self) -> Result<i64, String> {
         let st = self.i;
         let s = self.s;
         let mut i = self.i;
@@ -209,15 +215,11 @@ impl<'a> Parser<'a> {
         self.i = i;
         if !float {
             if let Ok(v) = txt.parse::<i64>() {
-                self.tape.push(3);
-                self.tape.push(v);
-                return Ok(());
+                return Ok(node(INT, v));
             }
         }
         let f: f64 = txt.parse().unwrap_or(0.0);
-        self.tape.push(4);
-        self.tape.push(f.to_bits() as i64);
-        Ok(())
+        Ok(node(FLOAT, f.to_bits() as i64))
     }
     fn hex4(&mut self) -> Result<u32, String> {
         let mut v = 0u32;
@@ -236,7 +238,32 @@ impl<'a> Parser<'a> {
         }
         Ok(v)
     }
-    fn string(&mut self) -> Result<Vec<u8>, String> {
+    /// The text of `b`; the same object as last time when it is a key seen recently.
+    fn made(&mut self, b: &[u8], key: bool) -> i64 {
+        if !key || b.is_empty() {
+            return mk_str(b);
+        }
+        let h = b.len() ^ (b[0] as usize) << 1 ^ (b[b.len() - 1] as usize) << 3;
+        let slot = &mut self.keys[h % 64];
+        if *slot == 0 || bytes(*slot) != b {
+            *slot = mk_str(b);
+        }
+        *slot
+    }
+    fn string(&mut self, key: bool) -> Result<i64, String> {
+        let start = self.i;
+        let s = self.s;
+        // nearly every string: plain bytes up to the closing quote
+        if let Some(n) = s[start + 1..].iter().position(|&b| !PLAIN[b as usize]) {
+            if s[start + 1 + n] == b'"' {
+                self.i = start + n + 2;
+                return Ok(self.made(&s[start + 1..start + 1 + n], key));
+            }
+        }
+        let b = self.string_slow()?;
+        Ok(self.made(&b, key))
+    }
+    fn string_slow(&mut self) -> Result<Vec<u8>, String> {
         let start = self.i;
         self.i += 1; // opening quote
         let mut out = Vec::new();
@@ -304,24 +331,119 @@ impl<'a> Parser<'a> {
     }
 }
 
-/// Parse `src`; returns (tape, strings) or an error message with line and column.
-pub fn parse(src: &[u8]) -> Result<(Vec<i64>, Vec<Vec<u8>>), String> {
-    let mut p = Parser { s: src, i: 0, tape: Vec::with_capacity(src.len() / 4 + 4), strs: Vec::new(), depth: 0 };
+/// Bytes that stand for themselves in a JSON string, in both directions.
+const PLAIN: [bool; 256] = {
+    let mut t = [false; 256];
+    let mut b = 0x20;
+    while b < 0x7f {
+        t[b] = b != b'"' as usize && b != b'\\' as usize;
+        b += 1;
+    }
+    t
+};
+
+/// Parse `src` into a `Json` value, or an error message with line and column.
+pub fn parse(src: &[u8]) -> Result<i64, String> {
+    let mut p = Parser { s: src, i: 0, depth: 0, keys: [0; 64] };
     // tolerate a UTF-8 byte order mark
     if p.s.starts_with(&[0xEF, 0xBB, 0xBF]) {
         p.i = 3;
     }
-    p.value()?;
+    let v = p.value()?;
     p.ws();
     if p.i < p.s.len() {
         return p.fail(p.i, &format!("unexpected {} after the JSON value", p.found()));
     }
-    Ok((p.tape, p.strs))
+    std::hint::black_box(&p.keys);
+    Ok(v)
+}
+
+/// Decimal digits of `v`.
+pub fn push_int(out: &mut Vec<u8>, v: i64) {
+    let mut b = [0u8; 20];
+    let mut i = 20;
+    let mut u = v.unsigned_abs();
+    loop {
+        i -= 1;
+        b[i] = b'0' + (u % 10) as u8;
+        u /= 10;
+        if u == 0 {
+            break;
+        }
+    }
+    if v < 0 {
+        out.push(b'-');
+    }
+    out.extend_from_slice(&b[i..]);
+}
+
+/// Write the `Json` value `j`; `indent` spaces per level, 0 for everything on one line.
+fn write(out: &mut Vec<u8>, j: i64, indent: usize, level: usize) {
+    let (variant, v) = unsafe { (*(j as *const i64), *(j as *const i64).add(1)) };
+    let line = |out: &mut Vec<u8>, level: usize| {
+        if indent > 0 {
+            out.push(b'\n');
+            out.resize(out.len() + indent * level, b' ');
+        }
+    };
+    match variant {
+        NULL => out.extend_from_slice(b"null"),
+        BOOL => out.extend_from_slice(if v != 0 { b"true" } else { b"false" }),
+        INT => push_int(out, v),
+        FLOAT => {
+            use std::io::Write;
+            let f = f64::from_bits(v as u64);
+            // the shortest form that reads back as the same number (1.0, 0.1, 1e300)
+            let _ = if f.is_finite() { write!(out, "{f:?}") } else { write!(out, "null") };
+        }
+        STR => quote_into(out, bytes(v)),
+        ARR => {
+            let n = unsafe { *(v as *const i64) } as usize;
+            if n == 0 {
+                out.extend_from_slice(b"[]");
+                return;
+            }
+            out.push(b'[');
+            let data = unsafe { *(v as *const i64).add(2) } as *const i64;
+            for i in 0..n {
+                if i > 0 {
+                    out.push(b',');
+                }
+                line(out, level + 1);
+                write(out, unsafe { *data.add(i) }, indent, level + 1);
+            }
+            line(out, level);
+            out.push(b']');
+        }
+        _ => {
+            let mut first = true;
+            out.push(b'{');
+            map_each(v, |key, val| {
+                if !first {
+                    out.push(b',');
+                }
+                first = false;
+                line(out, level + 1);
+                quote_into(out, bytes(key));
+                out.extend_from_slice(if indent > 0 { b": " } else { b":" });
+                write(out, val, indent, level + 1);
+            });
+            if !first {
+                line(out, level);
+            }
+            out.push(b'}');
+        }
+    }
 }
 
 /// JSON string literal for `s` (quotes included). Invalid UTF-8 becomes U+FFFD.
 pub fn quote_into(out: &mut Vec<u8>, s: &[u8]) {
     out.push(b'"');
+    if s.iter().all(|&b| PLAIN[b as usize]) {
+        out.extend_from_slice(s);
+        out.push(b'"');
+        return;
+    }
     let owned;
     let s = match std::str::from_utf8(s) {
         Ok(_) => s,
@@ -450,23 +572,26 @@ pub fn url_encode(s: &[u8]) -> Vec<u8> {
 }
 
 crate::rt_functions! { table_json;
-    // Parse JSON text into a tape (see the module docs). On failure returns an empty
-    // list and the message is available from `__json_error()`.
-    fn firefly_json_parse(src: i64, strs_out: i64) -> i64 {
-        let tape_list = firefly_list_new(0);
-        match parse(bytes(src)) {
-            Ok((tape, strs)) => {
-                for s in &strs {
-                    let p = mk_str(s);
-                    firefly_list_push(strs_out, p);
-                }
-                for v in tape {
-                    firefly_list_push(tape_list, v);
-                }
-            }
-            Err(e) => JSON_ERR.with(|x| *x.borrow_mut() = e),
-        }
-        tape_list
+    // The whole document as a `Json` value; 0 when it is wrong (see `__json_error()`).
+    fn firefly_json_tree(src: i64) -> i64 {
+        let r = parse(bytes(src));
+        std::hint::black_box(src);
+        r.unwrap_or_else(|e| {
+            JSON_ERR.with(|x| *x.borrow_mut() = e);
+            0
+        })
+    }
+    fn firefly_json_text(j: i64, indent: i64) -> i64 {
+        let mut out = Vec::new();
+        write(&mut out, j, indent.max(0) as usize, 0);
+        mk_str(&out)
+    }
+    // the C runtime answers 0: there `std/json.ffx` does the work with the function below
+    fn firefly_json_native() -> i64 {
+        1
+    }
+    fn firefly_json_parse(_src: i64, _strs_out: i64) -> i64 {
+        firefly_list_new(0)
     }
     fn firefly_json_error() -> i64 {
         JSON_ERR.with(|x| mk_string(&x.borrow()))
@@ -488,13 +613,7 @@ crate::rt_functions! { table_json;
     }
     // Concatenate a list of strings (linear time, unlike repeated `+`).
     fn firefly_str_concat_all(l: i64) -> i64 {
-        let items = list_items(l);
-        let total: usize = items.iter().map(|&s| bytes(s).len()).sum();
-        let mut out = Vec::with_capacity(total);
-        for s in items {
-            out.extend_from_slice(bytes(s));
-        }
-        mk_str(&out)
+        crate::text::mk_joined(&list_items(l))
     }
     fn firefly_html_escape(s: i64) -> i64 {
         let b = bytes(s);
@@ -518,10 +637,13 @@ mod tests {
     use super::*;
     #[test]
     fn parses_and_reports() {
-        let (t, s) = parse(br#"{"a": [1, 2.5, "x\u00e9\ud83d\ude00"], "b": null}"#).unwrap();
-        assert_eq!(t[0], 7);
-        assert_eq!(t[1], 2);
-        assert_eq!(String::from_utf8(s[1].clone()).unwrap(), "xé😀");
+        let text = |src: &[u8]| {
+            let mut out = Vec::new();
+            write(&mut out, parse(src).unwrap(), 0, 0);
+            String::from_utf8(out).unwrap()
+        };
+        assert_eq!(text(br#" {"a": [1, 2.5, "x\u00e9\ud83d\ude00", -9007199254740993], "b": null, "a": true} "#), r#"{"a":true,"b":null}"#);
+        assert_eq!(text(br#"[1, 2.5, "x\u00e9\ud83d\ude00", -9007199254740993, {}, [], false]"#), "[1,2.5,\"xé😀\",-9007199254740993,{},[],false]");
         let e = parse(b"{\n  \"a\": [1,, 2]\n}").unwrap_err();
         assert!(e.contains("line 2, column 11"), "{e}");
         assert!(parse(b"[1] x").is_err());
