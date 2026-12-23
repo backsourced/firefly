@@ -26,7 +26,7 @@ firefly doc *.ffx -o api.md         API docs               firefly check   type-
 firefly emit-c prog.ffx             show the generated C   firefly info    toolchain & platform
 firefly debug  prog.ffx --break prog.ffx:12          debug build, opened in gdb (or lldb)
 firefly build --target wasm prog.ffx -o web/app   WebAssembly: app.wasm + app.js + app.html
-firefly new --web app                   full-stack project      firefly dev     client + server, rebuilt on change
+firefly new --web app                   full-stack project      firefly dev     client + server, the page reloads on change
 firefly new --app notes                 desktop + web app       firefly new --game coins   2D game
 firefly build --target windows-x64 app.ffx          cross-compile (also linux-arm64, macos-arm64, ...)
 firefly lsp                             language server (VS Code extension in editors/vscode)
@@ -1268,8 +1268,7 @@ Details: [docs/cross.md](docs/cross.md).
   `--debug` and source-level stepping are C-backend only.
 * **Cross-compiling** (`--target <os-arch>`): those executables have no threads, networking
   (server, WebSockets, PostgreSQL), crypto/auth helpers, SQLite, GUI or `link`ed libraries, and the macOS ones were never run here (Windows only under Wine).
-* **Web**: `firefly dev` restarts the server on every change and does not live-reload the
-  browser; derived JSON encodes class values by their static type.
+* **Web**: derived JSON encodes class values by their static type.
 
 ## Repository layout
 

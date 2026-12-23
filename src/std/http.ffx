@@ -719,6 +719,7 @@ class Server {
     List<string> __uploads
     // compress texts from this size on (0: never)
     int __compress
+    string __reload = env("FIREFLY_RELOAD")
     /// Largest request head (request line + headers) in bytes (larger: 431).
     int max_header
     /// How long an idle keep-alive connection stays open.
@@ -829,6 +830,11 @@ class Server {
     /// Sends texts (HTML, CSS, JavaScript, JSON, SVG...) of at least `min_size` bytes
     /// compressed to clients that understand it.
     void use_compression(int min_size = 1024) { __compress = max(1, min_size) }
+    /// While `firefly dev` runs, pages reload themselves when the project changes.
+    void __add_reload(Response r) {
+        if r.body == "" || r.status == 206 || !r.header("content-type").starts_with("text/html") || r.has_header("content-encoding") { return }
+        r.body += "\n<script>\{const s = document.createElement('script'); s.src = 'http://' + location.hostname + ':{__reload}/reload.js'; document.head.append(s)}</script>\n"
+    }
     void __pack(Request req, Response r) {
         if r.body.byte_len() < __compress || r.status < 200 || r.status == 206 || r.has_header("content-encoding") { return }
         string type = r.header("content-type")
@@ -939,6 +945,7 @@ class Server {
         }
         __save_session(this, req, resp)
         resp.__fit(req)
+        if __reload != "" { __add_reload(resp) }
         if __compress > 0 { __pack(req, resp) }
         if logging {
             float ms = (clock() - t0) * 1000.0

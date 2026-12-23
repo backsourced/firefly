@@ -38,13 +38,24 @@ port = 8080                      # given to the server as the PORT environment v
 Both sides `import shared.model.*` (module `shared.model`, see [modules.md](modules.md)): the project root is on the import path. A `[web]` section is
 what makes `dev` and argument-less `build` treat the project as a web project.
 
-* **`firefly dev [--port N] [--once]`** builds the client into `public/` (the first build
+* **`firefly dev [file] [--port N] [--once]`** builds the client into `public/` (the first build
   compiles the wasm runtime, about 30 s; later builds take well under a second), starts the
-  server with the JIT (`firefly run server/main.ffx`, working directory = project root,
-  `PORT` and `FIREFLY_DEV=1` set) and prints the URL. It polls the project's `.ffx` files
-  and `firefly.toml`; on a change it rebuilds the client and restarts the server — reload the
-  page. A client that fails to compile prints the error and keeps the previous build. `--once`
-  builds and serves without watching.
+  server (`firefly run server/main.ffx`, working directory = project root, `PORT` and
+  `FIREFLY_DEV=1` set) and prints the URL. When you save a file, it does what that file needs:
+  * code of the client: the client is rebuilt and the page reloads; the server keeps running;
+  * code of the server: the server restarts and the page reloads;
+  * a style sheet: it is swapped without a reload, so forms and scroll position stay;
+  * another file in `public/` (or an `.html`, `.js`, `.svg` or `.md` file elsewhere): the page
+    reloads;
+  * code with a mistake: the error shows in the terminal and on top of the page, and the last
+    working version keeps running.
+
+  For this, the server adds a small script to HTML pages. Only `firefly dev` turns that on; a
+  built program never does it. A strict `Content-Security-Policy` blocks the script; the page
+  then has to be reloaded by hand. `--once` builds and serves without watching.
+
+  The client is optional, and so is `firefly.toml`: `firefly dev server.ffx` does the same for a
+  server that writes its own HTML. The server has to listen on the port in `PORT`.
 * **`firefly build [-o dir]`** (no file argument) writes `dist/` (or `dir`): the server as a
   native executable (`dist/<name>`, C backend) and a copy of `public/` with the freshly built
   client. Deploy the folder and run the executable from inside it (`PORT=80 ./todo`).
@@ -215,8 +226,8 @@ PostgreSQL (with `FIREFLY_PG_URL`).
 * No streaming bodies, no request cancellation or timeouts in the browser (native requests
   time out after 60 s). WebSockets: no subprotocols or extensions (no permessage-deflate);
   browsers cannot set handshake headers (use cookies or a token in the URL).
-* `firefly dev` restarts the server on any change (state in server memory is lost; the
-  example keeps its data in SQLite) and does not reload the browser for you.
+* `firefly dev` restarts the server when its code changes, so what it holds in memory is lost
+  (the example keeps its data in SQLite).
 * Derived JSON uses the static type of class values (subclass fields are not included) and
   ignores custom `to_json` methods of nested types.
 * The client must be a program that works on the wasm target (no threads, sockets or SQLite

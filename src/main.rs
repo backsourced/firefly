@@ -14,6 +14,7 @@ mod error;
 mod hir;
 mod index;
 mod lexer;
+mod livereload;
 mod lsp;
 mod minijson;
 mod modules;
@@ -523,12 +524,9 @@ fn main() -> ExitCode {
                 Err(e) => fail(e),
             }
         }
-        "dev" => match webproj::find(Path::new(".")) {
-            Some(cfg) => match webproj::dev(&cfg, rest) {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(e) => fail(e),
-            },
-            None => fail("`firefly dev` needs a web project (a firefly.toml with a [web] section); create one with `firefly new --web <name>`"),
+        "dev" => match webproj::dev(webproj::find(Path::new(".")), rest) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => fail(e),
         },
         "new" if rest.len() == 1 => {
             let dir = PathBuf::from(&rest[0]);

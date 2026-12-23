@@ -3,7 +3,7 @@
 //!
 //! ```toml
 //! [web]
-//! client = "client/main.ffx"   # built to WebAssembly into <public>/app.{wasm,js}
+//! client = "client/main.ffx"   # built to WebAssembly into <public>/app.{wasm,js}; optional
 //! server = "server/main.ffx"   # run with the JIT by `dev`, built natively by `build`
 //! public = "public"                # static files served by the server (index.html loads app.js)
 //! port = 8080                      # passed to the server as the PORT environment variable
@@ -13,6 +13,7 @@
 //! on the import path.
 
 use crate::{driver, project, wasm};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::time::{Duration, SystemTime};
@@ -64,7 +65,7 @@ pub fn find(start: &Path) -> Option<WebConfig> {
 
 /// Build the client to `<public>/app.wasm` + `app.js` (the generated `app.html` is removed:
 /// the project's own index.html loads the module).
-pub fn build_client(cfg: &WebConfig) -> Result<(), String> {
+pub fn build_client(cfg: &WebConfig) -> Result<Vec<String>, String> {
     let src = std::fs::read_to_string(&cfg.client).map_err(|e| format!("cannot read {}: {e}", cfg.client.display()))?;
     let prog = driver::compile_file(&cfg.client)?;
     let opts = wasm::WasmOpts { exports: vec![], keep_c: false };
@@ -74,7 +75,7 @@ pub fn build_client(cfg: &WebConfig) -> Result<(), String> {
             let _ = std::fs::remove_file(f);
         }
     }
-    Ok(())
+    Ok(prog.dbg.files.clone())
 }
 
 fn copy_dir(from: &Path, to: &Path) -> Result<(), String> {
@@ -94,8 +95,10 @@ fn copy_dir(from: &Path, to: &Path) -> Result<(), String> {
 /// `firefly build` in a web project: `<out>/<name>` (native server) + `<out>/public/`.
 pub fn build(cfg: &WebConfig, out: Option<PathBuf>) -> Result<PathBuf, String> {
     let out = out.unwrap_or_else(|| cfg.root.join("dist"));
-    println!("building client  {} -> {}/app.wasm", rel(cfg, &cfg.client), rel(cfg, &cfg.public));
-    build_client(cfg)?;
+    if cfg.client.is_file() {
+        println!("building client  {} -> {}/app.wasm", rel(cfg, &cfg.client), rel(cfg, &cfg.public));
+        build_client(cfg)?;
+    }
     let exe = driver::exe_path(out.join(&cfg.name));
     println!("building server  {} -> {}", rel(cfg, &cfg.server), exe.display());
     std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
@@ -114,45 +117,45 @@ fn rel(cfg: &WebConfig, p: &Path) -> String {
 
 // ------------------------------------------------------------------ dev server
 
-/// Newest modification time of the `.ffx` files under `dir` (recursively).
-fn newest(dir: &Path, skip: &Path, acc: &mut Option<SystemTime>) {
-    let Ok(rd) = std::fs::read_dir(dir) else { return };
-    for e in rd.flatten() {
-        let p = e.path();
-        if p == skip || p.file_name().map(|n| n.to_string_lossy().starts_with('.')).unwrap_or(false) {
-            continue;
-        }
-        if p.is_dir() {
-            let n = p.file_name().unwrap().to_string_lossy().into_owned();
-            if n != "dist" && n != "build" && n != "target" && n != "node_modules" {
-                newest(&p, skip, acc);
+/// Modification times of the project's sources and of what the browser gets from it.
+fn snapshot(cfg: &WebConfig) -> HashMap<PathBuf, SystemTime> {
+    fn walk(dir: &Path, public: bool, cfg: &WebConfig, out: &mut HashMap<PathBuf, SystemTime>) {
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        for e in rd.flatten() {
+            let p = e.path();
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') || name.ends_with('~') {
+                continue;
             }
-        } else if p.extension().map(|x| x == "ffx" || x == "toml").unwrap_or(false) {
-            if let Ok(t) = e.metadata().and_then(|m| m.modified()) {
-                if acc.map(|a| t > a).unwrap_or(true) {
-                    *acc = Some(t);
+            let public = public || p == cfg.public;
+            if p.is_dir() {
+                if public || !matches!(name.as_str(), "dist" | "build" | "target" | "node_modules") {
+                    walk(&p, public, cfg, out);
+                }
+                continue;
+            }
+            let ext = p.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
+            let built = public && matches!(name.as_str(), "app.wasm" | "app.js") && cfg.client.is_file();
+            if !built && (public || matches!(ext.as_str(), "ffx" | "toml" | "html" | "css" | "js" | "svg" | "md")) {
+                if let Ok(t) = e.metadata().and_then(|m| m.modified()) {
+                    out.insert(p, t);
                 }
             }
         }
     }
+    let mut out = HashMap::new();
+    walk(&cfg.root, false, cfg, &mut out);
+    out
 }
 
-fn source_stamp(cfg: &WebConfig) -> Option<SystemTime> {
-    let mut t = None;
-    newest(&cfg.root, &cfg.public, &mut t);
-    t
-}
-
-fn start_server(cfg: &WebConfig, port: u16) -> Result<Child, String> {
+fn start_server(cfg: &WebConfig, port: u16, reload: Option<u16>) -> Result<Child, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    Command::new(exe)
-        .arg("run")
-        .arg(&cfg.server)
-        .current_dir(&cfg.root)
-        .env("PORT", port.to_string())
-        .env("FIREFLY_DEV", "1")
-        .spawn()
-        .map_err(|e| format!("cannot start the server: {e}"))
+    let mut c = Command::new(exe);
+    c.arg("run").arg(&cfg.server).current_dir(&cfg.root).env("PORT", port.to_string()).env("FIREFLY_DEV", "1");
+    if let Some(r) = reload {
+        c.env("FIREFLY_RELOAD", r.to_string());
+    }
+    c.spawn().map_err(|e| format!("cannot start the server: {e}"))
 }
 
 fn stop(child: &mut Option<Child>) {
@@ -162,70 +165,170 @@ fn stop(child: &mut Option<Child>) {
     }
 }
 
-/// `firefly dev [--port N] [--once]`: build the client, run the server, rebuild and restart
-/// when a source file changes. `--once` builds, starts the server and waits for it to exit
-/// (no watching).
-pub fn dev(cfg: &WebConfig, args: &[String]) -> Result<(), String> {
-    let mut port = std::env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(cfg.port);
+/// Until the server takes connections (or ends, or does not within ten seconds).
+fn wait_ready(server: &mut Option<Child>, port: u16) {
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    for _ in 0..200 {
+        if std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(200)).is_ok() {
+            return;
+        }
+        if !server.as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(None))) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// One half of the project: the files it was last compiled from, and whether that worked.
+#[derive(Default)]
+struct Half {
+    files: HashSet<PathBuf>,
+    error: Option<String>,
+}
+
+impl Half {
+    /// Does a change of these files concern it? (Files nobody imports yet may be new imports.)
+    fn uses(&self, changed: &[PathBuf], other: &Half) -> bool {
+        changed.iter().any(|f| f.extension().is_some_and(|x| x == "toml") || self.files.contains(f) || self.error.is_some() || !other.files.contains(f))
+    }
+
+    fn compiled(&mut self, r: Result<Vec<String>, String>) -> bool {
+        match r {
+            Ok(files) => {
+                self.files = files.iter().map(|f| std::fs::canonicalize(f).unwrap_or_else(|_| PathBuf::from(f))).collect();
+                self.error = None;
+            }
+            Err(e) => self.error = Some(e),
+        }
+        self.error.is_none()
+    }
+}
+
+/// `firefly dev [file] [--port N] [--once]`: build the client, run the server, rebuild and
+/// restart what a change concerns, and reload the page. `--once` builds, starts the server and
+/// waits for it to exit (no watching).
+pub fn dev(found: Option<WebConfig>, args: &[String]) -> Result<(), String> {
+    let mut port = std::env::var("PORT").ok().and_then(|p| p.parse().ok());
     let mut once = false;
+    let mut file = None;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
             "--port" | "-p" if i + 1 < args.len() => {
-                port = args[i + 1].parse().map_err(|_| format!("bad port '{}'", args[i + 1]))?;
+                port = Some(args[i + 1].parse().map_err(|_| format!("bad port '{}'", args[i + 1]))?);
                 i += 2;
             }
             "--once" => {
                 once = true;
                 i += 1;
             }
-            a => return Err(format!("unknown option '{a}' (use --port N, --once)")),
+            a if a.ends_with(".ffx") && file.is_none() => {
+                file = Some(PathBuf::from(a));
+                i += 1;
+            }
+            a => return Err(format!("unknown option '{a}' (use a server's .ffx file, --port N, --once)")),
         }
     }
-    let build_ok = |cfg: &WebConfig| -> bool {
-        let t = std::time::Instant::now();
-        match build_client(cfg) {
-            Ok(()) => {
-                println!("[dev] client built ({:.1} s)", t.elapsed().as_secs_f64());
-                true
-            }
-            Err(e) => {
-                eprintln!("[dev] client build failed:\n{e}");
-                false
-            }
+    let mut cfg = match (&file, found) {
+        (Some(f), _) => {
+            let f = std::fs::canonicalize(f).map_err(|e| format!("cannot read {}: {e}", f.display()))?;
+            let dir = f.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+            let root = project::find_project(&dir).map(|x| x.0).unwrap_or(dir);
+            let name = f.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            WebConfig { name, client: root.join("client/none"), server: f, public: root.join("public"), root, port: 8080 }
         }
+        (None, Some(c)) => c,
+        (None, None) => return Err("`firefly dev` needs a web project (a firefly.toml with a [web] section; `firefly new --web <name>` makes one) or the file of a server: `firefly dev server.ffx`".into()),
     };
-    build_ok(cfg);
-    let mut server = Some(start_server(cfg, port)?);
-    println!("[dev] serving {} at http://localhost:{port}/  (edit files and reload the page; Ctrl-C stops)", cfg.name);
+    cfg.root = std::fs::canonicalize(&cfg.root).unwrap_or(cfg.root);
+    for p in [&mut cfg.client, &mut cfg.server, &mut cfg.public] {
+        if let Ok(c) = std::fs::canonicalize(&*p) {
+            *p = c;
+        }
+    }
+    let cfg = &cfg;
+    let port = port.unwrap_or(cfg.port);
+    let (mut client, mut server) = (Half::default(), Half::default());
+    let build = |half: &mut Half| -> bool {
+        if !cfg.client.is_file() {
+            return true;
+        }
+        let t = std::time::Instant::now();
+        if half.compiled(build_client(cfg)) {
+            println!("[dev] client built ({:.1} s)", t.elapsed().as_secs_f64());
+            return true;
+        }
+        eprintln!("[dev] client build failed:\n{}", half.error.as_deref().unwrap_or(""));
+        false
+    };
+    build(&mut client);
+    let web = if once { None } else { crate::livereload::Browsers::start() };
+    let reload = web.as_ref().map(|w| w.1);
+    let web = web.map(|w| w.0).unwrap_or_default();
+    let mut seen = snapshot(cfg);
+    let mut child = Some(start_server(cfg, port, reload)?);
     if once {
-        let _ = server.as_mut().unwrap().wait();
+        println!("[dev] serving {} at http://localhost:{port}/", cfg.name);
+        let _ = child.as_mut().unwrap().wait();
         return Ok(());
     }
-    let mut stamp = source_stamp(cfg);
+    println!("[dev] serving {} at http://localhost:{port}/  (edit files and the page reloads; Ctrl-C stops)", cfg.name);
+    let sources = |f: &Path| driver::compile_file(f).map(|p| p.dbg.files);
+    server.compiled(sources(&cfg.server));
+    if let Some(e) = client.error.as_ref().or(server.error.as_ref()) {
+        web.error(e);
+    }
     loop {
-        std::thread::sleep(Duration::from_millis(400));
-        if let Some(c) = server.as_mut() {
+        std::thread::sleep(Duration::from_millis(200));
+        if let Some(c) = child.as_mut() {
             if let Ok(Some(st)) = c.try_wait() {
                 eprintln!("[dev] server exited ({st}); waiting for changes");
-                server = None;
+                child = None;
             }
         }
-        let now = source_stamp(cfg);
-        if now == stamp {
+        if snapshot(cfg) == seen {
             continue;
         }
         // let an editor finish writing
-        std::thread::sleep(Duration::from_millis(150));
-        stamp = source_stamp(cfg);
-        println!("[dev] change detected: rebuilding");
-        build_ok(cfg);
-        stop(&mut server);
-        match start_server(cfg, port) {
-            Ok(c) => server = Some(c),
-            Err(e) => eprintln!("[dev] {e}"),
+        std::thread::sleep(Duration::from_millis(80));
+        let now = snapshot(cfg);
+        let mut changed: Vec<PathBuf> = now.iter().filter(|(p, t)| seen.get(*p) != Some(t)).map(|(p, _)| p.clone()).collect();
+        changed.extend(seen.keys().filter(|p| !now.contains_key(*p)).cloned());
+        changed.sort();
+        seen = now;
+        let names: Vec<String> = changed.iter().take(3).map(|p| rel(cfg, p)).collect();
+        println!("[dev] changed: {}{}", names.join(", "), if changed.len() > 3 { format!(" and {} more", changed.len() - 3) } else { String::new() });
+        let code: Vec<PathBuf> = changed.iter().filter(|p| p.extension().is_some_and(|x| x == "ffx" || x == "toml")).cloned().collect();
+        if code.is_empty() {
+            if changed.iter().all(|p| p.extension().is_some_and(|x| x == "css")) {
+                web.css();
+            } else {
+                web.reload();
+            }
+            continue;
         }
-        println!("[dev] restarted at http://localhost:{port}/");
+        let for_client = cfg.client.is_file() && client.uses(&code, &server);
+        let for_server = server.uses(&code, &client) || child.is_none();
+        if for_client {
+            build(&mut client);
+        }
+        if for_server {
+            if server.compiled(sources(&cfg.server)) {
+                stop(&mut child);
+                match start_server(cfg, port, reload) {
+                    Ok(c) => child = Some(c),
+                    Err(e) => eprintln!("[dev] {e}"),
+                }
+                wait_ready(&mut child, port);
+                println!("[dev] server restarted");
+            } else {
+                eprintln!("[dev] the server does not compile{}:\n{}", if child.is_some() { "; the old one keeps running" } else { "" }, server.error.as_deref().unwrap_or(""));
+            }
+        }
+        match client.error.as_ref().or(server.error.as_ref()) {
+            Some(e) => web.error(e),
+            None => web.reload(),
+        }
     }
 }
 

@@ -88,6 +88,11 @@ else
   bad "firefly dev"; cat $OUT/dev.log
 fi
 pkill -f "$OUT/todo/server/main.ffx" 2>/dev/null
+if [ -n "$PW" ] && [ -x "$CHROME" ] && command -v node >/dev/null; then
+  mkdir -p $OUT/reload
+  PLAYWRIGHT_CORE=$PW CHROME=$CHROME timeout 100 node tests/fullstack/reload.mjs "$FIREFLY" "$(cd $OUT/reload && pwd)" "$(free_port)" || fail=1
+  pkill -f "$OUT/reload/server.ffx" 2>/dev/null
+fi
 
 # ---- 5. examples/chat: WebSockets between the wasm client and the server
 cp -r examples/chat $OUT/chat
