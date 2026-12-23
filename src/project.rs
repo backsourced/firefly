@@ -60,7 +60,7 @@ pub fn parse_manifest(text: &str) -> Result<Manifest, String> {
 
 /// Walk up from `start` looking for `firefly.toml`.
 pub fn find_project(start: &Path) -> Option<(PathBuf, Manifest)> {
-    let abs = start.canonicalize().unwrap_or_else(|_| start.to_path_buf());
+    let abs = driver::canonical(start).unwrap_or_else(|_| start.to_path_buf());
     let mut dir: Option<&Path> = if abs.is_dir() { Some(&abs) } else { abs.parent() };
     while let Some(d) = dir {
         let f = d.join("firefly.toml");
@@ -473,7 +473,7 @@ pub fn run_tests(files: &[PathBuf]) -> bool {
             };
             results.push((f.display().to_string(), r));
         } else {
-            let abs = f.canonicalize().unwrap_or_else(|_| f.clone());
+            let abs = driver::canonical(f).unwrap_or_else(|_| f.clone());
             // inside the project (so the runner sees its source directories and dependencies)
             let dir = match find_project(&abs) {
                 Some((root, _)) => root.join(".firefly").join(format!("test-{}", std::process::id())),

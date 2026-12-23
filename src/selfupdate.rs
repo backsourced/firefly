@@ -174,7 +174,7 @@ pub fn run(check: bool) -> Result<bool, String> {
         return Ok(true);
     }
     print!("\nThis project has code for an older Firefly:\n{}", String::from_utf8_lossy(&out.stdout));
-    println!("Run `firefly upgrade {}` to convert it.", if std::env::current_dir().is_ok_and(|d| d == root) { ".".into() } else { format!("\"{}\"", root.display()) });
+    println!("Run `firefly upgrade {}` to convert it.", if std::env::current_dir().and_then(|d| crate::driver::canonical(&d)).is_ok_and(|d| d == root) { ".".into() } else { format!("\"{}\"", root.display()) });
     Ok(!check)
 }
 

@@ -217,10 +217,8 @@ void draw(Renderer r) {
 * Linux: Vulkan (`libvulkan.so.1`, dlopened) via any driver — including Mesa's llvmpipe
   software rasteriser (everything here was tested on it); X11 and Wayland windows (dlopened).
   `WGPU_BACKEND=gl` etc. are honoured.
-* Windows: DX12 or Vulkan; macOS: Metal. The code compiles for both, but **macOS game windows
-  are not supported yet**: AppKit only allows windows on the main thread and Firefly programs
-  run on a worker thread; `run_game` reports this as a runtime error (snapshots work). The fix
-  is to run the event loop on the main thread and the program on the worker, shared with the GUI.
+* Windows: DX12 or Vulkan; macOS: Metal. The event loop runs on the
+  process's main thread, which macOS requires, and the program on its own thread.
 * `firefly run` (JIT) and `firefly build` (C and Cranelift backends) both work; the gfx runtime
   is part of the runtime library and dropped by `--gc-sections` when unused.
 * WebAssembly and cross targets: `firefly build --target wasm|<os-arch>` rejects programs using
@@ -292,4 +290,4 @@ does orders of magnitude faster. 60 fps on llvmpipe holds up to roughly 1 000 sp
 Skeletal animation, glTF loading, audio, physics, a particle system (draw sprites with
 `Blend.ADD`), cube-map skyboxes (gradient sky only), point-light shadows, cascaded shadow maps,
 post-processing chains beyond render targets, mipmaps, IME composition, touch input, gamepads
-on Windows/macOS, rumble, multiple windows, macOS windows (see above), the browser backend.
+on Windows/macOS, rumble, multiple windows.

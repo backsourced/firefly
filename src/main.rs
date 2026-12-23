@@ -121,7 +121,7 @@ fn run_file(path: &Path, args: Vec<String>, timing: bool) -> ExitCode {
     // games: assets are also looked up next to the program (rt/src/assets.rs); a bundle may
     // carry an asset pack
     if std::env::var_os("FIREFLY_PROGRAM_DIR").is_none() {
-        if let Some(dir) = path.canonicalize().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())) {
+        if let Some(dir) = driver::canonical(path).ok().and_then(|p| p.parent().map(|d| d.to_path_buf())) {
             std::env::set_var("FIREFLY_PROGRAM_DIR", dir);
         }
     }
@@ -275,6 +275,17 @@ fn main() -> ExitCode {
             fn signal(signal: i32, handler: usize) -> usize;
         }
         unsafe { signal(13, 0) }; // SIGPIPE: the default action, which Rust turns off
+    }
+    #[cfg(not(unix))]
+    {
+        let report = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            let text = info.payload().downcast_ref::<String>().map_or("", |s| s.as_str());
+            if text.starts_with("failed printing to stdout") {
+                std::process::exit(1); // nobody reads the output any more
+            }
+            report(info)
+        }));
     }
     match args[1].as_str() {
         "--version" | "-V" | "version" => {

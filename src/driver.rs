@@ -128,7 +128,27 @@ impl Source for DiskSource {
 /// Strip the `\\?\` prefix Windows adds to canonical paths and use `/` everywhere.
 pub fn display_path(p: &Path) -> String {
     let s = p.to_string_lossy().replace('\\', "/");
+    if let Some(share) = s.strip_prefix("//?/UNC/") {
+        return format!("//{share}");
+    }
     s.strip_prefix("//?/").map(|x| x.to_string()).unwrap_or(s)
+}
+
+/// `canonicalize` without the `\\?\` prefix on Windows, which other programs and people trip over.
+pub fn canonical(p: &Path) -> std::io::Result<PathBuf> {
+    let c = p.canonicalize()?;
+    Ok(if cfg!(windows) { PathBuf::from(display_path(&c).replace('/', "\\")) } else { c })
+}
+
+#[cfg(test)]
+mod path_tests {
+    #[test]
+    fn windows_paths_are_plain() {
+        let show = |p: &str| super::display_path(std::path::Path::new(p));
+        assert_eq!(show(r"\\?\C:\a b\c.ffx"), "C:/a b/c.ffx");
+        assert_eq!(show(r"\\?\UNC\server\share\c.ffx"), "//server/share/c.ffx");
+        assert_eq!(show("/home/a/c.ffx"), "/home/a/c.ffx");
+    }
 }
 
 /// Files held in memory (a bundle). Keys are `/`-separated absolute-style paths.

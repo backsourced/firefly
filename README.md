@@ -32,6 +32,11 @@ firefly build --target windows-x64 app.ffx          cross-compile (also linux-ar
 firefly lsp                             language server (VS Code extension in editors/vscode)
 ```
 
+## New in 0.9
+
+Firefly runs on Linux, Windows and Mac. Each has a ready-to-run download, a one-line
+[install](#install), and `firefly upgrade`.
+
 ## New in 0.8
 
 `firefly upgrade` fetches and installs the newest version from the
@@ -109,16 +114,43 @@ firefly lsp                             language server (VS Code extension in ed
 
 ## Install
 
-**Linux x86-64, ready to run.** No compiling and no Rust needed; works with glibc 2.28 (2018) or newer.
+No compiling and no Rust needed. One line downloads Firefly, checks it, and installs it for your user:
 
-Get `firefly-linux-x64.tar.gz` from the [latest release](https://github.com/backsourced/firefly/releases/latest), then:
+**Linux and Mac,** in a terminal:
+
+```
+curl -fsSL https://raw.githubusercontent.com/backsourced/firefly/main/packaging/install.sh | sh
+```
+
+**Windows,** in PowerShell:
+
+```
+irm https://raw.githubusercontent.com/backsourced/firefly/main/packaging/install.ps1 | iex
+```
+
+Then open a new terminal and run `firefly --version`.
+
+**Or download it yourself** from the [latest release](https://github.com/backsourced/firefly/releases/latest):
+
+| Your computer | File |
+|---|---|
+| Linux, x86-64 (glibc 2.28 from 2018, or newer) | `firefly-linux-x64.tar.gz` |
+| Linux, ARM64 (glibc 2.28, or newer) | `firefly-linux-arm64.tar.gz` |
+| Mac with an Apple processor (macOS 11 or newer) | `firefly-macos-arm64.tar.gz` |
+| Mac with an Intel processor (macOS 11 or newer) | `firefly-macos-x64.tar.gz` |
+| Windows 10 or 11 | `firefly-windows-x64.zip` |
+
+On Windows, unpack the file and double-click `install.cmd`. On Linux and Mac:
 
 ```
 tar xf firefly-linux-x64.tar.gz
 cd firefly-linux-x64
 ./install.sh                   # into ~/.firefly; prints the PATH line to add, if needed
-firefly --version
 ```
+
+The downloads are not signed. macOS blocks an unsigned program that came through a browser, and
+Windows may show "Windows protected your PC" (choose *More info*, then *Run anyway*). The one-line
+installers avoid both.
 
 **From source.** Needs [Rust](https://rustup.rs), a C compiler (gcc or clang), about 6 GB of free memory and 3 GB of disk.
 
@@ -132,23 +164,21 @@ cd firefly
 runs the tests.
 
 **To update,** run `firefly upgrade`. It replaces the program and the standard library in `~/.firefly`; your
-projects are not touched. (Built from source: `git pull`, then `./install.sh`.) **To remove Firefly,** delete `~/.firefly`
-and `~/.cache/firefly`.
+projects are not touched. (Built from source: `git pull`, then `./install.sh`.) **To remove Firefly,** delete the
+`.firefly` folder in your home folder, and `~/.cache/firefly`.
 
-`firefly run` needs nothing else. `firefly build` uses gcc or clang.
+`firefly run` needs nothing else. `firefly build` also needs a C compiler:
 
-This downloads and installs the Linux version in one step:
-
-```
-curl -fsSL https://raw.githubusercontent.com/backsourced/firefly/main/packaging/install.sh | sh
-```
+* **Linux:** gcc or clang.
+* **Mac:** the command line tools (`xcode-select --install`).
+* **Windows:** clang ([LLVM](https://releases.llvm.org)) and the Visual Studio build tools with "Desktop
+  development with C++".
 
 `packaging/` also holds a `.deb` script and a Homebrew formula. `packaging/release.sh` makes the
 ready-to-run download for the system it runs on.
 
-Supported on Linux x86-64. macOS (ARM64) and Windows pass the language tests on real
-machines but are not supported yet: see [compatibility.md](docs/compatibility.md#platforms). `firefly build` produces a binary for the machine it
-runs on; the portable `.ffb` bundle runs anywhere Firefly is installed.
+What was tested on each system is in [compatibility.md](docs/compatibility.md#platforms). `firefly build`
+produces a binary for the machine it runs on; the portable `.ffb` bundle runs anywhere Firefly is installed.
 
 ## The language in one page
 
@@ -788,7 +818,7 @@ or `registry = "<url>"` in `~/.firefly/config`. There is no central hosted regis
 first —, hover with signatures and `///` docs, completion, go to definition including into the
 standard library, document outline, formatting). `editors/vscode` is a VS Code extension using
 it (syntax highlighting, commands to run/build the current file); install the packaged
-`firefly-lang-0.8.1.vsix` with `code --install-extension`. `firefly fmt` fixes indentation,
+`firefly-lang-0.9.0.vsix` with `code --install-extension`. `firefly fmt` fixes indentation,
 blank lines and spacing inside lines (strings, chars and comments are left as written).
 
 ### Modules
@@ -837,7 +867,7 @@ dependency and `$FIREFLY_HOME/lib`.
 | `firefly fmt`, `firefly doc`, `firefly repl`, `firefly lsp` | formatter, API docs, interactive session, language server |
 | `firefly debug file.ffx` | a debug build in gdb/lldb; in VS Code, press F5 on a `.ffx` file (type "Firefly") |
 
-The VS Code extension (`editors/vscode`, `firefly-lang-0.8.1.vsix`) provides:
+The VS Code extension (`editors/vscode`, `firefly-lang-0.9.0.vsix`) provides:
 
 * highlighting, completion, hover, go-to-definition, find references, rename;
 * quick fixes, parameter hints, formatting;
@@ -1090,14 +1120,11 @@ in exactly the pattern that loses objects without a barrier. It crashes with
 
 | Platform | Status |
 |----------|--------|
-| Linux x86-64 | fully tested — all suites and benchmarks run here (also in a real X11 window and headless Chrome) |
-| macOS, Windows, ARM64 (full runtime) | **not supported yet**, but tried on real machines: see [compatibility.md](docs/compatibility.md#platforms). |
-| Linux arm64, Windows, macOS (cross-compiled) | `firefly build --target <os-arch>` from any host, with the C runtime — see "Cross-compiling" below. |
+| Linux, Windows, macOS | supported: see [compatibility.md](docs/compatibility.md#platforms) for the processors and what was tested |
+| Linux arm64, Windows, macOS (cross-compiled) | `firefly build --target <os-arch>` from any host, with the C runtime: see "Cross-compiling" below |
 
-If you build on macOS or Windows and hit a problem, it is almost certainly in the linker flags
-in `src/driver.rs` (`link_libs`) rather than the language itself. The GitHub Actions workflow
-`.github/workflows/ci.yml` builds and tests on real Linux, Windows and macOS runners
-at every push to `main`.
+`.github/workflows/ci.yml` builds and tests on real Linux, Windows and macOS machines at every push
+to `main`, and a release is published only when all of them pass.
 
 ## WebAssembly
 
@@ -1164,8 +1191,7 @@ Details: [docs/cross.md](docs/cross.md).
 * **Standard library**:
   * Regular expressions and gzip are native only (not in WebAssembly or cross-compiled
     builds).
-  * `DateTime.now()` knows the local time zone on Linux and macOS; Windows and the browser use
-    UTC.
+  * `DateTime.now()` knows the local time zone on Linux, macOS and Windows; the browser uses UTC.
 * **No borrow checker / compile-time memory safety** — intentional; the GC handles memory.
   `unsafe { }` raw-memory access is genuinely unsafe.
 * **Collections are not thread-safe** (`List`/`Map`/objects need a `Mutex` when shared and
@@ -1198,9 +1224,8 @@ Details: [docs/cross.md](docs/cross.md).
 * **Lists use 8 bytes per element** whatever the element type (arrays are compact: `u8`/`i8`/`bool`
   1 byte, `i16`/`u16` 2, `i32`/`u32`/`f32`/`char` 4). Use an array for large byte/short data.
 * **Games** (`run_game`):
-  * macOS: game, app and GUI windows now open on the process main thread, which macOS requires,
-    but no window has been opened on a Mac yet. Windows has been run only under Wine, without a GPU.
-    The CI workflow (`.github/workflows/ci.yml`) runs on real Windows and macOS machines.
+  * Windows and macOS: the test machines have no real graphics card, so games were tried there only
+    with the systems' software or virtual graphics.
   * Native gamepads work only on Linux; the browser supports gamepads everywhere.
   * Rendering: no cube-map skies, no point-light or cascaded shadows.
   * Physics: no joints and no continuous collision detection.
@@ -1221,7 +1246,7 @@ Details: [docs/cross.md](docs/cross.md).
   all socket I/O and TLS; plenty for thousands of connections, but one core at most), and a
   single keep-alive connection sees ~50 µs CPU per request vs ~30 µs with the old
   thread-per-connection design (the cross-thread hand-off). A handler panic is turned into a 500
-  only on x86-64/AArch64 Unix (elsewhere it ends the process). TLS: certificate files only (no
+  on x86-64 and AArch64. TLS: certificate files only (no
   ACME, SNI with several certificates, or client certificates).
 * **WebSockets**: no permessage-deflate or subprotocols; the native client uses one OS thread per
   connection (fine for clients, not for thousands of outgoing sockets).
@@ -1238,7 +1263,7 @@ Details: [docs/cross.md](docs/cross.md).
 * **Units**: printing shows base units (`5 km` prints `5000.0 m`; use `.to(km)` / `.show(km)`);
   offset units such as `degC` cannot be combined with other units in one expression.
 * **Diagnostics**: stack traces
-  need Unix on x86-64/AArch64 (not Windows or the wasm target); a debugger shows top-level
+  are not available on the wasm target; a debugger shows top-level
   variables as `ffglobal_N`, compiler temporaries as `tN`, and strings/objects as addresses;
   `--debug` and source-level stepping are C-backend only.
 * **Cross-compiling** (`--target <os-arch>`): those executables have no threads, networking
