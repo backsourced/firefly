@@ -1,0 +1,6 @@
+// expect: there is no `final` for variables: write `int x = 1`
+void f() {
+    final int x = 3
+    print(x)
+}
+f()

@@ -1,0 +1,3 @@
+// expect: there is no `switch`: write `match x {
+int x = 3
+switch (x) { case 3: print(1) }

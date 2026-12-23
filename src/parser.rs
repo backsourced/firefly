@@ -339,6 +339,7 @@ impl Parser {
 
     /// One top-level item or statement.
     fn parse_top(&mut self, items: &mut Items, main: &mut Vec<Stmt>) -> Result<()> {
+        self.check_habits()?;
         if self.at(&Tok::At) {
             let (l, c) = (self.peek().line, self.peek().col);
             self.json_style = match self.parse_json_note()? {
@@ -1465,7 +1466,10 @@ impl Parser {
     }
 
     fn parse_block(&mut self) -> Result<Vec<Stmt>> {
-        self.expect(Tok::LBrace, "'{'")?;
+        if !self.at(&Tok::LBrace) {
+            return self.err(format!("expected '{{', found {}; a block always stands in curly brackets", describe(&self.peek().tok)));
+        }
+        self.next();
         self.parse_rest()
     }
 
@@ -1543,7 +1547,58 @@ impl Parser {
         r
     }
 
+    /// What people know from other languages, said in Firefly.
+    fn check_habits(&self) -> Result<()> {
+        let Tok::Ident(w) = &self.peek().tok else {
+            // for (int i = 0; ...
+            if self.at(&Tok::KwFor) && matches!(self.peek_at(1), Tok::LParen) {
+                let mut k = 2;
+                while !matches!(self.peek_at(k), Tok::Semi | Tok::LBrace | Tok::RBrace | Tok::KwIn | Tok::Eof) && k < 40 {
+                    k += 1;
+                }
+                if matches!(self.peek_at(k), Tok::Semi) {
+                    return self.err("a `for` goes over a range: `for i in 0..10 { }` counts from 0 to 9, `for i in 0..10 step 2 { }` in steps; for other loops there is `while`");
+                }
+            }
+            return Ok(());
+        };
+        let next = self.peek_at(1);
+        // the brace after `(...)`
+        let block_after_brackets = || {
+            let (mut k, mut open) = (1, 0);
+            loop {
+                match self.peek_at(k) {
+                    Tok::LParen => open += 1,
+                    Tok::RParen => open -= 1,
+                    Tok::Eof => return false,
+                    _ => {}
+                }
+                k += 1;
+                if open == 0 {
+                    return matches!(self.peek_at(k), Tok::LBrace);
+                }
+            }
+        };
+        let name = |k: usize| matches!(self.peek_at(k), Tok::Ident(_) | Tok::KwInt | Tok::KwFloat | Tok::KwBool);
+        match w.as_str() {
+            "switch" if matches!(next, Tok::LParen) && block_after_brackets() || matches!(next, Tok::Ident(_)) && matches!(self.peek_at(2), Tok::LBrace) => {
+                self.err("there is no `switch`: write `match x { 1 => a(), 2 | 3 => b(), _ => c() }`")
+            }
+            "do" if matches!(next, Tok::LBrace) => self.err("there is no `do`: write `while true { ... if done { break } }`"),
+            "final" | "let" | "val" if !matches!(next, Tok::Ident(n) if ["class", "data", "value", "abstract"].contains(&n.as_str())) && name(1) && (matches!(self.peek_at(2), Tok::Assign) || name(2)) => {
+                self.err(format!("there is no `{w}` for variables: write `int x = 1`, or `var x = 1` where the value shows the type"))
+            }
+            "def" | "func" | "function" | "fun" if name(1) && matches!(self.peek_at(2), Tok::LParen) => {
+                self.err(format!("a function starts with the type it returns, not with `{w}`: `int add(int a, int b) {{ return a + b }}`"))
+            }
+            "elif" | "elsif" | "elseif" => self.err(format!("there is no `{w}`: write `else if`")),
+            "foreach" if matches!(next, Tok::LParen) && block_after_brackets() => self.err("there is no `foreach`: write `for x in xs { }`"),
+            _ => Ok(()),
+        }
+    }
+
     fn parse_stmt(&mut self) -> Result<Stmt> {
+        self.check_habits()?;
         let (line, col) = (self.peek().line, self.peek().col);
         let mk = |kind| Stmt { kind, line, col };
         if self.measure.is_some() && matches!(&self.peek().tok, Tok::Ident(w) if w == "measure") && matches!(self.peek_at(1), Tok::LBrace) {
@@ -1969,6 +2024,17 @@ impl Parser {
             let t = self.peek();
             if t.nl_before && !self.goes_on() {
                 break;
+            }
+            if matches!(t.tok, Tok::KwIn) {
+                return self.err("there is no `x in xs` as a question: write `xs.contains(x)`, or `m.has(key)` for a map");
+            }
+            // `i++`
+            if matches!((&t.tok, self.peek_at(1)), (Tok::Plus, Tok::Plus) | (Tok::Minus, Tok::Minus)) {
+                let after = &self.toks[(self.pos + 2).min(self.toks.len() - 1)];
+                if after.nl_before || matches!(after.tok, Tok::Semi | Tok::RParen | Tok::RBrace | Tok::Eof) {
+                    let sign = if t.tok == Tok::Plus { "+" } else { "-" };
+                    return self.err(format!("there is no `{sign}{sign}`: write `i {sign}= 1`"));
+                }
             }
             if let Tok::Ident(w) = &t.tok {
                 if (w == "is" || w == "as") && self.is_type_start(1) {

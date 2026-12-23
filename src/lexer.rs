@@ -381,7 +381,7 @@ pub fn lex_at(src: &str, file: u32, line0: u32, col0: u32) -> Result<Vec<Token>>
                 };
             }
             if i >= chars.len() || chars[i] != '\'' {
-                return Err(FireflyError::new(fbits | el, ec, "a char literal holds exactly one character, like 'a'"));
+                return Err(FireflyError::new(fbits | el, ec, "a char literal holds exactly one character, like 'a'; text stands in double quotes"));
             }
             adv!();
             push(&mut out, Tok::Char(ch as i64), &mut nl);
