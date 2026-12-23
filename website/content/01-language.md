@@ -292,6 +292,8 @@ print()
 
 Every string method is listed under [Text, lists and maps](#lib-core).
 
+To build a long text in a loop, collect the parts in a `List<string>` and `join` them at the end. Adding with `+=` copies the whole text every time.
+
 ## Accented letters and emoji
 
 Lengths, positions, slices and loops count characters, so `é`, `日` and `😀` are each one. For file formats and network protocols, three methods work on the bytes instead.
