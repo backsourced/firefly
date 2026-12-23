@@ -244,6 +244,8 @@ pub struct Checker {
     pub fn_overloads: HashMap<String, Vec<usize>>,
     /// method names declared more than once in some class/interface/impl (registered mangled)
     pub method_ovl: HashSet<String>,
+    /// default values and JSON names of fields and variants, by type and name
+    pub notes: HashMap<(String, String), FieldNote>,
     /// overloaded method base name -> mangled names (`name#types`)
     pub method_variants: HashMap<String, Vec<String>>,
     /// inline assembly was used (see asm.rs)
@@ -315,6 +317,7 @@ impl Checker {
             st: State::new(HashMap::new()),
             fn_overloads: HashMap::new(),
             method_ovl: HashSet::new(),
+            notes: HashMap::new(),
             method_variants: HashMap::new(),
             uses_asm: false,
             null_scalar_ok: false,
@@ -331,6 +334,11 @@ impl Checker {
                 diag::report(e);
                 continue;
             }
+            for (f, n) in s.fields.iter().zip(s.notes) {
+                if n.default.is_some() || n.json.is_some() {
+                    ck.notes.insert((s.name.clone(), f.0.clone()), n);
+                }
+            }
             ck.adts.insert(
                 s.name.clone(),
                 Rc::new(AdtDecl { name: s.name, generics: s.generics, kind: AdtKind::Struct(s.fields) }),
@@ -345,6 +353,9 @@ impl Checker {
                 for (i, v) in e.variants.iter().enumerate() {
                     ck.global_variants.insert(v.name.clone(), (e.name.clone(), i));
                 }
+            }
+            for v in e.variants.iter().filter(|v| v.json.is_some()) {
+                ck.notes.insert((e.name.clone(), v.name.clone()), FieldNote { default: None, json: v.json.clone() });
             }
             ck.adts.insert(
                 e.name.clone(),
@@ -515,6 +526,9 @@ impl Checker {
             stmts.extend(body);
             ctor.body = Some(stmts);
             built_ctors.push(ctor);
+        }
+        for f in c.fields.iter().filter(|f| !f.is_static && (f.init.is_some() || f.json.is_some())) {
+            self.notes.insert((c.name.clone(), f.name.clone()), FieldNote { default: f.init.clone(), json: f.json.clone() });
         }
         let generic_free = c.generics.is_empty();
         let self_args: Vec<TypeExpr> = c.generics.iter().map(|g| Self::named_te(&g.name, vec![], line, col)).collect();

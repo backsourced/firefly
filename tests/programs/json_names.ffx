@@ -1,0 +1,38 @@
+// Default values, `with`, and names in JSON.
+data class Server {
+    string host
+    int port = 8080
+    List<string> tags = []
+    string? note
+}
+Server s = Server("a", note: null)
+print(s, Server("b", 1, ["x"], "n"), Server(host: "c", note: "z", port: 3))
+s.tags.push("t")
+print(Server("d", note: null).tags, s.with(port: 9, host: "e"), s)
+Server r = Server.from_json("\{\"host\": \"h\"}")
+print(r)
+try { r = Server.from_json("\{\"port\": \"x\"}") } catch (ParseError e) { print(e.message) }
+try { r = Server.from_json("\{\"host\": \"q\", \"port\": \"x\"}") } catch (ParseError e) { print(e.message) }
+
+@json(camel) data class Person {
+    string first_name
+    @json("e-mail") string mail, int birth_year
+    @json(skip) string secret = "none"
+}
+Json j = Person("Ann", "a@b.c", 1990, "pw").to_json()
+print(j)
+Person p = from_json(j)
+print(p)
+try { p = from_json("\{\"firstName\": \"x\", \"e-mail\": 5}") } catch (ParseError e) { print(e.message) }
+
+@json(kebab) enum Status { InProgress, Done, @json("gone") Deleted(int) }
+print([InProgress, Done, Deleted(3)].to_json())
+List<Status> l = from_json("[\"in-progress\", \{\"tag\": \"gone\", \"values\": [4]}]")
+print(l)
+
+@json(pascal) class Base { int item_id = 7; string http_url = "u" }
+class Child extends Base { @json("k") int kind = 2 }
+Child c = Child()
+print(c.to_json())
+Child c2 = from_json("\{\"ItemId\": 1}")
+print(c2.to_json())

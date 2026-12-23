@@ -56,6 +56,7 @@ pub enum Tok {
     Semi,
     Colon,
     ColonColon,
+    At,
     Dot,
     DotDot,
     DotDotEq,
@@ -515,6 +516,7 @@ pub fn lex_at(src: &str, file: u32, line0: u32, col0: u32) -> Result<Vec<Token>>
             ('|', _, _) => (Tok::Pipe, 1),
             ('^', _, _) => (Tok::Caret, 1),
             ('~', _, _) => (Tok::Tilde, 1),
+            ('@', _, _) => (Tok::At, 1),
             _ => {
                 return Err(FireflyError::new(tline, tc, format!("unexpected character '{c}'")));
             }

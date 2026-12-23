@@ -103,6 +103,8 @@ Json __jd_field(__JsonDec d, Json j, string key, string path) {
         _ => { __jd_fail(d, path, "an object", j); JNull }
     }
 }
+/// Is there a member `key`? (Not an object: yes, so that reading it reports the error.)
+bool __jd_has(Json j, string key) { return match j { JObj(m) => m.has(key), _ => true } }
 /// Element `i` of an array (null when missing); fails when `j` is not an array.
 Json __jd_elem(__JsonDec d, Json j, int i, string path) {
     return match j {

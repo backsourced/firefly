@@ -113,7 +113,7 @@ impl Checker {
             },
             Ty::Adt(n, _) => match self.method_with_self(ty, "hash", Ty::Int) {
                 Some(f) => mk(TK::Call(FnRef::Done(f), vec![p()]), Ty::Int, line),
-                None if self.method_with_self(ty, "eq", Ty::Bool).is_some() => {
+                None if self.own_eq(ty).is_some() => {
                     return err(line, 1, format!("'{n}' has its own `eq`, so as a map key it also needs `int hash()`, the same for equal values"));
                 }
                 None => match self.adt_info(ty)? {

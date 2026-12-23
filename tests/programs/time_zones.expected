@@ -1,0 +1,45 @@
+2026-03-28T12:00:00.000+01:00 Sat 28 Mar 2026, 12:00 CET 2026-03-28T07:00:00.000-04:00 16:30 +05:30 Asia/Kolkata
+29 13:00 CEST 29 12:00 CEST 23h
+2026-03-29T03:30:00.000+02:00 2026-10-25T02:30:00.000+02:00 2026-10-25T02:30:00.000+01:00 2026-10-25T03:00:00.000+01:00
+false true 60 Europe/Berlin +05:30 UTC local
+1916 +02:00 CEST -05:00 EST +10:00 AEST
+1945 +03:00 CEMT -04:00 EWT +10:00 AEST
+1970 +01:00 CET -05:00 EST +10:00 AEST
+1985 +02:00 CEST -05:00 EST +11:30 +1130
+2037 +02:00 CEST -05:00 EST +11:00 +11
+2100 +02:00 CEST -05:00 EST +11:00 +11
+true Asia/Kolkata
+unknown time zone 'Europe/Berln' (names look like Europe/Berlin or America/New_York)
+true true 1
+2024-01-31 2024-02-29 2025-02-28 2023-12-31 3 5 53 53
+25 329 true 2024-01-31T09:30:00.000+01:00 31.1.24
+not a date (YYYY-MM-DD): '2026-02-29'
+not a date (YYYY-MM-DD): '2026-2-1'
+not a date (YYYY-MM-DD): '26-01-01'
+not a date (YYYY-MM-DD): 'x'
+2026-12-24T18:30:00.000+01:00 2026-12-05T18:05:00.000Z
+2026-12-24T18:30:05.000+05:30 2026-12-24T00:00:00.000Z
+'24.13.2026' is not a time like 'DD.MM.YYYY': there is no such day
+'24/12' is not a time like 'DD.MM': expected '.' at character 3
+'30.02.2026' is not a time like 'DD.MM.YYYY': there is no such day
+'1.1.2026 x' is not a time like 'D.M.YYYY': more text after the time
+'Foo' is not a time like 'MMM': no MMM at character 1
+'13 PM' is not a time like 'h A': the hour is not between 1 and 12
+1m 30s PT1M30S
+1h 30m PT1H30M
+250ms PT0.25S
+1h 30m PT1H30M
+1h 30m PT1H30M
+2d 3h P2DT3H
+-250ms -PT0.25S
+7d P7D
+not a length of time (write 90s, 1h 30m or 250ms): ''
+not a length of time (write 90s, 1h 30m or 250ms): '5'
+not a length of time (write 90s, 1h 30m or 250ms): '3 parsecs'
+true 4m 30s -1h
+{"day":"2024-01-31","from":"2026-03-28T12:00:00.000+01:00","length":"PT1H30M","tags":["x","y"],"q":[1,2],"counts":{"a":1,"b":2}}
+true true 1h 30m true 2 2 true
+$.day: not a date (YYYY-MM-DD): '2026-99-01'
+none early
+too many
+no name

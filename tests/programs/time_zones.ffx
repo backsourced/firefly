@@ -1,0 +1,49 @@
+// Time zones, days, patterns and JSON of times.
+TimeZone berlin = TimeZone.of("Europe/Berlin")
+TimeZone ny = TimeZone.of("America/New_York")
+DateTime t = berlin.at(2026, 3, 28, 12)
+print(t, t.format("ddd D MMM YYYY, HH:mm z"), t.in_zone(ny), t.in_zone("Asia/Kolkata").format("HH:mm Z zz"))
+// summer time starts on March 29: a day later is 25 hours less or the same time of day
+print(t.plus(Duration.days(1)).format("DD HH:mm z"), t.plus_days(1).format("DD HH:mm z"), t.plus_days(1) - t)
+// times that clocks skip, and times that come twice
+print(berlin.at(2026, 3, 29, 2, 30), berlin.at(2026, 10, 25, 2, 30), berlin.at(2026, 10, 25, 2, 30) + Duration.hours(1), berlin.at(2026, 10, 25, 3))
+print(berlin.is_summer_time(t), berlin.is_summer_time(t.plus_days(1)), berlin.offset_at(t), berlin, TimeZone.fixed(330), TimeZone.utc(), TimeZone.local())
+// far in the past and in the future
+for y in [1916, 1945, 1970, 1985, 2037, 2100] { print(berlin.at(y, 7, 1).format("YYYY Z z"), ny.at(y, 1, 1).format("Z z"), TimeZone.of("Australia/Lord_Howe").at(y, 1, 1).format("Z z")) }
+print(TimeZone.names().len() > 500, TimeZone.of("Asia/Kolkata").name())
+try { TimeZone.of("Europe/Berln") } catch (ParseError e) { print(e.message) }
+print(DateTime(0, 60) == DateTime(0, 0), t.in_zone(ny) == t, {t: 1}[t.in_zone(ny)])
+
+Date d = Date(2024, 1, 31)
+print(d, d.plus_months(1), d.plus_years(1).plus_months(1), d.plus_days(-31), d.weekday(), d.week(), Date(2027, 1, 1).week(), Date(2026, 12, 31).week())
+print(Date.parse("2000-02-29").years_until(Date(2026, 2, 28)), d.days_until(Date(2024, 12, 25)), d < Date(2024, 2, 1), d.at(9, 30, zone: berlin), d.format("D.M.YY"))
+for s in ["2026-02-29", "2026-2-1", "26-01-01", "x"] { try { print(Date.parse(s)) } catch (ParseError e) { print(e.message) } }
+
+print(DateTime.parse_as("24.12.2026 18:30", "DD.MM.YYYY HH:mm", berlin), DateTime.parse_as("Dec 5, 2026 at 6:05 PM", "MMM D, YYYY [at] h:mm A"))
+print(DateTime.parse_as("Thu, 24 Dec 2026 18:30:05 +0530", "ddd, DD MMM YYYY HH:mm:ss Z"), DateTime.parse_as("20261224", "YYYYMMDD"))
+for (s, p) in [("24.13.2026", "DD.MM.YYYY"), ("24/12", "DD.MM"), ("30.02.2026", "DD.MM.YYYY"), ("1.1.2026 x", "D.M.YYYY"), ("Foo", "MMM"), ("13 PM", "h A")] {
+    try { print(DateTime.parse_as(s, p)) } catch (ParseError e) { print(e.message) }
+}
+
+for s in ["90s", "1h 30m", "250ms", "1.5h", "PT1H30M", "P2DT3H", "-PT0.25S", "1w", "", "5", "3 parsecs"] {
+    try { Duration x = Duration.parse(s); print(x, x.to_iso()) } catch (ParseError e) { print(e.message) }
+}
+print(Duration.hours(2) > Duration.minutes(90), Duration.minutes(3) * 1.5, Duration.hours(1) - Duration.hours(2))
+
+data class Booking { Date day, DateTime from, Duration length, Set<string> tags, Deque<int> q, SortedMap<string, int> counts }
+SortedMap<string, int> counts = SortedMap<string, int>()
+counts["b"] = 2
+counts["a"] = 1
+Json j = Booking(d, t, Duration.minutes(90), ["x", "y"].to_set(), Deque<int>([1, 2]), counts).to_json()
+print(j)
+Booking b = from_json(j)
+print(b.day == d, b.from == t, b.length, b.tags.has("y"), b.q.len(), b.counts["b"], b.to_json().to_string() == j.to_string())
+try { b = from_json("\{\"day\": \"2026-99-01\"}") } catch (ParseError e) { print(e.message) }
+
+string kind(int n) throws {
+    return match n { 0 => "none", 1 => return "early", _ => throw ParseError("too many") }
+}
+print(kind(0), kind(1))
+try { kind(2) } catch (ParseError e) { print(e.message) }
+string? name = null
+try { string sure = name ?? throw ParseError("no name"); print(sure) } catch (ParseError e) { print(e.message) }

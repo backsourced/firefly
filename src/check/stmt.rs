@@ -367,6 +367,33 @@ impl Checker {
                             Some(_) => self.compound_via_temps(b, key, (**v).clone(), op, value, s, out, 2)?,
                         }
                     }
+                    Ty::Adt(..) if self.find_method(&b.ty, "index_set").is_some() => {
+                        // `m[k] = v` calls the class's own `void index_set(K k, V v)`
+                        let i = self.check_expr(idx, None)?;
+                        let tb = self.new_var(b.ty.clone());
+                        let ti = self.new_var(i.ty.clone());
+                        let (vb, vi) = (mk(TK::Var(tb), b.ty.clone(), line), mk(TK::Var(ti), i.ty.clone(), line));
+                        out.push(TStmt::Let(tb, Some(b)));
+                        out.push(TStmt::Let(ti, Some(i)));
+                        let (decl, vars) = self.find_method(&vb.ty, "index_set").unwrap();
+                        let (targs, ps, ret) = self.decl_sig(decl, vars)?;
+                        if ps.len() != 3 {
+                            return err(target.line, target.col, "`index_set` takes the index and the new value");
+                        }
+                        let me = self.coerce(vb.clone(), &ps[0], line, target.col)?;
+                        let key = self.coerce(vi.clone(), &ps[1], idx.line, idx.col)?;
+                        let val = match op {
+                            None => self.check_to(value, &ps[2])?,
+                            Some(op) => {
+                                let get = if matches!(self.shallow(&vi.ty), Ty::Int) && self.find_method(&vb.ty, "index_int").is_some() { "index_int" } else { "index" };
+                                let cur = self.operator_method(get, vb, Some(vi), target.line, target.col)?;
+                                let rhs = self.check_expr(value, None)?;
+                                let r = self.bin_typed(op, cur, rhs, value.line, value.col)?;
+                                self.coerce(r, &ps[2], value.line, value.col)?
+                            }
+                        };
+                        out.push(TStmt::Expr(mk(TK::Call(FnRef::Pending(decl, targs), vec![me, key, val]), ret, line)));
+                    }
                     Ty::Str => return err(target.line, target.col, "strings are immutable; build a new string instead"),
                     t => return err(target.line, target.col, format!("cannot index-assign a value of type {}", self.show(t))),
                 }
@@ -519,6 +546,20 @@ impl Checker {
                 return err(iter.line, iter.col, format!("`iterator()` returns {}, which can't be iterated over: it needs the methods `bool has_next()` and `T next()`", self.show(&t)));
             }
             return self.foreach_next(vars, it, body, s, out);
+        }
+        // a map of the program's own (e.g. SortedMap): keys, or keys and values
+        if own && self.find_method(&t, "items").is_some() && self.find_method(&t, "keys").is_some() {
+            let name = if vars.len() == 2 { "items" } else { "keys" };
+            let mke = |kind| Expr { kind, line: iter.line, col: iter.col };
+            let call = mke(ExprKind::MethodCall { recv: Box::new(iter.clone()), name: name.into(), args: vec![] });
+            if vars.len() == 1 {
+                return self.check_foreach(vars, &call, body, s, out);
+            }
+            let bind = |n: &String| Pattern { kind: if n == "_" { PatKind::Wild } else { PatKind::Ident(n.clone()) }, line: s.line, col: s.col };
+            let pat = Pattern { kind: PatKind::Tuple(vars.iter().map(bind).collect()), line: s.line, col: s.col };
+            let mut full = vec![Stmt { kind: StmtKind::DeclPat { pat, init: mke(ExprKind::Ident("__entry".into())) }, line: s.line, col: s.col }];
+            full.extend_from_slice(body);
+            return self.check_foreach(&["__entry".into()], &call, &full, s, out);
         }
         // user types (e.g. Set) are iterable through their `to_list` method
         let (it, t) = if matches!(&t, Ty::Adt(..)) && self.find_method(&t, "to_list").is_some() {

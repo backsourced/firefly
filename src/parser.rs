@@ -21,20 +21,52 @@ pub struct Parser {
     pub errors: Vec<FireflyError>,
     /// where the function being parsed has its first `yield`
     yields: Option<(u32, u32)>,
+    /// `@json(camel)` before the class or enum that comes next
+    json_style: Option<&'static str>,
 }
 
 fn is_prim_type_kw(t: &Tok) -> bool {
     matches!(t, Tok::KwInt | Tok::KwFloat | Tok::KwBool | Tok::KwVoid | Tok::KwVar)
 }
 
+enum JsonNote {
+    Name(String),
+    Style(&'static str),
+}
+
+/// `first_name` or `InProgress` in another style: firstName, FirstName, first-name, first_name.
+fn in_style(name: &str, style: &str) -> String {
+    let mut words: Vec<String> = Vec::new();
+    let mut before = '_';
+    for c in name.chars() {
+        if c == '_' {
+            before = c;
+            continue;
+        }
+        if before == '_' || c.is_uppercase() && !before.is_uppercase() {
+            words.push(String::new());
+        }
+        words.last_mut().unwrap().extend(c.to_lowercase());
+        before = c;
+    }
+    match style {
+        "kebab" => words.join("-"),
+        "snake" => words.join("_"),
+        _ => {
+            let big = |w: &String| w[..1].to_uppercase() + &w[1..];
+            words.iter().enumerate().map(|(i, w)| if i == 0 && style == "camel" { w.clone() } else if w.is_ascii() { big(w) } else { w.clone() }).collect()
+        }
+    }
+}
+
 impl Parser {
     pub fn new(toks: Vec<Token>) -> Self {
-        Parser { toks, pos: 0, units: Default::default(), errors: Vec::new(), yields: None }
+        Parser { toks, pos: 0, units: Default::default(), errors: Vec::new(), yields: None, json_style: None }
     }
 
     /// A parser that already knows some unit names (those of the prelude).
     pub fn with_units(toks: Vec<Token>, units: std::collections::HashSet<String>) -> Self {
-        Parser { toks, pos: 0, units, errors: Vec::new(), yields: None }
+        Parser { toks, pos: 0, units, errors: Vec::new(), yields: None, json_style: None }
     }
 
     pub fn unit_names(&self) -> &std::collections::HashSet<String> {
@@ -294,6 +326,17 @@ impl Parser {
 
     /// One top-level item or statement.
     fn parse_top(&mut self, items: &mut Items, main: &mut Vec<Stmt>) -> Result<()> {
+        if self.at(&Tok::At) {
+            let (l, c) = (self.peek().line, self.peek().col);
+            self.json_style = match self.parse_json_note()? {
+                Some(JsonNote::Style(s)) => Some(s),
+                _ => return Err(FireflyError::new(l, c, "before a class or an enum, say how all its names look in JSON: `@json(camel)`, `pascal`, `kebab` or `snake`")),
+            };
+            if matches!(&self.peek().tok, Tok::Ident(w) if ["class", "data", "value", "abstract", "final"].contains(&w.as_str())) || self.at(&Tok::KwEnum) {
+                return self.parse_top(items, main);
+            }
+            return Err(FireflyError::new(l, c, "`@json(..)` belongs before a class, an enum or a field"));
+        }
         {
             if self.is_unit_decl() {
                 self.parse_unit_decl(items)?;
@@ -331,13 +374,12 @@ impl Parser {
                     return Err(FireflyError::new(k.line, k.col, format!("a {what} gets its constructor automatically: `{}(field1, field2, ...)` in field order; for other ways to create one, write a static method", c.name)));
                 }
                 let mut fields = Vec::new();
+                let mut notes = Vec::new();
                 for f in &c.fields {
                     if f.is_static {
                         return Err(FireflyError::new(f.line, f.col, format!("a {what} cannot have static fields yet")));
                     }
-                    if f.init.is_some() {
-                        return Err(FireflyError::new(f.line, f.col, format!("fields of a {what} are set by its constructor, in order: remove the `= ...`")));
-                    }
+                    notes.push(FieldNote { default: f.init.clone(), json: f.json.clone() });
                     fields.push((f.name.clone(), f.ty.clone()));
                 }
                 let targs: Vec<TypeExpr> = c.generics.iter().map(|g| TypeExpr { kind: TyKind::Named(g.name.clone(), vec![]), line: c.line, col: c.col }).collect();
@@ -354,7 +396,7 @@ impl Parser {
                 if !methods.is_empty() {
                     items.impls.push(ImplItem { generics: c.generics.clone(), self_ty: TypeExpr { kind: TyKind::Named(c.name.clone(), targs), line: c.line, col: c.col }, trait_name: None, methods, line: c.line, col: c.col });
                 }
-                items.structs.push(StructItem { name: c.name, generics: c.generics, fields, interfaces: c.interfaces, is_value, line: c.line, col: c.col });
+                items.structs.push(StructItem { name: c.name, generics: c.generics, fields, notes, interfaces: c.interfaces, is_value, line: c.line, col: c.col });
                 return Ok(());
             }
             if matches!(&self.peek().tok, Tok::Ident(w) if w == "value") && matches!(self.peek_at(1), Tok::KwStruct) {
@@ -873,12 +915,48 @@ impl Parser {
         Ok(FnItem { mods: Mods::default(), name, generics, params, ret, body, line, col })
     }
 
+    /// `@json("name")`, `@json(skip)` before a field, or `@json(camel)` before a class.
+    fn parse_json_note(&mut self) -> Result<Option<JsonNote>> {
+        let mut note = None;
+        while self.eat(&Tok::At) {
+            let (name, l, c) = self.expect_ident("the name of a note, for example `@json(\"name\")`")?;
+            if name != "json" {
+                return Err(FireflyError::new(l, c, format!("unknown note '@{name}': the only one is `@json`")));
+            }
+            self.expect(Tok::LParen, "'('")?;
+            let (l, c) = (self.peek().line, self.peek().col);
+            note = Some(match self.next().tok {
+                Tok::Str(s) if !s.is_empty() => JsonNote::Name(s),
+                Tok::Ident(w) => match w.as_str() {
+                    "skip" => JsonNote::Name(String::new()),
+                    "camel" => JsonNote::Style("camel"),
+                    "pascal" => JsonNote::Style("pascal"),
+                    "kebab" => JsonNote::Style("kebab"),
+                    "snake" => JsonNote::Style("snake"),
+                    _ => return Err(FireflyError::new(l, c, "expected a name in quotes, `skip`, or for all names of a class `camel`, `pascal`, `kebab` or `snake`")),
+                },
+                _ => return Err(FireflyError::new(l, c, "expected a name in quotes, `skip`, or for all names of a class `camel`, `pascal`, `kebab` or `snake`")),
+            });
+            self.expect(Tok::RParen, "')'")?;
+        }
+        Ok(note)
+    }
+
+    fn json_name(note: Option<JsonNote>, style: Option<&'static str>, name: &str) -> Option<String> {
+        match note {
+            Some(JsonNote::Name(n)) => Some(n),
+            Some(JsonNote::Style(s)) => Some(in_style(name, s)),
+            None => style.map(|s| in_style(name, s)),
+        }
+    }
+
     fn parse_struct(&mut self) -> Result<StructItem> {
         let t = self.next();
         let (name, _, _) = self.expect_ident("struct name")?;
         let generics = if self.at(&Tok::Lt) { self.parse_generics()? } else { vec![] };
         self.expect(Tok::LBrace, "'{'")?;
         let mut fields = Vec::new();
+        let mut notes = Vec::new();
         while !self.at(&Tok::RBrace) {
             if self.at(&Tok::Eof) {
                 return self.err("unexpected end of file in struct");
@@ -886,15 +964,17 @@ impl Parser {
             let ty = self.parse_type()?;
             let (fname, _, _) = self.expect_ident("field name")?;
             fields.push((fname, ty));
+            notes.push(FieldNote::default());
             if !self.eat(&Tok::Comma) {
                 self.eat(&Tok::Semi);
             }
         }
         self.expect(Tok::RBrace, "'}'")?;
-        Ok(StructItem { name, generics, fields, interfaces: vec![], is_value: false, line: t.line, col: t.col })
+        Ok(StructItem { name, generics, fields, notes, interfaces: vec![], is_value: false, line: t.line, col: t.col })
     }
 
     fn parse_enum(&mut self) -> Result<EnumItem> {
+        let style = self.json_style.take();
         let t = self.next();
         let (name, _, _) = self.expect_ident("enum name")?;
         let generics = if self.at(&Tok::Lt) { self.parse_generics()? } else { vec![] };
@@ -904,7 +984,9 @@ impl Parser {
             if self.at(&Tok::Eof) {
                 return self.err("unexpected end of file in enum");
             }
+            let note = self.parse_json_note()?;
             let (vname, _, _) = self.expect_ident("variant name")?;
+            let json = Self::json_name(note, style, &vname);
             let mut fields = Vec::new();
             if self.eat(&Tok::LParen) {
                 if !self.at(&Tok::RParen) {
@@ -917,7 +999,7 @@ impl Parser {
                 }
                 self.expect(Tok::RParen, "')'")?;
             }
-            variants.push(VariantItem { name: vname, fields });
+            variants.push(VariantItem { name: vname, json, fields });
             if !self.eat(&Tok::Comma) {
                 self.eat(&Tok::Semi);
             }
@@ -947,6 +1029,7 @@ impl Parser {
     }
 
     fn parse_class(&mut self) -> Result<ClassItem> {
+        let style = self.json_style.take();
         let (mut is_abstract, mut is_final) = (false, false);
         loop {
             match &self.peek().tok {
@@ -993,6 +1076,7 @@ impl Parser {
             if self.eat(&Tok::Semi) {
                 continue;
             }
+            let mut note = self.parse_json_note()?;
             let mut mods = Mods::default();
             loop {
                 let Tok::Ident(w) = &self.peek().tok else { break };
@@ -1048,10 +1132,14 @@ impl Parser {
             } else {
                 // fields: one per line, or comma-separated (`float x, float y`)
                 loop {
+                    if note.is_none() {
+                        note = self.parse_json_note()?;
+                    }
                     let ty = self.parse_type()?;
                     let (fname, fl, fc) = self.expect_ident("field name")?;
+                    let json = Self::json_name(note.take(), style, &fname);
                     let init = if self.eat(&Tok::Assign) { Some(self.parse_expr()?) } else { None };
-                    fields.push(FieldItem { is_static: mods.is_static, name: fname, ty, vis: mods.vis, init, line: fl, col: fc });
+                    fields.push(FieldItem { is_static: mods.is_static, name: fname, ty, vis: mods.vis, init, json, line: fl, col: fc });
                     if !self.eat(&Tok::Comma) || self.at(&Tok::RBrace) {
                         break;
                     }
@@ -1824,7 +1912,14 @@ impl Parser {
                 let (line, col) = (t.line, t.col);
                 self.next();
                 self.next();
-                let rhs = self.parse_binary(1)?;
+                let rhs = if self.at_leaving() {
+                    // `a ?? throw x`: an expression that never has a value
+                    let leave = self.parse_stmt()?;
+                    let never = Stmt { kind: StmtKind::Expr(call_ident("panic", vec![Expr { kind: ExprKind::Str(String::new()), line, col }], line, col)), line, col };
+                    Expr { kind: ExprKind::If { cond: Box::new(Expr { kind: ExprKind::Bool(true), line, col }), then_b: vec![leave], else_b: Some(vec![never]) }, line, col }
+                } else {
+                    self.parse_binary(1)?
+                };
                 let callee = Expr { kind: ExprKind::Ident("__coalesce".into()), line, col };
                 let args = vec![Arg { name: None, value: lhs }, Arg { name: None, value: rhs }];
                 lhs = Expr { kind: ExprKind::Call { callee: Box::new(callee), args }, line, col };
@@ -2101,6 +2196,15 @@ impl Parser {
         Ok(Expr { kind: ExprKind::If { cond: Box::new(cond), then_b, else_b }, line: t.line, col: t.col })
     }
 
+    /// `throw x`, `return`, `break` or `continue`, which may stand after `=>` and `??`.
+    fn at_leaving(&self) -> bool {
+        match &self.peek().tok {
+            Tok::KwReturn | Tok::KwBreak | Tok::KwContinue => true,
+            Tok::Ident(w) => w == "throw" && !self.peek_at_nl(1) && matches!(self.peek_at(1), Tok::Ident(_)),
+            _ => false,
+        }
+    }
+
     fn parse_match(&mut self) -> Result<Expr> {
         let t = self.next();
         let scrut = self.parse_expr()?;
@@ -2115,6 +2219,8 @@ impl Parser {
             self.expect(Tok::FatArrow, "'=>'")?;
             let body = if self.at(&Tok::LBrace) && !self.is_map_lit() {
                 self.parse_block()?
+            } else if self.at_leaving() {
+                vec![self.parse_stmt()?]
             } else {
                 let (l, c) = (self.peek().line, self.peek().col);
                 let e = self.parse_expr()?;

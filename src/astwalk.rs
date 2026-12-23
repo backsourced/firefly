@@ -392,7 +392,15 @@ pub fn analyse(items: &Items, main: &[Stmt]) -> (HashSet<String>, HashSet<DeclKe
     // methods' bare field names (`a`, `b`, `pos`...) must not make same-named user variables
     // globals (globals are slower: reloaded in loops, no bounds-check elimination)
     let user = |line: u32| (line >> 20) != 1;
-    fns.retain(|f| user(f.line));
+    fns.retain(|f| {
+        if !user(f.line) {
+            shared.func(f);
+        }
+        user(f.line)
+    });
+    for f in items.classes.iter().filter(|c| !user(c.line)).flat_map(|c| c.methods.iter().chain(&c.ctors)) {
+        shared.func(f);
+    }
     for c in items.classes.iter().filter(|c| user(c.line)) {
         fns.extend(c.methods.iter());
         fns.extend(c.ctors.iter());
@@ -403,6 +411,11 @@ pub fn analyse(items: &Items, main: &[Stmt]) -> (HashSet<String>, HashSet<DeclKe
                 free.extend(sc.used);
             }
         }
+    }
+    for e in items.structs.iter().filter(|s| user(s.line)).flat_map(|s| &s.notes).filter_map(|n| n.default.as_ref()) {
+        let mut sc = Scan::default();
+        sc.expr(e, false);
+        free.extend(sc.used);
     }
     for i in &items.interfaces {
         fns.extend(i.methods.iter());

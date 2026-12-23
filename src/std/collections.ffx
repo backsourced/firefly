@@ -201,6 +201,14 @@ class Deque<T> {
     }
     int len() { return __n }
     bool is_empty() { return __n == 0 }
+    T index(int i) { return get(i) }
+    void index_set(int i, T x) { set(i, x) }
+    /// In JSON a deque is an array.
+    Json to_json() { return to_list().to_json() }
+    static Deque<T> from_json(Json j) throws {
+        List<T> items = from_json(j)
+        return Deque<T>(items)
+    }
     int __at(int i) {
         int p = __head + i
         return if p >= __items.len() { p - __items.len() } else { p }
@@ -374,6 +382,18 @@ class SortedMap<K, V> {
     }
     int len() { return __n }
     bool is_empty() { return __n == 0 }
+    V index(K k) { return get(k) }
+    void index_set(K k, V v) { set(k, v) }
+    /// In JSON a sorted map is an object, with its keys as text.
+    Json to_json() {
+        Map<string, Json> m = {}
+        for k, v in this { m[str(k)] = v.to_json() }
+        return JObj(m)
+    }
+    static SortedMap<K, V> from_json(Json j) throws {
+        Map<K, V> m = from_json(j)
+        return SortedMap<K, V>.from(m)
+    }
     // the block that has or would have the key
     int __block(K k) {
         int lo = 0

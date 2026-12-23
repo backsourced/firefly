@@ -707,12 +707,64 @@ impl Checker {
         }
         let AdtInfo::Struct { fields, .. } = self.adt_info(&ty)? else { unreachable!() };
         let names: Vec<String> = fields.iter().map(|f| f.0.clone()).collect();
-        let ordered = self.order_args(&names, args, line, col, &format!("'{name}'"))?;
+        // fields that are left out get their default value
+        let defaults: Vec<(String, Expr)> =
+            names.iter().filter_map(|n| self.notes.get(&(name.to_string(), n.clone())).and_then(|x| x.default.clone()).map(|e| (n.clone(), e))).collect();
+        let mut full;
+        let mut given = args;
+        if !defaults.is_empty() && args.len() < names.len() {
+            let positional = args.iter().take_while(|a| a.name.is_none()).count();
+            full = args.to_vec();
+            for (i, n) in names.iter().enumerate().skip(positional) {
+                if args.iter().any(|a| a.name.as_ref() == Some(n)) {
+                    continue;
+                }
+                let Some((_, e)) = defaults.iter().find(|d| d.0 == *n) else {
+                    return err(line, col, format!("'{name}' needs a value for '{n}' (value {} of {})", i + 1, names.len()));
+                };
+                full.push(Arg { name: Some(n.clone()), value: e.clone() });
+            }
+            given = &full[..];
+        }
+        let ordered = self.order_args(&names, given, line, col, &format!("'{name}'"))?;
         let mut vals = Vec::new();
         for (x, (_, t)) in ordered.iter().zip(&fields) {
             vals.push(self.check_to(x, t)?);
         }
         Ok(mk(TK::StructNew(vals), ty, line))
+    }
+
+    /// `point.with(x: 3)`: a copy of a data class value with some fields changed.
+    fn struct_with(&mut self, r: TExpr, args: &[Arg], line: u32, col: u32) -> Result<TExpr> {
+        let ty = r.ty.clone();
+        let AdtInfo::Struct { fields, .. } = self.adt_info(&ty)? else { unreachable!() };
+        let old = self.new_var(ty.clone());
+        let mut stmts = vec![TStmt::Let(old, Some(r))];
+        let mut vals: Vec<Option<TExpr>> = fields.iter().map(|_| None).collect();
+        for a in args {
+            let i = a.name.as_ref().and_then(|n| fields.iter().position(|f| f.0 == *n));
+            let Some(i) = i else {
+                let names = fields.iter().map(|f| f.0.as_str()).collect::<Vec<_>>().join(", ");
+                return err(a.value.line, a.value.col, match &a.name {
+                    Some(n) => format!("{} has no field '{n}'; its fields are {names}", self.show(&ty)),
+                    None => format!("name the fields to change, for example `with({}: ...)`", fields.first().map_or("name", |f| f.0.as_str())),
+                });
+            };
+            if vals[i].is_some() {
+                return err(a.value.line, a.value.col, format!("'{}' is given twice", fields[i].0));
+            }
+            let t = fields[i].1.clone();
+            let v = self.check_to(&a.value, &t)?;
+            let tmp = self.new_var(t.clone());
+            stmts.push(TStmt::Let(tmp, Some(v)));
+            vals[i] = Some(mk(TK::Var(tmp), t, line));
+        }
+        if args.is_empty() {
+            return err(line, col, "say what to change, for example `with(name: \"x\")`");
+        }
+        let vals = vals.into_iter().enumerate().map(|(i, v)| v.unwrap_or_else(|| mk(TK::Field(bx(mk(TK::Var(old), ty.clone(), line)), i), fields[i].1.clone(), line))).collect();
+        let new = mk(TK::StructNew(vals), ty.clone(), line);
+        Ok(mk(TK::Block(stmts, bx(new)), ty, line))
     }
 
     pub fn order_args<'a>(
@@ -1231,6 +1283,9 @@ impl Checker {
         if name == "to_map" && args.is_empty() {
             return self.reflect_to_map(r, e.line, e.col);
         }
+        if name == "with" && matches!(&rt, Ty::Adt(n, _) if self.is_struct_like(n) && !self.is_class(n)) {
+            return self.struct_with(r, args, e.line, e.col);
+        }
         if name == "to_json" && args.is_empty() {
             return self.serde_to_json(r, e.line, e.col);
         }
@@ -1564,7 +1619,7 @@ impl Checker {
         }
     }
 
-    fn operator_method(&mut self, name: &str, l: TExpr, r: Option<TExpr>, line: u32, col: u32) -> Result<TExpr> {
+    pub fn operator_method(&mut self, name: &str, l: TExpr, r: Option<TExpr>, line: u32, col: u32) -> Result<TExpr> {
         let lt = self.shallow(&l.ty);
         let found = match &r {
             Some(r) => self.pick_operator(&lt, name, &r.ty)?,

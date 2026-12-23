@@ -344,6 +344,11 @@ impl Checker {
         Some(self.instance(decl, targs))
     }
 
+    /// `bool equals(T other)` (or `eq`) of a data class.
+    pub(super) fn own_eq(&mut self, ty: &Ty) -> Option<usize> {
+        self.method_with_self(ty, "equals", Ty::Bool).or_else(|| self.method_with_self(ty, "eq", Ty::Bool))
+    }
+
     pub(super) fn prelude_call(&mut self, name: &str, targs: Vec<Ty>, args: Vec<TExpr>, ret: Ty, line: u32) -> TExpr {
         let decl = *self.free_fns.get(name).unwrap_or_else(|| panic!("prelude function {name} missing"));
         let idx = self.instance(decl, targs);
@@ -433,7 +438,7 @@ impl Checker {
                 }
             }
             _ => {
-                if let Some(idx) = self.method_with_self(&t, "eq", Ty::Bool) {
+                if let Some(idx) = self.own_eq(&t) {
                     mk(TK::Call(FnRef::Done(idx), vec![a, b]), Ty::Bool, line)
                 } else {
                     match &t {

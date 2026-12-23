@@ -413,7 +413,7 @@ pub const TABLE: &[Entry] = &[
 
 pub(super) const HAND_CODED: &[&str] = &[
     "print", "write", "len", "str", "repr", "hash_of", "fmt", "int", "float", "sqrt", "floor", "ceil", "abs", "min", "max", "sum",
-    "dot", "copy", "panic", "__is_null", "__arr_alloc", "__at", "__put", "__sort_fast", "__filled",
+    "dot", "copy", "panic", "__tz_data", "__is_null", "__arr_alloc", "__at", "__put", "__sort_fast", "__filled",
     "alloc", "load_int", "store_int", "load_byte", "store_byte", "load_float", "store_float", "addr_of",
     "load_i32", "store_i32", "load_f32", "store_f32", "load_ptr", "store_ptr", "from_cstr", "to_cstr", "c_alloc", "c_free",
 ];
@@ -717,6 +717,10 @@ impl Checker {
                 arity(1)?;
                 let m = self.check_to(&args[0].value, &Ty::Str)?;
                 mk(TK::Intr(Intr::Panic, vec![m]), Ty::Never, line)
+            }
+            "__tz_data" => {
+                arity(0)?;
+                mk(TK::Str(include_str!("../std/timezones.txt").into()), Ty::Str, line)
             }
             "__is_null" => {
                 arity(1)?;

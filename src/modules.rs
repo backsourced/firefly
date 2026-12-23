@@ -461,6 +461,9 @@ impl<'a> Rw<'a> {
             for (_, t) in s.fields.iter_mut() {
                 self.ty(t);
             }
+            for e in s.notes.iter_mut().filter_map(|n| n.default.as_mut()) {
+                self.expr(e);
+            }
             for t in s.interfaces.iter_mut() {
                 self.ty(t);
             }

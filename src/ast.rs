@@ -331,6 +331,8 @@ pub struct StructItem {
     pub name: String,
     pub generics: Vec<GenericParam>,
     pub fields: Vec<(String, TypeExpr)>,
+    /// for each field: its default value and its name in JSON
+    pub notes: Vec<FieldNote>,
     /// `data class X implements ...` (see check/boxes.rs)
     pub interfaces: Vec<TypeExpr>,
     /// `value struct`: copied on assignment, stored inline
@@ -339,9 +341,17 @@ pub struct StructItem {
     pub col: u32,
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct FieldNote {
+    pub default: Option<Expr>,
+    /// `@json("name")`; empty for `@json(skip)`
+    pub json: Option<String>,
+}
+
 #[derive(Clone, Debug)]
 pub struct VariantItem {
     pub name: String,
+    pub json: Option<String>,
     pub fields: Vec<TypeExpr>,
 }
 
@@ -352,6 +362,8 @@ pub struct FieldItem {
     pub ty: TypeExpr,
     pub vis: Vis,
     pub init: Option<Expr>,
+    /// `@json("name")`; empty for `@json(skip)`
+    pub json: Option<String>,
     pub line: u32,
     pub col: u32,
 }

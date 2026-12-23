@@ -180,9 +180,10 @@ impl Checker {
                     if matches!(self.nullable_inner(&fty).unwrap_or(fty.clone()), Ty::Fn(..)) {
                         continue; // function-valued fields are not data
                     }
+                    let Some(key) = self.json_name(n, fname) else { continue };
                     let fv = mk(TK::Field(bx(mk(TK::Var(tmp), t.clone(), line)), i), fty, line);
                     let j = self.encode(fv, line)?;
-                    let put = self.serde_call("__tj_put", vec![mk(TK::Var(o), json_ty(), line), s(fname, line), j], line)?;
+                    let put = self.serde_call("__tj_put", vec![mk(TK::Var(o), json_ty(), line), s(&key, line), j], line)?;
                     stmts.push(TStmt::Expr(put));
                 }
                 let body = mk(TK::Block(stmts, bx(mk(TK::Var(o), json_ty(), line))), json_ty(), line);
@@ -196,10 +197,11 @@ impl Checker {
                 };
                 Ok(mk(TK::Block(vec![TStmt::Let(tmp, Some(v))], bx(body)), json_ty(), line))
             }
-            Ty::Adt(..) => {
+            Ty::Adt(en, _) => {
                 let AdtInfo::Enum { variants, .. } = self.adt_info(&t)? else { unreachable!() };
                 let mut arms = Vec::new();
                 for (vi, (vname, ftys)) in variants.iter().enumerate() {
+                    let vname = &self.json_name(en, vname).unwrap_or(vname.clone());
                     let mut pats = Vec::new();
                     let mut vals = Vec::new();
                     for ft in ftys {
@@ -247,6 +249,28 @@ impl Checker {
             return None;
         }
         Some((decl, targs))
+    }
+
+    /// How the field or variant `name` of `ty` is called in JSON; None: it is left out.
+    fn json_name(&self, ty: &str, name: &str) -> Option<String> {
+        match self.field_note(ty, name).and_then(|n| n.json.clone()) {
+            Some(n) if n.is_empty() => None,
+            Some(n) => Some(n),
+            None => Some(name.to_string()),
+        }
+    }
+
+    fn field_note(&self, ty: &str, name: &str) -> Option<&FieldNote> {
+        let mut ty = ty.to_string();
+        loop {
+            if let Some(n) = self.notes.get(&(ty.clone(), name.to_string())) {
+                return Some(n);
+            }
+            match self.adts.get(&ty).map(|d| &d.kind) {
+                Some(AdtKind::Class(ClassDecl { parent: Some(TypeExpr { kind: TyKind::Named(p, _), .. }), .. })) => ty = p.clone(),
+                _ => return None,
+            }
+        }
     }
 
     fn serde_null(&mut self, line: u32) -> Result<TExpr> {
@@ -378,9 +402,27 @@ impl Checker {
                         vals.push(None);
                         continue;
                     }
+                    let default = self.field_note(n, fname).and_then(|x| x.default.clone());
+                    let default = match default {
+                        Some(e) => Some(self.check_to(&e, &fty)?),
+                        None => None,
+                    };
+                    let Some(key) = self.json_name(n, fname) else {
+                        let z = self.zero(&fty, line);
+                        vals.push(Some(default.unwrap_or(z)));
+                        continue;
+                    };
+                    let fname = &key;
                     let path = concat(var(2, Ty::Str), s(&format!(".{fname}"), line), line);
                     let fj = self.serde_call("__jd_field", vec![var(0, dec_ty()), var(1, json_ty()), s(fname, line), var(2, Ty::Str)], line)?;
-                    vals.push(Some(self.decode(&fty, var(0, dec_ty()), fj, path, line)?));
+                    let read = self.decode(&fty, var(0, dec_ty()), fj, path, line)?;
+                    vals.push(Some(match default {
+                        Some(z) => {
+                            let has = self.serde_call("__jd_has", vec![var(1, json_ty()), s(fname, line)], line)?;
+                            mk(TK::If(bx(has), bx(read), bx(z)), fty.clone(), line)
+                        }
+                        None => read,
+                    }));
                 }
                 if is_class {
                     let o = self.new_var(t.clone());
@@ -418,6 +460,7 @@ impl Checker {
                 let zero = self.zero(t, line);
                 let mut acc = mk(TK::Block(vec![TStmt::Expr(bad)], bx(zero)), t.clone(), line);
                 for (vi, (vname, ftys)) in variants.iter().enumerate().rev() {
+                    let vname = &self.json_name(&n, vname).unwrap_or(vname.clone());
                     let mut fields = Vec::new();
                     for (k, ft) in ftys.iter().enumerate() {
                         let ft = self.deep(ft);

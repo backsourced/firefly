@@ -66,7 +66,7 @@ pub fn object_classes(items: &Items) -> Vec<ClassItem> {
             interfaces: s.interfaces.clone(),
             is_abstract: false,
             is_final: true,
-            fields: vec![FieldItem { is_static: false, name: "v".into(), ty: this, vis: Vis::Public, init: None, line, col }],
+            fields: vec![FieldItem { is_static: false, name: "v".into(), ty: this, vis: Vis::Public, init: None, json: None, line, col }],
             methods: fwd,
             ctors: vec![init],
             line,

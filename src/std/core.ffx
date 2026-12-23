@@ -52,6 +52,11 @@ impl<T> List<T> {
         for i, y in self { if y == x { return i } }
         return -1
     }
+    Set<T> to_set(self) {
+        Set<T> out = Set<T>()
+        for x in self { out.add(x) }
+        return out
+    }
     void reverse(self) {
         int i = 0
         int j = self.len() - 1
@@ -474,7 +479,16 @@ impl string {
     int find(self, string sub) { return self.find_from(sub, 0) }
     bool contains(self, string sub) { return self.find_from(sub, 0) >= 0 }
     List<string> chars(self) { return self.split("") }
-    List<string> lines(self) { return self.split("\n") }
+    /// The lines, without their line ends (`\n` or `\r\n`). A line end at the very end of the
+    /// text does not start another line.
+    List<string> lines(self) {
+        List<string> out = self.split("\n")
+        if out[out.len() - 1] == "" { out.pop() }
+        if self.contains("\r") {
+            for i, l in out { if l.ends_with("\r") { out[i] = l.byte_slice(0, l.byte_len() - 1) } }
+        }
+        return out
+    }
     string pad_left(self, int width, string fill) {
         string s = self
         while s.len() < width { s = fill + s }
@@ -860,6 +874,12 @@ data class Set<T> {
     bool is_empty() { return self.items.len() == 0 }
     void clear() { self.items.clear() }
     List<T> to_list() { return self.items.keys() }
+    /// In JSON a set is an array.
+    Json to_json() { return self.to_list().to_json() }
+    static Set<T> from_json(Json j) throws {
+        List<T> items = from_json(j)
+        return items.to_set()
+    }
     Set<T> copy() {
         Set<T> out = Set<T>()
         for x in self.to_list() { out.add(x) }
