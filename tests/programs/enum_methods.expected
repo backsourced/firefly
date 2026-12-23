@@ -1,0 +1,9 @@
+9.0 area 9.00 1.0
+area 9.00 true Rect(3.0, 3.0)
+area 3.14 true Circle(1.0)
+area 4.00 false Room { side: 2.0 }
+area 1.00 true Unit
+10.0 17.141592653589793
+High 2
+true true Unit
+a rectangle false true

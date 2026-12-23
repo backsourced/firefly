@@ -99,11 +99,19 @@ unsafe fn map_i(a: i64, s: i64, swap: bool, f: impl Fn(i64, i64) -> i64) -> i64 
     out
 }
 
+fn too_big(line: i64, x: i64, y: i64, op: i64) -> i64 {
+    rt_error(line, &crate::sys::overflow_text(x, y, op))
+}
+
+fn sum_text(what: &str) -> String {
+    format!("integer overflow: the {what} does not fit in int")
+}
+
 fn idiv(line: i64, x: i64, y: i64) -> i64 {
     if y == 0 {
         rt_error(line, "integer division by zero");
     }
-    x.wrapping_div(y)
+    x.checked_div(y).unwrap_or_else(|| too_big(line, x, y, 3))
 }
 
 // ------------------------------------------------------------------ maps
@@ -554,9 +562,9 @@ crate::rt_functions! { table_coll;
     fn firefly_arr_aa_i(op: i64, a: i64, b: i64, line: i64) -> i64 {
         unsafe {
             match op {
-                0 => zip_i(a, b, line, |x, y| x.wrapping_add(y)),
-                1 => zip_i(a, b, line, |x, y| x.wrapping_sub(y)),
-                2 => zip_i(a, b, line, |x, y| x.wrapping_mul(y)),
+                0 => zip_i(a, b, line, |x, y| x.checked_add(y).unwrap_or_else(|| too_big(line, x, y, 0))),
+                1 => zip_i(a, b, line, |x, y| x.checked_sub(y).unwrap_or_else(|| too_big(line, x, y, 1))),
+                2 => zip_i(a, b, line, |x, y| x.checked_mul(y).unwrap_or_else(|| too_big(line, x, y, 2))),
                 _ => zip_i(a, b, line, |x, y| idiv(line, x, y)),
             }
         }
@@ -586,9 +594,9 @@ crate::rt_functions! { table_coll;
     fn firefly_arr_as_i(op: i64, a: i64, s: i64, line: i64) -> i64 {
         unsafe {
             match op {
-                0 => map_i(a, s, false, |x, y| x.wrapping_add(y)),
-                1 => map_i(a, s, false, |x, y| x.wrapping_sub(y)),
-                2 => map_i(a, s, false, |x, y| x.wrapping_mul(y)),
+                0 => map_i(a, s, false, |x, y| x.checked_add(y).unwrap_or_else(|| too_big(line, x, y, 0))),
+                1 => map_i(a, s, false, |x, y| x.checked_sub(y).unwrap_or_else(|| too_big(line, x, y, 1))),
+                2 => map_i(a, s, false, |x, y| x.checked_mul(y).unwrap_or_else(|| too_big(line, x, y, 2))),
                 _ => map_i(a, s, false, |x, y| idiv(line, x, y)),
             }
         }
@@ -596,9 +604,9 @@ crate::rt_functions! { table_coll;
     fn firefly_arr_sa_i(op: i64, s: i64, a: i64, line: i64) -> i64 {
         unsafe {
             match op {
-                0 => map_i(a, s, true, |x, y| x.wrapping_add(y)),
-                1 => map_i(a, s, true, |x, y| x.wrapping_sub(y)),
-                2 => map_i(a, s, true, |x, y| x.wrapping_mul(y)),
+                0 => map_i(a, s, true, |x, y| x.checked_add(y).unwrap_or_else(|| too_big(line, x, y, 0))),
+                1 => map_i(a, s, true, |x, y| x.checked_sub(y).unwrap_or_else(|| too_big(line, x, y, 1))),
+                2 => map_i(a, s, true, |x, y| x.checked_mul(y).unwrap_or_else(|| too_big(line, x, y, 2))),
                 _ => map_i(a, s, true, |x, y| idiv(line, x, y)),
             }
         }
@@ -613,14 +621,17 @@ crate::rt_functions! { table_coll;
             s
         }
     }
-    fn firefly_sum_i(a: i64) -> i64 {
+    fn firefly_sum_i(a: i64, line: i64) -> i64 {
         unsafe {
             let (n, p) = arr_hdr(a);
-            let mut s = 0i64;
+            // halves, so that no step can overflow and the loop still runs on vectors
+            let (mut hi, mut lo) = (0i64, 0u64);
             for i in 0..n {
-                s = s.wrapping_add(*p.add(i) as i64);
+                let x = *p.add(i) as i64;
+                hi = hi.wrapping_add(x >> 32);
+                lo = lo.wrapping_add(x as u32 as u64);
             }
-            s
+            i64::try_from(((hi as i128) << 32) + lo as i128).unwrap_or_else(|_| rt_error(line, &sum_text("sum")))
         }
     }
     fn firefly_dot_f(a: i64, b: i64, line: i64) -> f64 {
@@ -644,11 +655,11 @@ crate::rt_functions! { table_coll;
             if n != k {
                 rt_error(line, &format!("array length mismatch: {n} vs {k}"));
             }
-            let mut s = 0i64;
+            let mut s = 0i128;
             for i in 0..n {
-                s = s.wrapping_add((*pa.add(i) as i64).wrapping_mul(*pb.add(i) as i64));
+                s += (*pa.add(i) as i64 as i128) * (*pb.add(i) as i64 as i128);
             }
-            s
+            i64::try_from(s).unwrap_or_else(|_| rt_error(line, &sum_text("dot product")))
         }
     }
 

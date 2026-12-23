@@ -1,0 +1,2 @@
+// expect: `::` is a dot now
+print(int::MAX)

@@ -72,9 +72,7 @@ pub fn overloaded_names(items: &Items) -> (HashSet<String>, HashSet<String>) {
         meth.extend(dup(&mut i.methods.iter()));
     }
     for im in &items.impls {
-        if im.trait_name.is_none() {
-            meth.extend(dup(&mut im.methods.iter()));
-        }
+        meth.extend(dup(&mut im.methods.iter()));
     }
     (free, meth)
 }

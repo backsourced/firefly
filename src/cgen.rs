@@ -112,6 +112,17 @@ fn flit(x: f64) -> String {
     }
 }
 
+/// What `firefly_panic_overflow` needs to know: the operator and the type.
+pub fn overflow_code(op: BinOp, k: crate::hir::Sk) -> i64 {
+    let op = match op {
+        BinOp::Add => 0,
+        BinOp::Sub => 1,
+        BinOp::Mul => 2,
+        _ => 3,
+    };
+    op | (k.bits() as i64) << 4 | (!k.signed() as i64) << 12
+}
+
 /// Wrap an `i64` C expression to the width / signedness of a sized integer type.
 fn wrap_expr(ty: &Ty, x: String) -> String {
     match ty {
@@ -354,12 +365,55 @@ extern volatile i64 firefly_multi;
 const NO_WB: &str = "#undef FF_WB\n#define FF_WB(slot) do { } while (0)\n";
 
 const HELPERS: &str = r#"
+/* measuring what the overflow checks cost: compile the C with -DFIREFLY_WRAP */
+#ifdef FIREFLY_WRAP
+#define FF_BAD(x) ((void)(x), 0)
+#else
+#define FF_BAD(x) UNLIKELY(x)
+#endif
 static inline double ff_r32(double x) { return (double)(float)x; }
 static inline double ff_f_of_bits(i64 x) { double d; memcpy(&d, &x, 8); return d; }
 static inline i64 ff_bits_of_f(double d) { i64 x; memcpy(&x, &d, 8); return x; }
+static inline i64 ff_add(i64 a, i64 b, i64 line) {
+    i64 r;
+    if (FF_BAD(__builtin_add_overflow(a, b, &r))) firefly_panic_overflow(a, b, 0, line);
+    return r;
+}
+static inline i64 ff_sub(i64 a, i64 b, i64 line) {
+    i64 r;
+    if (FF_BAD(__builtin_sub_overflow(a, b, &r))) firefly_panic_overflow(a, b, 1, line);
+    return r;
+}
+static inline i64 ff_mul(i64 a, i64 b, i64 line) {
+    i64 r;
+    if (FF_BAD(__builtin_mul_overflow(a, b, &r))) firefly_panic_overflow(a, b, 2, line);
+    return r;
+}
+static inline i64 ff_uadd(i64 a, i64 b, i64 line) {
+    u64 r;
+    if (UNLIKELY(__builtin_add_overflow((u64)a, (u64)b, &r))) firefly_panic_overflow(a, b, 5120, line);
+    return (i64)r;
+}
+static inline i64 ff_usub(i64 a, i64 b, i64 line) {
+    if (UNLIKELY((u64)a < (u64)b)) firefly_panic_overflow(a, b, 5121, line);
+    return (i64)((u64)a - (u64)b);
+}
+static inline i64 ff_umul(i64 a, i64 b, i64 line) {
+    u64 r;
+    if (UNLIKELY(__builtin_mul_overflow((u64)a, (u64)b, &r))) firefly_panic_overflow(a, b, 5122, line);
+    return (i64)r;
+}
+/* a result computed in 64 bits, for a type of fewer: `w` is it cut to that type */
+static inline i64 ff_fit(i64 r, i64 w, i64 a, i64 b, i64 code, i64 line) {
+    if (UNLIKELY(r != w)) firefly_panic_overflow(a, b, code, line);
+    return w;
+}
 static inline i64 ff_div(i64 a, i64 b, i64 line) {
     if (UNLIKELY(b == 0)) firefly_panic_div(line);
-    if (UNLIKELY(b == -1)) return (i64)(0 - (u64)a);
+    if (UNLIKELY(b == -1)) {
+        if (UNLIKELY(a == INT64_MIN)) firefly_panic_overflow(a, b, 3, line);
+        return -a;
+    }
     return a / b;
 }
 static inline i64 ff_rem(i64 a, i64 b, i64 line) {
@@ -442,7 +496,7 @@ pub fn compile_c_with(prog: &Program, opts: CgOpts) -> Result<String, String> {
         let ps = if ps.is_empty() { "void".to_string() } else { ps.join(", ") };
         let r = f.ret.map(rt_ctype).unwrap_or("void");
         let attr = match f.name {
-            "firefly_panic" | "firefly_panic_bounds" | "firefly_panic_div" | "firefly_panic_noreturn" | "firefly_panic_match" | "firefly_panic_uncaught"
+            "firefly_panic" | "firefly_panic_bounds" | "firefly_panic_div" | "firefly_panic_overflow" | "firefly_panic_noreturn" | "firefly_panic_match" | "firefly_panic_uncaught"
             | "firefly_exit" => " __attribute__((noreturn, cold))",
             "firefly_safepoint" | "firefly_gc_wb" => " __attribute__((cold))",
             _ => "",
@@ -768,11 +822,31 @@ impl<'s, 'a> FnGen<'s, 'a> {
         use BinOp::*;
         let l = line;
         match ty {
-            Ty::Char | Ty::Sized(_) if ty.is_unsigned() => {
-                let r = match op {
+            Ty::Sized(k) if matches!(op, Add | Sub | Mul) || (op == Div && k.signed()) => {
+                let wide = match op {
                     Add => format!("(i64)((u64){a} + (u64){b})"),
                     Sub => format!("(i64)((u64){a} - (u64){b})"),
                     Mul => format!("(i64)((u64){a} * (u64){b})"),
+                    _ => format!("ff_div({a}, {b}, {l})"),
+                };
+                match (k.bits(), k.signed()) {
+                    (64, signed) => {
+                        let name = match op {
+                            Add => "add",
+                            Sub => "sub",
+                            Mul => "mul",
+                            _ => return wide,
+                        };
+                        format!("ff_{}{name}({a}, {b}, {l})", if signed { "" } else { "u" })
+                    }
+                    _ => format!("ff_fit({wide}, {}, {a}, {b}, {}, {l})", wrap_expr(ty, wide.clone()), overflow_code(op, *k)),
+                }
+            }
+            Ty::Char | Ty::Sized(_) if ty.is_unsigned() => {
+                let r = match op {
+                    Add | AddW => format!("(i64)((u64){a} + (u64){b})"),
+                    Sub | SubW => format!("(i64)((u64){a} - (u64){b})"),
+                    Mul | MulW => format!("(i64)((u64){a} * (u64){b})"),
                     Div => format!("ff_udiv({a}, {b}, {l})"),
                     Rem => format!("ff_urem({a}, {b}, {l})"),
                     BitAnd => format!("({a} & {b})"),
@@ -810,9 +884,9 @@ impl<'s, 'a> FnGen<'s, 'a> {
             }
             Ty::Sized(_) => {
                 let r = match op {
-                    Add => format!("(i64)((u64){a} + (u64){b})"),
-                    Sub => format!("(i64)((u64){a} - (u64){b})"),
-                    Mul => format!("(i64)((u64){a} * (u64){b})"),
+                    Add | AddW => format!("(i64)((u64){a} + (u64){b})"),
+                    Sub | SubW => format!("(i64)((u64){a} - (u64){b})"),
+                    Mul | MulW => format!("(i64)((u64){a} * (u64){b})"),
                     Div => format!("ff_div({a}, {b}, {l})"),
                     Rem => format!("ff_rem({a}, {b}, {l})"),
                     BitAnd => format!("({a} & {b})"),
@@ -831,9 +905,12 @@ impl<'s, 'a> FnGen<'s, 'a> {
                 wrap_expr(ty, r)
             }
             Ty::Int => match op {
-                Add => format!("{a} + {b}"),
-                Sub => format!("{a} - {b}"),
-                Mul => format!("{a} * {b}"),
+                Add => format!("ff_add({a}, {b}, {l})"),
+                Sub => format!("ff_sub({a}, {b}, {l})"),
+                Mul => format!("ff_mul({a}, {b}, {l})"),
+                AddW => format!("(i64)((u64){a} + (u64){b})"),
+                SubW => format!("(i64)((u64){a} - (u64){b})"),
+                MulW => format!("(i64)((u64){a} * (u64){b})"),
                 Div => format!("ff_div({a}, {b}, {l})"),
                 Rem => format!("ff_rem({a}, {b}, {l})"),
                 BitAnd => format!("{a} & {b}"),
@@ -1173,7 +1250,7 @@ impl<'s, 'a> FnGen<'s, 'a> {
             TK::Var(id) => Some(format!("v{id}")),
             TK::Neg(a) => {
                 let v = self.val(a);
-                let rhs = if a.ty.is_floatlike() { format!("-{v}") } else { wrap_expr(&a.ty, format!("(i64)(0 - (u64){v})")) };
+                let rhs = if a.ty.is_floatlike() { format!("-{v}") } else { self.binop(BinOp::Sub, &a.ty, "0", &v, line) };
                 Some(self.tmp(ctype(&a.ty), rhs))
             }
             TK::Not(a) => {

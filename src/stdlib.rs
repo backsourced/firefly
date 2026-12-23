@@ -107,7 +107,7 @@ fn defined_on(line: &str) -> Vec<&str> {
     let mut ws = words(line);
     for w in ws.by_ref() {
         match w {
-            "class" | "struct" | "interface" | "trait" | "unit" => return ws.next().into_iter().collect(),
+            "class" | "struct" | "interface" | "unit" => return ws.next().into_iter().collect(),
             "enum" => return ws.collect(),
             "data" | "value" | "abstract" | "sealed" | "open" | "final" | "static" | "const" => {}
             _ => break,

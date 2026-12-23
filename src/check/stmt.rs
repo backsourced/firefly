@@ -338,7 +338,7 @@ impl Checker {
                     Ty::Array(el) => {
                         let el = self.shallow(el);
                         let i = self.check_to(idx, &Ty::Int)?;
-                        let numeric_op = op.map_or(true, |o| matches!(o, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem));
+                        let numeric_op = op.map_or(true, |o| matches!(o, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::AddW | BinOp::SubW | BinOp::MulW | BinOp::Div | BinOp::Rem));
                         if numeric_op && (op.is_none() || el.is_num()) {
                             let val = self.check_to(value, &el)?;
                             out.push(TStmt::SetIndex { arr: b, idx: i, op, val, line });
@@ -955,7 +955,7 @@ impl Checker {
                         };
                         (path[0].clone(), vi)
                     }
-                    _ => return err(line, col, "variant patterns have the form Variant(..) or Enum::Variant(..)"),
+                    _ => return err(line, col, "write an enum value as `Red` or `Color.Red`"),
                 };
                 if let Some(v) = path.last() {
                     crate::index::member_after((line, col), &en, v);

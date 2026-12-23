@@ -26,7 +26,7 @@ const K_MEMBER: i64 = 22;
 
 const KEYWORDS: &[&str] = &[
     "if", "else", "while", "for", "in", "step", "match", "return", "break", "continue", "var", "const", "fn", "struct",
-    "enum", "class", "interface", "trait", "impl", "import", "new", "extends", "implements", "this", "super", "is",
+    "enum", "class", "interface", "import", "new", "extends", "implements", "this", "super", "is",
     "as", "true", "false", "public", "private", "protected", "static", "abstract", "final", "override", "async",
     "await", "unsafe", "extern", "link", "macro", "unit", "try", "catch", "finally", "throw", "throws",
 ];
@@ -279,12 +279,6 @@ fn index_text(uri: &str, text: &str, units: &HashSet<String>) -> Vec<Sym> {
         add(&i.name, K_INTERFACE, i.line, i.col, None);
         for m in &i.methods {
             add(&m.name, K_METHOD, m.line, m.col, Some(i.name.clone()));
-        }
-    }
-    for t in &it.traits {
-        add(&t.name, K_INTERFACE, t.line, t.col, None);
-        for m in &t.methods {
-            add(&m.name, K_METHOD, m.line, m.col, Some(t.name.clone()));
         }
     }
     for im in &it.impls {

@@ -7,7 +7,7 @@
 //!   owned by the session (`codegen::jit_run_repl` binds global `k` to `cells[k]`). The next
 //!   input is checked with the session's variables pre-declared (name and type) and reuses
 //!   their cells, so values carry over and nothing runs twice. The cells are collector roots.
-//! * **Definitions** (functions, structs, classes, enums, interfaces, traits, impls, consts,
+//! * **Definitions** (functions, structs, classes, enums, interfaces, impls, consts,
 //!   units, macros, externs, imports) are kept as source and compiled into every module, so a
 //!   later input can call them. Defining a name again replaces the old definition; variables
 //!   whose type was a redefined struct/class/enum are dropped (their layout may have changed).
@@ -69,7 +69,6 @@ fn no_items(i: &ast::Items) -> bool {
         && i.classes.is_empty()
         && i.interfaces.is_empty()
         && i.enums.is_empty()
-        && i.traits.is_empty()
         && i.impls.is_empty()
         && i.consts.is_empty()
         && i.units.is_empty()
@@ -96,9 +95,6 @@ fn def_names(src: &str, items: &ast::Items) -> (Vec<String>, Vec<String>) {
     }
     for e in &items.enums {
         types.push(e.name.clone());
-    }
-    for t in &items.traits {
-        names.push(format!("trait {}", t.name));
     }
     for c in &items.consts {
         names.push(c.name.clone());
@@ -308,7 +304,7 @@ impl Session {
 
 const HELP: &str = "  <statement>     runs once; top-level variables persist (`int n = 0`, then `n += 1`)
   <expression>    prints its value and type; the value is kept in `it`
-  <definition>    fn / struct / class / enum / interface / trait / impl / const / macro / extern;
+  <definition>    fn / struct / class / enum / interface / const / macro / extern;
                   defining a name again replaces it
   :type <expr>    show the static type of an expression without running it
   :vars           list the session's variables

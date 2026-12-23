@@ -420,9 +420,6 @@ pub fn analyse(items: &Items, main: &[Stmt]) -> (HashSet<String>, HashSet<DeclKe
     for i in &items.interfaces {
         fns.extend(i.methods.iter());
     }
-    for t in &items.traits {
-        fns.extend(t.methods.iter());
-    }
     for f in fns.into_iter().filter(|f| user(f.line)) {
         let mut sc = Scan::default();
         sc.func(f);

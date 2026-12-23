@@ -18,7 +18,7 @@ Color hex(string s) {
     if t.len() == 3 {
         t = t.char_at(0) + t.char_at(0) + t.char_at(1) + t.char_at(1) + t.char_at(2) + t.char_at(2)
     }
-    return Color::parse("#" + t).unwrap_or(Color::black())
+    return Color.parse("#" + t).unwrap_or(Color.black())
 }
 
 string __hex2(int v) {

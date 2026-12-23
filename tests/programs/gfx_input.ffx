@@ -34,9 +34,9 @@ class Probe extends Game {
     }
     void draw(Renderer r) {
         frames += 1
-        r.clear(Color::hex(0x101010))
-        for i in 0..100 { r.rect(Vec2(float(i), 0.0), Vec2(1.0, 1.0), Color::white()) }
-        r.text("hello", Vec2(1.0, 1.0), 12.0, Color::white())
+        r.clear(Color.hex(0x101010))
+        for i in 0..100 { r.rect(Vec2(float(i), 0.0), Vec2(1.0, 1.0), Color.white()) }
+        r.text("hello", Vec2(1.0, 1.0), 12.0, Color.white())
     }
     void stop() { log.push("stop") }
 }

@@ -9,7 +9,7 @@ app.log_requests(env("FIREFLY_DEV") != "")
 app.pages(() -> site(), site_paths(), title: "Firefly — apps and websites")
 
 app.post("/api/contact", req -> {
-    return match attempt(() -> ContactForm::from_json(req.body)) {
+    return match attempt(() -> ContactForm.from_json(req.body)) {
         Ok(f) => {
             Map<string, string> errors = validate(f)
             if errors.len() > 0 {

@@ -6,7 +6,7 @@
 // play / loop / cross-fade blending.
 //   Model knight = Model.load("knight.glb")      (or assets.model(...): cached)
 //   knight.play("Walk")                           knight.play("Run", true, 0.3)   (0.3 s blend)
-//   knight.update(dt)                             r.model(knight, Transform::at(pos))
+//   knight.update(dt)                             r.model(knight, Transform.at(pos))
 //   Model second = knight.instance()              (shares meshes/materials, own pose)
 // Parsing is Firefly code (no runtime parser), so it runs identically in the browser.
 
@@ -313,7 +313,7 @@ class Model {
         if skins.len() == 0 { return }
         int n = nodes.len()
         bool[] done = new bool[n]
-        for r in data.roots { world_of(r, Mat4::identity(), done) }
+        for r in data.roots { world_of(r, Mat4.identity(), done) }
         for sk in skins {
             for j in 0..len(sk.joints) {
                 Mat4 m = world[sk.joints[j]] * sk.inverse_bind[j]
@@ -372,7 +372,7 @@ class Model {
     }
     void update_world() {
         bool[] done = new bool[nodes.len()]
-        for r in data.roots { world_of(r, Mat4::identity(), done) }
+        for r in data.roots { world_of(r, Mat4.identity(), done) }
     }
     // Bounding box of the meshes in their rest pose (model space).
     Vec3 bounds_min() { return data.lo }
@@ -717,7 +717,7 @@ ModelData __gltf_load(string path) {
                 k.inverse_bind[i] = Mat4(Vec4(m[o], m[o + 1], m[o + 2], m[o + 3]), Vec4(m[o + 4], m[o + 5], m[o + 6], m[o + 7]), Vec4(m[o + 8], m[o + 9], m[o + 10], m[o + 11]), Vec4(m[o + 12], m[o + 13], m[o + 14], m[o + 15]))
             }
         } else {
-            for i in 0..js.len() { k.inverse_bind[i] = Mat4::identity() }
+            for i in 0..js.len() { k.inverse_bind[i] = Mat4.identity() }
         }
         if len(k.joints) > 64 { panic("model '{path}': skin '{k.name}' has {len(k.joints)} joints (at most 64 are supported)") }
         d.skins.push(k)

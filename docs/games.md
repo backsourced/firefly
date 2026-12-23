@@ -33,7 +33,7 @@ class Play extends Scene {
         sparks.update(dt)
     }
     void draw(Renderer r) {
-        r.circle(ball.position, 16.0, Color::hex(0xFFCC00))
+        r.circle(ball.position, 16.0, Color.hex(0xFFCC00))
         sparks.draw(r)
     }
 }
@@ -90,7 +90,7 @@ String literals in the entry file that name an existing asset file are packed as
 Model hero = assets.model("robot.glb")      // glTF 2.0 (.glb / .gltf) or OBJ (+ .mtl)
 hero.play("Walk", true, 0.3)                // loop, cross-fade 0.3 s from the current clip
 hero.update(dt)                             // in update(): advances animation and skins
-r.model(hero, Transform::at(Vec3(0.0, 0.0, 0.0)))   // in draw()
+r.model(hero, Transform.at(Vec3(0.0, 0.0, 0.0)))   // in draw()
 ```
 
 * glTF support covers:

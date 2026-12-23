@@ -25,6 +25,10 @@ pub enum BinOp {
     Add,
     Sub,
     Mul,
+    /// `+%`, `-%`, `*%`: whole numbers that wrap around instead of stopping the program
+    AddW,
+    SubW,
+    MulW,
     Div,
     Rem,
     Pow,
@@ -324,7 +328,7 @@ pub struct FnItem {
     pub generics: Vec<GenericParam>,
     pub params: Vec<ParamItem>,
     pub ret: TypeExpr,
-    /// None for trait method signatures without a default body
+    /// None for interface methods without a default body
     pub body: Option<Vec<Stmt>>,
     pub line: u32,
     pub col: u32,
@@ -405,14 +409,8 @@ pub struct EnumItem {
     pub name: String,
     pub generics: Vec<GenericParam>,
     pub variants: Vec<VariantItem>,
-    pub line: u32,
-    pub col: u32,
-}
-
-#[derive(Clone, Debug)]
-pub struct TraitItem {
-    pub name: String,
-    pub methods: Vec<FnItem>,
+    /// `enum X implements ...` (see check/boxes.rs)
+    pub interfaces: Vec<TypeExpr>,
     pub line: u32,
     pub col: u32,
 }
@@ -421,7 +419,6 @@ pub struct TraitItem {
 pub struct ImplItem {
     pub generics: Vec<GenericParam>,
     pub self_ty: TypeExpr,
-    pub trait_name: Option<(String, u32, u32)>,
     pub methods: Vec<FnItem>,
     pub line: u32,
     pub col: u32,
@@ -470,7 +467,6 @@ pub struct Items {
     pub classes: Vec<ClassItem>,
     pub interfaces: Vec<InterfaceItem>,
     pub enums: Vec<EnumItem>,
-    pub traits: Vec<TraitItem>,
     pub impls: Vec<ImplItem>,
     pub consts: Vec<ConstItem>,
     pub imports: Vec<ImportItem>,
@@ -504,7 +500,6 @@ impl Items {
         self.classes.extend(o.classes);
         self.interfaces.extend(o.interfaces);
         self.enums.extend(o.enums);
-        self.traits.extend(o.traits);
         self.impls.extend(o.impls);
         self.consts.extend(o.consts);
         self.units.extend(o.units);

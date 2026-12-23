@@ -3,4 +3,4 @@ interface Named { string name() }
 interface Aged { int age() }
 class Cat implements Aged { int age() { return 3 } }
 int info<T extends Aged & Named>(T x) { return x.age() }
-print(info(new Cat()))
+print(info(Cat()))

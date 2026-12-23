@@ -11,17 +11,17 @@ class Hello extends Game {
     Hello() { title = "Hello"; width = 800; height = 450 }
     void update(float dt) { pos.x += keys.axis("Left", "Right") * 200.0 * dt }
     void draw(Renderer r) {
-        r.clear(Color::hex(0x202830))
-        r.rect(pos, Vec2(40.0, 40.0), Color::hex(0xFFCC00))
-        r.text("Hello, games", Vec2(20.0, 20.0), 24.0, Color::white())
+        r.clear(Color.hex(0x202830))
+        r.rect(pos, Vec2(40.0, 40.0), Color.hex(0xFFCC00))
+        r.text("Hello, games", Vec2(20.0, 20.0), 24.0, Color.white())
     }
 }
 run_game(Hello())
 ```
 
 The API uses the value types of `std/math3d.ffx`: positions/sizes/directions are `Vec2` /
-`Vec3`, rotations `Quat`, matrices `Mat4`, colours `Color` (`Color::hex(0xFF8800)`,
-`Color::rgb(255, 136, 0)`, `Color::rgba(..., 128)`, `Color::parse("#ff8800")`, `c.with_alpha(0.5)`,
+`Vec3`, rotations `Quat`, matrices `Mat4`, colours `Color` (`Color.hex(0xFF8800)`,
+`Color.rgb(255, 136, 0)`, `Color.rgba(..., 128)`, `Color.parse("#ff8800")`, `c.with_alpha(0.5)`,
 `a.lerp(b, t)`). They are stored inline and allocate nothing, so per-frame maths is cheap.
 
 Examples: `examples/game2d.ffx` (a playable pixel-art game: movement, sprites from generated
@@ -125,29 +125,29 @@ breaks batches — draw from atlases (`SpriteSheet`, `image_region`) when you ca
 
 ```firefly
 Mesh cube = Mesh.cube()                                      // also sphere(detail), plane(subdiv), cylinder(detail)
-Material red = Material(Color::hex(0xD03030)).roughness(0.4)   // color, texture, metallic, roughness, emissive, alpha, unlit, double_sided, cast_shadows, wireframe, uv_scale, shader
-Camera3D cam = Camera3D(Vec3(6.0, 5.0, 8.0)).look_at(Vec3::zero())   // fov (degrees), near, far, ortho_height (> 0: orthographic)
+Material red = Material(Color.hex(0xD03030)).roughness(0.4)   // color, texture, metallic, roughness, emissive, alpha, unlit, double_sided, cast_shadows, wireframe, uv_scale, shader
+Camera3D cam = Camera3D(Vec3(6.0, 5.0, 8.0)).look_at(Vec3.zero())   // fov (degrees), near, far, ortho_height (> 0: orthographic)
 
 void draw(Renderer r) {
     r.begin3d(cam)
-    r.sky(Color::hex(0x3070C0), Color::hex(0xC0D8F0), Color::hex(0x404850))   // gradient top / horizon / bottom
-    r.ambient(Color::white(), 0.25)
-    r.directional_light(Vec3(0.7, -1.0, 0.1), Color::white(), 1.2, true)   // direction it travels; true = shadows
-    r.point_light(Vec3(1.0, 2.0, 0.0), Color::hex(0xFF8020), 8.0, 6.0)     // position, colour, intensity, range
-    r.mesh(cube, red, Transform::at(Vec3(0.0, 0.5, 0.0)).rotated_y(0.6))
+    r.sky(Color.hex(0x3070C0), Color.hex(0xC0D8F0), Color.hex(0x404850))   // gradient top / horizon / bottom
+    r.ambient(Color.white(), 0.25)
+    r.directional_light(Vec3(0.7, -1.0, 0.1), Color.white(), 1.2, true)   // direction it travels; true = shadows
+    r.point_light(Vec3(1.0, 2.0, 0.0), Color.hex(0xFF8020), 8.0, 6.0)     // position, colour, intensity, range
+    r.mesh(cube, red, Transform.at(Vec3(0.0, 0.5, 0.0)).rotated_y(0.6))
     r.mesh_at(cube, red, Vec3(2.0, 0.5, 0.0), 0.5)          // position + uniform scale
     r.instances(cube, red, matrices)                         // Mat4[]: one draw call
     r.node(scene_root)                                       // scene graph
-    r.line3d(Vec3::zero(), Vec3::one(), Color::red()); r.grid(10, 1.0, Color::hex(0x808080)); r.axes(1.0)
+    r.line3d(Vec3.zero(), Vec3.one(), Color.red()); r.grid(10, 1.0, Color.hex(0x808080)); r.axes(1.0)
     r.screen()                                               // then 2D: HUD over the 3D image
-    r.text("score", Vec2(10.0, 10.0), 20.0, Color::white())
+    r.text("score", Vec2(10.0, 10.0), 20.0, Color.white())
 }
 ```
 
 * **Coordinates**: right-handed, +Y up, the camera looks down -Z; meshes' front faces are
   counter-clockwise. `Transform` is a value struct `{Vec3 position, Quat rotation, Vec3 scale}`
-  with builder methods returning a changed copy: `Transform::at(p)`, `Transform::identity()`,
-  `moved`, `with_position`, `with_rotation(Quat::from_euler(yaw, pitch, roll))`, `scaled(s)`,
+  with builder methods returning a changed copy: `Transform.at(p)`, `Transform.identity()`,
+  `moved`, `with_position`, `with_rotation(Quat.from_euler(yaw, pitch, roll))`, `scaled(s)`,
   `scaled3(v)`, `rotated(axis, angle)`, `rotated_x/y/z`, `matrix()` → `Mat4`.
 * **Meshes**: built-in primitives are unit-sized and centred; `Mesh.from_points(Vec3[],
   Vec2[] uvs, int[] indices)` (normals computed) or `Mesh.create(float[] vertices, int[] indices,

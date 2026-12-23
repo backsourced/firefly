@@ -1,0 +1,4 @@
+// expect: enum 'Color' has no value 'Pink'
+enum Color { Red, Green }
+Color c = Color.Red
+print(c is Color.Pink)

@@ -273,7 +273,7 @@ fn is_decl(l: &str) -> bool {
     if l.is_empty() || l.starts_with("//") || l.starts_with('}') {
         return false;
     }
-    for kw in ["struct ", "enum ", "class ", "interface ", "trait ", "impl", "abstract ", "final ", "const ", "unit ", "macro "] {
+    for kw in ["struct ", "enum ", "class ", "interface ", "impl", "abstract ", "final ", "const ", "unit ", "macro "] {
         if l.starts_with(kw) {
             return true;
         }

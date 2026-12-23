@@ -1,4 +1,4 @@
 // expect: uncaught ParseError: bad digit
-void boom() throws { throw new ParseError("bad digit") }
+void boom() throws { throw ParseError("bad digit") }
 void mid() { try { boom() } finally { print("cleanup") } }
 mid()

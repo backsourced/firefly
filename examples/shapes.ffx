@@ -1,13 +1,7 @@
-// Structs, enums, traits, generics and match.
-enum Shape { Circle(float), Rect(float, float), Triangle(float, float, float) }
-
-trait HasArea {
-    float area(self)
-    string describe(self) { return "area = {self.area():.2}" }
-}
-
-impl HasArea for Shape {
-    float area(self) {
+// Data classes, enums with methods, interfaces, generics and match.
+enum Shape implements HasArea {
+    Circle(float), Rect(float, float), Triangle(float, float, float)
+    float area() {
         return match self {
             Circle(r) => PI * r ** 2,
             Rect(w, h) => w * h,
@@ -17,6 +11,11 @@ impl HasArea for Shape {
             }
         }
     }
+}
+
+interface HasArea {
+    float area()
+    string describe() { return "area = {self.area():.2}" }
 }
 
 T largest<T: HasArea>(List<T> items) {

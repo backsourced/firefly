@@ -8,7 +8,7 @@ test "ok" {
     assert(e == [])
     int? n = null
     assert(n == null)
-    assert(Color::Red == Color::Red)
+    assert(Color.Red == Color.Red)
     D d = D(1, "x")
     assert(d == D(1, "x")) assert(-1 == 0 - 1) assert(!false) assert(1 < 2 && 3 > 2)
     P p = P()

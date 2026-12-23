@@ -9,27 +9,27 @@ var a = Vec3(1.0, 2.0, 3.0)
 var b = Vec3(4.0, 5.0, 6.0)
 print(a + b, a - b, a * 2.0, b / 2.0, -a)
 print(a.cross(b), a.dot(b), v3(a.normalize()), a.lerp(b, 0.5), a.distance(b))
-print(Vec3(1.0, -1.0, 0.0).reflect(Vec3::unit_y()), a.min(b), a.max(b), a.xy(), a.extend(1.0))
+print(Vec3(1.0, -1.0, 0.0).reflect(Vec3.unit_y()), a.min(b), a.max(b), a.xy(), a.extend(1.0))
 print(Vec2(3.0, 4.0).length(), Vec2(1.0, 0.0).perp(), Vec2(2.0, 0.0).cross(Vec2(0.0, 3.0)), "{Vec2(1.0, 0.0).rotate(PI / 2.0).y:.3}")
 
-Mat4 m = Mat4::translation(Vec3(1.0, 2.0, 3.0)) * Mat4::rotation_y(0.7) * Mat4::scaling(Vec3(2.0, 2.0, 2.0))
+Mat4 m = Mat4.translation(Vec3(1.0, 2.0, 3.0)) * Mat4.rotation_y(0.7) * Mat4.scaling(Vec3(2.0, 2.0, 2.0))
 print(m4(m * m.inverse()))
-print("{m.determinant():.3}", m.transpose().transpose() == m, m4(Mat4::identity()) == m4(Mat4::identity().inverse()))
+print("{m.determinant():.3}", m.transpose().transpose() == m, m4(Mat4.identity()) == m4(Mat4.identity().inverse()))
 print(v3(m.transform_point(Vec3(1.0, 0.0, 0.0))), v3(m.transform_dir(Vec3(1.0, 0.0, 0.0))), m.at(0, 3), m.at(1, 3))
 
-Quat q = Quat::from_axis_angle(Vec3(0.0, 0.0, 1.0), PI / 2.0)
+Quat q = Quat.from_axis_angle(Vec3(0.0, 0.0, 1.0), PI / 2.0)
 print(v3(q.rotate(Vec3(1.0, 0.0, 0.0))), v3(q.to_mat4().transform_point(Vec3(1.0, 0.0, 0.0))))
-print(v3(Quat::identity().slerp(q, 0.5).rotate(Vec3(1.0, 0.0, 0.0))), v3((q * q.inverse()).rotate(a)), "{(q * q).w:.3}")
-print(v3(Quat::from_euler(PI / 2.0, 0.0, 0.0).rotate(Vec3(0.0, 0.0, 1.0))))
+print(v3(Quat.identity().slerp(q, 0.5).rotate(Vec3(1.0, 0.0, 0.0))), v3((q * q.inverse()).rotate(a)), "{(q * q).w:.3}")
+print(v3(Quat.from_euler(PI / 2.0, 0.0, 0.0).rotate(Vec3(0.0, 0.0, 1.0))))
 
-Mat4 view = Mat4::look_at(Vec3(0.0, 0.0, 5.0), Vec3::zero(), Vec3::unit_y())
-Mat4 proj = Mat4::perspective(PI / 3.0, 16.0 / 9.0, 0.1, 100.0)
-print(v3(view.transform_point(Vec3::zero())), v3((proj * view).transform_point(Vec3(0.0, 0.0, 0.0))))
-print(v3(Mat4::orthographic(0.0, 800.0, 600.0, 0.0, -1.0, 1.0).transform_point(Vec3(800.0, 0.0, 0.0))))
-print(Mat4::scaling(Vec3(1.0, 2.0, 3.0)).to_array())
+Mat4 view = Mat4.look_at(Vec3(0.0, 0.0, 5.0), Vec3.zero(), Vec3.unit_y())
+Mat4 proj = Mat4.perspective(PI / 3.0, 16.0 / 9.0, 0.1, 100.0)
+print(v3(view.transform_point(Vec3.zero())), v3((proj * view).transform_point(Vec3(0.0, 0.0, 0.0))))
+print(v3(Mat4.orthographic(0.0, 800.0, 600.0, 0.0, -1.0, 1.0).transform_point(Vec3(800.0, 0.0, 0.0))))
+print(Mat4.scaling(Vec3(1.0, 2.0, 3.0)).to_array())
 
-print(Color::hex(0xFF8800), Color::parse("#08f").unwrap().to_hex(), Color::parse("zz"), Color::rgb(10, 20, 30).to_rgb_int())
-print(Color::red().lerp(Color::blue(), 0.5), Color::white().modulate(Color::rgba(255, 0, 0, 128)), Color::hex_alpha(0x11223344).to_hex())
+print(Color.hex(0xFF8800), Color.parse("#08f").unwrap().to_hex(), Color.parse("zz"), Color.rgb(10, 20, 30).to_rgb_int())
+print(Color.red().lerp(Color.blue(), 0.5), Color.white().modulate(Color.rgba(255, 0, 0, 128)), Color.hex_alpha(0x11223344).to_hex())
 
 // a particle system: flat arrays of values, no allocation in the loop
 Vec3[] pos = new Vec3[100]
@@ -42,6 +42,6 @@ for step in 0..1000 {
         pos[i] = pos[i] + vel[i]
     }
 }
-Vec3 c = Vec3::zero()
+Vec3 c = Vec3.zero()
 for p in pos { c = c + p }
 print(v3(c / 100.0), heap_bytes() - before < 1000)

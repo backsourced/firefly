@@ -157,6 +157,20 @@ fn class_has_id(obj: i64, id: i64) -> bool {
     }
 }
 
+/// `code`: the operator (+ - * / **), the bits of the type (0: int) from bit 4, unsigned at bit 12.
+pub fn overflow_text(a: i64, b: i64, code: i64) -> String {
+    let (op, bits, unsigned) = ((code & 15) as usize, code >> 4 & 255, code >> 12 & 1 == 1);
+    let show = |v: i64| if unsigned { (v as u64).to_string() } else if v < 0 { format!("({v})") } else { v.to_string() };
+    let ty = match (bits, unsigned) {
+        (0, _) => "int".to_string(),
+        (b, true) => format!("u{b}"),
+        (b, false) => format!("i{b}"),
+    };
+    let sum = if op == 1 && a == 0 { format!("-{}", show(b)) } else { format!("{} {} {}", show(a).trim_matches(|c| c == '(' || c == ')'), ["+", "-", "*", "/", "**"][op.min(4)], show(b)) };
+    let hint = if op < 3 { format!(" (`{}%` wraps around instead)", ["+", "-", "*"][op]) } else { String::new() };
+    format!("integer overflow: {sum} does not fit in {ty}{hint}")
+}
+
 crate::rt_functions! { table_sys;
     fn firefly_is_instance(obj: i64, id: i64) -> i64 {
         class_has_id(obj, id) as i64
@@ -223,6 +237,9 @@ crate::rt_functions! { table_sys;
     fn firefly_panic_div(line: i64) {
         rt_error(line, "integer division by zero");
     }
+    fn firefly_panic_overflow(a: i64, b: i64, code: i64, line: i64) {
+        rt_error(line, &overflow_text(a, b, code));
+    }
     fn firefly_panic_noreturn(line: i64) {
         rt_error(line, "function ended without returning a value");
     }
@@ -243,13 +260,16 @@ crate::rt_functions! { table_sys;
         if exp < 0 {
             rt_error(line, "negative exponent in integer power (use float operands)");
         }
+        let too_big = || -> i64 { rt_error(line, &overflow_text(base, exp, 4)) };
         let (mut b, mut e, mut r) = (base, exp as u64, 1i64);
         while e > 0 {
             if e & 1 == 1 {
-                r = r.wrapping_mul(b);
+                r = r.checked_mul(b).unwrap_or_else(|| too_big());
             }
-            b = b.wrapping_mul(b);
             e >>= 1;
+            if e > 0 {
+                b = b.checked_mul(b).unwrap_or_else(|| too_big());
+            }
         }
         r
     }

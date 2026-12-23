@@ -402,7 +402,7 @@ class AnimatedSprite {
 // A particle emitter (2D). Particles live in flat arrays and are drawn as one batch:
 //   ParticleEmitter sparks = new ParticleEmitter(200)
 //   sparks.rate = 0.0; sparks.speed = 120.0; sparks.spread = PI * 2.0
-//   sparks.start_color = Color::hex(0xFFE080); sparks.end_color = Color::hex(0xFF4000).with_alpha(0.0)
+//   sparks.start_color = Color.hex(0xFFE080); sparks.end_color = Color.hex(0xFF4000).with_alpha(0.0)
 //   sparks.burst(40, pos)  ...  sparks.update(dt); sparks.draw(r)
 class ParticleEmitter {
     Vec2 position = Vec2(0.0, 0.0)
@@ -909,7 +909,7 @@ class Tilemap {
         m.props = __tiled_props(j["properties"])
         string bg = j["backgroundcolor"].str_or("")
         if bg.len() == 9 { bg = "#" + bg.substr(3, 9) + bg.substr(1, 3) }      // Tiled writes #AARRGGBB
-        if bg != "" { m.background = Color::parse(bg).unwrap_or(Color(0.0, 0.0, 0.0, 0.0)) }
+        if bg != "" { m.background = Color.parse(bg).unwrap_or(Color(0.0, 0.0, 0.0, 0.0)) }
         for ts in j["tilesets"].items() {
             int first = ts["firstgid"].int_or(1)
             Json tj = ts

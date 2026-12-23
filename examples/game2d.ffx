@@ -10,7 +10,7 @@ Texture art(List<string> rows, Map<string, Color> palette) {
     Color[] px = new Color[w * h]
     for y in 0..h {
         for x in 0..w {
-            px[y * w + x] = palette.get_or(rows[y].char_at(x), Color::transparent())
+            px[y * w + x] = palette.get_or(rows[y].char_at(x), Color.transparent())
         }
     }
     return Texture.from_colors(w, h, px)
@@ -63,17 +63,17 @@ class CoinGame extends Game {
 
     void start() {
         Map<string, Color> p = Map<string, Color>()
-        p["k"] = Color::hex(0x1A1C2C)
-        p["s"] = Color::hex(0xF4C29A)
-        p["b"] = Color::hex(0x3B5DC9)
-        p["r"] = Color::hex(0xB13E53)
-        p["y"] = Color::hex(0xFFCD75)
-        p["o"] = Color::hex(0xEF7D57)
-        p["g"] = Color::hex(0x38B764)
-        p["d"] = Color::hex(0x257179)
-        p["w"] = Color::hex(0xF4F4F4)
-        p["t"] = Color::hex(0x333C57)
-        p["u"] = Color::hex(0x29366F)
+        p["k"] = Color.hex(0x1A1C2C)
+        p["s"] = Color.hex(0xF4C29A)
+        p["b"] = Color.hex(0x3B5DC9)
+        p["r"] = Color.hex(0xB13E53)
+        p["y"] = Color.hex(0xFFCD75)
+        p["o"] = Color.hex(0xEF7D57)
+        p["g"] = Color.hex(0x38B764)
+        p["d"] = Color.hex(0x257179)
+        p["w"] = Color.hex(0xF4F4F4)
+        p["t"] = Color.hex(0x333C57)
+        p["u"] = Color.hex(0x29366F)
         hero_tex = art([
             "...rrrrrr...",
             "..rrrrrrrr..",
@@ -158,7 +158,7 @@ class CoinGame extends Game {
     }
 
     void draw(Renderer r) {
-        r.clear(Color::hex(0x1A1C2C))
+        r.clear(Color.hex(0x1A1C2C))
         r.camera(cam)
         // floor and walls
         for ty in 0..23 {
@@ -182,20 +182,20 @@ class CoinGame extends Game {
         h.flip_x = facing_left
         if dead {
             h.rotation = PI / 2.0
-            h.tint = Color::hex(0xFF8080)
+            h.tint = Color.hex(0xFF8080)
         }
         r.draw(h)
         // HUD
         r.screen()
         r.layer(10)
-        r.rect(Vec2(0.0, 0.0), Vec2(320.0, 13.0), Color::rgba(0, 0, 0, 150))
-        r.text("Score {score}", Vec2(4.0, 0.0), 10.0, Color::hex(0xFFCD75))
-        r.text("Best {best}", Vec2(270.0, 0.0), 10.0, Color::hex(0xF4F4F4))
+        r.rect(Vec2(0.0, 0.0), Vec2(320.0, 13.0), Color.rgba(0, 0, 0, 150))
+        r.text("Score {score}", Vec2(4.0, 0.0), 10.0, Color.hex(0xFFCD75))
+        r.text("Best {best}", Vec2(270.0, 0.0), 10.0, Color.hex(0xF4F4F4))
         if dead {
-            r.rect(Vec2(60.0, 70.0), Vec2(200.0, 40.0), Color::rgba(26, 28, 44, 220))
-            r.rect_outline(Vec2(60.0, 70.0), Vec2(200.0, 40.0), 1.0, Color::hex(0xB13E53))
-            r.text("Caught by a slime!", Vec2(100.0, 74.0), 10.0, Color::hex(0xF4F4F4))
-            r.text("Space to try again", Vec2(104.0, 90.0), 10.0, Color::hex(0x94B0C2))
+            r.rect(Vec2(60.0, 70.0), Vec2(200.0, 40.0), Color.rgba(26, 28, 44, 220))
+            r.rect_outline(Vec2(60.0, 70.0), Vec2(200.0, 40.0), 1.0, Color.hex(0xB13E53))
+            r.text("Caught by a slime!", Vec2(100.0, 74.0), 10.0, Color.hex(0xF4F4F4))
+            r.text("Space to try again", Vec2(104.0, 90.0), 10.0, Color.hex(0x94B0C2))
         }
     }
 }

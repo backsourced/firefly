@@ -16,7 +16,10 @@
 //! * `load_int(addr_of(s), 0)`, the old way to read a string's length -> `s.byte_len()`
 
 //!
-//! Rewrites (1.0): upgrade_calls.rs.
+//! Rewrites (1.0):
+//! * `Color::Red`, `Duration::days(2)` -> `Color.Red`, `Duration.days(2)`
+//! * `trait` -> `interface`, and `impl Speaker for Dog { ... }` -> `class Dog implements Speaker`
+//! * calls of library functions: upgrade_calls.rs
 
 use crate::lexer::{lex, Tok};
 use std::path::{Path, PathBuf};
@@ -32,9 +35,81 @@ struct Edit {
 /// Upgrades one source text; returns the new text and the number of rewrites.
 pub fn upgrade_source(src: &str) -> Result<(String, usize), String> {
     let (a, n1) = token_rewrites(src)?;
+    let (a, n4) = traits(&a)?;
     let (b, n2) = merge_impls(&a)?;
     let (c, n3) = byte_lengths(&b);
-    Ok((c, n1 + n2 + n3))
+    let (d, n5) = crate::upgrade_calls::paths(&c);
+    Ok((d, n1 + n2 + n3 + n4 + n5))
+}
+
+/// `trait Speaker { string speak(self) }` -> `interface Speaker { string speak() }`, and
+/// `impl Speaker for Dog { ... }` -> `impl Dog { ... }` (which `merge_impls` moves into the class)
+/// with `implements Speaker` on the class, when the class (or enum) is in this file.
+fn traits(src: &str) -> Result<(String, usize), String> {
+    let toks = lex(src, 0).map_err(|e| format!("line {}: {}", e.line & 0xFFFFF, e.msg))?;
+    if !toks.iter().any(|t| matches!(t.tok, Tok::KwTrait | Tok::KwImpl)) {
+        return Ok((src.to_string(), 0));
+    }
+    let chars: Vec<char> = src.chars().collect();
+    let ls = line_starts(&chars);
+    let off = |t: &crate::lexer::Token| ls[(t.line & 0xFFFFF) as usize - 1] + t.col as usize - 1;
+    let tok = |i: usize| toks.get(i).map(|t| &t.tok);
+    let brace = |mut i: usize| {
+        while !matches!(tok(i), None | Some(Tok::LBrace | Tok::Eof)) {
+            i += 1;
+        }
+        i
+    };
+    let mut edits: Vec<(usize, usize, String)> = Vec::new();
+    let mut n = 0;
+    for (i, t) in toks.iter().enumerate() {
+        if t.tok == Tok::KwTrait {
+            n += 1;
+            edits.push((off(t), off(t) + 5, "interface".into()));
+            let (mut k, mut depth) = (brace(i), 0);
+            while let Some(x) = tok(k) {
+                match x {
+                    Tok::LBrace => depth += 1,
+                    Tok::RBrace => depth -= 1,
+                    Tok::Ident(w) if depth == 1 && w == "self" && tok(k - 1) == Some(&Tok::LParen) => {
+                        let end = if tok(k + 1) == Some(&Tok::Comma) { off(&toks[k + 2]) } else { off(&toks[k + 1]) };
+                        edits.push((off(&toks[k]), end, String::new()));
+                    }
+                    _ => {}
+                }
+                if depth == 0 && k > i + 1 && *x == Tok::RBrace {
+                    break;
+                }
+                k += 1;
+            }
+        }
+        if t.tok == Tok::KwImpl {
+            let open = brace(i);
+            let Some(f) = (i..open).find(|&k| toks[k].tok == Tok::KwFor) else { continue };
+            let Some(Tok::Ident(class)) = tok(f + 1) else { continue };
+            let Some(c) = (0..toks.len()).find(|&k| (tok(k) == Some(&Tok::KwEnum) || matches!(tok(k), Some(Tok::Ident(w)) if w == "class")) && tok(k + 1) == Some(&Tok::Ident(class.clone()))) else { continue };
+            let Some(first) = (i + 1..f).find(|&k| matches!(tok(k), Some(Tok::Ident(_))) && !(k > i + 1 && tok(i + 1) == Some(&Tok::Lt) && (i + 1..k).filter(|&j| tok(j) == Some(&Tok::Gt)).count() == 0)) else { continue };
+            n += 1;
+            let name: String = chars[off(&toks[first])..off(&toks[f])].iter().collect();
+            edits.push((off(&toks[first]), off(&toks[f + 1]), String::new()));
+            let body = brace(c);
+            let has = (c..body).any(|k| matches!(tok(k), Some(Tok::Ident(w)) if w == "implements"));
+            let at = off(&toks[body]);
+            edits.push((at, at, format!("{}{} ", if has { ", " } else { "implements " }, name.trim())));
+        }
+    }
+    edits.sort_by_key(|e| e.0);
+    let (mut out, mut at) = (String::new(), 0);
+    for (from, to, with) in edits {
+        out.extend(&chars[at..from]);
+        if with.starts_with(", ") {
+            out.truncate(out.trim_end().len());
+        }
+        out.push_str(&with);
+        at = to;
+    }
+    out.extend(&chars[at..]);
+    Ok((out, n))
 }
 
 /// Lengths that mean bytes (0.7). These are inside strings too (`"...{body.len()}"`), so this
@@ -127,7 +202,7 @@ fn merge_impls(src: &str) -> Result<(String, usize), String> {
     // classes in this file: name -> (generic names, index of `{`, index of `}`)
     let mut classes: std::collections::HashMap<String, (Vec<String>, usize, usize)> = Default::default();
     for (i, t) in toks.iter().enumerate() {
-        if matches!(&t.tok, Tok::Ident(w) if w == "class") && (i == 0 || toks[i - 1].nl_before || true) {
+        if t.tok == Tok::KwEnum || matches!(&t.tok, Tok::Ident(w) if w == "class") {
             if let Some(Tok::Ident(name)) = toks.get(i + 1).map(|t| &t.tok) {
                 let (g, mut j) = generic_names(i + 2);
                 while j < toks.len() && toks[j].tok != Tok::LBrace {
@@ -227,6 +302,8 @@ fn merge_impls(src: &str) -> Result<(String, usize), String> {
         let at = off(&toks[*cclose]);
         let e = ins.entry(at).or_default();
         let t = text.trim_matches('\n');
+        // from a one-line block: indented like the others
+        let t = if t.contains('\n') { t.to_string() } else { format!("    {}", t.trim()) };
         e.push_str("\n");
         e.push_str(t.trim_end());
         e.push('\n');

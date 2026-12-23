@@ -73,6 +73,7 @@ double ff_m_log(double), ff_m_log10(double), ff_m_cbrt(double), ff_m_pow(double,
 
 /* sys.c */
 NORETURN void ff_rt_error(i64 line, const char *msg);
+void firefly_panic_overflow(i64 a, i64 b, i64 code, i64 line);
 void ff_out(const void *b, size_t n);
 void ff_err(const void *b, size_t n);
 void ff_flush(void);

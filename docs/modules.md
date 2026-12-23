@@ -32,7 +32,7 @@ import "game/physics"                    // original form: like .*
 
 Qualified names work everywhere a name does: expressions (`physics.step(w)`,
 `physics.GRAVITY`), types (`physics.Body b`, `List<phys.Body>`, `new phys.Body(...)`), enum
-paths and patterns (`render.Shape::Circle(r)`).
+paths and patterns (`render.Shape.Circle(r)`).
 
 A local variable, parameter or class member with the same name as a module alias wins
 (`var physics = 3; physics + 1` is the variable).
@@ -122,7 +122,7 @@ reflection of fields are unchanged).
 ## Limitations
 
 * Enum variant names used unqualified (`Circle(1.0)`, pattern `Square(w)`) are still looked up
-  program-wide; two modules defining a variant of the same name should use `Enum::Variant`.
+  program-wide; two modules defining a variant of the same name should use `Enum.Variant`.
 * `is_instance(x, "Body")` needs the internal name for an imported class
   (`"game.physics.Body"`).
 * `unit` declarations and macros are global, as before.

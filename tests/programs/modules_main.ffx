@@ -47,10 +47,10 @@ Box bx = Box("hello")
 layout.Body lb = layout.Body("world")
 print(bx.text, lb.text)
 
-r.Shape s = r.Shape::Circle(1.0)
-print(r.area(s), render.area(render.Shape::Square(2.0)))
+r.Shape s = r.Shape.Circle(1.0)
+print(r.area(s), render.area(render.Shape.Square(2.0)))
 var label = match s {
-    r.Shape::Circle(_) => "circle",
+    r.Shape.Circle(_) => "circle",
     _ => "other"
 }
 print(label)

@@ -57,7 +57,7 @@ for k in 0..4 {
 
 // meanwhile: objects created by producers, consumed (and checked) by consumers
 data class Msg { int id, string text, float[] data }
-Channel<Msg> ch = Channel::bounded(8)
+Channel<Msg> ch = Channel.bounded(8)
 Atomic bad = Atomic(0)
 List<Thread<bool>> prods = List<Thread<bool>>()
 for p in 0..2 {

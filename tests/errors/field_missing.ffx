@@ -1,4 +1,4 @@
 // expect: has no field 'z'
-struct P { int x }
+data class P { int x }
 P p = P(1)
 print(p.z)

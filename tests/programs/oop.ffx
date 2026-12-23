@@ -11,7 +11,7 @@ data class Vec2 {
 var a = Vec2(1.0, 2.0)
 var b = Vec2(3.0, 5.0)
 print(a + b, a - b, a * 2.0, -a, (b - a).len())
-print(Vec2::zero(), a == Vec2(1.0, 2.0), a != b)
+print(Vec2.zero(), a == Vec2(1.0, 2.0), a != b)
 
 data class Money {
     int cents
@@ -19,21 +19,21 @@ data class Money {
 }
 print(Money(5) < Money(7), Money(5) >= Money(7), Money(3) == Money(3))
 
-trait Animal {
-    string name(self)
-    string sound(self)
-    string speak(self) { return self.name() + " says " + self.sound() }
+interface Animal {
+    string name()
+    string sound()
+    string speak() { return self.name() + " says " + self.sound() }
 }
-data class Dog { string n }
-data class Cat { string n }
-impl Animal for Dog {
-    string name(self) { return self.n }
-    string sound(self) { return "woof" }
+data class Dog implements Animal {
+    string n
+    string name() { return self.n }
+    string sound() { return "woof" }
 }
-impl Animal for Cat {
-    string name(self) { return self.n }
-    string sound(self) { return "meow" }
-    string speak(self) { return "the cat " + self.n + " ignores you" }
+data class Cat implements Animal {
+    string n
+    string name() { return self.n }
+    string sound() { return "meow" }
+    string speak() { return "the cat " + self.n + " ignores you" }
 }
 void talk<A: Animal>(A a) { print(a.speak()) }
 talk(Dog("Rex"))
@@ -46,7 +46,7 @@ data class Stack<T> {
     Option<T> pop() { return self.items.pop_opt() }
     int size() { return self.items.len() }
 }
-Stack<string> st = Stack::new()
+Stack<string> st = Stack.new()
 st.push("a")
 st.push("b")
 print(st.pop(), st.pop(), st.pop(), st.size())
@@ -74,4 +74,4 @@ string describe(Color c, int n) {
     }
 }
 print(describe(Red, 0), describe(Red, 1), describe(Green, 9), describe(Green, 1), describe(Blue, 5))
-print(Color::Red == Color::Red, Color::Red == Color::Blue)
+print(Color.Red == Color.Red, Color.Red == Color.Blue)

@@ -247,6 +247,14 @@ fn apply(chars: &[char], mut edits: Vec<(usize, usize, String, usize)>) -> Strin
     out
 }
 
+/// `Color::Red` -> `Color.Red`, also inside strings.
+pub fn paths(src: &str) -> (String, usize) {
+    let Some(text) = Text::new(src) else { return (src.to_string(), 0) };
+    let at = text.streams.iter().flatten().zip(text.streams.iter().flatten().skip(1)).filter(|(t, n)| t.tok == Tok::ColonColon && matches!(n.tok, Tok::Ident(_) | Tok::KwNew)).map(|(t, _)| text.at(t));
+    let at: std::collections::BTreeSet<usize> = at.collect();
+    (apply(&text.chars, at.iter().map(|&a| (a, a + 2, ".".to_string(), 0)).collect()), at.len())
+}
+
 /// The function given to `transaction` returned a `Result`; now it returns nothing or throws.
 /// Also the renamed `parse_int_or_throw(s)` and `unwrap_or_throw()`.
 fn returns_in_transactions(src: &str) -> (String, usize) {
@@ -328,6 +336,19 @@ mod tests {
         check(
             "Db db = Db.memory()\ndb.transaction(() -> {\n    db.exec(\"A\")\n    return Ok(true)\n})\n",
             "Db db = Db.memory()\ndb.transaction(() -> {\n    db.exec(\"A\")\n    return\n})\n",
+        );
+    }
+
+    #[test]
+    fn dots_and_interfaces() {
+        let up = |old: &str, new: &str| {
+            assert_eq!(crate::upgrade::upgrade_source(old).unwrap().0, new);
+            assert_eq!(crate::upgrade::upgrade_source(new).unwrap(), (new.to_string(), 0), "a second time");
+        };
+        up("print(int::MAX, \"{Color::Red} a::b\")\n", "print(int.MAX, \"{Color.Red} a::b\")\n");
+        up(
+            "trait Speaker { string speak(self) string twice(self, int n) { return self.speak() } }\nclass Dog extends Animal { string n }\nimpl Speaker for Dog { string speak(self) { return self.n } }\n",
+            "interface Speaker { string speak() string twice(int n) { return self.speak() } }\nclass Dog extends Animal implements Speaker {\n    string n\n    string speak() { return self.n }\n}\n",
         );
     }
 

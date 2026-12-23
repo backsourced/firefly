@@ -1,5 +1,5 @@
 //! Type checker: unification-based inference, template-style monomorphization
-//! of generics, impl/trait method lookup, closures, patterns.
+//! of generics, method lookup, closures, patterns.
 //!
 //! Generic functions are checked per instantiation (like C++ templates): the
 //! body is type-checked with the type parameters bound to concrete types, so
@@ -46,7 +46,6 @@ pub struct FnDecl {
 pub struct ImplDecl {
     pub generics: Vec<GenericParam>,
     pub self_ty: TypeExpr,
-    pub trait_name: Option<String>,
     pub methods: HashMap<String, usize>,
 }
 
@@ -183,7 +182,6 @@ pub struct Checker {
     pub fns: Vec<FnDecl>,
     pub free_fns: HashMap<String, usize>,
     pub adts: HashMap<String, Rc<AdtDecl>>,
-    pub traits: HashMap<String, TraitItem>,
     pub impls: Vec<ImplDecl>,
     pub consts: HashMap<String, ConstItem>,
     pub units: HashMap<String, (f64, Vec<(String, i32)>)>,
@@ -273,7 +271,6 @@ impl Checker {
             fns: Vec::new(),
             free_fns: HashMap::new(),
             adts: HashMap::new(),
-            traits: HashMap::new(),
             impls: Vec::new(),
             consts: HashMap::new(),
             units: HashMap::new(),
@@ -376,13 +373,6 @@ impl Checker {
                 ck.global_variants.insert(name, v[0].clone());
             }
         }
-        for t in items.traits {
-            if ck.traits.contains_key(&t.name) {
-                diag::report(FireflyError::new(t.line, t.col, format!("trait '{}' is defined twice", t.name)));
-                continue;
-            }
-            ck.traits.insert(t.name.clone(), t);
-        }
         for i in items.interfaces {
             if let Err(e) = ck.add_interface(i) {
                 diag::report(e);
@@ -470,7 +460,7 @@ impl Checker {
         let self_args: Vec<TypeExpr> = i.generics.iter().map(|g| Self::named_te(&g.name, vec![], i.line, i.col)).collect();
         let self_ty = Self::named_te(&i.name, self_args, i.line, i.col);
         self.class_impl.insert(i.name.clone(), self.impls.len());
-        self.add_impl(ImplItem { generics: i.generics, self_ty, trait_name: None, methods: i.methods, line: i.line, col: i.col })
+        self.add_impl(ImplItem { generics: i.generics, self_ty, methods: i.methods, line: i.line, col: i.col })
     }
 
     fn add_class(&mut self, c: ClassItem) -> Result<()> {
@@ -553,7 +543,7 @@ impl Checker {
             }),
         );
         self.class_impl.insert(c.name.clone(), self.impls.len());
-        self.add_impl(ImplItem { generics: c.generics, self_ty, trait_name: None, methods, line, col })
+        self.add_impl(ImplItem { generics: c.generics, self_ty, methods, line, col })
     }
 
     fn check_type_name_free(&self, name: &str, line: u32, col: u32) -> Result<()> {
@@ -570,35 +560,8 @@ impl Checker {
         let impl_id = self.impls.len();
         let is_prelude = (im.line >> 20) == 1;
         let mut methods: HashMap<String, usize> = HashMap::new();
-        let mut items: Vec<FnItem> = im.methods.clone();
-
-        if let Some((tn, tl, tc)) = &im.trait_name {
-            let Some(tr) = self.traits.get(tn).cloned() else {
-                return err(*tl, *tc, format!("unknown trait '{tn}'"));
-            };
-            for tm in &tr.methods {
-                let defined = items.iter().any(|m| m.name == tm.name);
-                if !defined {
-                    if tm.body.is_some() {
-                        items.push(tm.clone()); // default method
-                    } else {
-                        return err(
-                            im.line,
-                            im.col,
-                            format!("impl of trait '{tn}' is missing method '{}'", tm.name),
-                        );
-                    }
-                }
-            }
-            for m in &items {
-                if !tr.methods.iter().any(|t| t.name == m.name) {
-                    return err(m.line, m.col, format!("method '{}' is not part of trait '{tn}'", m.name));
-                }
-            }
-        }
-
-        for mut m in items {
-            if im.trait_name.is_none() && self.method_ovl.contains(&m.name) && !m.name.starts_with("__init") {
+                for mut m in im.methods {
+            if self.method_ovl.contains(&m.name) && !m.name.starts_with("__init") {
                 let mangled = format!("{}#{}", m.name, overload::sig_text(&m));
                 let v = self.method_variants.entry(m.name.clone()).or_default();
                 if !v.contains(&mangled) {
@@ -607,7 +570,7 @@ impl Checker {
                 m.name = mangled;
             }
             if methods.contains_key(&m.name) {
-                return err(m.line, m.col, format!("method '{}' is defined twice in this impl", overload::pretty_name(&m.name)));
+                return err(m.line, m.col, format!("method '{}' is defined twice", overload::pretty_name(&m.name)));
             }
             let id = self.fns.len();
             let mut generics = im.generics.clone();
@@ -624,7 +587,6 @@ impl Checker {
         self.impls.push(ImplDecl {
             generics: im.generics,
             self_ty: im.self_ty,
-            trait_name: im.trait_name.map(|t| t.0),
             methods,
         });
         Ok(())
@@ -944,19 +906,6 @@ impl Checker {
             }
         }
         self.find_method_inherited(ty, name)
-    }
-
-    pub fn implements(&mut self, ty: &Ty, trait_name: &str) -> bool {
-        for impl_id in 0..self.impls.len() {
-            if self.impls[impl_id].trait_name.as_deref() == Some(trait_name) {
-                let snap = self.st.vars.clone();
-                if self.match_impl(impl_id, ty).is_some() {
-                    self.st.vars = snap;
-                    return true;
-                }
-            }
-        }
-        false
     }
 
     /// Instantiate a declaration's signature with the impl's type arguments and fresh variables

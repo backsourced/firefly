@@ -1,4 +1,0 @@
-// expect: is missing method 'sound'
-trait T { string sound(self) }
-struct D { int x }
-impl T for D { }

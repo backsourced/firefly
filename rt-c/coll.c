@@ -59,13 +59,20 @@ static double fop(int op, double x, double y) {
     }
 }
 static i64 iop(int op, i64 x, i64 y, i64 line) {
+    i64 r;
     switch (op) {
-    case 0: return (i64)((u64)x + (u64)y);
-    case 1: return (i64)((u64)x - (u64)y);
-    case 2: return (i64)((u64)x * (u64)y);
+    case 0:
+        if (__builtin_add_overflow(x, y, &r)) firefly_panic_overflow(x, y, 0, line);
+        return r;
+    case 1:
+        if (__builtin_sub_overflow(x, y, &r)) firefly_panic_overflow(x, y, 1, line);
+        return r;
+    case 2:
+        if (__builtin_mul_overflow(x, y, &r)) firefly_panic_overflow(x, y, 2, line);
+        return r;
     default:
         if (y == 0) ff_rt_error(line, "integer division by zero");
-        if (y == -1) return (i64)(0 - (u64)x);
+        if (y == -1 && x == INT64_MIN) firefly_panic_overflow(x, y, 3, line);
         return x / y;
     }
 }
@@ -123,10 +130,19 @@ double firefly_sum_f(i64 a) {
     for (i64 i = 0, n = RD(a, 0); i < n; i++) s += F(a, i);
     return s;
 }
-i64 firefly_sum_i(i64 a) {
-    u64 s = 0;
-    for (i64 i = 0, n = RD(a, 0); i < n; i++) s += (u64)RD(a, 1 + i);
-    return (i64)s;
+i64 firefly_sum_i(i64 a, i64 line) {
+    /* halves: no step overflows, only the end result can */
+    i64 hi = 0, r;
+    u64 lo = 0;
+    for (i64 i = 0, n = RD(a, 0); i < n; i++) {
+        i64 x = RD(a, 1 + i);
+        hi += x >> 32;
+        lo += (u64)x & 0xFFFFFFFFu;
+    }
+    hi += (i64)(lo >> 32);
+    if (hi < INT32_MIN || hi > INT32_MAX) ff_rt_error(line, "integer overflow: the sum does not fit in int");
+    r = (i64)((u64)hi << 32 | (lo & 0xFFFFFFFFu));
+    return r;
 }
 double firefly_dot_f(i64 a, i64 b, i64 line) {
     i64 n = RD(a, 0), k = RD(b, 0);
@@ -138,9 +154,13 @@ double firefly_dot_f(i64 a, i64 b, i64 line) {
 i64 firefly_dot_i(i64 a, i64 b, i64 line) {
     i64 n = RD(a, 0), k = RD(b, 0);
     if (n != k) mismatch(line, n, k);
-    u64 s = 0;
-    for (i64 i = 0; i < n; i++) s += (u64)RD(a, 1 + i) * (u64)RD(b, 1 + i);
-    return (i64)s;
+    i64 s = 0, p;
+    for (i64 i = 0; i < n; i++) {
+        if (__builtin_mul_overflow(RD(a, 1 + i), RD(b, 1 + i), &p) || __builtin_add_overflow(s, p, &s)) {
+            ff_rt_error(line, "integer overflow: the dot product does not fit in int");
+        }
+    }
+    return s;
 }
 
 /* ------------------------------------------------------------------ lists */

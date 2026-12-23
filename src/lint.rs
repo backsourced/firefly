@@ -60,7 +60,7 @@ pub fn lint_source(src: &str) -> Result<Vec<Warning>, String> {
     // (a data/value class's methods are lowered to an impl at the class's own position)
     let lowered: HashSet<(u32, u32)> = items.structs.iter().map(|s| (s.line, s.col)).collect();
     for im in &items.impls {
-        if im.trait_name.is_none() && !lowered.contains(&(im.line, im.col)) {
+        if !lowered.contains(&(im.line, im.col)) {
             if let TyKind::Named(n, _) = &im.self_ty.kind {
                 if local_types.contains(n.as_str()) {
                     add("L007", im.line, im.col, format!("methods of `{n}` can go inside its class body instead of an `impl` block (`firefly upgrade .` moves them)"));

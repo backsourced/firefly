@@ -20,7 +20,7 @@ class Bench extends Game {
     }
     void start() {
         Color[] px = new Color[16 * 16]
-        for i in 0..256 { px[i] = Color::rgb(255, 255 - (i % 16) * 8, (i / 16) * 16) }
+        for i in 0..256 { px[i] = Color.rgb(255, 255 - (i % 16) * 8, (i / 16) * 16) }
         tex = Texture.from_colors(16, 16, px)
         xs = new float[n]
         ys = new float[n]
@@ -45,16 +45,16 @@ class Bench extends Game {
     void draw(Renderer r) {
         frames += 1
         if frames == 11 { t0 = clock() }
-        r.clear(Color::hex(0x101018))
+        r.clear(Color.hex(0x101018))
         Sprite s = Sprite(tex!!)
         for i in 0..n {
             s.position = Vec2(xs[i], ys[i])
             s.rotation = float(i) * 0.01
-            s.tint = Color::hex(0xFFFFFF - (i % 64) * 0x020202)
+            s.tint = Color.hex(0xFFFFFF - (i % 64) * 0x020202)
             r.draw(s)
         }
         r.screen()
-        r.text("{n} sprites, {fps():.0} fps, {stat("draw_calls")} draw calls", Vec2(10.0, 10.0), 18.0, Color::white())
+        r.text("{n} sprites, {fps():.0} fps, {stat("draw_calls")} draw calls", Vec2(10.0, 10.0), 18.0, Color.white())
     }
     void stop() {
         float secs = clock() - t0

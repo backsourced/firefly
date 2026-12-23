@@ -2,7 +2,7 @@
 // The same API in the browser (wasm: JavaScript `fetch`) and natively (rt/src/fetch.rs):
 //
 //   fetch_json("/api/todos", resp -> {
-//       if resp.ok() { todos = List<Todo>::from_json(resp.body) ... }
+//       if resp.ok() { todos = List<Todo>.from_json(resp.body) ... }
 //   })
 //   post_json("/api/todos", to_json(new_todo), resp -> { ... })
 //

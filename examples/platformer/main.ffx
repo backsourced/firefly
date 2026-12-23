@@ -32,7 +32,7 @@ class Sfx {
     }
 }
 
-Color __ink() { return Color::hex(0x1A1C2C) }
+Color __ink() { return Color.hex(0x1A1C2C) }
 
 // A bright colour of hue h (0..1).
 Color hue(float h) {
@@ -66,23 +66,23 @@ class TitleScene extends Scene {
         }
     }
     void draw(Renderer r) {
-        r.clear(Color::hex(0x5FCDE4))
+        r.clear(Color.hex(0x5FCDE4))
         r.screen()
         // hills
-        for i in 0..8 { r.circle(Vec2(float(i) * 80.0 - 20.0, 300.0), 90.0, Color::hex(0x38B764)) }
-        for i in 0..6 { r.circle(Vec2(float(i) * 110.0 + 30.0, 330.0), 100.0, Color::hex(0x257179)) }
+        for i in 0..8 { r.circle(Vec2(float(i) * 80.0 - 20.0, 300.0), 90.0, Color.hex(0x38B764)) }
+        for i in 0..6 { r.circle(Vec2(float(i) * 110.0 + 30.0, 330.0), 100.0, Color.hex(0x257179)) }
         string title = "GREEN HILLS"
         float w = r.text_width(title, 32.0)
         r.text(title, Vec2(240.0 - w / 2.0 + 2.0, title_y + 2.0), 32.0, __ink())
-        r.text(title, Vec2(240.0 - w / 2.0, title_y), 32.0, Color::hex(0xFFCD75))
+        r.text(title, Vec2(240.0 - w / 2.0, title_y), 32.0, Color.hex(0xFFCD75))
         hero.sprite.position = Vec2(240.0, 150.0 + 2.0 * sin(t * 8.0))
         hero.sprite.scale = Vec2(3.0, 3.0)
         hero.draw(r)
         if (int(t * 2.0) % 2) == 0 {
             string s = "press Space / Enter / click to start"
-            r.text(s, Vec2(240.0 - r.text_width(s, 12.0) / 2.0, 200.0), 12.0, Color::white())
+            r.text(s, Vec2(240.0 - r.text_width(s, 12.0) / 2.0, 200.0), 12.0, Color.white())
         }
-        r.text("arrows / WASD move  ·  Space jump  ·  Esc pause", Vec2(80.0, 246.0), 10.0, Color::hex(0x29366F))
+        r.text("arrows / WASD move  ·  Space jump  ·  Esc pause", Vec2(80.0, 246.0), 10.0, Color.hex(0x29366F))
     }
 }
 
@@ -163,8 +163,8 @@ class LevelScene extends Scene {
         sparkle.gravity = Vec2(0.0, 120.0)
         sparkle.start_size = 4.0
         sparkle.end_size = 1.0
-        sparkle.start_color = Color::hex(0xFFF09A)
-        sparkle.end_color = Color::hex(0xEF7D57).with_alpha(0.0)
+        sparkle.start_color = Color.hex(0xFFF09A)
+        sparkle.end_color = Color.hex(0xEF7D57).with_alpha(0.0)
         sparkle.layer = 5
         dust.rate = 0.0
         dust.speed = 20.0
@@ -174,8 +174,8 @@ class LevelScene extends Scene {
         dust.start_size = 4.0
         dust.end_size = 1.0
         dust.blend = 0
-        dust.start_color = Color::hex(0xF4F4F4).with_alpha(0.8)
-        dust.end_color = Color::hex(0x94B0C2).with_alpha(0.0)
+        dust.start_color = Color.hex(0xF4F4F4).with_alpha(0.8)
+        dust.end_color = Color.hex(0x94B0C2).with_alpha(0.0)
         dust.layer = 4
         respawn()
         cam.position = body.center()
@@ -310,11 +310,11 @@ class LevelScene extends Scene {
         // HUD
         r.screen()
         r.layer(50)
-        r.rect(Vec2(0.0, 0.0), Vec2(480.0, 16.0), Color::rgba(26, 28, 44, 170))
+        r.rect(Vec2(0.0, 0.0), Vec2(480.0, 16.0), Color.rgba(26, 28, 44, 170))
         r.image_region(items, Vec2(0.0, 0.0), Vec2(16.0, 16.0), Vec2(4.0, 8.0 - 8.0 * hud_scale), Vec2(16.0, 16.0) * hud_scale)
-        r.text("{Stats.coins} / {Stats.total}", Vec2(24.0, 2.0), 10.0 * hud_scale, Color::hex(0xFFCD75))
-        r.text("{map.props.get_or("title", "")}", Vec2(200.0, 2.0), 10.0, Color::white())
-        r.text("{Stats.time:.1} s", Vec2(430.0, 2.0), 10.0, Color::hex(0x94B0C2))
+        r.text("{Stats.coins} / {Stats.total}", Vec2(24.0, 2.0), 10.0 * hud_scale, Color.hex(0xFFCD75))
+        r.text("{map.props.get_or("title", "")}", Vec2(200.0, 2.0), 10.0, Color.white())
+        r.text("{Stats.time:.1} s", Vec2(430.0, 2.0), 10.0, Color.hex(0x94B0C2))
     }
 }
 
@@ -328,9 +328,9 @@ class PauseScene extends Scene {
     }
     void draw(Renderer r) {
         r.screen()
-        r.rect(Vec2(0.0, 0.0), Vec2(480.0, 270.0), Color::rgba(26, 28, 44, 160))
-        r.text("PAUSED", Vec2(204.0, 100.0), 20.0, Color::white())
-        r.text("Esc: continue   Q: title", Vec2(178.0, 130.0), 10.0, Color::hex(0x94B0C2))
+        r.rect(Vec2(0.0, 0.0), Vec2(480.0, 270.0), Color.rgba(26, 28, 44, 160))
+        r.text("PAUSED", Vec2(204.0, 100.0), 20.0, Color.white())
+        r.text("Esc: continue   Q: title", Vec2(178.0, 130.0), 10.0, Color.hex(0x94B0C2))
     }
 }
 
@@ -357,13 +357,13 @@ class WinScene extends Scene {
         if t > 1.0 && (keys.pressed("Enter") || keys.pressed("Space") || mouse.clicked()) { scenes().switch_to(TitleScene(), 0.6) }
     }
     void draw(Renderer r) {
-        r.clear(Color::hex(0x1A1C2C))
+        r.clear(Color.hex(0x1A1C2C))
         r.screen()
         fireworks.draw(r)
         r.layer(10)
-        r.text("LEVEL COMPLETE!", Vec2(150.0, 150.0), 20.0, Color::hex(0xFFCD75))
-        r.text("coins {Stats.coins}/{Stats.total}   time {Stats.time:.1} s   falls {Stats.deaths}", Vec2(122.0, 182.0), 10.0, Color::white())
-        r.text("Space: back to the title", Vec2(178.0, 210.0), 10.0, Color::hex(0x94B0C2))
+        r.text("LEVEL COMPLETE!", Vec2(150.0, 150.0), 20.0, Color.hex(0xFFCD75))
+        r.text("coins {Stats.coins}/{Stats.total}   time {Stats.time:.1} s   falls {Stats.deaths}", Vec2(122.0, 182.0), 10.0, Color.white())
+        r.text("Space: back to the title", Vec2(178.0, 210.0), 10.0, Color.hex(0x94B0C2))
     }
 }
 

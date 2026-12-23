@@ -695,7 +695,7 @@ impl Checker {
                 match (name, &t) {
                     ("copy", Ty::Array(_)) => mk(TK::Intr(Intr::Rt("firefly_arr_copy", false), vec![x]), t.clone(), line),
                     ("sum", Ty::Array(el)) => match self.shallow(el) {
-                        Ty::Int => mk(TK::Intr(Intr::Rt("firefly_sum_i", false), vec![x]), Ty::Int, line),
+                        Ty::Int => mk(TK::Intr(Intr::Rt("firefly_sum_i", true), vec![x]), Ty::Int, line),
                         Ty::Float => mk(TK::Intr(Intr::Rt("firefly_sum_f", false), vec![x]), Ty::Float, line),
                         _ => return err(a, c, "sum() needs an int[] or float[]"),
                     },

@@ -33,7 +33,7 @@ class Room extends WebSocketHandler {
         send_all(Event("presence", [], app.room_size("lobby")))
     }
     override void on_message(WebSocket ws, string msg) {
-        match attempt(() -> Say::from_json(msg)) {
+        match attempt(() -> Say.from_json(msg)) {
             Ok(s) => {
                 string name = s.name.trim()
                 string text = s.text.trim()

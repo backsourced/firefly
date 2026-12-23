@@ -263,7 +263,7 @@ pub const CODES: &[Explain] = &[
         code: "E0042",
         matches: &["unknown bound"],
         title: "a generic constraint names something unknown",
-        text: "After `T extends` write a class, an interface, a trait, or one of the built-in groups\n`Number`, `Integer` and `Ordered`.",
+        text: "After `T extends` write a class, an interface, or one of the built-in groups\n`Number`, `Integer` and `Ordered`.",
     },
     Explain {
         code: "E0043",

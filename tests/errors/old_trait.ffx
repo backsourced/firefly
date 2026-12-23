@@ -1,0 +1,2 @@
+// expect: `trait` is `interface` now
+trait Speaker { string speak(self) }

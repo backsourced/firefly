@@ -703,7 +703,7 @@ string __clean(string s) {
 string __hash_name(string s) {
     int h = 2166136261
     for c in s.char_list() {
-        h = (h ^ c.code()) * 16777619
+        h = (h ^ c.code()) *% 16777619
         h = h & 0xFFFFFFFFFFFF
     }
     string digits = "0123456789abcdefghijklmnopqrstuvwxyz"

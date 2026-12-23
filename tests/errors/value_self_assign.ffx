@@ -1,3 +1,5 @@
 // expect: cannot assign to a field of `self`
-value struct V { float x }
-impl V { void set(self, float x) { self.x = x } }
+value class V {
+    float x
+    void set(float x) { self.x = x }
+}

@@ -1,0 +1,5 @@
+// expect: an enum holds values and methods
+enum Color {
+    Red, Green
+    int shade
+}

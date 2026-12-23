@@ -1,3 +1,3 @@
 // expect: module mods.a has no item named `Bodyy`
 import mods.a
-a.Bodyy x = new a.Bodyy()
+a.Bodyy x = a.Bodyy()

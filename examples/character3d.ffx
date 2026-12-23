@@ -12,7 +12,7 @@ class Viewer extends Game {
     Model crate = Model(ModelData())
     OrbitCamera orbit = OrbitCamera(7.0)
     Mesh ground = Mesh.plane(1)
-    Material floor = Material(Color::hex(0x55606E)).roughness(0.85)
+    Material floor = Material(Color.hex(0x55606E)).roughness(0.85)
     World3D world = World3D()
     List<Body3D> crates = []
     ParticleEmitter sparks = ParticleEmitter(200)
@@ -52,14 +52,14 @@ class Viewer extends Game {
         sparks.gravity = Vec2(0.0, 4.0)
         sparks.start_size = 0.12
         sparks.end_size = 0.03
-        sparks.start_color = Color::hex(0xFFE08A)
-        sparks.end_color = Color::hex(0xFF5020).with_alpha(0.0)
+        sparks.start_color = Color.hex(0xFFE08A)
+        sparks.end_color = Color.hex(0xFF5020).with_alpha(0.0)
     }
 
     void drop_crates(int n) {
         for i in 0..n {
             Body3D b = world.add_box(Vec3(-2.6 + rand() * 1.4, 2.0 + float(i) * 1.1, -1.4 + rand() * 1.2), Vec3(0.6, 0.6, 0.6), Body3D.DYNAMIC)
-            b.rotation = Quat::from_euler(rand() * 3.0, rand(), rand())
+            b.rotation = Quat.from_euler(rand() * 3.0, rand(), rand())
             b.restitution = 0.25
             crates.push(b)
         }
@@ -89,26 +89,26 @@ class Viewer extends Game {
     }
 
     void draw(Renderer r) {
-        r.clear(Color::black())
+        r.clear(Color.black())
         r.begin3d(orbit.camera)
-        r.sky(Color::hex(0x1E3A5F), Color::hex(0x8DB3D9), Color::hex(0x2A2F36))
-        r.ambient(Color::hex(0xC8D8FF), 0.35)
-        r.directional_light(Vec3(-0.6, -1.0, -0.4), Color::hex(0xFFF2E0), 1.5, true)
+        r.sky(Color.hex(0x1E3A5F), Color.hex(0x8DB3D9), Color.hex(0x2A2F36))
+        r.ambient(Color.hex(0xC8D8FF), 0.35)
+        r.directional_light(Vec3(-0.6, -1.0, -0.4), Color.hex(0xFFF2E0), 1.5, true)
         r.shadow_area(8.0)
-        r.point_light(Vec3(-2.0, 2.5, 2.0), Color::hex(0x60A0FF), 5.0, 8.0)
-        r.mesh(ground, floor, Transform::identity().scaled3(Vec3(30.0, 1.0, 30.0)))
-        r.model(robot, Transform::at(Vec3(0.0, 0.2, 0.0)))
+        r.point_light(Vec3(-2.0, 2.5, 2.0), Color.hex(0x60A0FF), 5.0, 8.0)
+        r.mesh(ground, floor, Transform.identity().scaled3(Vec3(30.0, 1.0, 30.0)))
+        r.model(robot, Transform.at(Vec3(0.0, 0.2, 0.0)))
         for i in 0..crowd.len() {
             float a = float(i) * 2.1 + 2.4
-            r.model(crowd[i], Transform::at(Vec3(cos(a) * 3.2, 0.2, sin(a) * 3.2)).scaled(0.7))
+            r.model(crowd[i], Transform.at(Vec3(cos(a) * 3.2, 0.2, sin(a) * 3.2)).scaled(0.7))
         }
-        for b in crates { r.model(crate, Transform(b.position, b.rotation, Vec3::splat(0.6))) }
+        for b in crates { r.model(crate, Transform(b.position, b.rotation, Vec3.splat(0.6))) }
         sparks.draw_billboards(r, Vec3(0.0, 0.2, 0.0), Vec3(1.0, 0.0, 0.0), Vec3(0.0, 1.0, 0.0), 1.0)
         r.screen()
-        r.rect(Vec2(10.0, 10.0), Vec2(330.0, 74.0), Color::rgba(0, 0, 0, 150))
-        r.text("{robot.playing_name()}  ·  {robot.triangle_count()} triangles  ·  {fps():.0} fps", Vec2(20.0, 16.0), 16.0, Color::white())
-        r.text("1/2/3 or Space: switch clip (cross-fade)", Vec2(20.0, 40.0), 14.0, Color::hex(0xC8D8FF))
-        r.text("drag: orbit  ·  wheel: zoom  ·  C: crates ({crates.len()})", Vec2(20.0, 58.0), 14.0, Color::hex(0xC8D8FF))
+        r.rect(Vec2(10.0, 10.0), Vec2(330.0, 74.0), Color.rgba(0, 0, 0, 150))
+        r.text("{robot.playing_name()}  ·  {robot.triangle_count()} triangles  ·  {fps():.0} fps", Vec2(20.0, 16.0), 16.0, Color.white())
+        r.text("1/2/3 or Space: switch clip (cross-fade)", Vec2(20.0, 40.0), 14.0, Color.hex(0xC8D8FF))
+        r.text("drag: orbit  ·  wheel: zoom  ·  C: crates ({crates.len()})", Vec2(20.0, 58.0), 14.0, Color.hex(0xC8D8FF))
     }
 }
 

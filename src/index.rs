@@ -177,17 +177,12 @@ pub fn items(it: &Items) {
         for e in &it.enums {
             let t = n.types.entry(e.name.clone()).or_default();
             t.at = (e.line, e.col);
+            t.ups.extend(e.interfaces.iter().filter_map(name_of));
             t.members.extend(e.variants.iter().map(|v| (v.name.clone(), (v.line, v.col))));
-        }
-        for x in &it.traits {
-            let t = n.types.entry(x.name.clone()).or_default();
-            t.at = (x.line, x.col);
-            t.members.extend(fns(&x.methods));
         }
         for im in &it.impls {
             let Some(me) = name_of(&im.self_ty) else { continue };
             let t = n.types.entry(me).or_default();
-            t.ups.extend(im.trait_name.iter().map(|x| x.0.clone()));
             t.members.extend(fns(&im.methods));
         }
     });

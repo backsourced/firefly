@@ -248,6 +248,25 @@ void firefly_panic_bounds(i64 idx, i64 len, i64 line) {
     ff_rt_error(line, b);
 }
 void firefly_panic_div(i64 line) { ff_rt_error(line, "integer division by zero"); }
+/* `code`: the operator (+ - * / **), the bits of the type (0: int) from bit 4, unsigned at bit 12 */
+void firefly_panic_overflow(i64 a, i64 b, i64 code, i64 line) {
+    static const char *const ops[] = {"+", "-", "*", "/", "**"};
+    int op = (int)(code & 15), bits = (int)(code >> 4 & 255), u = (int)(code >> 12 & 1);
+    const char *o = ops[op > 4 ? 4 : op];
+    char sa[32], sb[32], m[200];
+    if (u) {
+        snprintf(sa, sizeof sa, "%llu", (unsigned long long)a);
+        snprintf(sb, sizeof sb, "%llu", (unsigned long long)b);
+    } else {
+        snprintf(sa, sizeof sa, "%lld", (long long)a);
+        snprintf(sb, sizeof sb, b < 0 ? "(%lld)" : "%lld", (long long)b);
+    }
+    int n = op == 1 && a == 0 ? snprintf(m, sizeof m, "integer overflow: -%s does not fit in ", sb)
+                              : snprintf(m, sizeof m, "integer overflow: %s %s %s does not fit in ", sa, o, sb);
+    n += bits ? snprintf(m + n, sizeof m - (size_t)n, "%c%d", u ? 'u' : 'i', bits) : snprintf(m + n, sizeof m - (size_t)n, "int");
+    if (op < 3) snprintf(m + n, sizeof m - (size_t)n, " (`%s%%` wraps around instead)", o);
+    ff_rt_error(line, m);
+}
 void firefly_panic_noreturn(i64 line) { ff_rt_error(line, "function ended without returning a value"); }
 void firefly_panic_match(i64 line) { ff_rt_error(line, "no match arm matched the value"); }
 /* the closure to call when the program ends (`at_exit`) */
@@ -264,13 +283,14 @@ void firefly_exit(i64 code) {
 }
 i64 firefly_ipow(i64 base, i64 exp, i64 line) {
     if (exp < 0) ff_rt_error(line, "negative exponent in integer power (use float operands)");
-    u64 b = (u64)base, e = (u64)exp, r = 1;
+    i64 b = base, r = 1;
+    u64 e = (u64)exp;
     while (e > 0) {
-        if (e & 1) r *= b;
-        b *= b;
+        if (e & 1 && __builtin_mul_overflow(r, b, &r)) firefly_panic_overflow(base, exp, 4, line);
         e >>= 1;
+        if (e > 0 && __builtin_mul_overflow(b, b, &b)) firefly_panic_overflow(base, exp, 4, line);
     }
-    return (i64)r;
+    return r;
 }
 double firefly_sin(double x) { return ff_m_sin(x); }
 double firefly_cos(double x) { return ff_m_cos(x); }

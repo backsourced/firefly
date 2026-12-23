@@ -273,10 +273,10 @@ class MyGame extends Game {
     }
 
     void draw(Renderer r) {
-        r.clear(Color::hex(0x1E2233))
-        r.circle(coin, 12.0, Color::hex(0xFFCC33))
-        r.rect(pos - Vec2(16.0, 16.0), Vec2(32.0, 32.0), Color::hex(0x55AAFF))
-        r.text("Score {score}   (WASD / arrows)", Vec2(16.0, 12.0), 20.0, Color::white())
+        r.clear(Color.hex(0x1E2233))
+        r.circle(coin, 12.0, Color.hex(0xFFCC33))
+        r.rect(pos - Vec2(16.0, 16.0), Vec2(32.0, 32.0), Color.hex(0x55AAFF))
+        r.text("Score {score}   (WASD / arrows)", Vec2(16.0, 12.0), 20.0, Color.white())
     }
 }
 

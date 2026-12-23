@@ -156,8 +156,8 @@ From strongest to weakest binding:
 | `**` | power; groups to the right: `2 ** 3 ** 2` is 512 |
 | `-x` `!x` `~x` `await x` | `-2 ** 2` is -4 |
 | `x as T` | |
-| `*` `/` `%` | |
-| `+` `-` | |
+| `*` `/` `%` `*%` | |
+| `+` `-` `+%` `-%` | |
 | `<<` `>>` | |
 | `&` | |
 | `^` | |
@@ -169,7 +169,12 @@ From strongest to weakest binding:
 | `??` | |
 | `a..b` `a..=b` | only in `for`, patterns and slices |
 
-**Whole numbers.** `+ - * **` wrap around when the result does not fit. `/` drops the fraction
+**Whole numbers.** A result that does not fit its type stops the program with an error you can
+catch (`RuntimeError`): `int most = int.MAX  print(most + 1)` says `integer overflow:
+9223372036854775807 + 1 does not fit in int`. This holds for `+ - * **`, `-x`, `sum` and
+arrays, in every whole-number type (`u8` stops at 255). Where wrapping around is wanted, as in a
+hash or a random number generator, write `+%`, `-%` or `*%` (also `+%=`, `-%=`, `*%=`);
+`as` cuts a number down to a smaller type. `/` drops the fraction
 (`-7 / 2` is -3), and `%` has the sign of its left operand. Dividing by zero is a runtime error,
 and so is a negative exponent. The count of a shift is taken modulo 64; `>>` keeps the sign.
 
@@ -178,7 +183,7 @@ and so is a negative exponent. The count of a shift is taken modulo 64; `>>` kee
 
 ```firefly
 int big = 9223372036854775807
-print(big + 1, -7 / 2, -7 % 2, 1 << 65, -16 >> 2)
+print(big +% 1, -7 / 2, -7 % 2, 1 << 65, -16 >> 2)
 print(7 / 2.0, 1.0 / 0.0, 0.1 + 0.2)
 // prints:
 // -9223372036854775808 -3 -1 2 -4
@@ -346,7 +351,30 @@ print(show(Move(3, 4)), show(Quit), Key('a'))
 ```
 
 `Event.Quit` and `Event.Move(3, 4)` work too, in a `match` as well. Write the name of the enum
-in front when two enums share a value name.
+in front when two enums share a value name. `e is Event.Key` tests for one value without looking
+inside it.
+
+After its values an enum can have methods, static methods and `implements`, like a class:
+
+```firefly
+interface HasArea { float area() }
+enum Shape implements HasArea {
+    Circle(float), Rect(float, float)
+
+    static Shape square(float side) { return Rect(side, side) }
+    float area() {
+        return match this {
+            Circle(r) => PI * r ** 2,
+            Rect(w, h) => w * h
+        }
+    }
+}
+Shape s = Shape.square(3.0)
+List<HasArea> all = [s, Circle(1.0)]
+print(s.area(), s is Shape.Rect, all[1].area())
+// prints:
+// 9.0 true 3.141592653589793
+```
 
 ### Operators on your own types
 

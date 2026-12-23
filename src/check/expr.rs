@@ -205,7 +205,7 @@ impl Checker {
         match (&inner.kind, to) {
             (TK::Int(v), Ty::Sized(k)) if inner.ty == Ty::Int => {
                 let v = if neg { v.wrapping_neg() } else { *v };
-                let ok = if k.bits() == 64 { v >= 0 || !neg } else { v >= k.min() && v <= k.max() };
+                let ok = if k.bits() == 64 { !neg || k.signed() || v == 0 } else { v >= k.min() && v <= k.max() };
                 if !ok {
                     return err(line, col, format!("the literal {v} does not fit in {}", k.name()));
                 }
@@ -380,6 +380,24 @@ impl Checker {
     fn check_is(&mut self, x: &Expr, te: &TypeExpr, e: &Expr) -> Result<TExpr> {
         let v = self.check_expr(x, None)?;
         let vt = self.shallow(&v.ty);
+        // `shape is Shape.Circle`
+        if let TyKind::Named(n, _) = &te.kind {
+            let en = n.rsplit_once('.').filter(|(p, _)| matches!(self.adts.get(*p).map(|d| &d.kind), Some(AdtKind::Enum(_))));
+            if let Some((en, name)) = en {
+                let Some(idx) = self.variant_index(en, name) else {
+                    return err(te.line, te.col, format!("enum '{en}' has no value '{name}'"));
+                };
+                crate::index::member_after((te.line, te.col), en, name);
+                if !matches!(&vt, Ty::Adt(a, _) if a == en) {
+                    return err(x.line, x.col, format!("`is {en}.{name}` needs a value of type {en}, found {}", self.show(&vt)));
+                }
+                let AdtInfo::Enum { variants, .. } = self.adt_info(&vt)? else { unreachable!() };
+                let fields = variants[idx].1.iter().map(|t| TPatN { pat: TPat::Wild, ty: t.clone() }).collect();
+                let arm = |pat, yes| TArm { pat: TPatN { pat, ty: vt.clone() }, guard: None, body: mk(TK::Bool(yes), Ty::Bool, e.line) };
+                let arms = vec![arm(TPat::Variant { idx, fields }, true), arm(TPat::Wild, false)];
+                return Ok(mk(TK::Match { scrut: bx(v), arms }, Ty::Bool, e.line));
+            }
+        }
         let target = self.resolve_ty(te)?;
         if !self.is_class_ty(&vt) {
             return err(x.line, x.col, format!("`is` needs a class or interface value, found {}", self.show(&vt)));
@@ -634,7 +652,7 @@ impl Checker {
 
     fn check_path(&mut self, p: &[String], e: &Expr, hint: Option<&Ty>) -> Result<TExpr> {
         if p.len() != 2 {
-            return err(e.line, e.col, "paths have the form Type::name");
+            return err(e.line, e.col, "a type is followed by one name: `Color.Red`");
         }
         let ty = self.resolve_head(&p[0], e.line, e.col)?;
         let konst = match (&ty, p[1].as_str()) {
@@ -682,7 +700,11 @@ impl Checker {
             let (targs, ps, r) = self.decl_sig(decl, vars)?;
             return Ok(mk(TK::FuncValue(FnRef::Pending(decl, targs)), Ty::Fn(ps, Box::new(r)), e.line));
         }
-        err(e.line, e.col, format!("type '{}' has no function or variant '{}'", self.show(&ty), p[1]))
+        if let Some(AdtKind::Enum(vs)) = self.adts.get(&p[0]).map(|d| &d.kind) {
+            let known = vs.iter().map(|v| v.name.clone()).collect::<Vec<_>>().join(", ");
+            return err(e.line, e.col, format!("enum '{}' has no value '{}'; it has {known}", p[0], p[1]));
+        }
+        err(e.line, e.col, format!("type '{}' has no static field or method '{}'", self.show(&ty), p[1]))
     }
 
     pub fn make_variant(
@@ -922,7 +944,7 @@ impl Checker {
                         }
                         AdtKind::Class(_) => self.make_class(name, args, hint, e.line, e.col),
                         AdtKind::Interface(_) => err(callee.line, callee.col, format!("'{name}' is an interface and cannot be instantiated")),
-                        AdtKind::Enum(_) => err(callee.line, callee.col, format!("'{name}' is an enum; construct it with {name}::Variant(...)")),
+                        AdtKind::Enum(_) => err(callee.line, callee.col, format!("'{name}' is an enum; write one of its values, `{name}.Value(...)`")),
                     };
                 }
                 if let Some((en, vi)) = self.global_variants.get(name).cloned() {
@@ -1218,7 +1240,7 @@ impl Checker {
         }
         // `ClassName.method(args)` calls a static method
         if let ExprKind::Ident(c) = &recv.kind {
-            if self.lookup_var(c).is_none() && (self.is_class(c) || self.adts.contains_key(c)) && self.implicit_field(c, recv).is_none() {
+            if self.names_type(c, recv) {
                 let callee = Expr { kind: ExprKind::Path(vec![c.clone(), name.to_string()]), line: recv.line, col: recv.col };
                 return self.check_call(&callee, args, e, None);
             }
@@ -1285,7 +1307,7 @@ impl Checker {
                 return err(
                     e.line,
                     e.col,
-                    format!("'{name}' has no `self` parameter; call it as {}::{name}(...)", self.show(&rt)),
+                    format!("'{name}' is static; call it as `{}.{name}(...)`", self.show(&rt)),
                 );
             }
             self.check_decl_access(decl, name, e.line, e.col)?;
@@ -1357,16 +1379,10 @@ impl Checker {
             let id = Expr { kind: ExprKind::Ident(m), line: e.line, col: e.col };
             return self.check_expr(&id, None);
         }
-        // `Color.Red`
-        if let ExprKind::Ident(en) = &obj.kind {
-            if let Some(AdtKind::Enum(vs)) = self.adts.get(en).map(|d| &d.kind) {
-                let known = vs.iter().map(|v| v.name.clone()).collect::<Vec<_>>().join(", ");
-                if self.lookup_var(en).is_none() && self.implicit_field(en, obj).is_none() {
-                    return match self.variant_index(en, name) {
-                        Some(vi) => self.make_variant(en, vi, None, None, e.line, e.col),
-                        None => err(e.line, e.col, format!("enum '{en}' has no value '{name}'; it has {known}")),
-                    };
-                }
+        // `Color.Red`, `int.MAX`, `Shape.area` (a method as a value)
+        if let ExprKind::Ident(c) = &obj.kind {
+            if self.names_type(c, obj) {
+                return self.check_path(&[c.clone(), name.to_string()], e, None);
             }
         }
         if let ExprKind::Try(inner) = &obj.kind {
@@ -1381,6 +1397,12 @@ impl Checker {
         }
         let o = self.check_expr(obj, None)?;
         self.field_on(o, obj, name, e)
+    }
+
+    /// Is this name, in front of a dot, a type (and not a variable or field)?
+    fn names_type(&mut self, c: &str, at: &Expr) -> bool {
+        let known = self.adts.contains_key(c) || self.is_class(c) || self.st.env.contains_key(c) && c != "self" || Sk::from_name(c).is_some() || matches!(c, "int" | "float" | "string" | "bool" | "char" | "f32" | "f64" | "i64");
+        known && self.lookup_var(c).is_none() && self.implicit_field(c, at).is_none()
     }
 
     /// For the editor: `Class.name` is a static field.
@@ -1648,6 +1670,11 @@ impl Checker {
                 Ok(mk(TK::Bin(BinOp::BitXor, bx(v), bx(mk(TK::Int(-1), t.clone(), e.line))), t, e.line))
             }
             UnOp::Neg => {
+                // a literal takes its type with its sign: `i8 least = -128`
+                if let ExprKind::Int(v) = x.kind {
+                    let n = mk(TK::Int(v), Ty::Int, e.line);
+                    return Ok(if v == i64::MIN { n } else { mk(TK::Neg(bx(n)), Ty::Int, e.line) });
+                }
                 let nh = hint.filter(|h| self.shallow(h).is_numeric());
                 let v = self.check_expr(x, nh)?;
                 let t = self.shallow(&v.ty);
@@ -1736,6 +1763,14 @@ impl Checker {
             }
             err(line, col, format!("operator cannot be applied to {} and {}", s.show(&blt), s.show(&brt)))
         };
+
+        if matches!(op, AddW | SubW | MulW) {
+            let whole = |t: &Ty| matches!(t, Ty::Int | Ty::Sized(_));
+            if !whole(&lt) || !whole(&rt) {
+                let sign = ["+", "-", "*"][op as usize - AddW as usize];
+                return err(line, col, format!("`{sign}%` wraps whole numbers around; for {} and {} write `{sign}`", self.show(&lt), self.show(&rt)));
+            }
+        }
 
         // arrays: element-wise arithmetic
         if !is_cmp && (matches!(lt, Ty::Array(_)) || matches!(rt, Ty::Array(_))) {

@@ -115,9 +115,9 @@ value class Quat {
     }
     /// yaw (about y), then pitch (about x), then roll (about z)... applied as roll, pitch, yaw
     static Quat from_euler(float yaw, float pitch, float roll) {
-        Quat qy = Quat::from_axis_angle(Vec3(0.0, 1.0, 0.0), yaw)
-        Quat qx = Quat::from_axis_angle(Vec3(1.0, 0.0, 0.0), pitch)
-        Quat qz = Quat::from_axis_angle(Vec3(0.0, 0.0, 1.0), roll)
+        Quat qy = Quat.from_axis_angle(Vec3(0.0, 1.0, 0.0), yaw)
+        Quat qx = Quat.from_axis_angle(Vec3(1.0, 0.0, 0.0), pitch)
+        Quat qz = Quat.from_axis_angle(Vec3(0.0, 0.0, 1.0), roll)
         return qy * qx * qz
     }
     /// Hamilton product: `a * b` applies `b` first, then `a`
@@ -132,7 +132,7 @@ value class Quat {
     float length() { return sqrt(self.dot(self)) }
     Quat normalize() {
         float l = self.length()
-        if l == 0.0 { return Quat::identity() }
+        if l == 0.0 { return Quat.identity() }
         return Quat(self.x / l, self.y / l, self.z / l, self.w / l)
     }
     Quat conjugate() { return Quat(-self.x, -self.y, -self.z, self.w) }
@@ -185,17 +185,17 @@ value class Mat4 {
         return Mat4(r0, r1, r2, r3).transpose()
     }
     static Mat4 translation(Vec3 t) {
-        Mat4 m = Mat4::identity()
+        Mat4 m = Mat4.identity()
         m.c3 = Vec4(t.x, t.y, t.z, 1.0)
         return m
     }
     static Mat4 scaling(Vec3 s) {
         return Mat4(Vec4(s.x, 0.0, 0.0, 0.0), Vec4(0.0, s.y, 0.0, 0.0), Vec4(0.0, 0.0, s.z, 0.0), Vec4(0.0, 0.0, 0.0, 1.0))
     }
-    static Mat4 rotation(Vec3 axis, float angle) { return Quat::from_axis_angle(axis, angle).to_mat4() }
-    static Mat4 rotation_x(float a) { return Mat4::rotation(Vec3(1.0, 0.0, 0.0), a) }
-    static Mat4 rotation_y(float a) { return Mat4::rotation(Vec3(0.0, 1.0, 0.0), a) }
-    static Mat4 rotation_z(float a) { return Mat4::rotation(Vec3(0.0, 0.0, 1.0), a) }
+    static Mat4 rotation(Vec3 axis, float angle) { return Quat.from_axis_angle(axis, angle).to_mat4() }
+    static Mat4 rotation_x(float a) { return Mat4.rotation(Vec3(1.0, 0.0, 0.0), a) }
+    static Mat4 rotation_y(float a) { return Mat4.rotation(Vec3(0.0, 1.0, 0.0), a) }
+    static Mat4 rotation_z(float a) { return Mat4.rotation(Vec3(0.0, 0.0, 1.0), a) }
     /// right-handed perspective projection, depth to [-1, 1] (like gluPerspective)
     static Mat4 perspective(float fovy, float aspect, float near, float far) {
         float f = 1.0 / tan(fovy * 0.5)
@@ -327,9 +327,9 @@ value class Color {
     /// 0..255 components
     static Color rgb(int r, int g, int b) { return Color(float(r) / 255.0, float(g) / 255.0, float(b) / 255.0, 1.0) }
     static Color rgba(int r, int g, int b, int a) { return Color(float(r) / 255.0, float(g) / 255.0, float(b) / 255.0, float(a) / 255.0) }
-    /// `Color::hex(0xFF8800)` (or 0xRRGGBBAA when `with_alpha`)
-    static Color hex(int v) { return Color::rgb((v >> 16) & 255, (v >> 8) & 255, v & 255) }
-    static Color hex_alpha(int v) { return Color::rgba((v >> 24) & 255, (v >> 16) & 255, (v >> 8) & 255, v & 255) }
+    /// `Color.hex(0xFF8800)` (or 0xRRGGBBAA when `with_alpha`)
+    static Color hex(int v) { return Color.rgb((v >> 16) & 255, (v >> 8) & 255, v & 255) }
+    static Color hex_alpha(int v) { return Color.rgba((v >> 24) & 255, (v >> 16) & 255, (v >> 8) & 255, v & 255) }
     /// "#rgb", "#rrggbb" or "#rrggbbaa" (leading '#' optional); invalid text gives None
     static Option<Color> parse(string s) {
         string t = if s.starts_with("#") { s.substr(1, s.len()) } else { s }
@@ -344,8 +344,8 @@ value class Color {
             if d < 0 { return None }
             v = v * 16 + d
         }
-        if t.len() == 6 { return Some(Color::hex(v)) }
-        return Some(Color::hex_alpha(v))
+        if t.len() == 6 { return Some(Color.hex(v)) }
+        return Some(Color.hex_alpha(v))
     }
     static Color white() { return Color(1.0, 1.0, 1.0, 1.0) }
     static Color black() { return Color(0.0, 0.0, 0.0, 1.0) }

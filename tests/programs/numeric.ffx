@@ -1,6 +1,6 @@
 // numeric semantics
 int big = 9223372036854775807
-print("wraps:", big + 1)
+print("wraps:", big +% 1)
 print(7 / -2, -7 % 3, 7 % -3)
 print(int(3.99), int(-3.99), float(3) / 2)
 print(abs(-4), abs(-4.5), min(3, 8), max(2.5, 1), min(2, 1.5))

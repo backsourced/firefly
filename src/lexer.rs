@@ -71,6 +71,12 @@ pub enum Tok {
     Percent,
     StarStar,
     Assign,
+    PlusWrap,
+    MinusWrap,
+    StarWrap,
+    PlusWrapEq,
+    MinusWrapEq,
+    StarWrapEq,
     PlusEq,
     MinusEq,
     StarEq,
@@ -257,7 +263,9 @@ pub fn lex_at(src: &str, file: u32, line0: u32, col0: u32) -> Result<Vec<Token>>
                 let v: f64 = s.parse().map_err(|_| FireflyError::new(tline, tc, format!("bad float literal '{s}'")))?;
                 push(&mut out, Tok::Float(v), &mut nl);
             } else {
-                let v: i64 = s.parse().map_err(|_| {
+                // the least int has no positive counterpart
+                let least = s == "9223372036854775808" && matches!(out.last().map(|t: &Token| &t.tok), Some(Tok::Minus));
+                let v: i64 = if least { Ok(i64::MIN) } else { s.parse::<i64>() }.map_err(|_| {
                     FireflyError::new(tline, tc, format!("integer literal '{s}' is too large for int (64-bit)"))
                 })?;
                 push(&mut out, Tok::Int(v), &mut nl);
@@ -498,6 +506,12 @@ pub fn lex_at(src: &str, file: u32, line0: u32, col0: u32) -> Result<Vec<Token>>
             ('.', '.', '=') => (Tok::DotDotEq, 3),
             ('.', '.', _) => (Tok::DotDot, 2),
             ('*', '*', _) => (Tok::StarStar, 2),
+            ('+', '%', '=') => (Tok::PlusWrapEq, 3),
+            ('-', '%', '=') => (Tok::MinusWrapEq, 3),
+            ('*', '%', '=') => (Tok::StarWrapEq, 3),
+            ('+', '%', _) => (Tok::PlusWrap, 2),
+            ('-', '%', _) => (Tok::MinusWrap, 2),
+            ('*', '%', _) => (Tok::StarWrap, 2),
             ('+', '=', _) => (Tok::PlusEq, 2),
             ('-', '=', _) => (Tok::MinusEq, 2),
             ('-', '>', _) => (Tok::Arrow, 2),

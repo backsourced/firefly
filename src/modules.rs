@@ -100,7 +100,6 @@ fn top_names(items: &Items) -> Vec<(String, bool)> {
     v.extend(items.classes.iter().map(|x| (x.name.clone(), false)));
     v.extend(items.interfaces.iter().map(|x| (x.name.clone(), false)));
     v.extend(items.enums.iter().map(|x| (x.name.clone(), false)));
-    v.extend(items.traits.iter().map(|x| (x.name.clone(), false)));
     v.extend(items.consts.iter().map(|x| (x.name.clone(), false)));
     v
 }
@@ -398,6 +397,12 @@ impl<'a> Rw<'a> {
         }
     }
 
+    /// `Shape.Circle`, `shapes.Shape.Circle`: a type and a name, not a module and a type.
+    fn enum_value(&self, n: &str) -> bool {
+        let Some((p, _)) = n.rsplit_once('.') else { return false };
+        !self.sc.aliases.contains_key(p) && p.rsplit('.').next().unwrap_or("").starts_with(|c: char| c.is_uppercase())
+    }
+
     /// A type name as written (`Body`, `physics.Body`).
     fn resolve_ty_name(&mut self, n: &str, line: u32, col: u32) -> Option<String> {
         if let Some((p, m)) = n.rsplit_once('.') {
@@ -519,6 +524,9 @@ impl<'a> Rw<'a> {
                     self.ty(t);
                 }
             }
+            for t in e.interfaces.iter_mut() {
+                self.ty(t);
+            }
             self.tparams.pop();
         }
         for c in it.classes.iter_mut() {
@@ -556,24 +564,9 @@ impl<'a> Rw<'a> {
             }
             self.tparams.pop();
         }
-        for t in it.traits.iter_mut() {
-            self.rename(&mut t.name);
-            let members: HashSet<String> = t.methods.iter().map(|m| m.name.clone()).collect();
-            for m in t.methods.iter_mut() {
-                self.func(m, Some(&members));
-            }
-        }
         for im in it.impls.iter_mut() {
             self.generics(&mut im.generics, im.line, im.col);
             self.ty(&mut im.self_ty);
-            if let Some((tn, l, c)) = &mut im.trait_name {
-                let (l, c) = (*l, *c);
-                let i = self.resolve_ty_name(&tn.clone(), l, c);
-                self.note_ty((l, c), tn, &i);
-                if let Some(i) = i {
-                    *tn = i;
-                }
-            }
             let members = match &im.self_ty.kind {
                 TyKind::Named(n, _) => self.g.members_of(n),
                 _ => HashSet::new(),
@@ -723,6 +716,11 @@ impl<'a> Rw<'a> {
                 index::local((line, col), first);
             }
             PatKind::Variant(path, subs) => {
+                if path.len() > 2 {
+                    // `shapes.Color.Red`
+                    let last = path.pop().unwrap_or_default();
+                    *path = vec![path.join("."), last];
+                }
                 if path.len() >= 2 {
                     let i = self.resolve_ty_name(&path[0].clone(), line, col);
                     self.note_ty((line, col), &path[0], &i);
@@ -800,6 +798,14 @@ impl<'a> Rw<'a> {
                 }
             }
             ExprKind::Unary(_, x) | ExprKind::Try(x) | ExprKind::Field(x, _) => self.expr(x),
+            // `shape is Shape.Circle`, for `Shape` of any module (see `check_is`)
+            ExprKind::Is(x, TypeExpr { kind: TyKind::Named(n, args), line, col }) if args.is_empty() && self.enum_value(n) => {
+                self.expr(x);
+                let (p, m) = n.rsplit_once('.').map(|(p, m)| (p.to_string(), m.to_string())).unwrap();
+                let i = self.resolve_ty_name(&p, *line, *col);
+                self.note_ty((*line, *col), &p, &i);
+                *n = format!("{}.{m}", i.unwrap_or(p));
+            }
             ExprKind::Is(x, t) | ExprKind::As(x, t) => {
                 self.expr(x);
                 self.ty(t);

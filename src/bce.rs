@@ -283,6 +283,24 @@ fn size_expr(e: &TExpr) -> usize {
 
 // ------------------------------------------------------------------ affine index forms
 
+/// The arithmetic of an index that is known to be in bounds needs no overflow checks.
+fn no_overflow(e: &mut TExpr) {
+    if e.ty != Ty::Int {
+        return;
+    }
+    if let TK::Bin(op, a, b) = &mut e.kind {
+        let wraps = match op {
+            BinOp::Add => BinOp::AddW,
+            BinOp::Sub => BinOp::SubW,
+            BinOp::Mul => BinOp::MulW,
+            _ => return,
+        };
+        *op = wraps;
+        no_overflow(a);
+        no_overflow(b);
+    }
+}
+
 /// A loop-invariant integer quantity: a constant or an IR expression.
 #[derive(Clone)]
 enum Sym {
@@ -294,6 +312,13 @@ fn int(v: i64, line: u32) -> TExpr {
     TExpr { kind: TK::Int(v), ty: Ty::Int, line }
 }
 fn bin(op: BinOp, a: TExpr, b: TExpr) -> TExpr {
+    // what this pass computes itself is guarded in another way
+    let op = match op {
+        BinOp::Add => BinOp::AddW,
+        BinOp::Sub => BinOp::SubW,
+        BinOp::Mul => BinOp::MulW,
+        op => op,
+    };
     let (ty, line) = (if matches!(op, BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge | BinOp::Eq | BinOp::Ne) { Ty::Bool } else { Ty::Int }, a.line);
     TExpr { kind: TK::Bin(op, Box::new(a), Box::new(b)), ty, line }
 }
@@ -766,5 +791,7 @@ fn wrap(idx: &mut TExpr) {
     }
     let line = idx.line;
     let inner = std::mem::replace(idx, int(0, line));
+    let mut inner = inner;
+    no_overflow(&mut inner);
     *idx = TExpr { kind: TK::InBounds(Box::new(inner)), ty: Ty::Int, line };
 }

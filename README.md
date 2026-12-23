@@ -259,7 +259,7 @@ Circle c = s as Circle                     // checked downcast
 ```firefly
 // sized numbers, char, f32         bitwise ops, hex/bin/oct literals
 u8 b = 0xFF        i32 x = -5       print(b & 0x0F, x << 2, ~x, b >> 1)
-char ch = 'A'      f32 f = 1.5      print(ch.to_lower(), ch.code(), u8::MAX)
+char ch = 'A'      f32 f = 1.5      print(ch.to_lower(), ch.code(), u8.MAX)
 
 // closures, labelled loops, destructuring, if/while-let, or/range patterns
 var add = (int a, int b) -> a + b
@@ -286,7 +286,7 @@ List<List<float>> h = hessian(v -> v[0] * v[0] * v[1], [1.0, 2.0])
 float root = newton(x -> x * x - 2.0, 1.0, 50)
 
 // concurrency: threads run in parallel on all cores
-Channel<int> ch = Channel::bounded(16)        // or new Channel<int>() (unbounded)
+Channel<int> ch = Channel.bounded(16)        // or new Channel<int>() (unbounded)
 var worker = go(() -> { for i in 1..=10 { ch.send(i * i) } ch.close() })
 async int fetch(int id) { sleep_ms(10); return id * 2 }
 print(await fetch(21))
@@ -354,10 +354,10 @@ a reference-free value struct can be a **map key** (hashed bytewise).
 
 **`std/math3d.ffx`** (always available) provides `Vec2 Vec3 Vec4 Quat Mat4 Color` as value
 types with the usual operations: `+ - * /`, `dot cross length normalize lerp distance reflect
-min max`, `Mat4::identity translation scaling rotation(_x/_y/_z) perspective orthographic
+min max`, `Mat4.identity translation scaling rotation(_x/_y/_z) perspective orthographic
 look_at`, `m * n`, `transpose inverse determinant transform transform_point transform_dir
-to_array` (column-major, OpenGL conventions), `Quat::from_axis_angle from_euler`, `q * r`,
-`rotate slerp to_mat4 conjugate inverse`, `Color::rgb rgba hex hex_alpha parse("#ff8800")`,
+to_array` (column-major, OpenGL conventions), `Quat.from_axis_angle from_euler`, `q * r`,
+`rotate slerp to_mat4 conjugate inverse`, `Color.rgb rgba hex hex_alpha parse("#ff8800")`,
 `lerp modulate to_hex to_rgb_int`. A program that defines its own type of one of these names
 replaces the library's.
 
@@ -398,11 +398,10 @@ T max_of<T extends Comparable<T>>(List<T> xs) { ... x.compare_to(best) ... }
 string label<T extends Comparable<T> & Named>(List<T> xs) { return max_of(xs).name() }
 T sum<T extends Number>(List<T> xs) { T acc = 0; for x in xs { acc = acc + x } return acc }
 class Stats<T extends Number> { ... }
-void talk<A: Speaker>(A a) { ... }          // the older form `T: A + B` is the same thing
 ```
 
 Bounds are written `T extends A & B` (`implements` is accepted as a synonym). A bound is an
-interface (generic arguments may mention the parameters), a class, a `trait`, or a built-in:
+interface (generic arguments may mention the parameters), a class, or a built-in:
 `Number` (int, float, sized ints, f32, quantities with units, and number-like types such as
 `Dual`/`Var`), `Integer` (int and sized ints), `Ordered` (numbers, char, string, types with
 `cmp`). They are checked at every instantiation of a function or type, and a violation is
@@ -553,20 +552,20 @@ headless: `FIREFLY_UI_SNAPSHOT=out.png` renders offscreen to a PNG and `FIREFLY_
 class Dodge extends Game {
     Vec2 ball = Vec2(400.0, 400.0)
     Mesh cube = Mesh.cube()
-    Material red = Material(Color::hex(0xD03030))
-    Camera3D cam = Camera3D(Vec3(0.0, 3.0, 6.0)).look_at(Vec3::zero())
+    Material red = Material(Color.hex(0xD03030))
+    Camera3D cam = Camera3D(Vec3(0.0, 3.0, 6.0)).look_at(Vec3.zero())
     Dodge() { title = "Dodge"; width = 800; height = 450 }
     void update(float dt) {                            // fixed timestep (1/60 s)
         ball.x += keys.axis("Left", "Right") * 300.0 * dt   // also mouse, gamepad(0), keys.text()
     }
     void draw(Renderer r) {                            // once per frame
         r.begin3d(cam)                                 // 3D: lit, shadowed, instanced
-        r.sky(Color::hex(0x3070C0), Color::hex(0xC0D8F0), Color::hex(0x404850))
-        r.directional_light(Vec3(0.5, -1.0, -0.3), Color::white(), 1.2, true)
-        r.mesh(cube, red, Transform::at(Vec3(0.0, 0.5, 0.0)).rotated_y(time()))
+        r.sky(Color.hex(0x3070C0), Color.hex(0xC0D8F0), Color.hex(0x404850))
+        r.directional_light(Vec3(0.5, -1.0, -0.3), Color.white(), 1.2, true)
+        r.mesh(cube, red, Transform.at(Vec3(0.0, 0.5, 0.0)).rotated_y(time()))
         r.screen()                                     // then 2D on top: sprites, shapes, text
-        r.circle(ball, 20.0, Color::hex(0xFDD835))
-        r.text("fps {fps():.0}", Vec2(10.0, 10.0), 18.0, Color::white())
+        r.circle(ball, 20.0, Color.hex(0xFDD835))
+        r.text("fps {fps():.0}", Vec2(10.0, 10.0), 18.0, Color.white())
     }
 }
 run_game(Dodge())
@@ -721,7 +720,7 @@ extern i32 snprintf(ptr buf, int n, string fmt, ...)       // variadic: C backen
 `firefly repl` keeps one process and one heap for the whole session. Each input is compiled
 to a new JIT module and runs **exactly once**: top-level variables live in session cells that
 later inputs bind to (`int n = 0`, then `n += 1` really increments), definitions (functions,
-classes, structs, enums, interfaces, traits, impls, consts, macros, externs) are kept and can
+classes, structs, enums, interfaces, impls, consts, macros, externs) are kept and can
 be redefined (variables of a redefined type are dropped with a note), and an expression prints
 its value and static type and is stored in `it`. A runtime error is reported and the session
 continues. Commands: `:type expr`, `:vars`, `:defs`, `:load file` (definitions kept,
@@ -757,7 +756,7 @@ data class Todo { int id, string title, bool done }
 // server/main.ffx
 import shared.model.*
 app.get("/api/todos", req -> Response.json(to_json(todos)))
-app.post("/api/todos", req -> match NewTodo::from_json(req.body) {
+app.post("/api/todos", req -> match NewTodo.from_json(req.body) {
     Ok(n) => Response.json(to_json(create(n.title))).with_status(201),
     Err(e) => Response.bad_request(e)            // "$.title: expected a string, found null"
 })
@@ -771,7 +770,7 @@ fetch_json("/api/todos", resp -> {               // non-blocking; the UI redraws
 post_json("/api/todos", to_json(NewTodo(draft)), resp -> reload())
 ```
 
-* **Derived JSON**: `to_json(x)` / `x.to_json()` and `T::from_json(json_or_text)` (or
+* **Derived JSON**: `to_json(x)` / `x.to_json()` and `T.from_json(json_or_text)` (or
   `from_json(x)` with a known `Result<T, string>`) for structs, classes, enums, tuples, lists,
   arrays, maps and `Option`, generated at compile time; errors name the JSON path.
 * **`fetch`**: `fetch`, `fetch_json`, `post_json`, `put_json`, `send_json`, `fetch_delete` with a
@@ -1176,14 +1175,11 @@ Details: [docs/cross.md](docs/cross.md).
 ## Not included (honest list)
 
 * **Syntax**:
-  * `trait` still exists for generic constraints; interfaces do the same job in new code.
   * Arrays (`int[]`) and `List` are two types with the same methods: arrays are fixed-size and
     compact, lists grow. An untyped `[...]` is a `List`; `.to_list()` and `.to_array()` convert.
   * There are no map literals, no `do ... while` and no `a ? b : c`.
   * `new` is still accepted; `firefly lint` flags it and `firefly upgrade <folder>` removes it.
 * **Tools**:
-  * Rename and find-references in the editor match names, not meanings: two different things
-    with the same name in one project are renamed together.
   * The playground runs code on your own computer, not online.
   * `firefly package` cross-builds only programs that need no GPU, threads or networking; build
     those on each OS (the CI workflow does).

@@ -754,6 +754,12 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
         self.b.switch_to_block(cont);
     }
 
+    fn fail_overflow(&mut self, bad: Value, a: Value, b: Value, code: i64, line: u32) {
+        let c = self.iconst(code);
+        let l = self.iconst(line as i64);
+        self.fail_if(bad, "firefly_panic_overflow", &[a, b, c, l]);
+    }
+
     fn str_lit(&mut self, s: &str) -> Value {
         if s.is_empty() {
             return self.iconst(0);
@@ -915,11 +921,42 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
     fn binop(&mut self, op: BinOp, ty: &Ty, a: Value, b: Value, line: u32) -> Value {
         use BinOp::*;
         match ty {
-            Ty::Char | Ty::Sized(_) if ty.is_unsigned() => {
+            Ty::Sized(k) if matches!(op, Add | Sub | Mul) || (op == Div && k.signed()) => {
+                let code = crate::cgen::overflow_code(op, *k);
+                if k.bits() == 64 {
+                    if k.signed() {
+                        return self.binop(op, &Ty::Int, a, b, line);
+                    }
+                    let (r, bad) = match op {
+                        Add => {
+                            let r = self.b.ins().iadd(a, b);
+                            (r, self.b.ins().icmp(IntCC::UnsignedLessThan, r, a))
+                        }
+                        Sub => (self.b.ins().isub(a, b), self.b.ins().icmp(IntCC::UnsignedLessThan, a, b)),
+                        _ => {
+                            let hi = self.b.ins().umulhi(a, b);
+                            (self.b.ins().imul(a, b), self.b.ins().icmp_imm_s(IntCC::NotEqual, hi, 0))
+                        }
+                    };
+                    self.fail_overflow(bad, a, b, code, line);
+                    return r;
+                }
                 let r = match op {
                     Add => self.b.ins().iadd(a, b),
                     Sub => self.b.ins().isub(a, b),
                     Mul => self.b.ins().imul(a, b),
+                    _ => self.binop(Div, &Ty::Int, a, b, line),
+                };
+                let w = self.wrap_to(ty, r);
+                let bad = self.b.ins().icmp(IntCC::NotEqual, r, w);
+                self.fail_overflow(bad, a, b, code, line);
+                w
+            }
+            Ty::Char | Ty::Sized(_) if ty.is_unsigned() => {
+                let r = match op {
+                    Add | AddW => self.b.ins().iadd(a, b),
+                    Sub | SubW => self.b.ins().isub(a, b),
+                    Mul | MulW => self.b.ins().imul(a, b),
                     Div | Rem => {
                         let zero = self.b.ins().icmp_imm_s(IntCC::Equal, b, 0);
                         let l = self.iconst(line as i64);
@@ -973,9 +1010,9 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
                 // signed sized ints: compute in 64 bits (no overflow possible for add/sub/mul of
                 // narrow values except via Shl), then wrap
                 let r = match op {
-                    Add => self.b.ins().iadd(a, b),
-                    Sub => self.b.ins().isub(a, b),
-                    Mul => self.b.ins().imul(a, b),
+                    Add | AddW => self.b.ins().iadd(a, b),
+                    Sub | SubW => self.b.ins().isub(a, b),
+                    Mul | MulW => self.b.ins().imul(a, b),
                     Div | Rem => {
                         let zero = self.b.ins().icmp_imm_s(IntCC::Equal, b, 0);
                         let l = self.iconst(line as i64);
@@ -1008,9 +1045,24 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
                 self.wrap_to(ty, r)
             }
             Ty::Int => match op {
-                Add => self.b.ins().iadd(a, b),
-                Sub => self.b.ins().isub(a, b),
-                Mul => self.b.ins().imul(a, b),
+                AddW => self.b.ins().iadd(a, b),
+                SubW => self.b.ins().isub(a, b),
+                MulW => self.b.ins().imul(a, b),
+                Add => {
+                    let (r, bad) = self.b.ins().sadd_overflow(a, b);
+                    self.fail_overflow(bad, a, b, 0, line);
+                    r
+                }
+                Sub => {
+                    let (r, bad) = self.b.ins().ssub_overflow(a, b);
+                    self.fail_overflow(bad, a, b, 1, line);
+                    r
+                }
+                Mul => {
+                    let (r, bad) = self.b.ins().smul_overflow(a, b);
+                    self.fail_overflow(bad, a, b, 2, line);
+                    r
+                }
                 Div | Rem => {
                     let zero = self.b.ins().icmp_imm_s(IntCC::Equal, b, 0);
                     let l = self.iconst(line as i64);
@@ -1025,6 +1077,9 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
                         self.b.ins().select(neg1, z, r)
                     } else {
                         let q = self.b.ins().sdiv(a, safe);
+                        let least = self.b.ins().icmp_imm_s(IntCC::Equal, a, i64::MIN);
+                        let bad = self.b.ins().band(neg1, least);
+                        self.fail_overflow(bad, a, b, 3, line);
                         let n = self.b.ins().ineg(a);
                         self.b.ins().select(neg1, n, q)
                     }
@@ -1050,7 +1105,7 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
                 Div => self.b.ins().fdiv(a, b),
                 Rem => self.call_rt("firefly_fmod", &[a, b]).unwrap(),
                 Pow => self.call_rt("firefly_pow", &[a, b]).unwrap(),
-                BitAnd | BitOr | BitXor | Shl | Shr => unreachable!(),
+                AddW | SubW | MulW | BitAnd | BitOr | BitXor | Shl | Shr => unreachable!(),
                 Lt => self.b.ins().fcmp(FloatCC::LessThan, a, b),
                 Le => self.b.ins().fcmp(FloatCC::LessThanOrEqual, a, b),
                 Gt => self.b.ins().fcmp(FloatCC::GreaterThan, a, b),
@@ -1357,8 +1412,8 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
                 Some(if a.ty.is_floatlike() {
                     self.b.ins().fneg(v)
                 } else {
-                    let n = self.b.ins().ineg(v);
-                    self.wrap_to(&a.ty, n)
+                    let zero = self.iconst(0);
+                    self.binop(BinOp::Sub, &a.ty, zero, v, line)
                 })
             }
             TK::Not(a) => {

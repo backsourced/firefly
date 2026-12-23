@@ -7,61 +7,61 @@ class Scene extends Game {
     Scene() { width = 480; height = 320; title = "sprites" }
     void start() {
         int[] px = new int[64]
-        for y in 0..8 { for x in 0..8 { px[y * 8 + x] = Texture.pixel(Color::rgb(255 * ((x + y) % 2), 80, 255 * (1 - (x + y) % 2))) } }
+        for y in 0..8 { for x in 0..8 { px[y * 8 + x] = Texture.pixel(Color.rgb(255 * ((x + y) % 2), 80, 255 * (1 - (x + y) % 2))) } }
         Texture c = Texture.from_pixels(8, 8, px)
         c.smooth(false)
         checker = c
         Color[] ap = new Color[16 * 16]
         for y in 0..16 { for x in 0..16 {
-            if x >= 2 && abs(y - 8) <= (x - 2) / 2 { ap[y * 16 + x] = Color::white() } else { ap[y * 16 + x] = Color::transparent() }
+            if x >= 2 && abs(y - 8) <= (x - 2) / 2 { ap[y * 16 + x] = Color.white() } else { ap[y * 16 + x] = Color.transparent() }
         } }
         arrow = Texture.from_colors(16, 16, ap)
     }
     void draw(Renderer r) {
         r.to_target(rt, () -> {
-            r.clear(Color::hex(0x203040))
-            r.circle(Vec2(32.0, 32.0), 24.0, Color::hex(0xFFAA00))
-            r.text("RT", Vec2(20.0, 22.0), 16.0, Color::black())
+            r.clear(Color.hex(0x203040))
+            r.circle(Vec2(32.0, 32.0), 24.0, Color.hex(0xFFAA00))
+            r.text("RT", Vec2(20.0, 22.0), 16.0, Color.black())
         })
-        r.clear(Color::hex(0x1E1E28))
+        r.clear(Color.hex(0x1E1E28))
         r.image(checker!!, Vec2(10.0, 10.0), Vec2(64.0, 64.0))
-        r.image_region(checker!!, Vec2(0.0, 0.0), Vec2(4.0, 4.0), Vec2(84.0, 10.0), Vec2(64.0, 64.0), Color::hex(0xFF8080))
+        r.image_region(checker!!, Vec2(0.0, 0.0), Vec2(4.0, 4.0), Vec2(84.0, 10.0), Vec2(64.0, 64.0), Color.hex(0xFF8080))
         for i in 0..8 {
             Sprite s = Sprite(arrow!!, Vec2(180.0 + float(i % 4) * 40.0, 30.0 + float(i / 4) * 40.0))
             s.rotation = float(i) * PI / 4.0
             s.scale = Vec2(1.5, 1.5)
-            s.tint = Color::hex(0x40FF40).lerp(Color::hex(0x4080FF), float(i) / 7.0)
+            s.tint = Color.hex(0x40FF40).lerp(Color.hex(0x4080FF), float(i) / 7.0)
             s.flip_y = i >= 4
             r.draw(s)
         }
-        r.rect(Vec2(350.0, 10.0), Vec2(60.0, 40.0), Color::hex(0xE53935))
-        r.rect_rotated(Vec2(440.0, 30.0), Vec2(40.0, 20.0), 0.5, Color::hex(0x43A047))
-        r.rect_outline(Vec2(350.0, 60.0), Vec2(120.0, 30.0), 3.0, Color::hex(0xFDD835))
-        r.circle(Vec2(40.0, 130.0), 25.0, Color::hex(0x1E88E5))
-        r.circle_outline(Vec2(100.0, 130.0), 25.0, 5.0, Color::hex(0xFB8C00))
-        r.line(Vec2(140.0, 105.0), Vec2(220.0, 155.0), 4.0, Color::hex(0x00ACC1))
+        r.rect(Vec2(350.0, 10.0), Vec2(60.0, 40.0), Color.hex(0xE53935))
+        r.rect_rotated(Vec2(440.0, 30.0), Vec2(40.0, 20.0), 0.5, Color.hex(0x43A047))
+        r.rect_outline(Vec2(350.0, 60.0), Vec2(120.0, 30.0), 3.0, Color.hex(0xFDD835))
+        r.circle(Vec2(40.0, 130.0), 25.0, Color.hex(0x1E88E5))
+        r.circle_outline(Vec2(100.0, 130.0), 25.0, 5.0, Color.hex(0xFB8C00))
+        r.line(Vec2(140.0, 105.0), Vec2(220.0, 155.0), 4.0, Color.hex(0x00ACC1))
         Vec2[] poly = [Vec2(240.0, 105.0), Vec2(300.0, 105.0), Vec2(280.0, 125.0), Vec2(300.0, 155.0), Vec2(240.0, 155.0)]
-        r.polygon(poly, Color::hex(0x8E24AA))
+        r.polygon(poly, Color.hex(0x8E24AA))
         // additive glow on its own layer
         r.layer(2)
         r.blend(Blend.ADD)
-        r.circle(Vec2(380.0, 140.0), 30.0, Color::hex(0x802000))
-        r.circle(Vec2(400.0, 140.0), 30.0, Color::hex(0x008020))
+        r.circle(Vec2(380.0, 140.0), 30.0, Color.hex(0x802000))
+        r.circle(Vec2(400.0, 140.0), 30.0, Color.hex(0x008020))
         r.blend(Blend.ALPHA)
         r.layer(1)                                  // drawn before layer 2 even though later
-        r.rect(Vec2(360.0, 120.0), Vec2(60.0, 40.0), Color::rgba(255, 255, 255, 128))
+        r.rect(Vec2(360.0, 120.0), Vec2(60.0, 40.0), Color.rgba(255, 255, 255, 128))
         r.layer(0)
         // camera: zoomed and rotated world
         Camera2D cam = Camera2D(Vec2(0.0, 0.0))
         cam.zoom = 2.0
         cam.rotation = 0.3
         r.camera(cam)
-        r.rect(Vec2(-150.0, 10.0), Vec2(30.0, 20.0), Color::hex(0xE0E0E0))
+        r.rect(Vec2(-150.0, 10.0), Vec2(30.0, 20.0), Color.hex(0xE0E0E0))
         r.screen()
         r.image(rt, Vec2(400.0, 190.0))
-        r.text("Firefly gfx: sprites + text", Vec2(10.0, 200.0), 22.0, Color::white())
-        r.text("ÅÄÖ àéü ΩΔ → ✓  0123456789", Vec2(10.0, 235.0), 16.0, Color::hex(0xC0C0FF))
-        r.text("small 11px text", Vec2(10.0, 265.0), 11.0, Color::hex(0xA0A0A0))
+        r.text("Firefly gfx: sprites + text", Vec2(10.0, 200.0), 22.0, Color.white())
+        r.text("ÅÄÖ àéü ΩΔ → ✓  0123456789", Vec2(10.0, 235.0), 16.0, Color.hex(0xC0C0FF))
+        r.text("small 11px text", Vec2(10.0, 265.0), 11.0, Color.hex(0xA0A0A0))
     }
 }
 run_game(Scene())

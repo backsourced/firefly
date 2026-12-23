@@ -71,7 +71,7 @@ data class Todo { int id, string title, bool done }
 
 Json j = to_json(Todo(1, "milk", false))           // or todo.to_json()
 string text = j.to_string()                          // {"id":1,"title":"milk","done":false}
-Result<Todo, string> t = attempt(() -> Todo::from_json(text))       // from a JSON string or a Json value
+Result<Todo, string> t = attempt(() -> Todo.from_json(text))       // from a JSON string or a Json value
 Result<List<Todo>, string> all = from_json(body)     // any type, given by the expected type
 ```
 
@@ -95,7 +95,7 @@ variant of Shape")`, `Err("invalid JSON: ...")`. Unknown members are ignored. Cl
 created without running a constructor (every field is set from the JSON); interfaces and
 abstract classes cannot be decoded (compile-time error), and a class value is encoded with the
 fields of its static type. Recursive types work. A generic type is converted at its concrete
-instance (`Page<Todo>`); `List<T>::from_json` is not valid syntax, use the expected-type form.
+instance (`Page<Todo>`); `List<T>.from_json` is not valid syntax, use the expected-type form.
 
 ## Non-blocking HTTP: `fetch`
 
@@ -152,7 +152,7 @@ what you need) or closures:
 class Room extends WebSocketHandler {
     override void on_open(WebSocket ws) { ws.join("lobby") }
     override void on_message(WebSocket ws, string msg) {
-        match Say::from_json(msg) {                       // shared/model.ffx types
+        match Say.from_json(msg) {                       // shared/model.ffx types
             Ok(s) => app.broadcast("lobby", to_json(Line(s.name, s.text)).to_string()),
             Err(e) => ws.close(4000, "bad message: " + e)
         }

@@ -133,6 +133,10 @@ impl Checker {
         let Ty::Adt(n, _) = &t else {
             return Ok(mk(TK::Intr(Intr::ToStr(true), vec![v]), Ty::Str, line));
         };
+        // an enum behind one of its interfaces
+        if !self.is_struct_like(n) && !self.is_class_ty(&t) {
+            return Ok(mk(TK::Intr(Intr::ToStr(true), vec![v]), Ty::Str, line));
+        }
         let name = n.clone();
         let fs = self.reflect_fields(&t)?;
         let tmp = self.new_var(t.clone());
