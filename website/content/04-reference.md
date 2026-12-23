@@ -120,16 +120,20 @@ Silence one line with a comment `// lint: allow L002`, or the whole file with `/
 === platforms | Reference | Platforms and limits | What has been tested, and what Firefly cannot do yet.
 A system counts as supported only after every test has run on a real machine of that kind.
 
-| System | Status in 0.8.1 |
+| System | Status in 0.9.0 |
 |---|---|
-| Linux x86-64 | supported: every test was run for this release |
-| Browser and Node (WebAssembly) | tested in Chrome and Node, on Linux |
+| Linux, x86-64 and ARM64 | supported, with glibc 2.28 (2018) or newer |
+| Windows 10 and 11, x86-64 | supported; tested on Windows Server 2025, which shares its core with Windows 11 |
+| Windows on ARM | uses the x86-64 download through Windows' own translation. `firefly run` works; `firefly build` and the full tests have not been tried |
+| macOS 11 or newer, Apple and Intel processors | supported |
+| Browser and Node (WebAssembly) | tested in Chrome and Node |
 | Firefox and Safari | untested |
-| Linux ARM64 | untested; earlier versions ran only in an emulator |
-| Windows x64 | not supported yet, but close: the runtime tests and all language test programs pass on a real machine, with `firefly run` and `firefly build`. The server, database, full-stack and bundle tests have not run there, and no window has been opened |
-| macOS, Apple silicon | not supported yet, but close: the runtime tests and all language test programs pass on a real machine, with `firefly run` and `firefly build`. The server, database, full-stack and bundle tests have not run there, and no window has been opened |
-| macOS, Intel | untested |
+| 32-bit PCs, RISC-V and others | no download, untested |
 | Phones | not supported |
+
+On each supported system the full tests ran on a real machine: the language, `firefly run` and `firefly build`, bundles, servers, databases, full-stack websites, browser programs, windows and `firefly upgrade`. The download was also installed and used on a clean machine.
+
+**Not tested anywhere:** the oldest system versions in the table, and Windows and macOS with a real graphics card.
 
 @@limits@@
 
@@ -149,7 +153,7 @@ firefly upgrade --check     only say if there is a newer version
 firefly upgrade             install it
 ```
 
-The new version comes from [GitHub](https://github.com/backsourced/firefly/releases). Its checksum is checked, and it has to start, before it replaces the old one. If a step fails, nothing is changed. This works from 0.8.0 on; an older Firefly has to be [updated by hand](#install--update-or-remove) once.
+The new version comes from [GitHub](https://github.com/backsourced/firefly/releases). Its checksum is checked, and it has to start, before it replaces the old one. If a step fails, nothing is changed. This works from 0.8.0 on Linux and from 0.9.0 on Windows and Mac; an older Firefly has to be [updated by hand](#install--update-or-remove) once.
 
 ## Converting older code
 

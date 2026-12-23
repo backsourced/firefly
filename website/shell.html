@@ -449,15 +449,13 @@ function sparks(el,n=6){if(still)return;const r=el.getBoundingClientRect();for(l
 const wire=el=>{let f=!el.querySelector('.code[data-run] .bar2');el.querySelectorAll('.code[data-run],.code[data-demo]').forEach(c=>{const h=!!c.dataset.run&&f&&!!c.querySelector('.k');knobs(c,h);if(h)f=false});
   el.querySelectorAll('.out').forEach(recorded);el.querySelectorAll('.show .term').forEach(t=>{if(!t.closest('.out')){const w=document.createElement('div'),s=document.createElement('span');w.className='out';w.style.margin='0';s.textContent='Output';t.before(w);w.append(s,t);recorded(w)}});races()};
 // install page: how to install, which system, and steps to tick off
-let online;                         // is the ready-made download on GitHub?
-const release=()=>online??=fetch('https://api.github.com/repos/backsourced/firefly/releases/latest').then(r=>r.status===404?false:r.ok?r.json().then(d=>d.assets.some(a=>a.name==='firefly-linux-x64.tar.gz')):true).catch(()=>true);
 function group(el,names,on){const bs=names.map(n=>{const b=document.createElement('button');b.type='button';b.textContent=n;b.onclick=()=>set(n);return b});
   const set=n=>{bs.forEach(b=>b.setAttribute('aria-pressed',b.textContent===n));on(n);go()};el.append(...bs);let go=()=>{};set(names[0]);go=ink(el);return set}
 function guide(){
   box.querySelectorAll('.tabs').forEach(t=>{const d=document.createElement('div'),cs=[...t.children];t.prepend(d);group(d,cs.map(c=>c.dataset.tab),n=>morph(t,()=>cs.forEach(c=>{const hide=c.dataset.tab!==n;if(c.hidden&&!hide)fresh(c);c.hidden=hide})))});
   const rt=box.querySelector('.route');
-  if(rt){const parts=[...box.querySelectorAll('[data-route]')],set=group(rt,['Download','Build it yourself'],n=>morph(parts[0].closest('.step'),()=>parts.forEach(p=>{const hide=p.dataset.route!==n;if(p.hidden&&!hide)fresh(p);p.hidden=hide})));
-    release().then(ok=>{if(ok||!rt.isConnected)return;set('Build it yourself');const p=document.createElement('p');p.textContent='The ready-made download is not online yet, so these steps build Firefly on your computer. That works today and gives the same result.';rt.append(p)})}
+  if(rt){const parts=[...box.querySelectorAll('[data-route]')],set=group(rt,['Linux','Windows','Mac','Build it yourself'],n=>morph(parts[0].closest('.step'),()=>parts.forEach(p=>{const hide=!p.dataset.route.split(',').includes(n);if(p.hidden&&!hide)fresh(p);p.hidden=hide})));
+    const on=navigator.userAgent;if(/Windows/.test(on))set('Windows');else if(/Macintosh/.test(on))set('Mac')}
   const st=[...box.querySelectorAll('.step')];if(!st.length)return;
   const key='firefly-steps',done=new Set((keep.get(key)||'').split(',').filter(Boolean));
   st.forEach((s,i)=>{const n=s.dataset.n,m=document.createElement('span'),b=document.createElement('button');
