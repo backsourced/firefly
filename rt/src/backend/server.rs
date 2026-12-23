@@ -1,20 +1,26 @@
 //! The event-driven I/O core of the HTTP server (`Server` in std/http.ffx).
 //!
-//! One Rust thread per server runs a `mio` event loop (epoll / kqueue / IOCP) over the
-//! listening socket and every connection. It accepts, reads, does TLS (rustls), parses HTTP/1.1
-//! requests and WebSocket frames, enforces limits and timeouts and writes responses. It never
-//! touches the Firefly heap.
+//! The connections of a server are spread over a few event loops (`Shard`, one per CPU at
+//! most), each a `mio` poll (epoll / kqueue / IOCP) with its connections: it reads, does TLS
+//! (rustls), parses HTTP/1.1 requests and WebSocket frames, enforces limits and timeouts and
+//! writes responses. A loop never touches the Firefly heap.
 //!
-//! Complete requests and WebSocket messages go into a bounded queue. A fixed pool of Firefly
-//! worker threads (`Server.workers`) takes them with `firefly_net_srv_next`, runs the ordinary
-//! synchronous handler code and hands the serialized response back with `firefly_net_srv_respond`
-//! (through a command list and a `mio::Waker`). So thousands of idle keep-alive or WebSocket
+//! The loops have no threads of their own: a Firefly worker thread that has nothing to do
+//! takes a free loop (`Shard::lp` is its lock) and runs it (`firefly_net_srv_next`). When a
+//! request arrives the same thread leaves the loop, runs the handler and writes the response
+//! itself, so a short request never changes threads. If the handler takes long, others step
+//! in: another worker takes over the loop at once if recent handlers were slow, else the
+//! `sentry` thread notices within a millisecond, wakes a worker, and looks after the loop
+//! itself while every worker is busy. So thousands of idle keep-alive or WebSocket
 //! connections cost a few kilobytes each and no thread.
+//!
+//! What other threads want from a loop (a WebSocket message, a broadcast) is done directly
+//! when the loop is free, else handed over through its command list and a `mio::Waker`.
 //!
 //! Ordering: a connection has at most one event with the workers at a time (`busy`); the next
 //! pipelined request or WebSocket message is parsed only after the worker answered (HTTP) or
 //! reported `done` (WebSocket). Backpressure: when the queue is full, connections with a complete
-//! request wait (and are not read further); at `max_conns` open connections the loop stops
+//! request wait (and are not read further); at `max_conns` open connections the server stops
 //! accepting. Not available on wasm32.
 
 use crate::coll::{firefly_list_new, firefly_list_push};
@@ -25,13 +31,19 @@ use mio::net::{TcpListener, TcpStream};
 use mio::{Events, Interest, Poll, Token, Waker};
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::io::{Read, Write};
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 const LISTENER: Token = Token(0);
-/// How long the loop and idle workers look for new work before sleeping.
-const SPIN_US: u64 = 0;
+/// The sentry looks at the loops this often while requests are being handled...
+const SENTRY_TICK: Duration = Duration::from_millis(1);
+/// ...and sleeps after this many ticks without anything to look after.
+const SENTRY_QUIET: u32 = 50;
+/// A handler that takes longer than this is slow: the loop is handed on when it starts.
+const SLOW_US: u64 = 200;
+/// The low bits of a connection id are the number of its loop.
+const SHARD_BITS: u32 = 8;
 const WAKER: Token = Token(1);
 
 #[derive(Clone)]
@@ -48,6 +60,7 @@ struct Config {
     ws_ping: Duration,
     shutdown: Duration,
     max_out: usize,
+    workers: usize,
 }
 
 impl Config {
@@ -67,19 +80,25 @@ impl Config {
             shutdown: ms(9, 5000),
             max_head: g(10, 64 << 10) as usize,
             max_out: g(11, 64 << 20) as usize,
+            workers: g(12, 8) as usize,
         }
     }
 }
 
 /// An event for the Firefly workers.
 enum Ev {
-    Request { conn: u64, remote: String, tls: bool, start: [Vec<u8>; 3], headers: Vec<(Vec<u8>, Vec<u8>)>, body: Vec<u8> },
+    Request { conn: u64, remote: Arc<str>, tls: bool, head: Vec<u8>, spans: Vec<Span>, body: Vec<u8> },
     Msg { conn: u64, binary: bool, data: Vec<u8> },
     Close { conn: u64, code: u16, reason: String },
 }
 
-/// Commands from the workers to the event loop.
+/// Part of a request head: start and end.
+type Span = (u32, u32);
+
+/// Commands to an event loop.
 enum Cmd {
+    /// A new connection (accepted by the first loop).
+    Adopt { sock: TcpStream, addr: std::net::SocketAddr },
     Respond { conn: u64, data: Vec<u8>, keep: bool },
     Upgrade { conn: u64, data: Vec<u8> },
     Done { conn: u64 },
@@ -89,41 +108,281 @@ enum Cmd {
     Stop,
 }
 
-struct Queue {
-    items: VecDeque<(Instant, Ev)>,
-    /// workers waiting for an event
-    idle: usize,
-    /// no more events: workers return
-    finished: bool,
+/// One event loop: its connections, the events they produced and what others want from it.
+struct Shard {
+    /// the loop; whoever holds the lock runs it
+    lp: Mutex<Loop>,
+    q: Mutex<VecDeque<(Instant, Ev)>>,
+    cmds: Mutex<Vec<Cmd>>,
+    has_cmds: AtomicBool,
+    waker: Waker,
+    /// whoever runs the loop is (about to be) blocked in poll
+    sleeping: AtomicBool,
+    /// when the loop was last left, in microseconds since the start of the server
+    left: AtomicU64,
+    /// recent handlers of this loop's requests were slow
+    slow: AtomicBool,
+    conns: AtomicUsize,
+    done: AtomicBool,
 }
 
 struct Shared {
-    q: Mutex<Queue>,
-    cv: Condvar,
-    cmds: Mutex<Vec<Cmd>>,
-    waker: Waker,
+    shards: std::sync::OnceLock<Vec<Shard>>,
+    start: Instant,
+    /// events in all queues
+    queued: AtomicUsize,
     cap: usize,
+    /// workers that wait because every loop is taken
+    idle: Mutex<()>,
+    idle_n: AtomicUsize,
+    cv: Condvar,
+    sentry: std::sync::OnceLock<std::thread::Thread>,
+    sentry_asleep: AtomicBool,
     rooms: Mutex<HashMap<String, BTreeSet<u64>>>,
     open: AtomicI64,
     ws_open: AtomicI64,
     accepted: AtomicI64,
     rejected: AtomicI64,
+    /// loops still running
+    live: AtomicUsize,
+    /// all loops have ended: workers return once the queues are empty
+    finished: AtomicBool,
     done: Mutex<bool>,
     done_cv: Condvar,
     stopping: AtomicBool,
-    /// the event loop is (about to be) blocked in poll
-    sleeping: AtomicBool,
-    /// events taken by workers and not answered yet
-    inflight: AtomicI64,
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn try_lock<T>(m: &Mutex<T>) -> Option<std::sync::MutexGuard<'_, T>> {
+    match m.try_lock() {
+        Ok(g) => Some(g),
+        Err(std::sync::TryLockError::Poisoned(e)) => Some(e.into_inner()),
+        Err(std::sync::TryLockError::WouldBlock) => None,
+    }
 }
 
 impl Shared {
-    fn cmd(&self, c: Cmd) {
-        self.cmds.lock().unwrap_or_else(|e| e.into_inner()).push(c);
-        // the loop looks at the commands on every turn: wake it only when it sleeps
-        if self.sleeping.load(Ordering::SeqCst) {
-            let _ = self.waker.wake();
+    fn new(cap: usize, n: usize) -> Shared {
+        Shared {
+            shards: std::sync::OnceLock::new(),
+            start: Instant::now(),
+            queued: AtomicUsize::new(0),
+            cap,
+            idle: Mutex::new(()),
+            idle_n: AtomicUsize::new(0),
+            cv: Condvar::new(),
+            sentry: std::sync::OnceLock::new(),
+            sentry_asleep: AtomicBool::new(false),
+            rooms: Mutex::new(HashMap::new()),
+            open: AtomicI64::new(0),
+            ws_open: AtomicI64::new(0),
+            accepted: AtomicI64::new(0),
+            rejected: AtomicI64::new(0),
+            live: AtomicUsize::new(n),
+            finished: AtomicBool::new(false),
+            done: Mutex::new(false),
+            done_cv: Condvar::new(),
+            stopping: AtomicBool::new(false),
         }
+    }
+
+    fn shards(&self) -> &[Shard] {
+        self.shards.get().map_or(&[], |v| v.as_slice())
+    }
+
+    fn shard(&self, conn: u64) -> Option<&Shard> {
+        self.shards().get((conn & ((1 << SHARD_BITS) - 1)) as usize)
+    }
+
+    fn now_us(&self) -> u64 {
+        self.start.elapsed().as_micros() as u64
+    }
+
+    /// Have a loop carry out a command: right here if nobody runs it.
+    fn cmd(&self, s: &Shard, c: Cmd) {
+        {
+            let mut v = lock(&s.cmds);
+            v.push(c);
+            s.has_cmds.store(true, Ordering::SeqCst);
+        }
+        self.drain(s);
+    }
+
+    fn to_conn(&self, conn: i64, c: Cmd) {
+        if let Some(s) = self.shard(conn as u64) {
+            self.cmd(s, c);
+        }
+    }
+
+    /// Carry out waiting commands, or make sure that whoever has the loop does.
+    fn drain(&self, s: &Shard) {
+        while s.has_cmds.load(Ordering::SeqCst) {
+            match try_lock(&s.lp) {
+                Some(mut lp) => {
+                    lp.commands();
+                    self.leave(s);
+                }
+                None => {
+                    // the holder looks again after leaving the loop; it only has to be woken
+                    // when it sleeps
+                    if s.sleeping.load(Ordering::SeqCst) {
+                        let _ = s.waker.wake();
+                    }
+                    return;
+                }
+            }
+        }
+    }
+
+    /// Note that a loop is (about to be) without a thread, so the sentry must be awake.
+    fn leave(&self, s: &Shard) {
+        s.left.store(self.now_us(), Ordering::SeqCst);
+        if self.sentry_asleep.load(Ordering::SeqCst) {
+            if let Some(t) = self.sentry.get() {
+                t.unpark();
+            }
+        }
+    }
+
+    /// Get one more worker to look for work, if one is free.
+    fn summon(&self) -> bool {
+        if self.idle_n.load(Ordering::SeqCst) > 0 {
+            let _g = lock(&self.idle);
+            self.cv.notify_one();
+            return true;
+        }
+        false
+    }
+
+    /// Like `summon`, but also fetches a worker that waits in some other loop.
+    fn summon_any(&self) {
+        if !self.summon() {
+            if let Some(s) = self.shards().iter().find(|s| s.sleeping.load(Ordering::SeqCst)) {
+                let _ = s.waker.wake();
+            }
+        }
+    }
+
+    fn pop(&self, s: &Shard) -> Option<Ev> {
+        let (_, ev) = lock(&s.q).pop_front()?;
+        let before = self.queued.fetch_sub(1, Ordering::SeqCst);
+        if before >= self.cap {
+            // loops may have connections waiting for room
+            for s in self.shards() {
+                let _ = s.waker.wake();
+            }
+        }
+        Some(ev)
+    }
+
+    /// The next event for a worker whose last loop was `pref`; None: the server has ended.
+    fn next(&self, pref: &mut usize) -> Option<(usize, Ev)> {
+        let shards = self.shards();
+        let n = shards.len();
+        loop {
+            if self.queued.load(Ordering::SeqCst) > 0 {
+                for i in 0..n {
+                    let k = (*pref + i) % n;
+                    if let Some(ev) = self.pop(&shards[k]) {
+                        *pref = k;
+                        self.leave(&shards[k]);
+                        if shards[k].slow.load(Ordering::Relaxed) {
+                            // this one will take a while: somebody else goes on here
+                            if self.queued.load(Ordering::SeqCst) > 0 {
+                                self.summon_any();
+                            } else {
+                                self.summon();
+                            }
+                        }
+                        return Some((k, ev));
+                    }
+                }
+            }
+            if self.finished.load(Ordering::SeqCst) {
+                if self.queued.load(Ordering::SeqCst) == 0 {
+                    return None;
+                }
+                continue;
+            }
+            let mut ran = false;
+            for i in 0..n {
+                let k = (*pref + i) % n;
+                let s = &shards[k];
+                if s.done.load(Ordering::SeqCst) {
+                    continue;
+                }
+                if let Some(mut lp) = try_lock(&s.lp) {
+                    lp.turn(s, Duration::from_millis(250));
+                    drop(lp);
+                    self.leave(s);
+                    self.drain(s);
+                    *pref = k;
+                    ran = true;
+                    break;
+                }
+            }
+            if ran {
+                continue;
+            }
+            let g = lock(&self.idle);
+            self.idle_n.fetch_add(1, Ordering::SeqCst);
+            if self.queued.load(Ordering::SeqCst) == 0 && !self.finished.load(Ordering::SeqCst) {
+                drop(self.cv.wait(g).unwrap_or_else(|e| e.into_inner()));
+            } else {
+                drop(g);
+            }
+            self.idle_n.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+
+    /// The sentry thread: looks after loops whose worker is still in a handler.
+    fn watch(&self) {
+        let _ = self.sentry.set(std::thread::current());
+        let mut quiet = 0;
+        let mut waited = false;
+        while !self.finished.load(Ordering::SeqCst) {
+            std::thread::sleep(SENTRY_TICK);
+            let mut calm = !self.stopping.load(Ordering::SeqCst);
+            for s in self.shards() {
+                if s.done.load(Ordering::SeqCst) || s.sleeping.load(Ordering::SeqCst) {
+                    continue;
+                }
+                if self.now_us().saturating_sub(s.left.load(Ordering::SeqCst)) < 500 {
+                    calm = false;
+                    continue;
+                }
+                if let Some(mut lp) = try_lock(&s.lp) {
+                    calm = false;
+                    lp.turn(s, Duration::ZERO);
+                    drop(lp);
+                    self.drain(s);
+                    self.summon();
+                }
+            }
+            let queued = self.queued.load(Ordering::SeqCst) > 0;
+            if queued {
+                calm = false;
+                if waited {
+                    self.summon_any();
+                }
+            }
+            waited = queued;
+            quiet = if calm { quiet + 1 } else { 0 };
+            if quiet >= SENTRY_QUIET {
+                quiet = 0;
+                self.sentry_asleep.store(true, Ordering::SeqCst);
+                let covered = self.shards().iter().all(|s| s.done.load(Ordering::SeqCst) || s.sleeping.load(Ordering::SeqCst));
+                if covered && self.queued.load(Ordering::SeqCst) == 0 && !self.stopping.load(Ordering::SeqCst) {
+                    std::thread::park();
+                }
+                self.sentry_asleep.store(false, Ordering::SeqCst);
+            }
+        }
+        *lock(&self.done) = true;
+        self.done_cv.notify_all();
     }
 }
 
@@ -134,8 +393,8 @@ enum Mode {
 }
 
 struct Head {
-    start: [Vec<u8>; 3],
-    headers: Vec<(Vec<u8>, Vec<u8>)>,
+    /// method, target, version, then name and value of each header
+    spans: Vec<Span>,
     head_len: usize,
     /// Some(n): Content-Length; None: chunked
     length: Option<usize>,
@@ -145,7 +404,7 @@ struct Head {
 struct Conn {
     sock: TcpStream,
     tls: Option<Box<rustls::ServerConnection>>,
-    remote: String,
+    remote: Arc<str>,
     mode: Mode,
     inbuf: Vec<u8>,
     out: Vec<u8>,
@@ -184,11 +443,21 @@ enum Parsed {
 }
 
 fn find(h: &[u8], n: &[u8]) -> Option<usize> {
-    h.windows(n.len()).position(|w| w == n)
+    memchr::memmem::find(h, n)
 }
 
-fn header<'a>(h: &'a [(Vec<u8>, Vec<u8>)], name: &str) -> Option<&'a [u8]> {
-    h.iter().find(|(k, _)| k.eq_ignore_ascii_case(name.as_bytes())).map(|(_, v)| v.as_slice())
+fn header<'a>(buf: &'a [u8], spans: &[Span], name: &str) -> Option<&'a [u8]> {
+    spans[3..].chunks_exact(2).find(|p| part(buf, p[0]).eq_ignore_ascii_case(name.as_bytes())).map(|p| part(buf, p[1]))
+}
+
+fn part(buf: &[u8], (a, b): Span) -> &[u8] {
+    &buf[a as usize..b as usize]
+}
+
+/// Where `sub`, a part of `buf`, is.
+fn span(buf: &[u8], sub: &[u8]) -> Span {
+    let a = sub.as_ptr() as usize - buf.as_ptr() as usize;
+    (a as u32, (a + sub.len()) as u32)
 }
 
 fn parse_head(buf: &[u8], cfg: &Config) -> Result<Option<Head>, (u16, String)> {
@@ -202,30 +471,37 @@ fn parse_head(buf: &[u8], cfg: &Config) -> Result<Option<Head>, (u16, String)> {
         return Err((431, "request header too large".into()));
     }
     let head = &buf[..end];
-    let mut lines = head.split(|&b| b == b'\n').map(|l| l.strip_suffix(b"\r").unwrap_or(l));
+    let mut at = 0;
+    let mut lines = memchr::memchr_iter(b'\n', head).chain(std::iter::once(head.len())).map(|e| {
+        let l = &head[at..e];
+        at = e + 1;
+        l.strip_suffix(b"\r").unwrap_or(l)
+    });
     let first = lines.next().unwrap_or(b"");
     let mut parts = first.splitn(3, |&b| b == b' ');
-    let a = parts.next().unwrap_or(b"").to_vec();
-    let b = parts.next().unwrap_or(b"").to_vec();
-    let c = parts.next().unwrap_or(b"").to_vec();
+    let a = parts.next().unwrap_or(b"");
+    let b = parts.next().unwrap_or(b"");
+    let c = parts.next().unwrap_or(b"");
     if a.is_empty() || b.is_empty() || !c.starts_with(b"HTTP/1.") {
         return Err((400, format!("malformed request line: {}", String::from_utf8_lossy(first))));
     }
-    let mut headers = Vec::new();
+    let mut spans = Vec::with_capacity(32);
+    spans.extend([span(buf, a), span(buf, b), if c.is_empty() { (0, 0) } else { span(buf, c) }]);
     for l in lines {
         if l.is_empty() {
             continue;
         }
-        let Some(colon) = l.iter().position(|&x| x == b':') else {
+        let Some(colon) = memchr::memchr(b':', l) else {
             return Err((400, "malformed header line".into()));
         };
-        headers.push((l[..colon].trim_ascii().to_vec(), l[colon + 1..].trim_ascii().to_vec()));
+        spans.push(span(buf, l[..colon].trim_ascii()));
+        spans.push(span(buf, l[colon + 1..].trim_ascii()));
     }
-    let chunked = header(&headers, "transfer-encoding").is_some_and(|v| v.to_ascii_lowercase().windows(7).any(|w| w == b"chunked"));
+    let chunked = header(buf, &spans, "transfer-encoding").is_some_and(|v| v.to_ascii_lowercase().windows(7).any(|w| w == b"chunked"));
     let length = if chunked {
         None
     } else {
-        match header(&headers, "content-length") {
+        match header(buf, &spans, "content-length") {
             Some(v) => match std::str::from_utf8(v).ok().and_then(|s| s.trim().parse::<usize>().ok()) {
                 Some(n) => Some(n),
                 None => return Err((400, "bad Content-Length".into())),
@@ -238,8 +514,8 @@ fn parse_head(buf: &[u8], cfg: &Config) -> Result<Option<Head>, (u16, String)> {
             return Err((413, "body too large".into()));
         }
     }
-    let expect_continue = header(&headers, "expect").is_some_and(|v| v.eq_ignore_ascii_case(b"100-continue"));
-    Ok(Some(Head { start: [a, b, c], headers, head_len: end + 4, length, expect_continue }))
+    let expect_continue = header(buf, &spans, "expect").is_some_and(|v| v.eq_ignore_ascii_case(b"100-continue"));
+    Ok(Some(Head { spans, head_len: end + 4, length, expect_continue }))
 }
 
 /// A chunked body starting at `at`: Ok(None) when incomplete, else (body, end offset).
@@ -288,18 +564,19 @@ fn push_event(sh: &Shared, ev: Ev) {
             !m.is_empty()
         });
     }
-    let mut q = sh.q.lock().unwrap_or_else(|e| e.into_inner());
-    q.items.push_back((Instant::now(), ev));
-    let wake = q.idle > 0;
-    drop(q);
-    if wake {
-        sh.cv.notify_one();
+    let conn = match ev {
+        Ev::Request { conn, .. } | Ev::Msg { conn, .. } | Ev::Close { conn, .. } => conn,
+    };
+    if let Some(s) = sh.shard(conn) {
+        // count first: a worker that sees 0 may go to sleep
+        sh.queued.fetch_add(1, Ordering::SeqCst);
+        lock(&s.q).push_back((Instant::now(), ev));
     }
 }
 
 /// Hand an event to the workers, or park it while the queue is full.
 fn dispatch(sh: &Shared, blocked: &mut VecDeque<u64>, c: &mut Conn, id: u64, ev: Ev) {
-    let full = sh.q.lock().unwrap_or_else(|e| e.into_inner()).items.len() >= sh.cap;
+    let full = sh.queued.load(Ordering::SeqCst) >= sh.cap;
     c.busy = true;
     if full || !blocked.is_empty() {
         c.waiting = Some(ev);
@@ -323,6 +600,10 @@ fn ws_fail(sh: &Shared, c: &mut Conn, id: u64, code: u16, why: &str) {
 }
 
 struct Loop {
+    /// number of this loop
+    no: usize,
+    events: Events,
+    last_tick: Instant,
     poll: Poll,
     listener: Option<TcpListener>,
     tls: Option<Arc<rustls::ServerConfig>>,
@@ -358,82 +639,78 @@ fn error_response(code: u16, msg: &str) -> Vec<u8> {
 }
 
 impl Loop {
-    fn run(&mut self) {
-        let mut events = Events::with_capacity(1024);
-        let mut last_tick = Instant::now();
-        loop {
-            // requests are with the workers: their answers usually come within microseconds,
-            // so look for them briefly before sleeping (saves a wake-up per request)
-            if self.inflight() > 0 {
-                let t = Instant::now();
-                while self.sh.cmds.lock().unwrap_or_else(|e| e.into_inner()).is_empty() && t.elapsed() < Duration::from_micros(SPIN_US) {
-                    std::thread::yield_now();
-                }
+    /// Wait for something to happen (at most `wait`) and deal with it.
+    fn turn(&mut self, s: &Shard, wait: Duration) {
+        if s.done.load(Ordering::SeqCst) {
+            return;
+        }
+        s.sleeping.store(true, Ordering::SeqCst);
+        let pending = s.has_cmds.load(Ordering::SeqCst) || self.sh.queued.load(Ordering::SeqCst) > 0;
+        let wait = if pending { Duration::ZERO } else if self.stopping.is_some() { wait.min(Duration::from_millis(50)) } else { wait };
+        let mut events = std::mem::replace(&mut self.events, Events::with_capacity(0));
+        let r = self.poll.poll(&mut events, Some(wait));
+        s.sleeping.store(false, Ordering::SeqCst);
+        if let Err(e) = r {
+            if e.kind() != std::io::ErrorKind::Interrupted {
+                eprintln!("error: server event loop: {e}");
+                self.end(s);
+                return;
             }
-            self.sh.sleeping.store(true, Ordering::SeqCst);
-            let pending = !self.sh.cmds.lock().unwrap_or_else(|e| e.into_inner()).is_empty();
-            let timeout = if pending { Duration::ZERO } else { Duration::from_millis(100) };
-            let r = self.poll.poll(&mut events, Some(timeout));
-            self.sh.sleeping.store(false, Ordering::SeqCst);
-            if let Err(e) = r {
-                if e.kind() != std::io::ErrorKind::Interrupted {
-                    eprintln!("error: server event loop: {e}");
-                    break;
-                }
-            }
-            for ev in events.iter() {
-                match ev.token() {
-                    LISTENER => self.accept(),
-                    WAKER => {}
-                    Token(t) => {
-                        let id = t as u64;
-                        if ev.is_readable() || ev.is_read_closed() || ev.is_error() {
-                            self.read(id);
-                        }
-                        if ev.is_writable() {
-                            self.flush(id);
-                        }
-                        self.advance(id);
-                        self.finish_if_done(id);
+        }
+        for ev in events.iter() {
+            match ev.token() {
+                LISTENER => self.accept(),
+                WAKER => {}
+                Token(t) => {
+                    let id = t as u64;
+                    if ev.is_readable() || ev.is_read_closed() || ev.is_error() {
+                        self.read(id);
                     }
-                }
-            }
-            self.commands();
-            self.unblock();
-            if self.accept_paused && self.conns.len() < self.sh_cap_conns() && self.stopping.is_none() {
-                self.accept_paused = false;
-                self.accept();
-            }
-            if last_tick.elapsed() >= Duration::from_millis(250) {
-                last_tick = Instant::now();
-                self.tick();
-            }
-            if let Some(t) = self.stopping {
-                let busy = self.conns.values().any(|c| c.busy);
-                if (self.conns.is_empty() && self.blocked.is_empty()) || (t.elapsed() > self.cfg.shutdown && !busy) || t.elapsed() > self.cfg.shutdown * 3 {
-                    break;
+                    if ev.is_writable() {
+                        self.flush(id);
+                    }
+                    self.advance(id);
+                    self.finish_if_done(id);
                 }
             }
         }
-        // tear down whatever is left
+        self.events = events;
+        self.commands();
+        self.unblock();
+        if self.accept_paused && self.open() < self.cfg.max_conns && self.stopping.is_none() {
+            self.accept_paused = false;
+            self.accept();
+        }
+        if self.last_tick.elapsed() >= Duration::from_millis(250) {
+            self.last_tick = Instant::now();
+            self.tick();
+        }
+        if let Some(t) = self.stopping {
+            let busy = self.conns.values().any(|c| c.busy);
+            if (self.conns.is_empty() && self.blocked.is_empty()) || (t.elapsed() > self.cfg.shutdown && !busy) || t.elapsed() > self.cfg.shutdown * 3 {
+                self.end(s);
+            }
+        }
+    }
+
+    /// Tear down whatever is left; the last loop to end wakes everybody.
+    fn end(&mut self, s: &Shard) {
+        self.listener = None;
         let ids: Vec<u64> = self.conns.keys().copied().collect();
         for id in ids {
             self.kill(id, 1001, "server shutting down");
             self.conns.remove(&id);
         }
-        let mut q = self.sh.q.lock().unwrap_or_else(|e| e.into_inner());
-        q.finished = true;
-        drop(q);
-        self.sh.cv.notify_all();
+        s.done.store(true, Ordering::SeqCst);
+        if self.sh.live.fetch_sub(1, Ordering::SeqCst) == 1 {
+            self.sh.finished.store(true, Ordering::SeqCst);
+            let _g = lock(&self.sh.idle);
+            self.sh.cv.notify_all();
+        }
     }
 
-    /// Events of this loop being handled by workers right now.
-    fn inflight(&self) -> i64 {
-        self.sh.inflight.load(Ordering::Relaxed)
-    }
-
-    fn sh_cap_conns(&self) -> usize {
-        self.cfg.max_conns
+    fn open(&self) -> usize {
+        self.sh.open.load(Ordering::Relaxed).max(0) as usize
     }
 
     fn accept(&mut self) {
@@ -441,60 +718,26 @@ impl Loop {
             return;
         }
         loop {
-            if self.conns.len() >= self.cfg.max_conns {
+            if self.open() >= self.cfg.max_conns {
                 // backpressure: leave further connections in the kernel's backlog
                 self.accept_paused = true;
                 return;
             }
             let Some(l) = &self.listener else { return };
             match l.accept() {
-                Ok((mut sock, addr)) => {
-                    let _ = sock.set_nodelay(true);
-                    let id = self.next_id;
-                    self.next_id += 1;
-                    if self.poll.registry().register(&mut sock, Token(id as usize), Interest::READABLE).is_err() {
-                        continue;
-                    }
-                    let tls = match &self.tls {
-                        Some(cfg) => match rustls::ServerConnection::new(cfg.clone()) {
-                            Ok(c) => Some(Box::new(c)),
-                            Err(_) => continue,
-                        },
-                        None => None,
-                    };
-                    let now = Instant::now();
-                    self.conns.insert(
-                        id,
-                        Conn {
-                            sock,
-                            tls,
-                            remote: addr.to_string(),
-                            mode: Mode::Http,
-                            inbuf: Vec::new(),
-                            out: Vec::new(),
-                            off: 0,
-                            busy: false,
-                            waiting: None,
-                            head: None,
-                            sent_continue: false,
-                            req_start: None,
-                            last_io: now,
-                            last_write: now,
-                            close_after_flush: false,
-                            dead: false,
-                            peer_eof: false,
-                            asm: ws::Assembler::default(),
-                            ping_sent: None,
-                            close_sent: false,
-                            close_delivered: false,
-                            closing_since: None,
-                            lingering: None,
-                            want_write: false,
-                            capped: false,
-                        },
-                    );
+                Ok((sock, addr)) => {
                     self.sh.open.fetch_add(1, Ordering::Relaxed);
                     self.sh.accepted.fetch_add(1, Ordering::Relaxed);
+                    // to the loop with the fewest connections
+                    let sh = self.sh.clone();
+                    let best = (0..sh.shards().len()).min_by_key(|&k| (sh.shards()[k].conns.load(Ordering::Relaxed), k != self.no)).unwrap_or(self.no);
+                    let s = &sh.shards()[best];
+                    s.conns.fetch_add(1, Ordering::Relaxed);
+                    if best == self.no {
+                        self.adopt(sock, addr);
+                    } else {
+                        sh.cmd(s, Cmd::Adopt { sock, addr });
+                    }
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return,
                 Err(e) if matches!(e.raw_os_error(), Some(23) | Some(24)) => {
@@ -504,6 +747,61 @@ impl Loop {
                 }
                 Err(_) => return,
             }
+        }
+    }
+
+    /// Take in a new connection.
+    fn adopt(&mut self, mut sock: TcpStream, addr: std::net::SocketAddr) {
+        let _ = sock.set_nodelay(true);
+        let id = (self.next_id << SHARD_BITS) | self.no as u64;
+        self.next_id += 1;
+        let tls = match &self.tls {
+            Some(cfg) => rustls::ServerConnection::new(cfg.clone()).ok().map(|c| Some(Box::new(c))),
+            None => Some(None),
+        };
+        let ok = self.stopping.is_none() && self.poll.registry().register(&mut sock, Token(id as usize), Interest::READABLE).is_ok();
+        let Some(tls) = tls.filter(|_| ok) else {
+            self.gone();
+            return;
+        };
+        let now = Instant::now();
+        self.conns.insert(
+            id,
+            Conn {
+                sock,
+                tls,
+                remote: addr.to_string().into(),
+                mode: Mode::Http,
+                inbuf: Vec::new(),
+                out: Vec::new(),
+                off: 0,
+                busy: false,
+                waiting: None,
+                head: None,
+                sent_continue: false,
+                req_start: None,
+                last_io: now,
+                last_write: now,
+                close_after_flush: false,
+                dead: false,
+                peer_eof: false,
+                asm: ws::Assembler::default(),
+                ping_sent: None,
+                close_sent: false,
+                close_delivered: false,
+                closing_since: None,
+                lingering: None,
+                want_write: false,
+                capped: false,
+            },
+        );
+    }
+
+    /// One connection fewer.
+    fn gone(&self) {
+        self.sh.open.fetch_sub(1, Ordering::Relaxed);
+        if let Some(s) = self.sh.shards().get(self.no) {
+            s.conns.fetch_sub(1, Ordering::Relaxed);
         }
     }
 
@@ -685,6 +983,16 @@ impl Loop {
         if c.out.len() - c.off == 0 {
             c.last_write = Instant::now();
         }
+        let mut data = data;
+        if c.tls.is_none() && c.out.is_empty() {
+            // usually all of it fits into the socket's buffer
+            if let Ok(n) = c.sock.write(data) {
+                data = &data[n..];
+                if data.is_empty() {
+                    return;
+                }
+            }
+        }
         c.out.extend_from_slice(data);
         if c.mode == Mode::Ws && c.out.len() - c.off > max_out {
             // a client that does not read: drop it rather than buffer without bound
@@ -706,8 +1014,9 @@ impl Loop {
             }
             let _ = self.poll.registry().deregister(&mut c.sock);
             let _ = c.sock.shutdown(std::net::Shutdown::Both);
-            self.sh.open.fetch_sub(1, Ordering::Relaxed);
-            if c.mode == Mode::Ws {
+            let ws = c.mode == Mode::Ws;
+            self.gone();
+            if ws {
                 self.sh.ws_open.fetch_sub(1, Ordering::Relaxed);
                 let mut rooms = self.sh.rooms.lock().unwrap_or_else(|e| e.into_inner());
                 rooms.retain(|_, m| {
@@ -716,6 +1025,7 @@ impl Loop {
                 });
             }
         }
+        let Some(c) = self.conns.get_mut(&id) else { return };
         if c.mode == Mode::Ws && !c.close_delivered && !c.busy {
             c.close_delivered = true;
             let ev = Ev::Close { conn: id, code, reason: reason.to_string() };
@@ -733,11 +1043,7 @@ impl Loop {
 
     fn unblock(&mut self) {
         while let Some(&id) = self.blocked.front() {
-            let full = {
-                let q = self.sh.q.lock().unwrap_or_else(|e| e.into_inner());
-                q.items.len() >= self.sh.cap
-            };
-            if full {
+            if self.sh.queued.load(Ordering::SeqCst) >= self.sh.cap {
                 return;
             }
             self.blocked.pop_front();
@@ -805,10 +1111,16 @@ impl Loop {
                                 break;
                             }
                             Parsed::Req(h, body, used) => {
-                                c.inbuf.drain(..used);
+                                let head = if c.inbuf.len() == used && h.head_len == used {
+                                    std::mem::take(&mut c.inbuf)
+                                } else {
+                                    let v = c.inbuf[..h.head_len].to_vec();
+                                    c.inbuf.drain(..used);
+                                    v
+                                };
                                 c.sent_continue = false;
                                 c.req_start = None;
-                                let ev = Ev::Request { conn: id, remote: c.remote.clone(), tls: c.tls.is_some(), start: h.start, headers: h.headers, body };
+                                let ev = Ev::Request { conn: id, remote: c.remote.clone(), tls: c.tls.is_some(), head, spans: h.spans, body };
                                 dispatch(sh, blocked, c, id, ev);
                                 break;
                             }
@@ -926,26 +1238,20 @@ impl Loop {
     }
 
     fn commands(&mut self) {
-        let cmds = std::mem::take(&mut *self.sh.cmds.lock().unwrap_or_else(|e| e.into_inner()));
+        let sh = self.sh.clone();
+        let Some(s) = sh.shards().get(self.no) else { return };
+        if !s.has_cmds.load(Ordering::SeqCst) {
+            return;
+        }
+        let cmds = {
+            let mut v = lock(&s.cmds);
+            s.has_cmds.store(false, Ordering::SeqCst);
+            std::mem::take(&mut *v)
+        };
         for cmd in cmds {
             match cmd {
-                Cmd::Respond { conn, data, keep } => {
-                    let Some(c) = self.conns.get_mut(&conn) else { continue };
-                    c.busy = false;
-                    if c.dead {
-                        self.conns.remove(&conn);
-                        continue;
-                    }
-                    if !keep || self.stopping.is_some() {
-                        c.close_after_flush = true;
-                    }
-                    self.write(conn, &data);
-                    if self.conns.get(&conn).is_some_and(|c| c.capped) {
-                        self.read(conn);
-                    }
-                    self.advance(conn);
-                    self.finish_if_done(conn);
-                }
+                Cmd::Adopt { sock, addr } => self.adopt(sock, addr),
+                Cmd::Respond { conn, data, keep } => self.respond(conn, &data, keep),
                 Cmd::Upgrade { conn, data } => {
                     let Some(c) = self.conns.get_mut(&conn) else { continue };
                     if c.dead {
@@ -1005,12 +1311,29 @@ impl Loop {
         }
     }
 
+    fn respond(&mut self, conn: u64, data: &[u8], keep: bool) {
+        let Some(c) = self.conns.get_mut(&conn) else { return };
+        c.busy = false;
+        if c.dead {
+            self.conns.remove(&conn);
+            return;
+        }
+        if !keep || self.stopping.is_some() {
+            c.close_after_flush = true;
+        }
+        self.write(conn, data);
+        if self.conns.get(&conn).is_some_and(|c| c.capped) {
+            self.read(conn);
+        }
+        self.advance(conn);
+        self.finish_if_done(conn);
+    }
+
     fn begin_stop(&mut self) {
         if self.stopping.is_some() {
             return;
         }
         self.stopping = Some(Instant::now());
-        self.sh.stopping.store(true, Ordering::SeqCst);
         if let Some(mut l) = self.listener.take() {
             let _ = self.poll.registry().deregister(&mut l);
         }
@@ -1127,6 +1450,8 @@ static NEXT: AtomicI64 = AtomicI64::new(1);
 static TLS_CFGS: Mutex<Vec<Arc<rustls::ServerConfig>>> = Mutex::new(Vec::new());
 
 thread_local! {
+    /// the loop this worker was last with, and when it got its last event
+    static WORK: std::cell::Cell<(usize, Option<Instant>)> = const { std::cell::Cell::new((0, None)) };
     static SRV_ERR: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
 }
 
@@ -1177,16 +1502,12 @@ fn ev_list(ev: Ev) -> i64 {
         firefly_list_push(l, s);
     };
     match ev {
-        Ev::Request { conn, remote, tls, start, headers, body } => {
+        Ev::Request { conn, remote, tls, head, spans, body } => {
             push(if tls { b"S" } else { b"R" });
             push(conn.to_string().as_bytes());
             push(remote.as_bytes());
-            for p in &start {
-                push(p);
-            }
-            for (k, v) in &headers {
-                push(k);
-                push(v);
+            for &p in &spans {
+                push(part(&head, p));
             }
             push(&body);
         }
@@ -1233,58 +1554,63 @@ crate::rt_functions! { table_server;
             return -1;
         };
         let tls_cfg = if tls > 0 { TLS_CFGS.lock().unwrap_or_else(|e| e.into_inner()).get(tls as usize - 1).cloned() } else { None };
-        let r = (|| -> std::io::Result<(Poll, TcpListener, Waker)> {
+        // no more loops than half the workers, so that loops keep a thread while others work
+        let cpus = std::thread::available_parallelism().map_or(1, |n| n.get());
+        let n = cpus.min(cfg.workers.div_ceil(2)).clamp(1, 1 << SHARD_BITS);
+        let sh = Arc::new(Shared::new(cfg.max_queue, n));
+        let made = (|| -> std::io::Result<Vec<Shard>> {
             std_l.set_nonblocking(true)?;
-            let poll = Poll::new()?;
-            let mut l = TcpListener::from_std(std_l);
-            poll.registry().register(&mut l, LISTENER, Interest::READABLE)?;
-            let waker = Waker::new(poll.registry(), WAKER)?;
-            Ok((poll, l, waker))
+            let mut listener = Some(TcpListener::from_std(std_l));
+            let mut v = Vec::new();
+            for no in 0..n {
+                let poll = Poll::new()?;
+                let mut listener = listener.take();
+                if let Some(l) = &mut listener {
+                    poll.registry().register(l, LISTENER, Interest::READABLE)?;
+                }
+                let waker = Waker::new(poll.registry(), WAKER)?;
+                let lp = Loop {
+                    no,
+                    events: Events::with_capacity(256),
+                    last_tick: Instant::now(),
+                    poll,
+                    listener,
+                    tls: tls_cfg.clone(),
+                    cfg: cfg.clone(),
+                    sh: sh.clone(),
+                    conns: HashMap::new(),
+                    next_id: 1,
+                    blocked: VecDeque::new(),
+                    accept_paused: false,
+                    stopping: None,
+                    scratch: Vec::new(),
+                };
+                v.push(Shard {
+                    lp: Mutex::new(lp),
+                    q: Mutex::new(VecDeque::new()),
+                    cmds: Mutex::new(Vec::new()),
+                    has_cmds: AtomicBool::new(false),
+                    waker,
+                    sleeping: AtomicBool::new(false),
+                    left: AtomicU64::new(0),
+                    slow: AtomicBool::new(false),
+                    conns: AtomicUsize::new(0),
+                    done: AtomicBool::new(false),
+                });
+            }
+            Ok(v)
         })();
-        let (poll, l, waker) = match r {
-            Ok(x) => x,
+        match made {
+            Ok(v) => {
+                let _ = sh.shards.set(v);
+            }
             Err(e) => {
                 set_err(format!("cannot start the server: {e}"));
                 return -1;
             }
-        };
-        let sh = Arc::new(Shared {
-            q: Mutex::new(Queue { items: VecDeque::new(), idle: 0, finished: false }),
-            cv: Condvar::new(),
-            cmds: Mutex::new(Vec::new()),
-            waker,
-            cap: cfg.max_queue,
-            rooms: Mutex::new(HashMap::new()),
-            open: AtomicI64::new(0),
-            ws_open: AtomicI64::new(0),
-            accepted: AtomicI64::new(0),
-            rejected: AtomicI64::new(0),
-            done: Mutex::new(false),
-            done_cv: Condvar::new(),
-            stopping: AtomicBool::new(false),
-            sleeping: AtomicBool::new(false),
-            inflight: AtomicI64::new(0),
-        });
-        let mut lp = Loop {
-            poll,
-            listener: Some(l),
-            tls: tls_cfg,
-            cfg,
-            sh: sh.clone(),
-            conns: HashMap::new(),
-            next_id: 2,
-            blocked: VecDeque::new(),
-            accept_paused: false,
-            stopping: None,
-            scratch: Vec::new(),
-        };
+        }
         let sh2 = sh.clone();
-        let t = std::thread::Builder::new().name("firefly-http".into()).spawn(move || {
-            lp.run();
-            *sh2.done.lock().unwrap_or_else(|e| e.into_inner()) = true;
-            sh2.done_cv.notify_all();
-        });
-        let t = match t {
+        let t = match std::thread::Builder::new().name("firefly-http".into()).stack_size(256 << 10).spawn(move || sh2.watch()) {
             Ok(t) => t,
             Err(e) => {
                 set_err(format!("cannot start the server thread: {e}"));
@@ -1305,42 +1631,17 @@ crate::rt_functions! { table_server;
             firefly_list_push(l, s);
             return l;
         };
-        let ev = blocking(|| {
-            let sh = &c.sh;
-            let mut q = sh.q.lock().unwrap_or_else(|e| e.into_inner());
-            loop {
-                if let Some((_, ev)) = q.items.pop_front() {
-                    if !matches!(ev, Ev::Close { .. }) {
-                        sh.inflight.fetch_add(1, Ordering::Relaxed);
-                    }
-                    let was_full = q.items.len() + 1 >= sh.cap;
-                    drop(q);
-                    if was_full {
-                        // the loop may have connections waiting for room
-                        let _ = sh.waker.wake();
-                    }
-                    return Some(ev);
+        let ev = WORK.with(|w| {
+            let (mut pref, taken) = w.get();
+            if let Some(t) = taken {
+                // how long the last event took decides who looks after the loop next time
+                if let Some(s) = c.sh.shards().get(pref) {
+                    s.slow.store(t.elapsed() > Duration::from_micros(SLOW_US), Ordering::Relaxed);
                 }
-                if q.finished {
-                    return None;
-                }
-                // a little patience before sleeping: under load the next event is close
-                drop(q);
-                let t = std::time::Instant::now();
-                while t.elapsed() < Duration::from_micros(SPIN_US) {
-                    std::thread::yield_now();
-                    if !sh.q.lock().unwrap_or_else(|e| e.into_inner()).items.is_empty() {
-                        break;
-                    }
-                }
-                q = sh.q.lock().unwrap_or_else(|e| e.into_inner());
-                if !q.items.is_empty() || q.finished {
-                    continue;
-                }
-                q.idle += 1;
-                q = sh.cv.wait(q).unwrap_or_else(|e| e.into_inner());
-                q.idle -= 1;
             }
+            let r = blocking(|| c.sh.next(&mut pref));
+            w.set((pref, r.as_ref().map(|_| Instant::now())));
+            r.map(|(_, ev)| ev)
         });
         match ev {
             Some(ev) => ev_list(ev),
@@ -1354,21 +1655,30 @@ crate::rt_functions! { table_server;
     }
     fn firefly_net_srv_respond(h: i64, conn: i64, data: i64, keep: i64) {
         if let Some(c) = core(h) {
-            c.sh.inflight.fetch_sub(1, Ordering::Relaxed);
-            c.sh.cmd(Cmd::Respond { conn: conn as u64, data: bytes(data).to_vec(), keep: keep != 0 });
+            let Some(s) = c.sh.shard(conn as u64) else { return };
+            let (data, keep) = (bytes(data), keep != 0);
+            blocking(|| match try_lock(&s.lp) {
+                Some(mut lp) => {
+                    lp.commands();
+                    lp.respond(conn as u64, data, keep);
+                    drop(lp);
+                    c.sh.leave(s);
+                    c.sh.drain(s);
+                }
+                None => c.sh.cmd(s, Cmd::Respond { conn: conn as u64, data: data.to_vec(), keep }),
+            });
         }
     }
     // Switch a connection to WebSocket after writing `data` (the 101 response). The worker
     // keeps the connection until firefly_net_srv_done.
     fn firefly_net_srv_upgrade(h: i64, conn: i64, data: i64) {
         if let Some(c) = core(h) {
-            c.sh.cmd(Cmd::Upgrade { conn: conn as u64, data: bytes(data).to_vec() });
+            c.sh.to_conn(conn, Cmd::Upgrade { conn: conn as u64, data: bytes(data).to_vec() });
         }
     }
     fn firefly_net_srv_done(h: i64, conn: i64) {
         if let Some(c) = core(h) {
-            c.sh.inflight.fetch_sub(1, Ordering::Relaxed);
-            c.sh.cmd(Cmd::Done { conn: conn as u64 });
+            c.sh.to_conn(conn, Cmd::Done { conn: conn as u64 });
         }
     }
     fn firefly_net_srv_ws_accept(key: i64) -> i64 {
@@ -1377,17 +1687,17 @@ crate::rt_functions! { table_server;
     fn firefly_net_srv_ws_send(h: i64, conn: i64, data: i64, binary: i64) {
         if let Some(c) = core(h) {
             let f = ws::encode(if binary != 0 { ws::OP_BINARY } else { ws::OP_TEXT }, bytes(data), None);
-            c.sh.cmd(Cmd::Send { conn: conn as u64, frame: f });
+            c.sh.to_conn(conn, Cmd::Send { conn: conn as u64, frame: f });
         }
     }
     fn firefly_net_srv_ws_ping(h: i64, conn: i64) {
         if let Some(c) = core(h) {
-            c.sh.cmd(Cmd::Send { conn: conn as u64, frame: ws::encode(ws::OP_PING, b"", None) });
+            c.sh.to_conn(conn, Cmd::Send { conn: conn as u64, frame: ws::encode(ws::OP_PING, b"", None) });
         }
     }
     fn firefly_net_srv_ws_close(h: i64, conn: i64, code: i64, reason: i64) {
         if let Some(c) = core(h) {
-            c.sh.cmd(Cmd::Close { conn: conn as u64, code: code.clamp(1000, 4999) as u16, reason: text(reason).into_owned() });
+            c.sh.to_conn(conn, Cmd::Close { conn: conn as u64, code: code.clamp(1000, 4999) as u16, reason: text(reason).into_owned() });
         }
     }
     fn firefly_net_srv_ws_join(h: i64, conn: i64, room: i64) {
@@ -1414,14 +1724,21 @@ crate::rt_functions! { table_server;
     fn firefly_net_srv_ws_broadcast(h: i64, room: i64, data: i64, binary: i64, except: i64) {
         if let Some(c) = core(h) {
             let f = ws::encode(if binary != 0 { ws::OP_BINARY } else { ws::OP_TEXT }, bytes(data), None);
-            c.sh.cmd(Cmd::Broadcast { room: text(room).into_owned(), frame: Arc::new(f), except: except as u64 });
+            let (f, room) = (Arc::new(f), text(room).into_owned());
+            for s in c.sh.shards() {
+                c.sh.cmd(s, Cmd::Broadcast { room: room.clone(), frame: f.clone(), except: except as u64 });
+            }
         }
     }
     // Graceful stop: no new connections; idle ones close; requests in progress finish (up to
     // the shutdown timeout); WebSockets get a 1001 close.
     fn firefly_net_srv_stop(h: i64) {
         if let Some(c) = core(h) {
-            c.sh.cmd(Cmd::Stop);
+            c.sh.stopping.store(true, Ordering::SeqCst);
+            for s in c.sh.shards() {
+                c.sh.cmd(s, Cmd::Stop);
+            }
+            c.sh.leave(&c.sh.shards()[0]);
         }
     }
     // Wait until the event loop has finished.
@@ -1440,9 +1757,10 @@ crate::rt_functions! { table_server;
     // True when every worker is busy and events are waiting (the pool may grow).
     fn firefly_net_srv_saturated(h: i64) -> i64 {
         let waiting = core(h).is_some_and(|c| {
-            let q = c.sh.q.lock().unwrap_or_else(|e| e.into_inner());
             // an event has waited for a worker for a while (not just a momentary burst)
-            q.idle == 0 && q.items.front().is_some_and(|(t, _)| t.elapsed() > Duration::from_millis(5))
+            c.sh.queued.load(Ordering::SeqCst) > 0
+                && c.sh.idle_n.load(Ordering::SeqCst) == 0
+                && c.sh.shards().iter().any(|s| lock(&s.q).front().is_some_and(|(t, _)| t.elapsed() > Duration::from_millis(5)))
         });
         // more threads only help when the busy ones are blocked (database, sleep, I/O), not
         // when they compete for the CPUs
@@ -1450,13 +1768,19 @@ crate::rt_functions! { table_server;
         (waiting && crate::thread::running_count() < *CPUS.get_or_init(|| std::thread::available_parallelism().map_or(1, |n| n.get()))) as i64
     }
     fn firefly_net_srv_free(h: i64) {
-        CORES.lock().unwrap_or_else(|e| e.into_inner()).as_mut().map(|m| m.remove(&h));
+        let c = CORES.lock().unwrap_or_else(|e| e.into_inner()).as_mut().and_then(|m| m.remove(&h));
+        if let Some(c) = c {
+            // the loops refer to the shared state and it to them
+            for s in c.sh.shards() {
+                lock(&s.lp).sh = Arc::new(Shared::new(0, 0));
+            }
+        }
     }
     // [open connections, open WebSockets, accepted so far, queued events, stopping]
     fn firefly_net_srv_stats(h: i64) -> i64 {
         let l = firefly_list_new(1);
         if let Some(c) = core(h) {
-            let q = c.sh.q.lock().unwrap_or_else(|e| e.into_inner()).items.len() as i64;
+            let q = c.sh.queued.load(Ordering::SeqCst) as i64;
             for v in [c.sh.open.load(Ordering::Relaxed), c.sh.ws_open.load(Ordering::Relaxed), c.sh.accepted.load(Ordering::Relaxed), q, c.sh.stopping.load(Ordering::Relaxed) as i64, c.sh.rejected.load(Ordering::Relaxed)] {
                 firefly_list_push(l, v);
             }
@@ -1473,7 +1797,8 @@ mod tests {
         let cfg = Config::from(&[1000]);
         let raw = b"POST /x?a=1 HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nWiki\r\n5;ext\r\npedia\r\n0\r\n\r\nGET / HTTP/1.1\r\n";
         let h = parse_head(raw, &cfg).unwrap().unwrap();
-        assert_eq!(h.start[1], b"/x?a=1");
+        assert_eq!(part(raw, h.spans[1]), b"/x?a=1");
+        assert_eq!(header(raw, &h.spans, "host"), Some(&b"h"[..]));
         assert!(h.length.is_none());
         let (body, end) = parse_chunked(raw, h.head_len, 1000).unwrap().unwrap();
         assert_eq!(body, b"Wikipedia");

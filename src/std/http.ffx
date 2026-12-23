@@ -557,7 +557,7 @@ class Server {
     void serve() {
         if listener < 0 { panic("Server.serve: call bind(port) first") }
         List<int> cfg = [max_body, keep_alive_ms, header_timeout_ms, body_timeout_ms, write_timeout_ms,
-                         max_connections, queue_size, ws_max_message, ws_ping_ms, shutdown_timeout_ms, max_header]
+                         max_connections, queue_size, ws_max_message, ws_ping_ms, shutdown_timeout_ms, max_header, 0, max(1, workers)]
         int h = __srv_start(listener, tls, cfg)
         if h < 0 { panic("cannot start the server: " + __srv_error()) }
         core = h
