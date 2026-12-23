@@ -1,16 +1,16 @@
-# Firefly 0.8
+# Firefly
 
 **[Documentation](https://backsourced.github.io/firefly/)** · [Releases](https://github.com/backsourced/firefly/releases) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
 
-A statically typed, compiled, object-oriented language written in Rust. It is meant to cover
-every layer of an application in one language, primarily **games, websites and applications**:
+A statically typed, compiled, object-oriented, general-purpose language written in Rust. One
+language covers a whole project, whatever the project is:
 
-* **Games:** 2D and 3D on a GPU engine, with sound, physics, models and animation. They run
-  natively and in the browser.
+* **Tools and services:** command-line programs, scripts, and back-end services with databases,
+  logins and WebSockets.
 * **Apps and websites:** reactive components that run as desktop windows, as browser pages, and
   as HTML rendered on the server.
-* **Servers:** back-end services with WebSockets, logins and Postgres.
-* **Also:** numeric and scientific code.
+* **Numeric and scientific code,** and 2D and 3D graphics on the GPU.
+
 Types are written out and there is little boilerplate. One front end feeds an in-memory JIT
 for `run`, two native compilers for `build` — a **C backend** (gcc/clang `-O3`, the default)
 and [Cranelift](https://cranelift.dev) — a WebAssembly target, and cross-compilation to

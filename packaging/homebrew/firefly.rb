@@ -2,7 +2,7 @@
 # Formula/firefly.rb), set the release URLs and sha256 values printed by the CI release job,
 # then: brew install backsourced/firefly/firefly
 class Firefly < Formula
-  desc "Fast object-oriented language for games, websites and applications"
+  desc "Fast object-oriented general-purpose language"
   homepage "https://github.com/backsourced/firefly"
   version "0.9.1"
 

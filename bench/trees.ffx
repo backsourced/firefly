@@ -1,0 +1,25 @@
+class Node {
+    Node? left = null
+    Node? right = null
+}
+
+Node make(int depth) {
+    Node n = Node()
+    if depth > 0 {
+        n.left = make(depth - 1)
+        n.right = make(depth - 1)
+    }
+    return n
+}
+
+int count(Node n) {
+    int c = 1
+    if n.left != null { c += count(n.left!!) }
+    if n.right != null { c += count(n.right!!) }
+    return c
+}
+
+Node kept = make(18)
+int total = 0
+for i in 0..200 { total += count(make(14)) }
+print(total, count(kept))

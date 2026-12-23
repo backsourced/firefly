@@ -1,0 +1,14 @@
+import json
+
+List<string> rows = []
+for i in 0..200000 {
+    rows.push("\{\"id\":{i},\"name\":\"user {i}\",\"score\":{i}.5,\"tags\":[\"a\",\"b\"],\"ok\":true\}")
+}
+string source = "[" + rows.join(",") + "]"
+int n = 0
+for round in 0..3 {
+    Json doc = json_parse(source).unwrap()
+    n += doc.len()
+    n += doc.to_string().len()
+}
+print(n)

@@ -1,0 +1,27 @@
+interface Shape { float area() }
+
+class Circle implements Shape {
+    float r
+    Circle(float r) { this.r = r }
+    float area() { return 3.14159 * this.r * this.r }
+}
+
+class Rect implements Shape {
+    float w
+    float h
+    Rect(float w, float h) {
+        this.w = w
+        this.h = h
+    }
+    float area() { return this.w * this.h }
+}
+
+List<Shape> shapes = []
+for i in 0..1000000 {
+    if i % 3 == 0 { shapes.push(Circle(float(i % 10))) } else { shapes.push(Rect(float(i % 7), 2.0)) }
+}
+float total = 0.0
+for round in 0..50 {
+    for s in shapes { total += s.area() }
+}
+print("{total:.1}")
