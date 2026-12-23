@@ -525,11 +525,12 @@ impl Checker {
         if args.len() != 1 {
             return err(line, col, format!("'{name}' expects 1 argument, but {} were given", args.len()));
         }
+        let outer = self.json_hint.take();
         let v = self.check_expr(&args[0].value, None)?;
         if name == "to_json" {
             return self.serde_to_json(v, line, col).map(Some);
         }
-        let target = match hint.map(|h| self.deep(h)) {
+        let target = match hint.filter(|h| !matches!(self.shallow(h), Ty::Var(_))).or(outer.as_ref()).map(|h| self.deep(h)) {
             // (before 1.0 it returned a Result)
             Some(Ty::Adt(n, a)) if n == "Result" && diag::converting() => a[0].clone(),
             Some(Ty::Adt(n, _)) if n == "Result" => return err(line, col, "from_json returns the value itself and throws when the text does not fit: write `T x = from_json(j)`, or `attempt(() -> from_json(j))` for a Result"),

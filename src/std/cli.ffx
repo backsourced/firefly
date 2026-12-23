@@ -19,6 +19,9 @@ data class __ArgSpec {
 class Args {
     Map<string, string> values
     Map<string, List<string>> lists
+    string program = ""
+    /// The command that was used, if the program has commands (see `ArgParser.command`).
+    string command = ""
     Args() {
         values = Map<string, string>()
         lists = Map<string, List<string>>()
@@ -27,8 +30,20 @@ class Args {
     bool flag(string name) { return values.get_or(name, "") == "true" }
     /// An option's or positional's value (its default when not given).
     string get(string name) { return values.get_or(name, "") }
-    int get_int(string name) { return parse_int(get(name)).unwrap_or(0) }
-    float get_float(string name) { return parse_float(get(name)).unwrap_or(0.0) }
+    /// The same as a number; anything else ends the program with a message. 0 when not given.
+    int get_int(string name) {
+        if get(name) == "" { return 0 }
+        return parse_int(get(name)) ?? __not_a_number(name, "a whole number", 0)
+    }
+    float get_float(string name) {
+        if get(name) == "" { return 0.0 }
+        return parse_float(get(name)) ?? __not_a_number(name, "a number", 0.0)
+    }
+    T __not_a_number<T>(string name, string what, T zero) {
+        eprint("{program}: '{name}' needs {what}, not '{get(name)}'")
+        exit(2)
+        return zero
+    }
     bool has(string name) { return values.has(name) && values.get(name) != "" }
     /// All values of a repeating positional (the last positional collects the rest).
     List<string> list(string name) { return lists.get_or(name, List<string>()) }
@@ -39,6 +54,8 @@ class ArgParser {
     string about
     List<__ArgSpec> opts
     List<__ArgSpec> pos
+    List<ArgParser> commands = []
+    string __name = ""
     ArgParser(string program, string about = "") {
         this.program = program
         this.about = about
@@ -60,10 +77,19 @@ class ArgParser {
         pos.push(__ArgSpec(name, "", help, false, "", required, many))
         return this
     }
+    /// A command such as `add` in `git add file`: a parser of its own for what follows it.
+    /// `Args.command` says which one was used.
+    ArgParser command(string name, string about = "") {
+        ArgParser c = ArgParser("{program} {name}", about)
+        c.__name = name
+        commands.push(c)
+        return c
+    }
 
     string usage() {
         string u = "usage: {program}"
-        if opts.len() > 0 { u = u + " [options]" }
+        if opts.len() > 0 || commands.len() > 0 { u = u + " [options]" }
+        if commands.len() > 0 { u = u + " <command>" }
         for p in pos {
             string n = if p.many { p.name + "..." } else { p.name }
             u = u + (if p.required { " <{n}>" } else { " [{n}]" })
@@ -74,6 +100,10 @@ class ArgParser {
             lines.push("\narguments:")
             for p in pos { lines.push("  " + p.name.pad_right(22, " ") + p.help) }
         }
+        if commands.len() > 0 {
+            lines.push("\ncommands:")
+            for c in commands { lines.push("  " + c.__name.pad_right(22, " ") + c.about) }
+        }
         lines.push("\noptions:")
         for o in opts {
             string left = if o.short != "" { "-{o.short}, --{o.name}" } else { "    --{o.name}" }
@@ -81,7 +111,8 @@ class ArgParser {
             string extra = if !o.is_flag && o.fallback != "" { " (default: {o.fallback})" } else { "" }
             lines.push("  " + left.pad_right(22, " ") + o.help + extra)
         }
-        lines.push("  -h, --help              show this help")
+        lines.push("  -h, --help            show this help")
+        if commands.len() > 0 { lines.push("\n`{program} <command> --help` says more about a command") }
         return lines.join("\n")
     }
 
@@ -101,6 +132,7 @@ class ArgParser {
     /// and usage and exits with status 2 for bad input.
     Args parse(List<string> argv) {
         Args a = Args()
+        a.program = program
         for o in opts { a.values[o.name] = o.fallback }
         List<string> plain = List<string>()
         int i = 0
@@ -108,6 +140,14 @@ class ArgParser {
         while i < argv.len() {
             string x = argv[i]
             if only_plain || !x.starts_with("-") || x == "-" {
+                if commands.len() > 0 {
+                    ArgParser? c = commands.find(c -> c.__name == x)
+                    if c == null { fail("there is no command '{x}'") }
+                    Args rest = c!!.parse(argv.slice_from(i + 1))
+                    rest.command = if rest.command == "" { x } else { "{x} {rest.command}" }
+                    for k, v in a.values { if !rest.values.has(k) { rest.values[k] = v } }
+                    return rest
+                }
                 plain.push(x)
             } else if x == "--" {
                 only_plain = true
@@ -140,6 +180,7 @@ class ArgParser {
             }
             i += 1
         }
+        if commands.len() > 0 { fail("a command is missing") }
         int k = 0
         for pi in 0..pos.len() {
             __ArgSpec p = pos[pi]

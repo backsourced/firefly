@@ -882,7 +882,7 @@ impl Checker {
                 let f = self.check_expr(&args[0].value, Some(&want))?;
                 self.serde_call("attempt", vec![f], e.line)
             }
-            ExprKind::Ident(n) if n == "__try" => self.check_try_expr(&args[0].value, e),
+            ExprKind::Ident(n) if n == "__try" => self.check_try_expr(&args[0].value, e, hint),
             ExprKind::Ident(n) if n == "__yield" => self.check_yield(&args[0].value, e),
             ExprKind::Ident(n) if n == "__map_lit" => self.check_map_lit(args, e, hint),
             ExprKind::Ident(n) if n == "__not_null" && args.len() == 1 => self.check_not_null(args, e),
@@ -1157,16 +1157,18 @@ impl Checker {
 
     fn implicit_method(&mut self, name: &str, callee: &Expr, args: &[Arg], e: &Expr) -> Option<Result<TExpr>> {
         let cur = self.st.env.get("Self").cloned()?;
-        if self.current_class().is_none() && self.struct_self().is_none() {
-            return None;
-        }
+        let Ty::Adt(own, _) = self.shallow(&cur) else { return None };
         let (decl, _) = self.find_method(&cur, name)?;
-        if self.fns[decl].item.params.first().map(|p| p.name.as_str()) != Some("self") {
+        let is_static = self.fns[decl].item.params.first().map(|p| p.name.as_str()) != Some("self");
+        if !is_static && self.current_class().is_none() && self.struct_self().is_none() {
             return None;
         }
         // a method that cannot take these arguments does not hide a free function of the
         // same name (`wrap(v)` inside a class that inherits a `wrap()` method)
         let free = self.fn_overloads.contains_key(name) || self.free_fns.contains_key(name) || self.is_builtin_name(name);
+        if is_static && (free || matches!(name, "from_json" | "to_json")) {
+            return None;
+        }
         if free {
             let n = args.len() + 1;
             let mut decls: Vec<usize> = if self.method_variants.contains_key(name) {
@@ -1184,8 +1186,11 @@ impl Checker {
                 return None;
             }
         }
-        self.lookup_var("self")?;
-        let selfe = Expr { kind: ExprKind::Ident("self".into()), line: callee.line, col: callee.col };
+        if !is_static {
+            self.lookup_var("self")?;
+        }
+        let of = if is_static { own } else { "self".into() };
+        let selfe = Expr { kind: ExprKind::Ident(of), line: callee.line, col: callee.col };
         Some(self.check_method_call(&selfe, name, args, e))
     }
 
@@ -2006,6 +2011,13 @@ impl Checker {
                 pids.push(self.declare(&p.name, t.clone(), line, col)?);
             }
             match body {
+                // `go_light(() -> hits.add(1))`: nobody wants the value, as in a statement
+                LambdaBody::Expr(b)
+                    if self.shallow(&ret) == Ty::Void
+                        && !matches!(b.kind, ExprKind::Ident(_) | ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Char(_) | ExprKind::Interp(_) | ExprKind::Binary(..) | ExprKind::Field(..)) =>
+                {
+                    self.check_stmts(&[Stmt { kind: StmtKind::Expr((**b).clone()), line: b.line, col: b.col }])
+                }
                 LambdaBody::Expr(b) => {
                     let te = self.check_expr(b, Some(&ret))?;
                     if self.shallow(&te.ty) == Ty::Void {

@@ -242,7 +242,10 @@ impl Checker {
         if safe {
             self.null_scalar_ok = true;
         }
-        let x = self.check_maybe_null(a);
+        let x = match &a.kind {
+            ExprKind::Call { callee, args } if matches!(&callee.kind, ExprKind::Ident(n) if n == "__try") => self.check_try_expr(&args[0].value, a, hint),
+            _ => self.check_maybe_null(a),
+        };
         self.null_scalar_ok = false;
         let x = x?;
         // `p?.score ?? 0`: the safe-navigation node's null branch becomes the default

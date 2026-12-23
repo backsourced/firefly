@@ -155,8 +155,8 @@ impl<T> List<T> {
         return Some(self[at])
     }
     /// The sum of a number of each value.
-    float sum_by(self, fn(T) -> float f) {
-        float s = 0.0
+    N sum_by<N extends Number>(self, fn(T) -> N f) {
+        N s = 0
         for x in self { s += f(x) }
         return s
     }
@@ -183,6 +183,12 @@ impl<K, V> Map<K, V> {
     Map<K, V> filter(self, fn(K, V) -> bool f) {
         Map<K, V> out = Map<K, V>()
         for k, v in self { if f(k, v) { out.set(k, v) } }
+        return out
+    }
+    /// A new map with the same entries.
+    Map<K, V> copy(self) {
+        Map<K, V> out = Map<K, V>()
+        for k, v in self { out.set(k, v) }
         return out
     }
     /// Adds the entries of another map; its values win.

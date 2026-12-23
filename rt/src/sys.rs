@@ -333,6 +333,12 @@ crate::rt_functions! { table_sys;
         use std::time::{SystemTime, UNIX_EPOCH};
         SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
     }
+    // Has the program been asked to end (Ctrl-C, SIGTERM)? From the first call on, such a request
+    // no longer ends it at once; a second one does.
+    fn firefly_stop_requested() -> i64 {
+        stop::watch();
+        stop::ASKED.load(std::sync::atomic::Ordering::SeqCst) as i64
+    }
     fn firefly_cpu_count() -> i64 {
         std::thread::available_parallelism().map(|n| n.get() as i64).unwrap_or(1)
     }
@@ -407,5 +413,63 @@ crate::rt_functions! { table_sys;
     }
     fn firefly_last_error() -> i64 {
         LAST_ERR.with(|e| mk_string(&e.borrow()))
+    }
+}
+
+/// Requests to end the program, for `stop_requested()`.
+mod stop {
+    use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+    use std::sync::Once;
+
+    pub static ASKED: AtomicBool = AtomicBool::new(false);
+    static WATCHING: Once = Once::new();
+
+    #[cfg(unix)]
+    extern "C" fn asked(sig: i32) {
+        if ASKED.swap(true, SeqCst) {
+            // the second time: as if nobody had been watching
+            unsafe {
+                libc::signal(sig, libc::SIG_DFL);
+                libc::raise(sig);
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    pub fn watch() {
+        WATCHING.call_once(|| unsafe {
+            for sig in [libc::SIGINT, libc::SIGTERM] {
+                // (a shell starts background programs with SIGINT ignored: leave that alone)
+                let mut old: libc::sigaction = std::mem::zeroed();
+                libc::sigaction(sig, std::ptr::null(), &mut old);
+                if old.sa_sigaction == libc::SIG_IGN {
+                    continue;
+                }
+                let mut new: libc::sigaction = std::mem::zeroed();
+                new.sa_sigaction = asked as extern "C" fn(i32) as usize;
+                new.sa_flags = libc::SA_RESTART;
+                libc::sigemptyset(&mut new.sa_mask);
+                libc::sigaction(sig, &new, std::ptr::null_mut());
+            }
+        });
+    }
+
+    #[cfg(windows)]
+    pub fn watch() {
+        extern "system" fn asked(_kind: u32) -> i32 {
+            // 0: go on to the usual handler, which ends the program
+            !ASKED.swap(true, SeqCst) as i32
+        }
+        extern "system" {
+            fn SetConsoleCtrlHandler(handler: extern "system" fn(u32) -> i32, add: i32) -> i32;
+        }
+        WATCHING.call_once(|| unsafe {
+            SetConsoleCtrlHandler(asked, 1);
+        });
+    }
+
+    #[cfg(not(any(unix, windows)))]
+    pub fn watch() {
+        WATCHING.call_once(|| {});
     }
 }

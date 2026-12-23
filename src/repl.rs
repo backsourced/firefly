@@ -135,7 +135,7 @@ fn chunks(src: &str) -> Vec<String> {
         if bal <= 0 && !cont && !cur.trim().is_empty() {
             out.push(std::mem::take(&mut cur));
         }
-        bal += crate::tools::scan_line(line, &mut blk).0;
+        bal += crate::tools::bracket_change(line, &mut blk);
         cur.push_str(line);
         cur.push('\n');
     }
@@ -326,7 +326,7 @@ pub fn repl() {
             break;
         }
         let mut blk = false;
-        let mut bal: i32 = crate::tools::scan_line(&input, &mut blk).0;
+        let mut bal: i32 = crate::tools::bracket_change(&input, &mut blk);
         while bal > 0 {
             print!("… ");
             let _ = std::io::stdout().flush();
@@ -334,7 +334,7 @@ pub fn repl() {
             if stdin.lock().read_line(&mut more).unwrap_or(0) == 0 {
                 break;
             }
-            bal += crate::tools::scan_line(&more, &mut blk).0;
+            bal += crate::tools::bracket_change(&more, &mut blk);
             input.push_str(&more);
         }
         let t = input.trim();

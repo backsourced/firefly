@@ -177,7 +177,7 @@ const RT_NUMERIC: &[&str] = &[
     "firefly_str_len", "firefly_str_byte_len", "firefly_str_byte_at", "firefly_str_starts_with", "firefly_str_ends_with", "firefly_str_eq", "firefly_str_cmp", "firefly_str_find", "firefly_str_byte_find", "firefly_str_code", "firefly_str_is_int",
     "firefly_str_to_int", "firefly_str_is_float", "firefly_map_len", "firefly_map_has", "firefly_map_find", "firefly_map_remove",
     "firefly_is_instance", "firefly_ipow", "firefly_heap_bytes", "firefly_args_count", "firefly_now_ms",
-    "firefly_unix_time_ms", "firefly_cpu_count", "firefly_thread_current", "firefly_write_file", "firefly_file_exists",
+    "firefly_unix_time_ms", "firefly_cpu_count", "firefly_stop_requested", "firefly_thread_current", "firefly_write_file", "firefly_file_exists",
     "firefly_sum_i", "firefly_dot_i", "firefly_load8",
 ];
 /// Raw-memory builtins: a function using them may keep pointers in `int` variables.

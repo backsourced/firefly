@@ -557,8 +557,13 @@ impl Checker {
     }
 
     /// `try f()`: `__try_value(() -> f())` or its variants for a nullable result and for none.
-    pub fn check_try_expr(&mut self, lambda: &Expr, e: &Expr) -> Result<TExpr> {
-        let f = self.check_expr(lambda, None)?;
+    pub fn check_try_expr(&mut self, lambda: &Expr, e: &Expr, hint: Option<&Ty>) -> Result<TExpr> {
+        if is_from_json(lambda) {
+            self.json_hint = hint.map(|h| self.nullable_inner(h).unwrap_or_else(|| h.clone()));
+        }
+        let f = self.check_expr(lambda, None);
+        self.json_hint = None;
+        let f = f?;
         let void = self.lambda_void;
         let Ty::Fn(_, r) = self.deep(&f.ty) else { return err(e.line, e.col, "`try` needs an expression") };
         let inner = self.is_throws_ty(&r).unwrap_or(Ty::Void);
@@ -660,4 +665,11 @@ impl Checker {
         let captures: Vec<TExpr> = ctx.captures.iter().map(|c| mk(TK::Var(c.outer_id), c.ty.clone(), line)).collect();
         Ok(mk(TK::MakeClosure { func: fidx, captures }, Ty::Fn(ptys, Box::new(ret)), line))
     }
+}
+
+/// Is this the lambda of `try from_json(x)`?
+fn is_from_json(lambda: &Expr) -> bool {
+    let ExprKind::Call { args, .. } = &lambda.kind else { return false };
+    let Some(ExprKind::Lambda { body: LambdaBody::Expr(b), .. }) = args.first().map(|a| &a.value.kind) else { return false };
+    matches!(&b.kind, ExprKind::Call { callee, .. } if matches!(&callee.kind, ExprKind::Ident(n) if n == "from_json"))
 }

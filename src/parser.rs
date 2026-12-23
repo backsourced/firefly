@@ -2,8 +2,8 @@
 //!
 //! Syntax notes (Java-flavoured, boilerplate stripped):
 //!  * no class / main wrapper: top-level statements are the program
-//!  * semicolons are optional; a binary operator, `(`, `[` or `?` that starts a
-//!    new line begins a new statement (a leading `.` continues a method chain)
+//!  * semicolons are optional; a line that starts with `.`, `&&`, `||`, `??`, `+`, `/`, `%`,
+//!    `==`, `!=`, `<=` or `>=` goes on with the line before; any other start is a new statement
 //!  * conditions need no parentheses: `if x < 3 { ... }`
 //!  * types come first: `int x = 1`, `List<int> xs`, `float area(Shape s) { }`
 //!  * `if`, `match` are expressions; blocks yield their last expression
@@ -1946,11 +1946,21 @@ impl Parser {
         )
     }
 
+    /// Does this line go on with the expression of the line before? It does when it starts with
+    /// an operator that no statement can start with.
+    fn goes_on(&self) -> bool {
+        match &self.peek().tok {
+            Tok::AndAnd | Tok::OrOr | Tok::Plus | Tok::Slash | Tok::Percent | Tok::EqEq | Tok::NotEq | Tok::Le | Tok::Ge => true,
+            Tok::Question => matches!(self.peek_at(1), Tok::Question),
+            _ => false,
+        }
+    }
+
     fn parse_binary(&mut self, min_prec: u8) -> Result<Expr> {
         let mut lhs = self.parse_unary()?;
         loop {
             let t = self.peek();
-            if t.nl_before {
+            if t.nl_before && !self.goes_on() {
                 break;
             }
             if let Tok::Ident(w) = &t.tok {

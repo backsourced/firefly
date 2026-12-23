@@ -24,6 +24,9 @@ app.upload("/form", req -> {
     return Response.text(out.join(", "))
 })
 app.post("/fields", req -> Response.text("{req.form()}"))
+app.get("/set/in", req -> Response.redirect("/set/show").set_cookie("who", "ada").set_cookie("deep", "1", "Path=/set").set_cookie("gone", "1", "Max-Age=0"))
+app.get("/set/show", req -> Response.text(req.header("cookie")))
+app.get("/show", req -> Response.text(req.header("cookie")))
 app.use_compression()
 int port = app.start(0)
 HttpClient api = HttpClient("http://127.0.0.1:{port}")
@@ -72,6 +75,21 @@ for where in ["/form", "/fields"] {
 }
 print(read_file(dir + "/part") == big + "\r\n--X")
 print(api.request("POST", "/form", form.slice(0, 5000), {"Content-Type": "multipart/form-data; boundary=XX"}).status)
+// cookies, kept as a browser does
+HttpClient browser = HttpClient("http://127.0.0.1:{port}").keep_cookies()
+print(browser.get("/set/in").body)
+print(browser.get("/show").body, browser.cookies.get("deep"), browser.stream("GET", "/set/show").read_chunk())
+print("without: " + api.get("/set/in").body)
+CookieStore jar = CookieStore()
+jar.set("https://shop.example.com/a/b", "x=1; Domain=example.com; Secure")
+jar.set("https://shop.example.com/a/b", "y=2; Expires=Wed, 21 Oct 2099 07:28:00 GMT")
+jar.set("https://shop.example.com/", "z=3; Expires=Wed, 21 Oct 2015 07:28:00 GMT")
+jar.set("https://shop.example.com/", "evil=1; Domain=other.com")
+jar.set("https://shop.example.com/", "all=1; Domain=com")
+for u in ["https://shop.example.com:8443/a/c?q", "https://shop.example.com/ab", "http://shop.example.com/a", "https://api.example.com/a", "https://badexample.com/"] {
+    print(u, "->", jar.header_for(u))
+}
+print(join_url("https://a.example/x/y?q=1", "../z"), join_url("https://a.example/x", "//b.example/c"))
 try { http_get("http://127.0.0.1:1/") } catch (IOError e) { print(e.message) }
 app.stop()
 delete_dir(dir, contents: true)

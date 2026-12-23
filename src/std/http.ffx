@@ -1214,12 +1214,18 @@ class Server {
     }
 
     /// Binds and serves forever (prints the address first).
+    /// Ctrl-C or SIGTERM ends it as `stop()` does, and the program goes on after this line.
     void listen(int port) {
         int p = 0
         try { p = bind(port) } catch (Exception e) { __uncaught(e, 0) }
         string scheme = if tls > 0 { "https" } else { "http" }
         print("Listening on {scheme}://localhost:{p}")
         flush()
+        // asked to end (Ctrl-C, a new version being installed): finish what was begun
+        go_light(() -> {
+            while !stopped && !stop_requested() { sleep_ms(200) }
+            stop()
+        })
         serve()
     }
     /// HTTPS: loads the certificate and key, then listens like `listen`.
@@ -1333,7 +1339,12 @@ class HttpClient {
     int retries
     /// Wait before the first new try; it doubles each time. A `Retry-After` of the service counts more.
     int retry_wait_ms
+    /// The cookies of `keep_cookies()`.
+    CookieStore cookies
+    bool __with_cookies
     HttpClient(string base = "") {
+        cookies = CookieStore()
+        __with_cookies = false
         this.base = base
         headers = Map<string, string>()
         timeout_ms = 30000
@@ -1341,6 +1352,9 @@ class HttpClient {
         retries = 0
         retry_wait_ms = 200
     }
+    /// Keeps the cookies that services set and sends them back, as a browser does: after a login
+    /// the next requests are logged in.
+    HttpClient keep_cookies() { __with_cookies = true; return this }
     /// `Authorization: Bearer <token>` with every request.
     HttpClient bearer(string token) { headers["Authorization"] = "Bearer " + token; return this }
     /// Name and password with every request.
@@ -1360,6 +1374,40 @@ class HttpClient {
         }
         return all
     }
+    // One request with redirects; `ask(method, url, headers, body, redirects)` makes a single one.
+    // With cookies the redirects are followed here, since each answer may set some.
+    List<string> __follow(string method, string address, Map<string, string> own, string body, fn(string, string, List<string>, string, int) -> List<string> ask, bool streamed) throws {
+        if !__with_cookies { return ask(method, address, __header_list(own), body, redirects) }
+        string m = method
+        string url = address
+        string sent = body
+        Map<string, string> hs = own
+        for i in 0..redirects + 1 {
+            Map<string, string> all = hs.copy()
+            string c = cookies.header_for(url)
+            // (cookies the program sends itself count)
+            if c != "" && !hs.keys().any(k -> k.to_lower() == "cookie") { all["Cookie"] = c }
+            List<string> got = ask(m, url, __header_list(all), sent, 0)
+            if got.len() == 0 { return got }
+            Response r = __http_answer_of(got)
+            for s in r.set_cookies { cookies.set(url, s) }
+            string to = r.header("location")
+            if redirects == 0 || to == "" || ![301, 302, 303, 307, 308].contains(r.status) { return got }
+            if streamed { __http_close(parse_int(r.body).unwrap_or(0)) }
+            string next = join_url(url, to)
+            if next == "" { throw IOError("{method} {url}: a redirect to '{to}' is not possible") }
+            if url.starts_with("https:") && !next.starts_with("https:") { throw IOError("{method} {url}: it redirects to an address that is not secure: {next}") }
+            bool elsewhere = __origin(url) != __origin(next)
+            bool as_get = r.status == 303 || (r.status <= 302 && m == "POST")
+            hs = hs.filter((k, v) -> {
+                string n = k.to_lower()
+                return !(elsewhere && ["authorization", "cookie", "host"].contains(n)) && !(as_get && n.starts_with("content-"))
+            })
+            if as_get { sent = ""; if m != "HEAD" { m = "GET" } }
+            url = next
+        }
+        throw IOError("{method} {address}: too many redirects")
+    }
     /// Any request. `own` headers replace the common ones of the same name.
     Response request(string method, string url, string body = "", Map<string, string> own = {}) throws {
         string m = method.to_upper()
@@ -1369,7 +1417,10 @@ class HttpClient {
         while true {
             int pause = wait
             try {
-                Response r = http_request(m, __address(url), hs, body, timeout_ms, redirects)
+                string to = __address(url)
+                List<string> got = __follow(m, to, hs, body, (a, u, h, b, n) -> __http_fetch(a, u, h, b, timeout_ms, n), false)
+                if got.len() == 0 { throw IOError("{m} {to}: {__net_error()}") }
+                Response r = __http_answer_of(got)
                 if tries == 0 || !(r.status == 429 || (r.status >= 502 && r.status <= 504)) { return r }
                 pause = parse_int(r.header("retry-after")).map(s -> s * 1000).unwrap_or(wait)
             } catch (IOError e) {
@@ -1397,7 +1448,7 @@ class HttpClient {
     /// A request whose answer you read piece by piece; close it when you are done:
     /// `using HttpStream s = api.stream("GET", "/export")`.
     HttpStream stream(string method, string url, string body = "", Map<string, string> own = {}) throws {
-        List<string> m = __http_stream(method, __address(url), __header_list(__with(own)), body, timeout_ms, redirects)
+        List<string> m = __follow(method, __address(url), __with(own), body, (a, u, h, b, n) -> __http_stream(a, u, h, b, timeout_ms, n), true)
         if m.len() == 0 { throw IOError("{method} {__address(url)}: {__net_error()}") }
         return HttpStream(__http_answer_of(m))
     }
@@ -1417,7 +1468,10 @@ class HttpClient {
     /// Sends a body that `next` gives piece by piece ("" at the end). `length` is its size, -1
     /// when you don't know it. Redirects are not followed.
     Response send(string method, string url, Map<string, string> own, int length, fn() -> string throws next) throws {
-        int h = __http_open(method, __address(url), __header_list(__with(own)), length, timeout_ms)
+        Map<string, string> hs = __with(own)
+        string c = if __with_cookies { cookies.header_for(__address(url)) } else { "" }
+        if c != "" && !hs.keys().any(k -> k.to_lower() == "cookie") { hs["Cookie"] = c }
+        int h = __http_open(method, __address(url), __header_list(hs), length, timeout_ms)
         if h == 0 { throw IOError("{method} {__address(url)}: {__net_error()}") }
         defer __http_close(h)
         string failed = ""
@@ -1430,8 +1484,115 @@ class HttpClient {
         List<string> m = __http_answer(h)
         if m.len() == 0 { throw IOError("{method} {__address(url)}: {if failed != "" { failed } else { __net_error() }}") }
         Response r = __http_answer_of(m)
+        if __with_cookies { for s in r.set_cookies { cookies.set(__address(url), s) } }
         r.body = __read_all(h)
         return r
+    }
+}
+
+// scheme://host:port
+string __origin(string url) { return Regex("^[a-z]+://[^/?]*").find(url.to_lower()).map(m -> m.text).unwrap_or("") }
+
+class __Cookie {
+    string name
+    string value
+    string domain
+    bool whole_domain
+    string path
+    bool secure
+    int until
+    __Cookie(string name, string value, string domain, string path) {
+        this.name = name
+        this.value = value
+        this.domain = domain
+        this.path = path
+        whole_domain = false
+        secure = false
+        until = 0
+    }
+    bool fits(string scheme, string host, string p) {
+        return (host == domain || (whole_domain && host.ends_with("." + domain)))
+            && (p == path || (p.starts_with(path) && (path.ends_with("/") || p.slice_from(path.len()).starts_with("/"))))
+            && (!secure || scheme == "https" || host == "localhost" || host.starts_with("127."))
+    }
+}
+
+/// The cookies a client keeps, for each service its own.
+class CookieStore {
+    List<__Cookie> __all
+    Mutex __lock
+    CookieStore() {
+        __all = []
+        __lock = Mutex.new()
+    }
+    /// The value of a cookie, "" when there is none.
+    string get(string name) {
+        string out = ""
+        with_lock(__lock, () -> { for c in __all { if c.name == name { out = c.value } } })
+        return out
+    }
+    void clear() { with_lock(__lock, () -> __all.clear()) }
+    int len() { return __all.len() }
+    // scheme, host, path
+    static List<string> __parts(string url) {
+        int i = url.find("://")
+        string rest = url.slice_from(i + 3).split("?")[0].split("#")[0]
+        int slash = rest.find("/")
+        string host = if slash < 0 { rest } else { rest.slice(0, slash) }
+        // the port doesn't count
+        if host.find(":") >= 0 && !host.ends_with("]") { host = host.slice(0, host.find_last(":")) }
+        return [url.slice(0, i).to_lower(), host.to_lower(), if slash < 0 { "/" } else { rest.slice_from(slash) }]
+    }
+    /// Takes in what a service at `url` said in `Set-Cookie`.
+    void set(string url, string line) {
+        List<string> at = __parts(url)
+        List<string> fields = line.split(";")
+        int eq = fields[0].find("=")
+        if eq <= 0 { return }
+        int last = at[2].find_last("/")
+        __Cookie c = __Cookie(fields[0].slice(0, eq).trim(), fields[0].slice_from(eq + 1).trim(), at[1], if last <= 0 { "/" } else { at[2].slice(0, last) })
+        bool aged = false
+        for f in fields.slice(1, fields.len()) {
+            int i = f.find("=")
+            string k = (if i < 0 { f } else { f.slice(0, i) }).trim().to_lower()
+            string v = if i < 0 { "" } else { f.slice_from(i + 1).trim() }
+            if k == "secure" { c.secure = true }
+            if k == "path" && v.starts_with("/") { c.path = v }
+            if k == "domain" && v != "" {
+                string d = (if v.starts_with(".") { v.slice_from(1) } else { v }).to_lower()
+                // a service can only speak for its own names, and not for all of "com"
+                if d != at[1] && !(at[1].ends_with("." + d) && d.contains(".")) { return }
+                c.domain = d
+                c.whole_domain = true
+            }
+            if k == "max-age" {
+                int secs = parse_int(v).unwrap_or(0)
+                c.until = if secs <= 0 { -1 } else { unix_time_ms() + min(secs, 100000000000) * 1000 }
+                aged = true
+            }
+            if k == "expires" && !aged {
+                DateTime? t = try DateTime.parse_as(v.slice_from(v.find(",") + 1).replace("-", " ").replace("GMT", "").trim(), "DD MMM YYYY HH:mm:ss")
+                if t != null { c.until = max(t.unix_ms, 1) }
+            }
+        }
+        if c.secure && at[0] != "https" && at[1] != "localhost" && !at[1].starts_with("127.") { return }
+        with_lock(__lock, () -> {
+            __all = __all.filter(o -> !(o.name == c.name && o.domain == c.domain && o.path == c.path))
+            if c.until == 0 || c.until > unix_time_ms() { __all.push(c) }
+        })
+    }
+    /// The `Cookie` header for a request to `url`, "" for none.
+    string header_for(string url) {
+        List<string> at = __parts(url)
+        List<string> out = []
+        with_lock(__lock, () -> {
+            int now = unix_time_ms()
+            // the closest path first
+            List<__Cookie> fit = __all.filter(c -> (c.until == 0 || c.until > now) && c.fits(at[0], at[1], at[2]))
+            fit.sort_by_key(c -> 0 - c.path.len())
+            for c in fit { out.push(c.name + "=" + c.value) }
+        })
+        return out.join("; ")
     }
 }
 

@@ -497,7 +497,7 @@ pub fn load_raw(
                 load_std(&parts, &mut wanted, &mut std_items, &mut units).map_err(|e| fail(&sources, e))?;
                 let mut sub = parse_file(&src, id, &mut units).map_err(|e| fail(&sources, e))?;
                 if let Some(s) = sub.main.first() {
-                    let e = error::FireflyError::new(s.line, s.col, "imported files may only contain definitions, not top-level statements");
+                    let e = error::FireflyError::new(s.line, s.col, "an imported file may only contain definitions: make this a `const`, a static field of a class, or part of a function");
                     return Err((vec![e], sources.clone()));
                 }
                 keep_blocks(&mut sub.items, blocks == Blocks::Check);

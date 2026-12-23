@@ -100,6 +100,9 @@ impl Checker {
             StmtKind::Assign { target, op, value } => self.check_assign(target, *op, value, s, out)?,
             StmtKind::Expr(e) => {
                 let te = self.check_expr_w(e, &Want::Discard)?;
+                if te.ty != Ty::Void && matches!(e.kind, ExprKind::Unary(UnOp::Neg, _)) {
+                    return err(e.line, e.col, "nothing is done with this value; to go on with the line before, write the `-` at its end");
+                }
                 out.push(TStmt::Expr(te));
             }
             StmtKind::While { cond, body } => {

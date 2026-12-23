@@ -1,0 +1,81 @@
+// Everything that talks to the database.
+
+data class Link { string code, string url, int clicks }
+
+class Store {
+    private Db db
+    private static string nobody = hash_password(random_token())
+
+    Store(string address) throws {
+        db = Db.open(address)
+        db.migrate([
+            "CREATE TABLE users (name VARCHAR(40) PRIMARY KEY, password VARCHAR(200) NOT NULL)",
+            "CREATE TABLE links (code VARCHAR(40) PRIMARY KEY, owner VARCHAR(40) NOT NULL, url VARCHAR(2000) NOT NULL, " +
+            "clicks BIGINT NOT NULL, created BIGINT NOT NULL, FOREIGN KEY (owner) REFERENCES users (name))",
+            "CREATE INDEX links_of_owner ON links (owner, created)"
+        ])
+    }
+
+    void close() { db.close() }
+
+    // ---- accounts
+
+    /// A new account. A ValueError says what is wrong with the name or the password.
+    void sign_up(string name, string password) throws {
+        if !Regex(r"[a-z0-9_]{3,40}").matches_all(name) { throw ValueError("a name has 3 to 40 small letters and digits") }
+        if password.len() < 10 { throw ValueError("a password needs at least 10 characters") }
+        try {
+            db.exec("INSERT INTO users (name, password) VALUES (?, ?)", [name, hash_password(password)])
+        } catch (DbError e) {
+            if e.kind == "unique" { throw ValueError("this name is taken") }
+            throw e
+        }
+    }
+
+    bool may_enter(string name, string password) throws {
+        Row? user = db.query_one("SELECT password FROM users WHERE name = ?", [name])
+        // an unknown name takes as long as a wrong password, so nobody can find out names
+        string stored = user?.get_string("password") ?? nobody
+        return verify_password(password, stored) && user != null
+    }
+
+    // ---- links
+
+    Link add(string owner, string url, string code = "") throws {
+        if !Regex(r"https?://[^\s]+").matches_all(url) || url.len() > 2000 { throw ValueError("write an address that starts with http:// or https://") }
+        if code != "" && !Regex(r"[A-Za-z0-9_-]{1,40}").matches_all(code) { throw ValueError("a short name has letters, digits, - and _") }
+        if ["api", "login", "logout", "signup", "links", "health"].contains(code) { throw ValueError("'{code}' is used by this site") }
+        for i in 0..5 {
+            string c = if code == "" { short_code() } else { code }
+            try {
+                db.exec("INSERT INTO links (code, owner, url, clicks, created) VALUES (?, ?, ?, 0, ?)", [c, owner, url, unix_time_ms()])
+                return Link(c, url, 0)
+            } catch (DbError e) {
+                if e.kind != "unique" { throw e }
+                if code != "" { throw ValueError("'{code}' is taken") }
+            }
+        }
+        throw StateError("no free short name found")
+    }
+
+    List<Link> links_of(string owner) throws {
+        return db.select("SELECT code, url, clicks FROM links WHERE owner = ? ORDER BY created DESC, code", [owner])
+    }
+
+    bool remove(string owner, string code) throws {
+        return db.exec("DELETE FROM links WHERE owner = ? AND code = ?", [owner, code]) > 0
+    }
+
+    /// The address behind a short name, counted as one click.
+    string? follow(string code) throws {
+        Link? link = db.select_one("SELECT code, url, clicks FROM links WHERE code = ?", [code])
+        if link == null { return null }
+        db.exec("UPDATE links SET clicks = clicks + 1 WHERE code = ?", [code])
+        return link.url
+    }
+}
+
+string short_code() {
+    string letters = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    return range(0, 7).map(i -> letters[secure_random_int(0, letters.len())]).join("")
+}

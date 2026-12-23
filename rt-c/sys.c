@@ -345,6 +345,7 @@ i64 firefly_unix_time_ms(void) {
     return (i64)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 i64 firefly_cpu_count(void) { return 1; }
+i64 firefly_stop_requested(void) { return 0; }
 
 #ifdef __wasm__ /* native targets: rt-c/native.c */
 /* ------------------------------------------------------------ args / env */

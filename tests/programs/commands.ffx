@@ -1,0 +1,10 @@
+// a program with commands
+ArgParser p = ArgParser("notes", "Keep notes")
+p.option("file", "f", "notes.db", "where the notes are")
+p.command("add", "write a note").positional("text", "the note").option("tag", "t", "", "a word to find it by")
+p.command("list", "show notes").option("max", "n", "10", "how many").flag("all", "a", "every one")
+for line in ["-f x add hello -t a", "list -n 5 -a", "list"] {
+    Args a = p.parse(line.split(" "))
+    print(a.command, a.get("file"), a.get("text"), a.get("tag"), a.get_int("max"), a.flag("all"))
+}
+print(p.usage())

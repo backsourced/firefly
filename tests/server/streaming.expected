@@ -23,4 +23,13 @@ title=Hello, doc: a.txt text/x 6400005, empty=
 {"title": "Hello", "doc": "a.txt", "empty": ""}
 true
 400
+deep=1; who=ada
+who=ada 1 deep=1; who=ada
+without: 
+https://shop.example.com:8443/a/c?q -> x=1; y=2
+https://shop.example.com/ab -> 
+http://shop.example.com/a -> y=2
+https://api.example.com/a -> x=1
+https://badexample.com/ -> 
+https://a.example/z https://b.example/c
 GET http://127.0.0.1:1/: cannot connect to 127.0.0.1:1: connection refused

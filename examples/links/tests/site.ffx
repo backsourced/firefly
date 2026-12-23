@@ -1,0 +1,86 @@
+import site.*
+import store.*
+
+/// Uses the site like a browser does: keeps cookies and sends the form token.
+class Visitor {
+    HttpClient http
+    Visitor(int port) {
+        http = HttpClient("http://127.0.0.1:{port}").keep_cookies()
+        http.redirects = 0
+    }
+    string token() throws { return http.get("/").body.split("name=\"_csrf\" value=\"")[1].split("\"")[0] }
+    /// Fills in a form; gives back where the site sends the visitor.
+    string post(string path, Map<string, string> form) throws {
+        form["_csrf"] = token()
+        return url_decode(http.post_form(path, form).header("location"))
+    }
+}
+
+Store store = Store(":memory:")
+Server app = make_site(store, "a secret for the tests only")
+int port = app.start(0)
+after { store.remove("ada", "docs") }
+
+Visitor member(string name) throws {
+    Visitor v = Visitor(port)
+    if v.post("/signup", {"name": name, "password": "correct horse"}) != "/" {
+        assert_eq(v.post("/login", {"name": name, "password": "correct horse"}), "/")
+    }
+    return v
+}
+
+test "a link leads to its address and counts clicks" {
+    Visitor ada = member("ada")
+    ada.post("/links", {"url": "https://example.com/docs", "code": "docs"})
+    Response r = Visitor(port).http.get("/docs")
+    assert_eq(r.status, 302)
+    assert_eq(r.header("location"), "https://example.com/docs")
+    assert_contains(ada.http.get("/").body, "1 click<")
+}
+
+test "names and addresses are checked" {
+    Visitor ada = member("ada")
+    assert_contains(ada.post("/links", {"url": "javascript:alert(1)"}), "problem=")
+    ada.post("/links", {"url": "https://a.example", "code": "docs"})
+    assert_contains(ada.post("/links", {"url": "https://b.example", "code": "docs"}), "'docs' is taken")
+    assert_contains(ada.post("/links", {"url": "https://b.example", "code": "api"}), "used by this site")
+}
+
+test "only the owner can delete a link" {
+    Visitor ada = member("ada")
+    Visitor bob = member("bob")
+    ada.post("/links", {"url": "https://a.example", "code": "docs"})
+    bob.post("/links/docs/delete", {})
+    assert_eq(bob.http.get("/docs").status, 302)
+    ada.post("/links/docs/delete", {})
+    assert_eq(bob.http.get("/docs").status, 404)
+}
+
+test "accounts" {
+    Visitor eve = Visitor(port)
+    member("ada")
+    assert_contains(eve.post("/login", {"name": "ada", "password": "guess guess"}), "wrong")
+    assert_contains(eve.post("/login", {"name": "nobody", "password": "guess guess"}), "wrong")
+    assert_contains(eve.post("/signup", {"name": "ada", "password": "correct horse"}), "taken")
+    assert_contains(eve.post("/signup", {"name": "eve", "password": "short"}), "problem=")
+    assert_eq(eve.http.get("/api/links").status, 401)
+}
+
+test "the JSON API" {
+    Visitor ada = member("ada")
+    Map<string, string> own = {"X-CSRF-Token": ada.token()}
+    Response made = ada.http.request("POST", "/api/links", "\{\"url\": \"https://example.com\"}", own)
+    assert_eq(made.status, 201)
+    Link link = from_json(made.body)
+    assert_eq(link.code.len(), 7)
+    List<Link> all = from_json(ada.http.get("/api/links").body)
+    assert(all.any(l -> l.code == link.code))
+    assert_eq(ada.http.request("POST", "/api/links", "\{}", own).status, 400)
+    assert_eq(ada.http.request("POST", "/api/links", "\{\"url\": \"x\"}", own).status, 422)
+}
+
+test "what people type is shown as text" {
+    Visitor ada = member("ada")
+    ada.post("/links", {"url": "https://example.com/<script>", "code": "docs"})
+    assert(!ada.http.get("/").body.contains("<script>"))
+}

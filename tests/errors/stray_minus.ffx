@@ -1,0 +1,5 @@
+// error: to go on with the line before, write the `-` at its end
+int a = 5
+int b = a
+    - 2
+print(b)

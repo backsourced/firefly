@@ -250,6 +250,8 @@ pub struct Checker {
     pub uses_asm: bool,
     /// the `?.` being checked is the left side of `??`, so it may yield a non-reference type
     pub null_scalar_ok: bool,
+    /// what `try from_json(x)` is to become, from where it stands
+    pub json_hint: Option<Ty>,
     /// the `?.m()` being checked is a statement: its result is discarded
     pub null_discard: bool,
     /// generic instantiations whose bounds were checked (see bounds.rs)
@@ -318,6 +320,7 @@ impl Checker {
             method_variants: HashMap::new(),
             uses_asm: false,
             null_scalar_ok: false,
+            json_hint: None,
             null_discard: false,
             bounds_done: HashSet::new(),
         };

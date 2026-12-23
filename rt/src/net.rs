@@ -963,6 +963,9 @@ crate::rt_functions! { table_net;
             c.finish();
         }
     }
+    fn firefly_join_url(base: i64, to: i64) -> i64 {
+        mk_string(&join_url(&text(base), &text(to)).unwrap_or_default())
+    }
     fn firefly_http_date() -> i64 {
         let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
         mk_string(&http_date(secs))

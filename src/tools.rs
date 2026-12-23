@@ -4,11 +4,16 @@ use std::path::Path;
 
 // ------------------------------------------------------------------ fmt
 
-/// Net bracket change of a line, ignoring strings, char literals and comments, plus whether
-/// the line starts with a closing bracket.
-pub(crate) fn scan_line(line: &str, in_block: &mut bool) -> (i32, bool) {
+/// Net bracket change of a line.
+pub(crate) fn bracket_change(line: &str, in_block: &mut bool) -> i32 {
+    scan_line(line, in_block).0.iter().map(|&open| if open { 1 } else { -1 }).sum()
+}
+
+/// The brackets of a line in order (true: it opens), ignoring strings, char literals and
+/// comments, and how many closing ones the line starts with.
+fn scan_line(line: &str, in_block: &mut bool) -> (Vec<bool>, usize) {
     let cs: Vec<char> = line.chars().collect();
-    let (mut i, mut delta, mut leading_close) = (0, 0i32, false);
+    let (mut i, mut brackets, mut leading) = (0, Vec::new(), 0);
     let mut seen_code = false;
     while i < cs.len() {
         let c = cs[i];
@@ -30,13 +35,8 @@ pub(crate) fn scan_line(line: &str, in_block: &mut bool) -> (i32, bool) {
             }
             '"' => {
                 seen_code = true;
-                i += 1;
-                while i < cs.len() && cs[i] != '"' {
-                    if cs[i] == '\\' {
-                        i += 1;
-                    }
-                    i += 1;
-                }
+                i = string_end(&cs, i).unwrap_or(cs.len());
+                continue;
             }
             '\'' => {
                 seen_code = true;
@@ -47,22 +47,88 @@ pub(crate) fn scan_line(line: &str, in_block: &mut bool) -> (i32, bool) {
                 i += 2;
             }
             '{' | '(' | '[' => {
-                delta += 1;
+                brackets.push(true);
                 seen_code = true;
             }
             '}' | ')' | ']' => {
-                if !seen_code {
-                    leading_close = true;
-                }
-                delta -= 1;
-                seen_code = true;
+                leading += !seen_code as usize;
+                brackets.push(false);
             }
             c if c.is_whitespace() => {}
             _ => seen_code = true,
         }
         i += 1;
     }
-    (delta, leading_close)
+    (brackets, leading)
+}
+
+/// Where the string that starts with the quote at `i` ends (the place after its last character);
+/// None if that is on a later line.
+fn string_end(cs: &[char], i: usize) -> Option<usize> {
+    let word = |k: usize| k > 0 && (cs[k - 1].is_alphanumeric() || cs[k - 1] == '_');
+    // r"..." and r#"..."#
+    if i > 1 && cs[i - 1] == '#' && cs[i - 2] == 'r' && !word(i - 2) {
+        return (i + 1..cs.len().saturating_sub(1)).find(|&k| cs[k] == '"' && cs[k + 1] == '#').map(|k| k + 2);
+    }
+    if i > 0 && cs[i - 1] == 'r' && !word(i - 1) {
+        return (i + 1..cs.len()).find(|&k| cs[k] == '"').map(|k| k + 1);
+    }
+    let mut k = i + 1;
+    while k < cs.len() {
+        match cs[k] {
+            '"' => return Some(k + 1),
+            '\\' => k += 1,
+            // the code in "{...}" can have strings of its own
+            '{' => {
+                let mut open = 0;
+                while k < cs.len() {
+                    match cs[k] {
+                        '{' => open += 1,
+                        '}' => open -= 1,
+                        '"' => {
+                            k = string_end(cs, k)?;
+                            continue;
+                        }
+                        '\'' => {
+                            let from = k + if cs.get(k + 1) == Some(&'\\') { 3 } else { 2 };
+                            if let Some(n) = (from..cs.len().min(from + 10)).find(|&n| cs[n] == '\'') {
+                                k = n;
+                            }
+                        }
+                        _ => {}
+                    }
+                    if open == 0 {
+                        break;
+                    }
+                    k += 1;
+                }
+            }
+            _ => {}
+        }
+        k += 1;
+    }
+    None
+}
+
+/// Where a string that goes on in the next line starts in this one (`r#"` only).
+fn open_string(t: &str) -> Option<usize> {
+    let cs: Vec<char> = t.chars().collect();
+    let mut i = 0;
+    while i < cs.len() {
+        match cs[i] {
+            '/' if cs.get(i + 1) == Some(&'/') => return None,
+            '/' if cs.get(i + 1) == Some(&'*') => i = (i + 2..cs.len()).find(|&k| cs[k] == '/' && cs[k - 1] == '*' && k > i + 2)?,
+            '\'' => i += if cs.get(i + 1) == Some(&'\\') { 3 } else { 2 },
+            '"' => match string_end(&cs, i) {
+                Some(e) => i = e - 1,
+                None if i > 1 && cs[i - 1] == '#' && cs[i - 2] == 'r' => return Some(cs[..i - 2].iter().map(|c| c.len_utf8()).sum()),
+                None => return None,
+            },
+            _ => {}
+        }
+        i += 1;
+    }
+    None
 }
 
 /// Normalize spacing inside one line of code: single spaces, a space after commas, spaces
@@ -111,7 +177,17 @@ pub fn space_line(line: &str) -> String {
             out.extend(&cs[start..i]);
             continue;
         }
-        if c == '"' || c == '\'' {
+        if c == '"' {
+            if pend && !out.is_empty() && !out.ends_with(' ') && !out.ends_with('(') && !out.ends_with('[') {
+                out.push(' ');
+            }
+            pend = false;
+            let end = string_end(&cs, i).unwrap_or(cs.len());
+            out.extend(&cs[i..end]);
+            i = end;
+            continue;
+        }
+        if c == '\'' {
             if pend && !out.is_empty() && !out.ends_with(' ') && !out.ends_with('(') && !out.ends_with('[') {
                 out.push(' ');
             }
@@ -201,12 +277,79 @@ pub fn space_line(line: &str) -> String {
     out
 }
 
+/// The brackets that a line left open: how many, and how far in that puts what follows.
+struct Opened {
+    count: usize,
+    steps: usize,
+    /// its first line goes on with what stands before it: `add(el("p")` and then `.text(...)`
+    chain: Option<bool>,
+}
+
+/// Indentation goes by lines: what a line leaves open moves the following lines in by one step,
+/// however many brackets that are, so `f(() -> {` ... `})` looks as people write it.
+#[derive(Default)]
+struct Indent {
+    open: Vec<Opened>,
+}
+
+impl Indent {
+    fn steps(&self) -> usize {
+        self.open.iter().map(|o| o.steps).sum()
+    }
+
+    fn close(&mut self) -> Option<Opened> {
+        let last = self.open.last_mut()?;
+        last.count -= 1;
+        if last.count == 0 {
+            return self.open.pop();
+        }
+        None
+    }
+
+    /// Takes in the brackets of a line; the ones it leaves open count `steps`.
+    fn take(&mut self, brackets: &[bool], steps: usize) {
+        let mut own = 0;
+        for &open in brackets {
+            match open {
+                true => own += 1,
+                false if own > 0 => own -= 1,
+                false => drop(self.close()),
+            }
+        }
+        if own > 0 {
+            self.open.push(Opened { count: own, steps, chain: None });
+        }
+    }
+}
+
+/// Does this line go on with the expression of the line before?
+fn goes_on(t: &str) -> bool {
+    (t.starts_with('.') && !t.starts_with("..")) || ["&&", "||", "??", "+ ", "/ ", "% ", "== ", "!= ", "<= ", ">= "].iter().any(|o| t.starts_with(o))
+}
+
 pub fn format_source(src: &str) -> String {
     let mut out = String::new();
-    let mut depth: i32 = 0;
+    let mut indent = Indent::default();
     let mut in_block = false;
     let mut blank = 0;
+    // inside r#"..."#, and the brackets opened before it
+    let mut in_string = false;
+    let mut held = Vec::new();
     for raw in src.lines() {
+        if in_string {
+            // the text of r#"..."# stays as it is
+            out.push_str(raw);
+            out.push('\n');
+            if let Some(e) = raw.find("\"#") {
+                let rest = &raw[e + 2..];
+                in_string = open_string(rest).is_some();
+                held.extend(scan_line(rest, &mut in_block).0);
+                if !in_string {
+                    indent.take(&std::mem::take(&mut held), 1);
+                }
+            }
+            continue;
+        }
         let line = raw.trim_end();
         let t = line.trim_start();
         if t.is_empty() {
@@ -218,12 +361,21 @@ pub fn format_source(src: &str) -> String {
         }
         blank = 0;
         let was_block = in_block;
-        let (delta, lead) = scan_line(t, &mut in_block);
-        // Level-based indentation: a line that opens more brackets than it closes indents the
-        // next line by exactly one step (never more, even if it opens several), and a line that
-        // starts with a closer dedents itself by one. This matches hand-written style for things
-        // like `f(() -> { ... })` where one physical line opens two brackets.
-        let ind = if lead { depth - 1 } else { depth }.max(0) as usize;
+        let (brackets, leading) = scan_line(t, &mut in_block);
+        // the line that closes `.map(x -> {` stands where that one does
+        let mut back = 0;
+        for _ in 0..leading {
+            back = indent.close().map_or(0, |o| o.steps - 1);
+        }
+        // A line that goes on with the one before (`.map(...)`, `&& b`) stands one step further
+        // in, and so does what its brackets hold; but not the block of an `if` over several lines.
+        let goes_on = !was_block && goes_on(t);
+        let within = leading == 0 && indent.open.last_mut().is_some_and(|o| *o.chain.get_or_insert(goes_on));
+        let further = (goes_on && !within) as usize;
+        let ind = indent.steps() + back + further;
+        let brackets = &brackets[leading..];
+        let block = t.ends_with('{') && !t.ends_with("-> {") && !t.starts_with('.');
+        let steps = 1 + if block { 0 } else { further };
         if was_block {
             // inside /* ... */: keep the author's alignment relative to the opening line
             out.push_str(&" ".repeat(ind * 4));
@@ -231,10 +383,25 @@ pub fn format_source(src: &str) -> String {
             out.push_str(t);
         } else {
             out.push_str(&" ".repeat(ind * 4));
-            out.push_str(&space_line(t));
+            match open_string(t) {
+                Some(at) => {
+                    let code = space_line(&t[..at]);
+                    out.push_str(&code);
+                    if t[..at].ends_with(' ') {
+                        out.push(' ');
+                    }
+                    out.push_str(&raw.trim_start()[at..]);
+                    in_string = true;
+                }
+                None => out.push_str(&space_line(t)),
+            }
         }
         out.push('\n');
-        depth = (depth + delta.signum()).max(0);
+        if in_string {
+            held = brackets.to_vec();
+            continue;
+        }
+        indent.take(brackets, steps);
     }
     while out.ends_with("\n\n") {
         out.pop();
@@ -493,5 +660,16 @@ pub fn debug(args: &[String]) -> std::process::ExitCode {
             eprintln!("could not start the debugger: {e}");
             ExitCode::from(1)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn formatting_keeps_strings_and_indents_long_lines() {
+        let src = "use(r#\"\n  keep  this,that  \n\"#,()->{\nprint(\"{f(\"a,b\")}\",2)\n})\nint x=a\n+ b\nlist\n.map(x->{\nreturn x\n})\n.sum(g(h(1,\n2)))\nadd(el(1)\n.a(1)\n.b(2)\n)\nif a\n&& b {\nc()\n}\n.len()\nprint(1)\n";
+        let want = "use(r#\"\n  keep  this,that  \n\"#,()->{\n    print(\"{f(\"a,b\")}\", 2)\n})\nint x = a\n    + b\nlist\n    .map(x -> {\n        return x\n    })\n    .sum(g(h(1,\n        2)))\nadd(el(1)\n    .a(1)\n    .b(2)\n)\nif a\n    && b {\n    c()\n}\n    .len()\nprint(1)\n";
+        assert_eq!(super::format_source(src), want);
+        assert_eq!(super::format_source(want), want);
     }
 }
