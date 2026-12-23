@@ -766,7 +766,9 @@ class Server {
     int session_max_age
     /// Mark cookies `Secure` even without TLS here (e.g. behind an HTTPS proxy).
     bool cookie_secure
+    int __proxies
     Server() {
+        __proxies = 0
         routes = List<__Route>()
         ws_routes = List<__WsRoute>()
         static_prefixes = List<string>()
@@ -1017,6 +1019,7 @@ class Server {
         int conn = parse_int(e[1]).unwrap_or(0)
         Request req = __http_request_at(e, 3, e[2])
         req.secure = e[0] == "S" || e[0] == "s"
+        if __proxies > 0 { __from_proxy(req) }
         bool streamed = e[0] == "r" || e[0] == "s"
         if streamed {
             req.__source = Some(() -> {
@@ -1165,6 +1168,23 @@ class Server {
             if want == "" || !constant_time_eq(got, want) { return Some(Response.error(403, "invalid or missing CSRF token")) }
             return None
         })
+    }
+
+    /// Say this when all requests come through a proxy such as nginx or Caddy: `req.ip()` and
+    /// `req.secure` are then what the proxy tells in `X-Forwarded-For` and `X-Forwarded-Proto`,
+    /// not the proxy itself. Only then: whoever reaches the server directly could write anything
+    /// there. `proxies` is how many stand in a row.
+    void behind_proxy(int proxies = 1) { __proxies = max(proxies, 0) }
+    void __from_proxy(Request req) {
+        List<string> way = req.header("x-forwarded-for").split(",")
+        if way.len() >= __proxies {
+            // each proxy adds an address at the end; what stands before is the client's word
+            string ip = way[way.len() - __proxies].trim()
+            if ip != "" { req.remote = (if ip.contains(":") && !ip.starts_with("[") { "[{ip}]" } else { ip }) + ":0" }
+        }
+        List<string> protos = req.header("x-forwarded-proto").split(",")
+        string proto = protos[protos.len() - 1].trim().to_lower()
+        if proto != "" { req.secure = proto == "https" }
     }
 
     /// At most `limit` requests per `window_ms` from one client IP (token bucket); others get

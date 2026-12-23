@@ -60,6 +60,7 @@ usage: firefly <command> [options]
 
 running
   run [file] [args...]      compile in memory (JIT) and run; without a file, runs the project's main
+  run -e 'code' [args...]   run a line of code
         --target wasm           build for WebAssembly and run it under Node.js
   <file.ffx|.ffb> ...       same as `run` (.ffx = source, .ffb = bundle)
   repl                      interactive session
@@ -361,6 +362,14 @@ fn main() -> ExitCode {
                 crate::debuginfo::TRACE.store(false, std::sync::atomic::Ordering::Relaxed);
             }
             let rest = if no_trace { &rest[1..] } else { rest };
+            // `firefly run -e 'print(1 + 2)' [args]`
+            if rest.first().is_some_and(|a| a == "-e") {
+                let Some(code) = rest.get(1) else { return fail("usage: firefly run -e 'print(1 + 2)' [arguments]".to_string()) };
+                return match driver::compile_line(code).and_then(|p| driver::run_program(&p, rest[2..].to_vec()).map_err(|e| format!("error: {e}"))) {
+                    Ok(code) => ExitCode::from(code as u8),
+                    Err(e) => fail(e),
+                };
+            }
             match entry(rest.first()) {
                 Ok(p) => run_file(&p, if rest.is_empty() { vec![] } else { rest[1..].to_vec() }, timing),
                 Err(e) => fail(e),

@@ -75,6 +75,15 @@ for where in ["/form", "/fields"] {
 }
 print(read_file(dir + "/part") == big + "\r\n--X")
 print(api.request("POST", "/form", form.slice(0, 5000), {"Content-Type": "multipart/form-data; boundary=XX"}).status)
+// behind a proxy the client's address is the last one, or the one before the other proxies
+app.get("/who", req -> Response.text("{req.ip() == "127.0.0.1"} {if req.ip() == "127.0.0.1" { "" } else { req.ip() }} {req.secure}"))
+Map<string, string> told = {"X-Forwarded-For": "1.1.1.1, 2.2.2.2,2001:db8::1", "X-Forwarded-Proto": "https"}
+print(api.request("GET", "/who", "", told).body)
+app.behind_proxy()
+print(api.request("GET", "/who", "", told).body, "|", api.request("GET", "/who").body)
+app.behind_proxy(2)
+print(api.request("GET", "/who", "", told).body, "|", api.request("GET", "/who", "", {"X-Forwarded-For": "6.6.6.6"}).body)
+app.behind_proxy(0)
 // cookies, kept as a browser does
 HttpClient browser = HttpClient("http://127.0.0.1:{port}").keep_cookies()
 print(browser.get("/set/in").body)

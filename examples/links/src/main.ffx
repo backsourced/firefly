@@ -4,6 +4,7 @@
 //   DATABASE_URL     links.db (a file), postgres://..., or mysql://...
 //   SESSION_SECRET   any long random text; changing it logs everybody out
 //   PORT             8080
+//   BEHIND_PROXY     1 when nginx, Caddy or a cloud service stands in front
 
 import site.*
 import store.*
@@ -18,6 +19,7 @@ if secret == "" {
 Store store = Store(or_else("DATABASE_URL", "links.db"))
 Server app = make_site(store, secret)
 app.log_requests(true)
+if env("BEHIND_PROXY") == "1" { app.behind_proxy() }
 app.listen(or_else("PORT", "8080").to_int())      // until Ctrl-C or SIGTERM
 store.close()
 Log.info("stopped")

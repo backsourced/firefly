@@ -128,7 +128,33 @@ else
   bad "streaming"; diff <(echo "$r") tests/server/streaming.expected; cat $OUT/err
 fi
 
-# 8. HTTP/2: with curl, and with h2spec (https://github.com/summerwind/h2spec) when H2SPEC names it
+# 8. a whole service: its own tests, then a built program that is asked to stop during a request
+if r=$(cd examples/links && timeout 120 $FIREFLY test 2>&1); then ok "examples/links: its tests"; else bad "examples/links: $r"; fi
+cat >$OUT/stop.ffx <<'E'
+Server app = Server()
+app.get("/", req -> Response.text("up"))
+app.get("/slow", req -> { sleep_ms(1500); return Response.text("slow done") })
+at_exit(() -> print("cleaned up"))
+app.listen(env("PORT").to_int())
+print("after listen")
+E
+case "$(uname)" in
+  MINGW*|MSYS*) echo "skip SIGTERM: Windows has none";;
+  *)
+    PORT=$(free_port)
+    $FIREFLY build $OUT/stop.ffx -o $OUT/stop >/dev/null
+    PORT=$PORT $OUT/stop >$OUT/stop.log 2>&1 & SPID=$!; PIDS+=($SPID)
+    wait_http "http://127.0.0.1:$PORT/" || bad "stop.ffx did not start"
+    curl -s http://127.0.0.1:$PORT/slow >$OUT/slow2.txt & CP=$!
+    sleep 0.4; kill -TERM $SPID; wait $CP; wait $SPID; st=$?
+    if [ $st = 0 ] && [ "$(cat $OUT/slow2.txt)" = "slow done" ] && [ "$(tail -n +2 $OUT/stop.log)" = "$(printf 'after listen\ncleaned up')" ]; then
+      ok "SIGTERM: the open request is answered, then the program ends normally"
+    else
+      bad "SIGTERM: status $st, $(cat $OUT/slow2.txt $OUT/stop.log)"
+    fi;;
+esac
+
+# 9. HTTP/2: with curl, and with h2spec (https://github.com/summerwind/h2spec) when H2SPEC names it
 if curl --version | grep -q HTTP2; then
   PORT=$(free_port); mkdir -p $OUT/h2; head -c 3000000 /dev/urandom >$OUT/h2/in
   (cd $OUT/h2 && PORT=$PORT exec $FIREFLY run $ROOT/tests/server/http2.ffx >$OUT/h2.log 2>&1) & PIDS+=($!)

@@ -1,0 +1,22 @@
+# /etc/systemd/system/links.service
+[Unit]
+Description=Links
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/links
+# SESSION_SECRET=... and DATABASE_URL=..., readable by root only
+EnvironmentFile=/etc/links.env
+DynamicUser=yes
+StateDirectory=links
+WorkingDirectory=/var/lib/links
+Restart=on-failure
+# asked to stop, the program finishes open requests first
+TimeoutStopSec=30
+ProtectSystem=strict
+ProtectHome=yes
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -687,6 +687,11 @@ pub fn compile_file(path: &Path) -> Result<hir::Program, String> {
     compile(&key, src, &fs)
 }
 
+/// Code given on the command line; it may import the files of this folder or project.
+pub fn compile_line(code: &str) -> Result<hir::Program, String> {
+    compile("command line", code.to_string(), &DiskSource { search: crate::project::search_dirs(&Path::new(".").join("line.ffx")) })
+}
+
 pub fn load_file(path: &Path) -> Result<Loaded, String> {
     let (key, src, fs) = open_file(path)?;
     load(&key, src, &fs)

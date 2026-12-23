@@ -23,6 +23,9 @@ title=Hello, doc: a.txt text/x 6400005, empty=
 {"title": "Hello", "doc": "a.txt", "empty": ""}
 true
 400
+true  false
+false 2001:db8::1 true | true  false
+false 2.2.2.2 true | true  false
 deep=1; who=ada
 who=ada 1 deep=1; who=ada
 without: 
