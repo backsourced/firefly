@@ -5,7 +5,7 @@
 # default /tmp/pw/node_modules/playwright-core). Skips cleanly when either is missing.
 set -u
 cd "$(dirname "$0")/.."
-FF=./target/release/firefly
+ROOT=$PWD; FF=./target/release/firefly
 CHROME=${CHROME:-/usr/bin/google-chrome}
 export PLAYWRIGHT_CORE=${PLAYWRIGHT_CORE:-/tmp/pw/node_modules/playwright-core}
 if [ ! -x "$CHROME" ] || [ ! -d "$PLAYWRIGHT_CORE" ]; then echo "skip web_game: Chrome or playwright-core not found"; exit 0; fi
@@ -16,7 +16,7 @@ build examples/game2d.ffx game2d
 build examples/game3d.ffx game3d
 build examples/character3d.ffx character3d
 build examples/platformer/main.ffx platformer
-(cd "$OUT" && exec python3 -m http.server $PORT --bind 127.0.0.1 >/dev/null 2>&1) & SRV=$!
+(cd "$OUT" && exec python3 "$ROOT/tests/serve.py" $PORT >/dev/null 2>&1) & SRV=$!
 trap 'kill $SRV 2>/dev/null; rm -rf "$OUT"' EXIT
 sleep 1
 shot() { # name script

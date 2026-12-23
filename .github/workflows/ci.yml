@@ -132,15 +132,24 @@ jobs:
       - name: tools for the suites (timeout, zig, playwright-core, PostgreSQL; Chrome is there)
         if: ${{ !cancelled() }}
         run: |
-          brew install coreutils postgresql@17
+          if [ "$(uname -m)" = arm64 ]; then
+            brew install coreutils postgresql@17
+            echo "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
+            echo "PG_BIN=$(brew --prefix postgresql@17)/bin" >> "$GITHUB_ENV"
+          else # Homebrew compiles these from source for Intel, for hours
+            mkdir -p "$RUNNER_TEMP/bin" "$RUNNER_TEMP/pg"
+            printf '#!/usr/bin/perl\nalarm shift; exec @ARGV or exit 127;\n' > "$RUNNER_TEMP/bin/timeout"
+            chmod +x "$RUNNER_TEMP/bin/timeout"
+            echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+            (cd "$RUNNER_TEMP/pg" && npm install @embedded-postgres/darwin-x64@17.12.0-beta.19)
+            echo "PG_BIN=$RUNNER_TEMP/pg/node_modules/@embedded-postgres/darwin-x64/native/bin" >> "$GITHUB_ENV"
+          fi
           python3 -m venv "$RUNNER_TEMP/zig" && "$RUNNER_TEMP/zig/bin/pip" install ziglang
           mkdir -p "$RUNNER_TEMP/pw" && (cd "$RUNNER_TEMP/pw" && npm install playwright-core@1)
-          echo "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
           {
             echo "FIREFLY_ZIG=$RUNNER_TEMP/zig/bin/python3 -m ziglang"
             echo "PLAYWRIGHT_CORE=$RUNNER_TEMP/pw/node_modules/playwright-core"
             echo "CHROME=/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-            echo "PG_BIN=$(brew --prefix postgresql@17)/bin"
           } >> "$GITHUB_ENV"
       - name: end-to-end suites
         if: ${{ !cancelled() }}

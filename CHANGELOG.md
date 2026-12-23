@@ -38,6 +38,10 @@ On Linux, run `firefly upgrade`. On Windows and Mac, install 0.9.0 once with the
 * **An app window with nothing to do** kept most of a processor core busy. It now sleeps.
 * **Timers** set with `after` or `every` before `run_app` never ran.
 * **`quit_app()`** called from a timer could leave the window open until the next click or key.
+* **App windows on macOS** froze as they opened.
+* **ARM64 Linux:** programs that use a lot of memory could crash, and crash reports did not say where. Both
+  affected Firefly built there from source.
+* **`ui_app`:** the answer to a `fetch` made as the window opened arrived only after the next click or key.
 * **`DateTime.now()` on Windows** gave UTC. It now gives the local time.
 * **On Linux, a missing `libxkbcommon-x11`** ended the program without a clear reason. The message now names the
   library.

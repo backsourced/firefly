@@ -135,8 +135,9 @@ void ui_app(string title, int width, int height, fn(Ui) -> void view) {
     __ui_run(title, width, height, () -> {
         __fetch_pump()
         __ws_pump()
-        if __fetch_inflight() > 0 || __wsc_pending() > 0 { __ui_request_redraw() }
         view(ui)
+        // after the view, which may have started a request
+        if __fetch_inflight() > 0 || __wsc_pending() > 0 { __ui_request_redraw() }
     })
     __Fetch.ui_depth -= 1
 }

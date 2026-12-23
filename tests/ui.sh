@@ -6,7 +6,7 @@
 # Needs zig for wasm; the browser part needs Chrome + playwright-core (skipped otherwise).
 set -u
 cd "$(dirname "$0")/.."
-FF=$PWD/target/release/firefly
+ROOT=$PWD; FF=$ROOT/target/release/firefly
 OUT=$(mktemp -d)
 fail=0
 ok() { echo "ok   $1"; }
@@ -36,7 +36,7 @@ if [ -x "$CHROME" ] && [ -d "$PLAYWRIGHT_CORE" ]; then
   timeout 900 $FF build --target wasm examples/dashboard.ffx -o $OUT/web/dash >$OUT/b2 2>&1 || { bad "build dashboard (wasm)"; cat $OUT/b2; }
   (cd examples/website && timeout 1200 $FF build -o $OUT/site >$OUT/b3 2>&1) || { bad "build website"; cat $OUT/b3; }
   PORT=${PORT:-8793}; SPORT=$((PORT + 1))
-  (cd $OUT/web && exec python3 -m http.server $PORT --bind 127.0.0.1 >/dev/null 2>&1) & SRV=$!
+  (cd $OUT/web && exec python3 "$ROOT/tests/serve.py" $PORT >/dev/null 2>&1) & SRV=$!
   (cd $OUT/site && PORT=$SPORT exec ./website >$OUT/site.log 2>&1) & SITE_PID=$!
   trap 'kill $SRV $SITE_PID 2>/dev/null' EXIT
   sleep 2

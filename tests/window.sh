@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Opens real windows (the other suites draw without one): a 2D game and a component UI.
+# Opens real windows (the other suites draw without one): a 2D game, a component UI and an immediate-mode UI.
 # Each runs for a moment and ends by itself. Needs a desktop; on Linux without one, Xvfb.
 set -u
 cd "$(dirname "$0")/.."
@@ -36,6 +36,15 @@ after(6000, () -> { quit_app() })   // Windows takes 2 s to refuse a connection
 run_app(c, title: "Window test")
 print("ui ended, state {c.clicks.peek()}, {got}")
 P
+cat > "$OUT/old_ui.ffx" <<'P'
+int frames = 0
+ui_app("Window test", 300, 200, ui -> {
+    ui.text("frame {frames}")
+    frames += 1
+    if frames == 1 { fetch("http://127.0.0.1:1/", r -> ui.close()) }
+})
+print("ui_app ended")
+P
 fail=0
 try() { # name, expected line
   "$FF" build "$OUT/$1.ffx" -o "$OUT/$1" >"$OUT/$1.log" 2>&1 || { echo "FAIL build $1"; cat "$OUT/$1.log"; fail=1; return; }
@@ -43,7 +52,8 @@ try() { # name, expected line
 }
 try game "game ended after 40 updates"
 try ui "ui ended, state 1, request answered"
+try old_ui "ui_app ended"
 # a window with nothing to do sleeps (it once took most of a processor core)
 used=$(tail -1 "$OUT/ui.time" | awk '{printf "%d", ($1 + $2) * 1000}')
-if [ "$used" -lt 1500 ]; then echo "ok   an idle window sleeps ($used ms of processor time in 3 s)"; else echo "FAIL an idle window is busy: $used ms in 3 s"; fail=1; fi
+if [ "$used" -lt 1500 ]; then echo "ok   an idle window sleeps ($used ms of processor time in 6 s)"; else echo "FAIL an idle window is busy: $used ms in 6 s"; fail=1; fi
 [ $fail = 0 ] && echo "window: all passed" || { echo "window: FAILED"; exit 1; }
