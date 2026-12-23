@@ -186,6 +186,10 @@ struct FnGen<'s, 'a> {
     loops: Vec<LoopCtx>,
     /// for each `for` loop around that counts up: its variable and the least value it has
     few_known: Vec<Option<(usize, i64)>>,
+    /// variables that get one value for good, and the least it can be
+    few_lets: HashMap<usize, i64>,
+    /// variables that are assigned after their declaration
+    changing: std::collections::HashSet<usize>,
     /// the most rounds (as far as known) that the loops around make together
     few_total: i64,
     var_tys: Vec<Ty>,
@@ -573,7 +577,7 @@ pub fn compile_c_with(prog: &Program, opts: CgOpts) -> Result<String, String> {
     let mut bodies = String::new();
     let mut gen_outs: Vec<String> = Vec::with_capacity(prog.funcs.len());
     for (i, f) in prog.funcs.iter().enumerate() {
-        let mut g = FnGen { sh: &mut sh, out: String::new(), nt: 0, nl: 0, loops: Vec::new(), few_known: Vec::new(), few_total: 1, var_tys: f.var_tys.clone(), called: false, lines_on: opts.lines, cur_line: 0 };
+        let mut g = FnGen { sh: &mut sh, out: String::new(), nt: 0, nl: 0, loops: Vec::new(), few_known: Vec::new(), few_lets: HashMap::new(), changing: Default::default(), few_total: 1, var_tys: f.var_tys.clone(), called: false, lines_on: opts.lines, cur_line: 0 };
         if opts.lines && i == prog.main && opts.names {
             // stack traces: C symbol -> Firefly name (see rt/src/trace.rs)
             g.line(format!("firefly_trace_names((i64)ff_trace_names, {});", prog.funcs.len()));
@@ -664,7 +668,7 @@ impl<'s, 'a> FnGen<'s, 'a> {
     fn least(&self, e: &TExpr) -> Option<i64> {
         match &e.kind {
             TK::Int(k) if *k > -CHUNK => Some(*k),
-            TK::Var(v) => self.few_known.iter().flatten().find(|(x, _)| x == v).map(|(_, a)| *a),
+            TK::Var(v) => self.few_known.iter().flatten().find(|(x, _)| x == v).map(|(_, a)| *a).or_else(|| self.few_lets.get(v).copied()),
             TK::Bin(BinOp::Add, a, b) if e.ty == Ty::Int => match b.kind {
                 TK::Int(k) if (0..CHUNK).contains(&k) => self.least(a).map(|a| a + k),
                 _ => None,
@@ -725,6 +729,12 @@ impl<'s, 'a> FnGen<'s, 'a> {
                 self.line(format!("firefly_gc_add_root((i64)&ffglobal_{k});"));
             }
         }
+        let changing = &mut self.changing;
+        crate::gpromote::stmts(&f.body, &mut |s| {
+            if let TStmt::Set(v, _) = s {
+                changing.insert(*v);
+            }
+        });
         self.stmts(&f.body);
         if !has_val(&f.ret) && self.called {
             self.poll();
@@ -1006,6 +1016,9 @@ impl<'s, 'a> FnGen<'s, 'a> {
         }
         match s {
             TStmt::Let(id, init) => {
+                if let Some(a) = init.as_ref().and_then(|e| self.least(e)).filter(|_| !self.changing.contains(id)) {
+                    self.few_lets.insert(*id, a);
+                }
                 let v = match init {
                     Some(e) => self.val(e),
                     None => dummy(&self.var_tys[*id].clone()),

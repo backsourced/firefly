@@ -137,6 +137,37 @@ struct MapObj {
     /// the entry found last: `m[k] = m[k] + 1` and loops over the map need no search
     last: AtomicI64,
     busy: AtomicU32, // see `Writing`
+    /// for string keys, when there is an `idx`: a `Tag` per entry, so that a search does not have
+    /// to look at the strings themselves, which lie all over the heap
+    tags: i64,
+}
+
+/// A text of up to 15 bytes in place: its bytes, zeros, and its length in the last byte. All
+/// longer texts have the same tag.
+type Tag = [u64; 2];
+const LONG: Tag = [0, 0xff << 56];
+
+#[inline(always)]
+fn tag(b: &[u8]) -> Tag {
+    let n = b.len();
+    let p = b.as_ptr();
+    // SAFETY: each read stays within the `n` bytes
+    unsafe {
+        let (lo, hi) = if n > 15 {
+            return LONG;
+        } else if n > 8 {
+            ((p as *const u64).read_unaligned(), (p.add(n - 8) as *const u64).read_unaligned() >> (8 * (16 - n)))
+        } else if n >= 4 {
+            let (a, z) = ((p as *const u32).read_unaligned() as u64, (p.add(n - 4) as *const u32).read_unaligned() as u64);
+            (a | z << (8 * (n - 4)), 0)
+        } else if n > 0 {
+            // first, middle and last byte
+            (*p as u64 | (*p.add(n / 2) as u64) << (8 * (n / 2)) | (*p.add(n - 1) as u64) << (8 * (n - 1)), 0)
+        } else {
+            (0, 0)
+        };
+        [lo, hi | (n as u64) << 56]
+    }
 }
 
 /// A map of up to this many entries has no `idx`: comparing them all is as fast, and most maps
@@ -239,11 +270,7 @@ fn hash_bytes(b: &[u8]) -> u64 {
         // the last eight bytes, which may overlap the ones before
         h = fold(h ^ word(n - 8), K1);
     } else {
-        let mut w = 0u64;
-        for &x in b {
-            w = w << 8 | x as u64;
-        }
-        h = fold(h ^ w, K1);
+        h = fold(h ^ tag(b)[0], K1);
     }
     fold(h, K0)
 }
@@ -264,10 +291,15 @@ fn value_key(kind: i64, k: i64) -> &'static [u8] {
     unsafe { std::slice::from_raw_parts(k as *const u8, (kind >> 8) as usize) }
 }
 
+#[inline(always)]
+fn hash_int(k: i64) -> u64 {
+    fold(k as u64 ^ seed(), K0).wrapping_mul(K1).rotate_left(32)
+}
+
 #[inline]
 fn hash_key(kind: i64, k: i64) -> u64 {
     match kind & 0xff {
-        0 => fold(k as u64 ^ seed(), K0).wrapping_mul(K1).rotate_left(32),
+        0 => hash_int(k),
         1 => hash_bytes(bytes(k)),
         3 => fold(unsafe { (key_fns(kind).hash)(0, k) } as u64 ^ seed(), K0).wrapping_mul(K1).rotate_left(32),
         _ => hash_bytes(value_key(kind, k)),
@@ -310,6 +342,8 @@ unsafe fn map_alloc_tables(mo: &mut MapObj, cap_e: i64) {
     store_ptr(&mut mo.ents, ents);
     store_ptr(&mut mo.dead, 0);
     store_ptr(&mut mo.idx, idx);
+    let tags = if idx != 0 && mo.kind == 1 { alloc(cap_e as usize * 16, false) as i64 } else { 0 };
+    store_ptr(&mut mo.tags, tags);
     mo.used = 0;
     mo.last.store(0, Relaxed);
 }
@@ -345,11 +379,36 @@ fn hash_for(mo: &MapObj, key: i64) -> u64 {
     }
 }
 
+/// `map_slot` for keys that are texts.
+#[inline(never)]
+unsafe fn text_slot(mo: &MapObj, key: i64, h: u64) -> Option<usize> {
+    let mask = (mo.cap_i - 1) as usize;
+    let mut i = h as usize & mask;
+    let text = bytes(key);
+    let t = tag(text);
+    loop {
+        let e = *(mo.idx as *const u64).add(i);
+        if e == 0 {
+            return None;
+        }
+        if (e ^ h) >> 32 == 0 && e & GONE != GONE {
+            let n = (e & GONE) as usize - 1;
+            if *(mo.tags as *const Tag).add(n) == t && (t != LONG || bytes(*key_at(mo, n)) == text) {
+                return Some(i);
+            }
+        }
+        i = (i + 1) & mask;
+    }
+}
+
 /// The place in `idx` of the entry for `key`, given its hash.
 #[inline]
 unsafe fn map_slot(mo: &MapObj, key: i64, h: u64) -> Option<usize> {
     let mask = (mo.cap_i - 1) as usize;
     let mut i = h as usize & mask;
+    if mo.kind == 1 {
+        return text_slot(mo, key, h);
+    }
     loop {
         let e = *(mo.idx as *const u64).add(i);
         if e == 0 {
@@ -385,6 +444,27 @@ unsafe fn map_find(mo: &MapObj, key: i64) -> Option<usize> {
     if let Some(e) = map_recent(mo, key) {
         return Some(e);
     }
+    if mo.kind == 0 && mo.idx != 0 {
+        // In a large map nearly all the time goes into waiting for memory. The processor waits for
+        // several searches at once if each has few instructions, so this one is all in one place.
+        let h = hash_int(key);
+        let mask = (mo.cap_i - 1) as usize;
+        let mut i = h as usize & mask;
+        loop {
+            let e = *(mo.idx as *const u64).add(i);
+            if e == 0 {
+                return None;
+            }
+            if (e ^ h) >> 32 == 0 && e & GONE != GONE {
+                let n = (e & GONE) as usize - 1;
+                if *key_at(mo, n) == key {
+                    found(mo, n);
+                    return Some(n);
+                }
+            }
+            i = (i + 1) & mask;
+        }
+    }
     map_find_hash(mo, key, hash_for(mo, key))
 }
 
@@ -395,14 +475,22 @@ unsafe fn map_find_hash(mo: &MapObj, key: i64, h: u64) -> Option<usize> {
     } else {
         (*(mo.idx as *const u64).add(map_slot(mo, key, h)?) & GONE) as usize - 1
     };
+    found(mo, e);
+    Some(e)
+}
+
+#[inline(always)]
+fn found(mo: &MapObj, e: usize) {
     if !multi() {
         // (with several threads this write would make readers slow each other down)
         mo.last.store(e as i64, Relaxed);
     }
-    Some(e)
 }
 
 unsafe fn map_index_entry(mo: &mut MapObj, ei: usize, h: u64) {
+    if mo.kind == 1 {
+        *(mo.tags as *mut Tag).add(ei) = tag(bytes(*key_at(mo, ei)));
+    }
     let mask = (mo.cap_i - 1) as usize;
     let mut i = h as usize & mask;
     while *(mo.idx as *const u64).add(i) != 0 {
@@ -443,9 +531,9 @@ unsafe fn map_column(mp: i64, which: usize) -> i64 {
 }
 
 unsafe fn map_rebuild(mp: i64, new_cap: i64) {
-    let (old_ents, old_dead, old_idx, old_used) = {
+    let (old_ents, old_dead, old_idx, old_tags, old_used) = {
         let mo = m(mp);
-        (mo.ents, mo.dead, mo.idx, mo.used)
+        (mo.ents, mo.dead, mo.idx, mo.tags, mo.used)
     };
     // the old tables stay referenced from this frame while we allocate
     let mut tmp = std::ptr::read(m(mp));
@@ -469,10 +557,12 @@ unsafe fn map_rebuild(mp: i64, new_cap: i64) {
     wb(&mo.ents);
     wb(&mo.dead);
     wb(&mo.idx);
+    wb(&mo.tags);
     std::ptr::write(m(mp), tmp);
     free_now(old_ents as usize);
     free_now(old_idx as usize);
-    std::hint::black_box((old_ents, old_dead, old_idx));
+    free_now(old_tags as usize);
+    std::hint::black_box((old_ents, old_dead, old_idx, old_tags));
 }
 
 #[inline(always)]
@@ -924,5 +1014,23 @@ crate::rt_functions! { table_coll;
     }
     fn firefly_map_values(mp: i64) -> i64 {
         unsafe { map_column(mp, 1) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn tags_tell_short_texts_apart() {
+        let all = b"abcdefghijklmnopqrstuvwxyz";
+        for n in 0..=15 {
+            let mut want = [0u8; 16];
+            want[..n].copy_from_slice(&all[..n]);
+            want[15] = n as u8;
+            let t = tag(&all[..n]);
+            assert_eq!([t[0].to_le_bytes(), t[1].to_le_bytes()].concat(), want, "{n} bytes");
+        }
+        assert_eq!(tag(&all[..16]), LONG);
+        assert_eq!(tag(&[0; 3])[1] >> 56, 3);
     }
 }

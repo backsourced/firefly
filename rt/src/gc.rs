@@ -710,6 +710,7 @@ fn alloc_large(total: usize, scan: bool, filled: usize) -> usize {
                 drop(g);
                 crate::sys::rt_error(0, "out of memory");
             }
+            large_pages(raw, span);
             (raw, span)
         }
     };
@@ -738,6 +739,21 @@ fn alloc_large(total: usize, scan: bool, filled: usize) -> usize {
     p
 }
 
+/// The size of a large page on nearly every system.
+const HUGE: usize = 2 << 20;
+
+/// Asks Linux to back the whole large pages in this memory with large pages: fewer page faults,
+/// and the processor finds objects faster. Memory that is never touched still costs nothing.
+fn large_pages(start: usize, len: usize) {
+    let (a, b) = ((start + HUGE - 1) & !(HUGE - 1), (start + len) & !(HUGE - 1));
+    #[cfg(target_os = "linux")]
+    if b > a {
+        // (a refusal does no harm)
+        unsafe { libc::madvise(a as *mut libc::c_void, b - a, libc::MADV_HUGEPAGE) };
+    }
+    let _ = (a, b);
+}
+
 impl Heap {
     /// A swept block of class `c` with free objects, now owned by the caller.
     fn get_block(&mut self, c: usize) -> *mut Block {
@@ -761,12 +777,15 @@ impl Heap {
             None => {
                 // 16-byte alignment, aligned by hand: the system allocator then hands out fresh
                 // zero pages (calloc) instead of clearing an over-aligned allocation
-                let raw = unsafe { alloc_zeroed(Layout::from_size_align_unchecked((CHUNK_BLOCKS + 1) * BLOCK, 16)) } as usize;
+                // (a larger heap grows in steps of large pages)
+                let (blocks, align) = if self.footprint < 4 * HUGE { (CHUNK_BLOCKS, BLOCK) } else { (2 * HUGE / BLOCK, HUGE) };
+                let raw = unsafe { alloc_zeroed(Layout::from_size_align_unchecked(blocks * BLOCK + align, 16)) } as usize;
                 if raw == 0 {
                     fatal_oom();
                 }
-                let a = (raw + BLOCK - 1) & !(BLOCK - 1);
-                for i in (1..CHUNK_BLOCKS).rev() {
+                let a = (raw + align - 1) & !(align - 1);
+                large_pages(a, blocks * BLOCK);
+                for i in (1..blocks).rev() {
                     self.spare.push(a + i * BLOCK);
                 }
                 a

@@ -737,11 +737,14 @@ impl Cx {
         let ts = self.new_var(Ty::Int);
         let te = self.new_var(Ty::Int);
         out.push(TStmt::Let(ts, Some(start)));
+        let (known, fixed_end) = (matches!(end.kind, TK::Int(_)), end.clone());
         out.push(TStmt::Let(te, Some(end)));
         let pre = self.precondition(ts, te, step, inclusive, &conds, line);
         self.stmts(&mut fast);
         self.stmts(&mut body);
-        let lp = |body: Vec<TStmt>| TStmt::For { var, start: var_int(ts, line), end: var_int(te, line), inclusive, step, body };
+        // (a constant end stays visible: loops of a few rounds need no polls, see cgen.rs)
+        let last = if known { fixed_end } else { var_int(te, line) };
+        let lp = |body: Vec<TStmt>| TStmt::For { var, start: var_int(ts, line), end: last.clone(), inclusive, step, body };
         let block = |s: TStmt| TExpr { kind: TK::Block(vec![s], Box::new(TExpr { kind: TK::Unit, ty: Ty::Void, line })), ty: Ty::Void, line };
         out.push(TStmt::Expr(TExpr { kind: TK::If(Box::new(pre), Box::new(block(lp(fast))), Box::new(block(lp(body)))), ty: Ty::Void, line }));
     }
