@@ -641,6 +641,7 @@ crate::rt_functions! { table_trace;
         crate::sys::flush();
         eprintln!("panic (line {}): {}", line & 0xFFFFF, text);
         print_uncaught();
+        crate::sys::run_exit_hook();
         std::process::exit(1);
     }
     // Cranelift executables: register the trace table emitted by the compiler (see codegen.rs).

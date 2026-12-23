@@ -248,12 +248,14 @@ i64 firefly_last_error(void) {
 /* ------------------------------------------------------------------ entry */
 
 extern void firefly_user_main(void);
+extern void ff_run_exit_hook(void);
 extern i64 firefly_now_ms(void);
 
 static void program_thread_body(void) {
     volatile char top = 0;
     ff_stack_base = (char *)&top + 64;
     firefly_user_main();
+    ff_run_exit_hook();
     ff_flush();
     ff_gc_report();
 }

@@ -253,6 +253,9 @@ pub enum Intr {
     /// condition of the loop around a `try` body that can catch runtime errors; the arg is the
     /// variable that tells whether one happened. Gone after `faults::outline`.
     TryMark,
+    /// `[generator, value]`: hand a value to the user of a generator and stop here until the
+    /// next one is asked for. Gone after `generators::lower`.
+    Yield,
     Panic,
     /// string conversion of any value (`true`: quote strings); lowered after type inference
     ToStr(bool),

@@ -19,6 +19,8 @@ pub struct Parser {
     units: std::collections::HashSet<String>,
     /// syntax errors recorded while recovering (see `recover_to`); the first one is returned
     pub errors: Vec<FireflyError>,
+    /// where the function being parsed has its first `yield`
+    yields: Option<(u32, u32)>,
 }
 
 fn is_prim_type_kw(t: &Tok) -> bool {
@@ -27,12 +29,12 @@ fn is_prim_type_kw(t: &Tok) -> bool {
 
 impl Parser {
     pub fn new(toks: Vec<Token>) -> Self {
-        Parser { toks, pos: 0, units: Default::default(), errors: Vec::new() }
+        Parser { toks, pos: 0, units: Default::default(), errors: Vec::new(), yields: None }
     }
 
     /// A parser that already knows some unit names (those of the prelude).
     pub fn with_units(toks: Vec<Token>, units: std::collections::HashSet<String>) -> Self {
-        Parser { toks, pos: 0, units, errors: Vec::new() }
+        Parser { toks, pos: 0, units, errors: Vec::new(), yields: None }
     }
 
     pub fn unit_names(&self) -> &std::collections::HashSet<String> {
@@ -419,8 +421,15 @@ impl Parser {
                     }
                 }
                 _ => {
-                    if self.is_fn_header() {
+                    if !self.at_defer() && self.is_fn_header() {
                         items.fns.push(self.parse_fn_item()?);
+                    } else if self.at_defer() {
+                        // at the top level: when the program ends
+                        let (line, col) = (self.peek().line, self.peek().col);
+                        let (before, last) = self.parse_defer()?;
+                        main.extend(before);
+                        let lambda = Expr { kind: ExprKind::Lambda { params: vec![], body: LambdaBody::Block(last) }, line, col };
+                        main.push(Stmt { kind: StmtKind::Expr(call_ident("at_exit", vec![lambda], line, col)), line, col });
                     } else {
                         main.push(self.parse_stmt()?);
                     }
@@ -821,7 +830,29 @@ impl Parser {
             let (rl, rc) = (ret.line, ret.col);
             ret = TypeExpr { kind: TyKind::Named("__Throws".into(), vec![ret]), line: rl, col: rc };
         }
+        let outer = self.yields.take();
         let mut body = if self.at(&Tok::LBrace) { Some(self.parse_block()?) } else { None };
+        if let Some((yl, yc)) = std::mem::replace(&mut self.yields, outer) {
+            // `Iterator<T> f(..) { .. yield x .. }`  ==>
+            // `Iterator<T> f(..) { return __generator((__Generator<T> __g) -> { ..; return false }) }`;
+            // generators.rs then turns the lambda into one that goes on where it stopped
+            let item = match &ret.kind {
+                TyKind::Named(n, a) if n == "Iterator" && a.len() == 1 && !is_async => a[0].clone(),
+                _ => return Err(FireflyError::new(yl, yc, format!("a function with `yield` returns an `Iterator<T>`: write `Iterator<int> {name}(...)` if it yields ints"))),
+            };
+            let mut stmts = body.take().unwrap_or_default();
+            let no = Expr { kind: ExprKind::Bool(false), line, col };
+            stmts.push(Stmt { kind: StmtKind::Return(Some(no)), line, col });
+            // the generator's own copies of the parameters, which it may assign
+            let own = params.iter().filter(|p| p.name != "self").map(|p| {
+                let init = Some(Expr { kind: ExprKind::Ident(p.name.clone()), line, col });
+                Stmt { kind: StmtKind::Decl { ty: TypeExpr { kind: TyKind::Infer, line, col }, name: p.name.clone(), init }, line, col }
+            });
+            stmts.splice(0..0, own.collect::<Vec<_>>());
+            let gty = TypeExpr { kind: TyKind::Named("__Generator".into(), vec![item]), line, col };
+            let lambda = Expr { kind: ExprKind::Lambda { params: vec![LParam { name: "__g".into(), ty: Some(gty) }], body: LambdaBody::Block(stmts) }, line, col };
+            body = Some(vec![Stmt { kind: StmtKind::Return(Some(call_ident("__generator", vec![lambda], line, col))), line, col }]);
+        }
         if is_async {
             // `async T f(..) { body }`  ==>  `Thread<T> f(..) { return spawn(() -> { body }) }`
             let Some(stmts) = body.take() else {
@@ -1121,14 +1152,77 @@ impl Parser {
 
     // ------------------------------------------------------------- statements
 
+    /// `defer ...` or `using Type name = ...` / `using name = ...`
+    fn at_defer(&self) -> bool {
+        matches!(&self.peek().tok, Tok::Ident(w) if w == "defer" || w == "using")
+            && !self.peek_at_nl(1)
+            && !matches!(self.peek_at(1), Tok::Assign | Tok::Dot | Tok::Comma | Tok::LParen | Tok::RParen | Tok::LBracket | Tok::Semi | Tok::Eof | Tok::RBrace | Tok::Colon | Tok::Arrow)
+            && Self::binop_info(self.peek_at(1)).is_none()
+    }
+
+    /// After `at_defer`: the statements that come first, and the ones for the end of the block.
+    fn parse_defer(&mut self) -> Result<(Vec<Stmt>, Vec<Stmt>)> {
+        let t = self.next();
+        let (line, col) = (t.line, t.col);
+        if matches!(&t.tok, Tok::Ident(w) if w == "defer") {
+            let last = if self.at(&Tok::LBrace) { self.parse_block()? } else { vec![self.parse_stmt()?] };
+            if let Some(s) = last.iter().find(|s| matches!(s.kind, StmtKind::Decl { .. })) {
+                if last.len() == 1 {
+                    return Err(FireflyError::new(s.line, s.col, "`defer` needs something to do at the end of the block, like `defer file.close()`"));
+                }
+            }
+            return Ok((vec![], last));
+        }
+        // `using x = open()` is `using var x = open()`
+        let decl = if matches!(self.peek().tok, Tok::Ident(_)) && matches!(self.peek_at(1), Tok::Assign) {
+            let (name, l, c) = self.expect_ident("variable name")?;
+            self.next();
+            let init = self.parse_expr()?;
+            self.end_stmt();
+            Stmt { kind: StmtKind::Decl { ty: TypeExpr { kind: TyKind::Infer, line: l, col: c }, name, init: Some(init) }, line: l, col: c }
+        } else {
+            self.parse_stmt()?
+        };
+        let StmtKind::Decl { name, init: Some(_), .. } = &decl.kind else {
+            return Err(FireflyError::new(line, col, "`using` declares a variable that is closed at the end of the block: `using File f = open(path)`"));
+        };
+        let recv = Expr { kind: ExprKind::Ident(name.clone()), line, col };
+        let close = Expr { kind: ExprKind::MethodCall { recv: Box::new(recv), name: "close".into(), args: vec![] }, line, col };
+        Ok((vec![decl], vec![Stmt { kind: StmtKind::Expr(close), line, col }]))
+    }
+
     fn parse_block(&mut self) -> Result<Vec<Stmt>> {
         self.expect(Tok::LBrace, "'{'")?;
+        self.parse_rest()
+    }
+
+    /// The statements up to the closing brace of a block, and the brace.
+    fn parse_rest(&mut self) -> Result<Vec<Stmt>> {
         let mut stmts = Vec::new();
         while !self.at(&Tok::RBrace) {
             if self.at(&Tok::Eof) {
                 return self.err("unexpected end of file: missing '}'");
             }
             let (start, col) = (self.pos, self.peek().col);
+            if self.at_defer() {
+                match self.parse_defer() {
+                    // the rest of the block runs in a `try` with the deferred code as `finally`
+                    Ok((before, last)) => {
+                        let line = self.toks[start].line;
+                        stmts.extend(before);
+                        let body = self.parse_rest()?;
+                        stmts.push(Stmt { kind: StmtKind::Try { body, catches: vec![], finally: Some(last) }, line, col });
+                        return Ok(stmts);
+                    }
+                    Err(e) if !self.at(&Tok::Eof) && self.errors.len() < 50 => {
+                        let eline = e.line;
+                        self.errors.push(e);
+                        self.recover_to(start, eline, col);
+                        continue;
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
             match self.parse_stmt() {
                 Ok(st) => stmts.push(st),
                 // recover at the next statement of this block (not at the end of the file)
@@ -1232,6 +1326,17 @@ impl Parser {
                 let e = self.parse_expr()?;
                 self.end_stmt();
                 Ok(mk(StmtKind::Throw(e)))
+            }
+            Tok::Ident(ref w)
+                if w == "yield"
+                    && !self.peek_at_nl(1)
+                    && !matches!(self.peek_at(1), Tok::Assign | Tok::Dot | Tok::Comma | Tok::RParen | Tok::Semi | Tok::Eof | Tok::RBrace | Tok::Colon) =>
+            {
+                self.next();
+                let value = self.parse_expr()?;
+                self.end_stmt();
+                self.yields = Some(self.yields.unwrap_or((line, col)));
+                Ok(mk(StmtKind::Expr(call_ident("__yield", vec![value], line, col))))
             }
             Tok::KwFor => self.parse_for(),
             Tok::KwReturn => {
@@ -1776,12 +1881,53 @@ impl Parser {
         false
     }
 
-    fn parse_lambda_body(&mut self) -> Result<LambdaBody> {
-        if self.at(&Tok::LBrace) {
-            Ok(LambdaBody::Block(self.parse_block()?))
-        } else {
-            Ok(LambdaBody::Expr(Box::new(self.parse_expr()?)))
+    /// At a `{` where a block could also start: is it a map, `{"a": 1}`?
+    fn is_map_lit(&self) -> bool {
+        matches!(self.peek_at(1), Tok::Str(_) | Tok::Interp(_) | Tok::Int(_) | Tok::Char(_) | Tok::Ident(_))
+            && matches!(self.peek_at(2), Tok::Colon)
+            && !matches!(self.peek_at(3), Tok::KwFor | Tok::KwWhile)
+    }
+
+    /// `{"a": 1, "b": 2}` ==> `__map_lit("a", 1, "b", 2)`, `{1, 2}` ==> `__set_lit([1, 2])`
+    fn parse_braces(&mut self) -> Result<Expr> {
+        let t = self.next();
+        let (line, col) = (t.line, t.col);
+        let mut parts = Vec::new();
+        let mut is_map = None;
+        while !self.at(&Tok::RBrace) {
+            let k = self.parse_expr()?;
+            let pair = self.at(&Tok::Colon);
+            if *is_map.get_or_insert(pair) != pair {
+                return self.err(if pair { "a set has no `:`: write `{1, 2}` for a set or `{\"a\": 1, \"b\": 2}` for a map" } else { "expected `: value` after the key of a map" });
+            }
+            parts.push(k);
+            if pair {
+                self.next();
+                parts.push(self.parse_expr()?);
+            }
+            if !self.eat(&Tok::Comma) {
+                break;
+            }
         }
+        self.expect(Tok::RBrace, "',' or '}'")?;
+        if is_map == Some(false) {
+            let list = Expr { kind: ExprKind::ArrayLit(parts), line, col };
+            return Ok(call_ident("__set_lit", vec![list], line, col));
+        }
+        Ok(call_ident("__map_lit", parts, line, col))
+    }
+
+    fn parse_lambda_body(&mut self) -> Result<LambdaBody> {
+        if self.at(&Tok::LBrace) && !self.is_map_lit() {
+            // a `yield` in there does not belong to the function around it
+            let outer = self.yields.take();
+            let b = self.parse_block();
+            if let Some((l, c)) = std::mem::replace(&mut self.yields, outer) {
+                return Err(FireflyError::new(l, c, "`yield` can't be used in a lambda: write a function that returns an `Iterator<T>`"));
+            }
+            return Ok(LambdaBody::Block(b?));
+        }
+        Ok(LambdaBody::Expr(Box::new(self.parse_expr()?)))
     }
 
     fn parse_if_expr(&mut self) -> Result<Expr> {
@@ -1834,7 +1980,7 @@ impl Parser {
             let pat = self.parse_pattern()?;
             let guard = if self.eat(&Tok::KwIf) { Some(self.parse_expr()?) } else { None };
             self.expect(Tok::FatArrow, "'=>'")?;
-            let body = if self.at(&Tok::LBrace) {
+            let body = if self.at(&Tok::LBrace) && !self.is_map_lit() {
                 self.parse_block()?
             } else {
                 let (l, c) = (self.peek().line, self.peek().col);
@@ -1888,6 +2034,7 @@ impl Parser {
         let (line, col) = (t.line, t.col);
         let mk = |kind| Expr { kind, line, col };
         match t.tok {
+            Tok::LBrace => self.parse_braces(),
             Tok::Int(v) => {
                 self.next();
                 let lit = mk(ExprKind::Int(v));
@@ -2048,12 +2195,15 @@ impl Parser {
                 self.expect(Tok::RBracket, "']'")?;
                 Ok(mk(ExprKind::ArrayLit(items)))
             }
-            Tok::LBrace if matches!(self.peek_at(1), Tok::Str(_) | Tok::Int(_) | Tok::Ident(_)) && matches!(self.peek_at(2), Tok::Colon) => {
-                self.err("there are no map literals: create the map first, `Map<string, int> m = Map<string, int>()`, then set `m[key] = value`")
-            }
             other => self.err(format!("expected an expression, found {}", describe(&other))),
         }
     }
+}
+
+/// `name(args...)`
+fn call_ident(name: &str, args: Vec<Expr>, line: u32, col: u32) -> Expr {
+    let callee = Expr { kind: ExprKind::Ident(name.into()), line, col };
+    Expr { kind: ExprKind::Call { callee: Box::new(callee), args: args.into_iter().map(|value| Arg { name: None, value }).collect() }, line, col }
 }
 
 /// A lambda marked `throws` is passed to the checker as `__throws_lambda(lambda)`.

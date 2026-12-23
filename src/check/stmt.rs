@@ -160,6 +160,12 @@ impl Checker {
                 let v = self.throws_return(e.as_ref(), s)?;
                 self.emit_return(Some(v), out);
             }
+            StmtKind::Return(e) if self.ctx().is_generator && !matches!(e, Some(Expr { kind: ExprKind::Bool(false), .. })) => {
+                if let Some(e) = e {
+                    return err(e.line, e.col, "a function with `yield` hands out its values with `yield`; `return` alone ends it");
+                }
+                self.emit_return(Some(mk(TK::Bool(false), Ty::Bool, line)), out);
+            }
             StmtKind::Return(e) => {
                 let ret = self.ctx().ret.clone();
                 let mut rs = Vec::new();
@@ -491,6 +497,29 @@ impl Checker {
         let line = s.line;
         let it = self.check_expr(iter, None)?;
         let t = self.shallow(&it.ty);
+        // an iterator hands out one value at a time
+        let own = matches!(&t, Ty::Adt(..));
+        if own && self.find_method(&t, "has_next").is_some() && self.find_method(&t, "next").is_some() {
+            return self.foreach_next(vars, it, body, s, out);
+        }
+        if own && self.find_method(&t, "iterator").is_some() {
+            self.push_scope();
+            let r = (|| -> Result<TExpr> {
+                let id = self.declare("__src", t.clone(), iter.line, iter.col)?;
+                let mke = |kind| Expr { kind, line: iter.line, col: iter.col };
+                let call = mke(ExprKind::MethodCall { recv: Box::new(mke(ExprKind::Ident("__src".into()))), name: "iterator".into(), args: vec![] });
+                let v = self.check_expr(&call, None)?;
+                let vt = v.ty.clone();
+                Ok(mk(TK::Block(vec![TStmt::Let(id, Some(it))], bx(v)), vt, line))
+            })();
+            self.pop_scope();
+            let it = r?;
+            let t = self.shallow(&it.ty);
+            if self.find_method(&t, "has_next").is_none() || self.find_method(&t, "next").is_none() {
+                return err(iter.line, iter.col, format!("`iterator()` returns {}, which can't be iterated over: it needs the methods `bool has_next()` and `T next()`", self.show(&t)));
+            }
+            return self.foreach_next(vars, it, body, s, out);
+        }
         // user types (e.g. Set) are iterable through their `to_list` method
         let (it, t) = if matches!(&t, Ty::Adt(..)) && self.find_method(&t, "to_list").is_some() {
             let call = Expr {
@@ -516,6 +545,13 @@ impl Checker {
                 (3, (**k).clone(), Some((**v).clone()))
             }
             Ty::Var(_) => return err(iter.line, iter.col, "the type of this value is not known yet, so it cannot be iterated"),
+            Ty::Nullable(_) => {
+                let t = t.clone();
+                return self.null_use_err(&t, "cannot iterate", iter.line, iter.col);
+            }
+            t if own => {
+                return err(iter.line, iter.col, format!("cannot iterate over a value of type {}: give it a method `Iterator<T> iterator()`, or `List<T> to_list()`", self.show(t)))
+            }
             t => return err(iter.line, iter.col, format!("cannot iterate over a value of type {}", self.show(t))),
         };
         let src = self.new_var(t.clone());
@@ -580,6 +616,47 @@ impl Checker {
         self.pop_scope();
         out.push(r?);
         Ok(())
+    }
+
+    /// `for x in it` where `it` has `has_next()` and `next()`; `for i, x in it` counts too.
+    fn foreach_next(&mut self, vars: &[String], it: TExpr, body: &[Stmt], s: &Stmt, out: &mut Vec<TStmt>) -> Result<()> {
+        let (line, col) = (s.line, s.col);
+        let mke = |kind| Expr { kind, line, col };
+        self.push_scope();
+        let r = (|| -> Result<()> {
+            let id = self.declare("__it", it.ty.clone(), line, col)?;
+            out.push(TStmt::Let(id, Some(it)));
+            let call = |name: &str| mke(ExprKind::MethodCall { recv: Box::new(mke(ExprKind::Ident("__it".into()))), name: name.into(), args: vec![] });
+            let more = self.check_to(&call("has_next"), &Ty::Bool)?;
+            let next = self.check_expr(&call("next"), None)?;
+            let count = if vars.len() == 2 {
+                let c = self.new_var(Ty::Int);
+                out.push(TStmt::Let(c, Some(mk(TK::Int(-1), Ty::Int, line))));
+                Some(c)
+            } else {
+                None
+            };
+            self.push_scope();
+            let r = (|| -> Result<Vec<TStmt>> {
+                let mut pre = Vec::new();
+                if let Some(c) = count {
+                    let i = self.declare(&vars[0], Ty::Int, line, col)?;
+                    let cv = || mk(TK::Var(c), Ty::Int, line);
+                    pre.push(TStmt::Set(c, mk(TK::Bin(BinOp::Add, bx(cv()), bx(mk(TK::Int(1), Ty::Int, line))), Ty::Int, line)));
+                    pre.push(TStmt::Let(i, Some(cv())));
+                }
+                let v = self.declare(vars.last().unwrap(), next.ty.clone(), line, col)?;
+                pre.push(TStmt::Let(v, Some(next)));
+                let b = self.in_loop(|s| s.check_stmts(body))?;
+                pre.extend(b);
+                Ok(pre)
+            })();
+            self.pop_scope();
+            out.push(TStmt::While(more, r?));
+            Ok(())
+        })();
+        self.pop_scope();
+        r
     }
 
     // --------------------------------------------------------- blocks, if

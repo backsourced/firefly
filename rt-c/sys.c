@@ -229,7 +229,18 @@ void firefly_panic_bounds(i64 idx, i64 len, i64 line) {
 void firefly_panic_div(i64 line) { ff_rt_error(line, "integer division by zero"); }
 void firefly_panic_noreturn(i64 line) { ff_rt_error(line, "function ended without returning a value"); }
 void firefly_panic_match(i64 line) { ff_rt_error(line, "no match arm matched the value"); }
-void firefly_exit(i64 code) { die((int)code); }
+/* the closure to call when the program ends (`at_exit`) */
+static i64 exit_hook = 0;
+void firefly_set_exit_hook(i64 f) { exit_hook = f; }
+void ff_run_exit_hook(void) {
+    i64 f = exit_hook;
+    exit_hook = 0;
+    if (f) ((void (*)(i64))(uintptr_t)(*(i64 *)P(f)))(f);
+}
+void firefly_exit(i64 code) {
+    ff_run_exit_hook();
+    die((int)code);
+}
 i64 firefly_ipow(i64 base, i64 exp, i64 line) {
     if (exp < 0) ff_rt_error(line, "negative exponent in integer power (use float operands)");
     u64 b = (u64)base, e = (u64)exp, r = 1;
@@ -453,6 +464,7 @@ extern void firefly_user_main(void);
 EXPORT("firefly_main") int32_t firefly_main(void) {
     if (start_ns < 0) start_ns = mono_ns();
     firefly_user_main();
+    ff_run_exit_hook();
     ff_flush();
     ff_gc_report();
     return 0;

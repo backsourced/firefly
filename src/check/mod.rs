@@ -110,6 +110,8 @@ pub struct FnCtx {
     /// variables stored in a shared cell (List<T> of length 1) because a closure assigns them
     pub boxed: HashSet<usize>,
     pub is_main: bool,
+    /// the body of a function with `yield`
+    pub is_generator: bool,
     /// depth of enclosing `unsafe` blocks
     pub unsafe_depth: u32,
     /// in a function marked `throws`: its declared result type (`void` is `bool`)
@@ -140,6 +142,7 @@ impl FnCtx {
             ret_seen: false,
             boxed: HashSet::new(),
             is_main: false,
+            is_generator: false,
             unsafe_depth: 0,
             throws_inner: None,
             throws_void: false,
@@ -1431,6 +1434,7 @@ fn check_program_with(mut prog: Program_, prior: Option<&[(String, Ty)]>, rs: Op
     }
     let mut prog = crate::hir::Program { funcs, main: main_idx, adts: ck.adt_cache, vtables, n_slots, slot_single, globals, externs: ck.extern_sigs, links: ck.links, uses_asm: ck.uses_asm, dbg, vl: Default::default() };
     prog.vl = crate::vlayout::Layout::new(&prog.adts, &ck.values);
+    crate::generators::lower(&mut prog)?;
     if !repl {
         crate::prune::prune(&mut prog);
         crate::gpromote::constants(&mut prog);

@@ -1778,7 +1778,7 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
                 let env = self.val(&args[0]);
                 Some(self.load_slot(&e.ty, env, 8 * (1 + *k as i32)))
             }
-            Intr::TryMark => unreachable!("removed by faults::outline"),
+            Intr::TryMark | Intr::Yield => unreachable!("removed by faults::outline and generators::lower"),
             Intr::ListSort => {
                 let l = self.val(&args[0]);
                 match crate::hir::sort_kind(&args[0].ty) {

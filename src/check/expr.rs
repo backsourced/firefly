@@ -715,6 +715,8 @@ impl Checker {
                 _ => err(e.line, e.col, "`throws` marks a lambda"),
             },
             ExprKind::Ident(n) if n == "__to_exception" && self.lookup_var(n).is_none() => self.check_to_exception(args, e.line, e.col),
+            ExprKind::Ident(n) if n == "__yield" => self.check_yield(&args[0].value, e),
+            ExprKind::Ident(n) if n == "__map_lit" => self.check_map_lit(args, e, hint),
             ExprKind::Ident(n) if n == "__not_null" && args.len() == 1 => self.check_not_null(args, e),
             ExprKind::Ident(n) if n == "__coalesce" && args.len() == 2 => self.check_coalesce(args, e, hint),
             ExprKind::Ident(name) => {
@@ -1274,9 +1276,103 @@ impl Checker {
         }
     }
 
+    fn check_yield(&mut self, x: &Expr, e: &Expr) -> Result<TExpr> {
+        if !self.ctx().is_generator {
+            return err(e.line, e.col, "`yield` can only be used in a function that returns an `Iterator<T>`");
+        }
+        if !self.ctx().tries.is_empty() {
+            return err(e.line, e.col, "`yield` can't be used inside `try`, or after `using` or `defer`: get the value there, and yield it outside");
+        }
+        let (g, gt) = self.lookup_var("__g").expect("a generator's own variable");
+        let Ty::Adt(_, targs) = self.shallow(&gt) else { unreachable!() };
+        let v = self.check_to(x, &targs[0])?;
+        Ok(mk(TK::Intr(Intr::Yield, vec![mk(TK::Var(g), gt, e.line), v]), Ty::Void, e.line))
+    }
+
+    /// `{"a": 1, "b": 2}`: a Map, or a Json object where Json is expected.
+    fn check_map_lit(&mut self, args: &[Arg], e: &Expr, hint: Option<&Ty>) -> Result<TExpr> {
+        let line = e.line;
+        let hs = hint.map(|h| self.shallow(h));
+        if matches!(&hs, Some(Ty::Adt(n, _)) if n == "Json") {
+            let pairs: Vec<Vec<Arg>> = args.chunks(2).map(|c| c.to_vec()).collect();
+            return self.json_lit("object", "set", pairs, e);
+        }
+        let (kh, vh) = match hs {
+            Some(Ty::Map(k, v)) => (Some(*k), Some(*v)),
+            _ => (None, None),
+        };
+        if args.is_empty() && kh.is_none() {
+            return err(e.line, e.col, "the type of an empty map is not known here: write it, for example `Map<string, int> m = {}`");
+        }
+        let side = |cx: &mut Self, first: usize, h: Option<Ty>| -> Result<(Ty, Vec<TExpr>)> {
+            let xs: Vec<&Expr> = args.iter().skip(first).step_by(2).map(|a| &a.value).collect();
+            let mut items = Vec::new();
+            // values without an expected type take after the first one (`{"a": [], "b": [1]}`)
+            let mut h = h.filter(|h| !matches!(cx.shallow(h), Ty::Var(_)));
+            let given = h.is_some();
+            for x in &xs {
+                let it = cx.check_expr(x, h.as_ref())?;
+                if !given && h.is_none() && !matches!(cx.shallow(&it.ty), Ty::Int | Ty::Never) {
+                    h = Some(it.ty.clone());
+                }
+                items.push(it);
+            }
+            let t = match h {
+                Some(h) => h,
+                None => items.first().map(|i| i.ty.clone()).unwrap_or_else(|| cx.fresh()),
+            };
+            for (it, x) in items.iter_mut().zip(xs) {
+                let found = cx.shallow(&it.ty);
+                if cx.coerce_in_place(it, &t, x.line, x.col).is_err() {
+                    let what = if first == 0 { "keys" } else { "values" };
+                    return err(x.line, x.col, format!("the {what} of this map have different types ({} and {}); for mixed values use `Json j = {{...}}`", cx.show(&t), cx.show(&found)));
+                }
+            }
+            Ok((t, items))
+        };
+        let (kt, keys) = side(self, 0, kh)?;
+        let (vt, vals) = side(self, 1, vh)?;
+        let mt = Ty::Map(Box::new(kt), Box::new(vt));
+        let tmp = self.new_var(mt.clone());
+        let mut stmts = vec![TStmt::Let(tmp, Some(mk(TK::Intr(Intr::MapNew, vec![]), mt.clone(), line)))];
+        for (k, v) in keys.into_iter().zip(vals) {
+            let l = k.line;
+            stmts.push(TStmt::Expr(mk(TK::Intr(Intr::Rt("firefly_map_set", false), vec![mk(TK::Var(tmp), mt.clone(), l), k, v]), Ty::Void, l)));
+        }
+        Ok(mk(TK::Block(stmts, bx(mk(TK::Var(tmp), mt.clone(), line))), mt, line))
+    }
+
+    /// `Json.object()` / `Json.array()` with `set(k, v)` / `push(v)` called for every part.
+    fn json_lit(&mut self, new: &str, add: &str, parts: Vec<Vec<Arg>>, e: &Expr) -> Result<TExpr> {
+        let mke = |kind| Expr { kind, line: e.line, col: e.col };
+        let class = mke(ExprKind::Ident("Json".into()));
+        let made = self.check_expr(&mke(ExprKind::MethodCall { recv: Box::new(class), name: new.into(), args: vec![] }), None)?;
+        let ty = made.ty.clone();
+        self.push_scope();
+        let r = (|| -> Result<TExpr> {
+            let id = self.declare("__json", ty.clone(), e.line, e.col)?;
+            let mut stmts = vec![TStmt::Let(id, Some(made))];
+            for mut args in parts {
+                if let Some(a) = args.last_mut().filter(|a| matches!(&a.value.kind, ExprKind::Ident(n) if n == "null")) {
+                    a.value.kind = ExprKind::Path(vec!["Json".into(), "JNull".into()]);
+                }
+                let at = args[0].value.clone();
+                let recv = Expr { kind: ExprKind::Ident("__json".into()), line: at.line, col: at.col };
+                let call = Expr { kind: ExprKind::MethodCall { recv: Box::new(recv), name: add.into(), args }, line: at.line, col: at.col };
+                stmts.push(TStmt::Expr(self.check_expr_w(&call, &Want::Discard)?));
+            }
+            Ok(mk(TK::Block(stmts, bx(mk(TK::Var(id), ty.clone(), e.line))), ty.clone(), e.line))
+        })();
+        self.pop_scope();
+        r
+    }
+
     fn check_array_lit(&mut self, xs: &[Expr], e: &Expr, hint: Option<&Ty>) -> Result<TExpr> {
         let line = e.line;
         let hs = hint.map(|h| self.shallow(h));
+        if matches!(&hs, Some(Ty::Adt(n, _)) if n == "Json") {
+            return self.json_lit("array", "push", xs.iter().map(|x| vec![Arg { name: None, value: x.clone() }]).collect(), e);
+        }
         // `[1, 2, 3]` with no expected type is a List (the one everyday sequence type); an
         // array (`int[]`, fixed size, compact) is made when the context asks for one
         let (is_list, elem_hint) = match hs {
@@ -1629,6 +1725,7 @@ impl Checker {
         let env = self.new_var(Ty::Int);
         let mut pids = vec![env];
         let mut result = (|| -> Result<Vec<TStmt>> {
+            self.ctx().is_generator = params.first().is_some_and(|p| p.name == "__g");
             for (p, t) in params.iter().zip(&ptys) {
                 pids.push(self.declare(&p.name, t.clone(), line, col)?);
             }

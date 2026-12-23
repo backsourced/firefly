@@ -697,6 +697,151 @@ impl string {
 
 // ------------------------------------------------------------------ Set
 
+/// Something that hands out values one at a time. `for x in it` uses it, and so do its methods
+/// `map`, `filter`, `take`, ..., which make a new iterator and only do work when a value is
+/// asked for. A function with `yield` returns one:
+///
+///     Iterator<int> evens(int from) {
+///         int n = from
+///         while true { yield n; n += 2 }
+///     }
+///     print(evens(10).take(3).to_list())   // [10, 12, 14]
+interface Iterator<T> {
+    /// Is there another value?
+    bool has_next()
+    /// The next value; an error when there is none.
+    T next()
+    /// All remaining values in a list (don't use it on one that never ends).
+    List<T> to_list() {
+        List<T> out = List<T>()
+        while has_next() { out.push(next()) }
+        return out
+    }
+    /// `f(x)` for every value.
+    Iterator<U> map<U>(fn(T) -> U f) { return __iter_map(this, f) }
+    /// The values for which `keep` is true.
+    Iterator<T> filter(fn(T) -> bool keep) { return __iter_filter(this, keep) }
+    /// The first `n` values at most.
+    Iterator<T> take(int n) { return __iter_take(this, n) }
+    /// All but the first `n` values.
+    Iterator<T> skip(int n) { return __iter_skip(this, n) }
+    /// Values as long as `ok` is true for them.
+    Iterator<T> take_while(fn(T) -> bool ok) { return __iter_take_while(this, ok) }
+    /// How many values remain (they are used up).
+    int count() {
+        int n = 0
+        while has_next() { next(); n += 1 }
+        return n
+    }
+    /// Combines all values: `fold(0, (sum, x) -> sum + x)`.
+    A fold<A>(A start, fn(A, T) -> A f) {
+        A acc = start
+        while has_next() { acc = f(acc, next()) }
+        return acc
+    }
+    /// Calls `f` with every value.
+    void for_each(fn(T) -> void f) { while has_next() { f(next()) } }
+    /// The first value for which `ok` is true, or None.
+    Option<T> find(fn(T) -> bool ok) {
+        while has_next() {
+            T x = next()
+            if ok(x) { return Some(x) }
+        }
+        return None
+    }
+    bool any(fn(T) -> bool ok) {
+        while has_next() { if ok(next()) { return true } }
+        return false
+    }
+    bool all(fn(T) -> bool ok) {
+        while has_next() { if !ok(next()) { return false } }
+        return true
+    }
+}
+
+Iterator<U> __iter_map<T, U>(Iterator<T> it, fn(T) -> U f) { while it.has_next() { yield f(it.next()) } }
+Iterator<T> __iter_filter<T>(Iterator<T> it, fn(T) -> bool keep) {
+    while it.has_next() {
+        T x = it.next()
+        if keep(x) { yield x }
+    }
+}
+Iterator<T> __iter_take<T>(Iterator<T> it, int n) {
+    int left = n
+    while left > 0 && it.has_next() { left -= 1; yield it.next() }
+}
+Iterator<T> __iter_skip<T>(Iterator<T> it, int n) {
+    int left = n
+    while left > 0 && it.has_next() { left -= 1; it.next() }
+    while it.has_next() { yield it.next() }
+}
+Iterator<T> __iter_take_while<T>(Iterator<T> it, fn(T) -> bool ok) {
+    while it.has_next() {
+        T x = it.next()
+        if !ok(x) { return }
+        yield x
+    }
+}
+
+/// What a function with `yield` returns. `step` runs it up to its next `yield` (true: there is
+/// a value) or to its end; `state` and `locals` belong to the compiler (generators.rs).
+class __Generator<T> implements Iterator<T> {
+    fn(__Generator<T>) -> bool step
+    int state
+    string locals
+    T value
+    bool ready
+    bool ended
+    __Generator(fn(__Generator<T>) -> bool step) {
+        this.step = step
+        state = 0
+        locals = ""
+        ready = false
+        ended = false
+    }
+    bool has_next() {
+        if ready { return true }
+        if ended { return false }
+        ready = step(this)
+        if !ready { ended = true }
+        return ready
+    }
+    T next() {
+        if !has_next() { panic("next() on an iterator that has ended (ask has_next() first)") }
+        ready = false
+        return value
+    }
+}
+Iterator<T> __generator<T>(fn(__Generator<T>) -> bool step) { return __Generator<T>(step) }
+
+/// Runs `f` when the program ends: at the end of the code, by `exit()` or by an error nobody
+/// caught. Several run in reverse order. `defer` and `using` at the top level use it.
+void at_exit(fn() -> void f) {
+    if __ExitHooks.list.len() == 0 {
+        // the runtime does not keep it alive
+        __ExitHooks.hook = () -> __ExitHooks.run()
+        __set_exit_hook(__ExitHooks.hook)
+    }
+    __ExitHooks.list.push(f)
+}
+class __ExitHooks {
+    static List<fn() -> void> list = List<fn() -> void>()
+    static fn() -> void hook = () -> {}
+    static void run() {
+        while list.len() > 0 {
+            fn() -> void f = list[list.len() - 1]
+            list.pop()
+            f()
+        }
+    }
+}
+
+Set<T> __set_lit<T>(List<T> xs) {
+    Set<T> out = Set<T>()
+    for x in xs { out.add(x) }
+    return out
+}
+
 data class Set<T> {
     Map<T, bool> items
     static Set<T> new() { return Set(Map<T, bool>()) }

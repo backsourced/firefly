@@ -445,6 +445,7 @@ pub(crate) fn run_main(entry: extern "C" fn()) {
     let _end = ProgramEnd;
     let _fault = crate::fault::protect(base, crate::MAIN_STACK);
     entry();
+    crate::sys::run_exit_hook();
     crate::sys::flush();
     crate::prof::report();
     crate::gc::exit_report();

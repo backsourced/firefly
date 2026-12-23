@@ -27,6 +27,7 @@ mod webassets;
 mod selfupdate;
 mod upgrade;
 mod faults;
+mod generators;
 mod gpromote;
 mod specialize;
 mod explain;

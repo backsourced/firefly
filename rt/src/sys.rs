@@ -79,6 +79,20 @@ pub fn rt_error(line: i64, msg: &str) -> ! {
     raise(line, msg, false)
 }
 
+/// The closure to call when the program ends (`at_exit`); std keeps it alive. 0: none.
+static EXIT_HOOK: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+
+/// Run what the program registered with `at_exit`, once.
+pub(crate) fn run_exit_hook() {
+    let c = EXIT_HOOK.swap(0, std::sync::atomic::Ordering::SeqCst);
+    if c != 0 {
+        // SAFETY: a closure is [fnptr, captures...]; fnptr takes the closure as first argument
+        let f: extern "C" fn(i64) = unsafe { std::mem::transmute(*(c as *const usize)) };
+        f(c);
+        flush();
+    }
+}
+
 /// `rt_error`; `again`: it was caught before, so show where it first happened.
 pub(crate) fn raise(line: i64, msg: &str, again: bool) -> ! {
     crate::recover::unwind(msg, line);
@@ -94,6 +108,7 @@ pub(crate) fn raise(line: i64, msg: &str, again: bool) -> ! {
     } else {
         crate::trace::print_current();
     }
+    run_exit_hook();
     std::process::exit(1);
 }
 
@@ -174,6 +189,7 @@ crate::rt_functions! { table_sys;
         flush();
         eprintln!("panic (line {}): {}", line & 0xFFFFF, text(msg));
         crate::trace::print_current();
+        run_exit_hook();
         std::process::exit(1);
     }
     fn firefly_panic_bounds(idx: i64, len: i64, line: i64) {
@@ -188,7 +204,11 @@ crate::rt_functions! { table_sys;
     fn firefly_panic_match(line: i64) {
         rt_error(line, "no match arm matched the value");
     }
+    fn firefly_set_exit_hook(f: i64) {
+        EXIT_HOOK.store(f, std::sync::atomic::Ordering::SeqCst);
+    }
     fn firefly_exit(code: i64) {
+        run_exit_hook();
         flush();
         crate::prof::report();
         std::process::exit(code as i32);

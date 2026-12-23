@@ -33,6 +33,7 @@ pub const TABLE: &[Entry] = &[
     ("clock", "firefly_clock", "->f", false, false),
     // process / memory / io
     ("exit", "firefly_exit", "i->v", false, false),
+    ("__set_exit_hook", "firefly_set_exit_hook", "z->v", false, false),
     ("flush", "firefly_flush", "->v", false, false),
     ("gc", "firefly_gc_collect", "->v", false, false),
     ("heap_bytes", "firefly_heap_bytes", "->i", false, false),

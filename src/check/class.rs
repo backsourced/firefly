@@ -328,7 +328,9 @@ impl Checker {
                 None => vec![],
             };
             for i in ifaces {
-                if let Some(r) = self.find_method_exact(&Ty::Adt(i, vec![]), name) {
+                let generic = self.adts.get(&i).is_some_and(|d| !d.generics.is_empty());
+                let it = if generic { self.implemented_iface_ty(&t, &i) } else { Ty::Adt(i, vec![]) };
+                if let Some(r) = self.find_method_exact(&it, name) {
                     return Some(r);
                 }
             }
