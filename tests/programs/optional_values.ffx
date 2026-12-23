@@ -103,9 +103,9 @@ Opt o1 = Opt(1, null, Opt(null, "t", null))
 Opt o2 = Opt(1, null, Opt(null, "t", null))
 print(o1, o1 == o2, o1 == Opt(1, "", null))
 print(o1.to_json())
-Result<Opt, string> back = from_json("\{\"n\":4,\"s\":null,\"next\":\{\"n\":null,\"s\":\"q\",\"next\":null\}\}")
+Result<Opt, string> back = attempt(() -> from_json("\{\"n\":4,\"s\":null,\"next\":\{\"n\":null,\"s\":\"q\",\"next\":null\}\}"))
 print(back)
-Result<List<int?>, string> ns = from_json("[1,null,2]")
+Result<List<int?>, string> ns = attempt(() -> from_json("[1,null,2]"))
 print(ns)
 
 // an Option converts to a nullable value, and `??` takes one

@@ -900,7 +900,7 @@ class Tilemap {
     // property collision=true) makes every non-empty tile solid and is hidden.
     static Tilemap load(string path) {
         string text = asset_text(path)
-        Json j = match json_parse(text) {
+        Json j = match attempt(() -> json_parse(text)) {
             Ok(v) => v,
             Err(e) => panic("cannot load map '{path}': {e}")
         }
@@ -918,7 +918,7 @@ class Tilemap {
             if src != "" {
                 string tpath = __path_join(dir, src)
                 tdir = __path_dir(tpath)
-                tj = match json_parse(asset_text(tpath)) {
+                tj = match attempt(() -> json_parse(asset_text(tpath))) {
                     Ok(v) => v,
                     Err(e) => panic("cannot load tileset '{tpath}': {e}")
                 }

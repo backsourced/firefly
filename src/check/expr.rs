@@ -715,6 +715,14 @@ impl Checker {
                 _ => err(e.line, e.col, "`throws` marks a lambda"),
             },
             ExprKind::Ident(n) if n == "__to_exception" && self.lookup_var(n).is_none() => self.check_to_exception(args, e.line, e.col),
+            // the expected `Result<T, ...>` says what the lambda is to return
+            ExprKind::Ident(n) if n == "attempt" && args.len() == 1 && matches!(hint.map(|h| self.shallow(h)), Some(Ty::Adt(r, _)) if r == "Result") && self.lookup_var(n).is_none() => {
+                let Some(Ty::Adt(_, a)) = hint.map(|h| self.shallow(h)) else { unreachable!() };
+                let want = Ty::Fn(vec![], Box::new(Ty::Adt("__Throws".into(), vec![a[0].clone()])));
+                let f = self.check_expr(&args[0].value, Some(&want))?;
+                self.serde_call("attempt", vec![f], e.line)
+            }
+            ExprKind::Ident(n) if n == "__try" => self.check_try_expr(&args[0].value, e),
             ExprKind::Ident(n) if n == "__yield" => self.check_yield(&args[0].value, e),
             ExprKind::Ident(n) if n == "__map_lit" => self.check_map_lit(args, e, hint),
             ExprKind::Ident(n) if n == "__not_null" && args.len() == 1 => self.check_not_null(args, e),
@@ -745,11 +753,11 @@ impl Checker {
                     let cands = ds.into_iter().map(|d| (d, vec![])).collect();
                     let (decl, vars) = self.resolve_overload(cands, 0, args, name, e.line, e.col)?;
                     let c = self.call_decl(decl, vars, None, args, e, name)?;
-                    return self.after_call(c);
+                    return self.after_decl(decl, c, e);
                 }
                 if let Some(&decl) = self.free_fns.get(name) {
                     let c = self.call_decl(decl, vec![], None, args, e, name)?;
-                    return self.after_call(c);
+                    return self.after_decl(decl, c, e);
                 }
                 if let Some(d) = self.adts.get(name).cloned() {
                     return match d.kind {
@@ -807,7 +815,7 @@ impl Checker {
                 if let Some((decl, vars)) = found {
                     self.check_decl_access(decl, &p[1], e.line, e.col)?;
                     let c = self.call_decl(decl, vars, None, args, e, &p[1])?;
-                    return self.after_call(c);
+                    return self.after_decl(decl, c, e);
                 }
                 if p[1] == "from_json" && args.len() == 1 {
                     // derived: `T::from_json(json_or_text) -> Result<T, string>`
@@ -1113,7 +1121,7 @@ impl Checker {
             self.check_decl_access(decl, name, e.line, e.col)?;
             let call = self.call_decl(decl, vars, Some(r), args, e, name)?;
             let call = self.maybe_virtual(decl, call);
-            return self.after_call(call);
+            return self.after_decl(decl, call, e);
         }
         // a default method of an interface the data class implements
         if let Some(b) = self.box_ty(&rt) {
@@ -1152,6 +1160,12 @@ impl Checker {
         }
         {
             let h = self.hint_method(&rt, name);
+            // before 1.0: `xs.at(i)` and `map.get_or_throw(k)`
+            if diag::converting() && args.len() == 1 && ["at", "get_or_throw"].contains(&name) && matches!(rt, Ty::List(_) | Ty::Array(_) | Ty::Map(..)) {
+                diag::note_old_call(diag::OldCall { line: e.line, col: e.col, how: diag::Old::Index });
+                let index = Expr { kind: ExprKind::Index(Box::new(recv.clone()), Box::new(args[0].value.clone())), line: e.line, col: e.col };
+                return self.check_expr(&index, None);
+            }
             err(e.line, e.col, format!("type '{}' has no method '{name}'{h}", self.show(&rt)))
         }
     }

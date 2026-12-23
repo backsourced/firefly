@@ -367,7 +367,14 @@ i64 firefly_map_find(i64 mp, i64 key) { return map_find(M(mp), key); }
 i64 firefly_map_at(i64 mp, i64 e) { return ((i64 *)P(M(mp)->vals))[e]; }
 i64 firefly_map_get(i64 mp, i64 key, i64 line) {
     i64 e = map_find(M(mp), key);
-    if (e < 0) ff_rt_error(line, "key not found in map");
+    if (e < 0) {
+        if (M(mp)->kind != 1) ff_rt_error(line, "key not found in map");
+        size_t n;
+        const u8 *k = ff_bytes(key, &n);
+        char msg[200];
+        snprintf(msg, sizeof msg, "key not found in map: \"%.*s\"", (int)(n < 80 ? n : 80), (const char *)k);
+        ff_rt_error(line, msg);
+    }
     return ((i64 *)P(M(mp)->vals))[e];
 }
 void firefly_map_set(i64 mp, i64 key, i64 val) {

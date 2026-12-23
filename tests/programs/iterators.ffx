@@ -75,7 +75,7 @@ using Res top = Res("top")
 defer print("end of program")
 print("last line")
 // values stored inline, matches, labelled loops, captured and changed variables
-value struct P { float x, float y }
+value class P { float x, float y }
 enum Shape { Dot, Box(int, int), Name(string) }
 Iterator<P> path(int n) {
     P p = P(0.0, 0.0)

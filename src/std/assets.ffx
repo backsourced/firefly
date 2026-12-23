@@ -50,7 +50,7 @@ class assets { // lint: allow L006 (used like a namespace: assets.texture(...))
     }
     static string text(string path) { return asset_text(path) }
     static Json json(string path) {
-        return match json_parse(asset_text(path)) {
+        return match attempt(() -> json_parse(asset_text(path))) {
             Ok(v) => v,
             Err(e) => panic("cannot parse '{path}': {e}")
         }

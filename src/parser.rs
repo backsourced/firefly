@@ -529,13 +529,16 @@ impl Parser {
 
     /// Does a function declaration start here: `Type name [<T>] (`?
     fn is_fn_header(&mut self) -> bool {
-        if matches!(&self.peek().tok, Tok::Ident(w) if w == "await") && !self.peek_at_nl(1) {
+        if matches!(&self.peek().tok, Tok::Ident(w) if w == "await") && !self.peek_at_nl(1) || self.at_try_expr() {
             return false;
         }
         let save = self.pos;
         let ok = self.try_fn_header().is_some();
         self.pos = save;
         ok
+    }
+    fn at_try_expr(&self) -> bool {
+        matches!(&self.peek().tok, Tok::Ident(w) if w == "try") && !self.peek_at_nl(1) && matches!(self.peek_at(1), Tok::Ident(_) | Tok::LParen | Tok::Str(_) | Tok::Interp(_))
     }
     /// Consume a leading `async` modifier (a contextual keyword: not when used as a plain name).
     fn eat_async(&mut self) -> bool {
@@ -1431,6 +1434,11 @@ impl Parser {
                 let body = self.parse_block()?;
                 Ok(mk(StmtKind::Unsafe(body)))
             }
+            Tok::Ident(_) if self.at_try_expr() => {
+                let e = self.parse_expr()?;
+                self.end_stmt();
+                Ok(mk(StmtKind::Expr(e)))
+            }
             Tok::Ident(ref w) if w == "try" && matches!(self.peek_at(1), Tok::LBrace) => {
                 self.next();
                 self.parse_try(line, col)
@@ -1850,6 +1858,13 @@ impl Parser {
         if self.eat(&Tok::Tilde) {
             let e = self.parse_unary()?;
             return Ok(Expr { kind: ExprKind::Unary(UnOp::BitNot, Box::new(e)), line, col });
+        }
+        // `try read_file(path)`: the value, or null when it throws
+        if self.at_try_expr() {
+            self.next();
+            let e = self.parse_unary()?;
+            let lambda = Expr { kind: ExprKind::Lambda { params: vec![], body: LambdaBody::Expr(Box::new(e)) }, line, col };
+            return Ok(call_ident("__try", vec![throwing_lambda(lambda)], line, col));
         }
         // `await task`  ==>  `task.await()`
         if matches!(&self.peek().tok, Tok::Ident(w) if w == "await")

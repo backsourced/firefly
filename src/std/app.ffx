@@ -148,16 +148,13 @@ class Async<T> {
 }
 
 /// GETs `url` and decodes the body with `parse`; the returned Async re-renders readers when done.
-Async<T> load_json<T>(string url, fn(string) -> Result<T, string> parse) {
+Async<T> load_json<T>(string url, fn(string) -> T throws parse) {
     Async<T> a = Async<T>()
     fetch_json(url, resp -> {
         if !resp.ok() {
             a.fail(if resp.error != "" { resp.error } else { "HTTP {resp.status}" })
         } else {
-            match parse(resp.body) {
-                Ok(v) => a.resolve(v),
-                Err(e) => a.fail(e)
-            }
+            try { a.resolve(parse(resp.body)) } catch (Exception e) { a.fail(e.message) }
         }
     })
     return a

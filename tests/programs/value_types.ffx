@@ -148,7 +148,7 @@ try {
 
 // JSON and reflection
 print(to_json(a), to_json(r))
-Result<Vec2, string> back = from_json("\{\"x\": 1.5, \"y\": -2.0\}")
+Result<Vec2, string> back = attempt(() -> from_json("\{\"x\": 1.5, \"y\": -2.0\}"))
 print(back)
 print(type_name(a), fields(a))
 

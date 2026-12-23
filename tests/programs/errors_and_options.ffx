@@ -26,12 +26,12 @@ match half(10) {
     Ok(v) => print("small", v),
     Err(e) => print("error", e)
 }
-var written = write_file("/tmp/firefly_test_file.txt", "line one\nline two\n")
+var written = attempt(() -> write_file("/tmp/firefly_test_file.txt", "line one\nline two\n"))
 print(written)
-match read_file("/tmp/firefly_test_file.txt") {
+match attempt(() -> read_file("/tmp/firefly_test_file.txt")) {
     Ok(text) => print(text.lines().len(), text.lines()[1]),
     Err(e) => print("failed", e)
 }
 print(file_exists("/tmp/firefly_test_file.txt"), file_exists("/definitely/not/here"))
-print(read_file("/definitely/not/here").is_err())
+print(attempt(() -> read_file("/definitely/not/here")).is_err())
 print(args().len())

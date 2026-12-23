@@ -371,6 +371,8 @@ pub const TABLE: &[Entry] = &[
     ("__fetch_inflight", "firefly_fetch_inflight", "->i", false, false),
     // == section: language/tooling ==
     ("__panic_at", "firefly_panic", "s,i->v", false, false),
+    ("__keep_exception", "firefly_keep_exception", "A->v", false, false),
+    ("__take_exception", "firefly_take_exception", "A->A", false, false),
     ("__panic_uncaught", "firefly_panic_uncaught", "s,i->v", false, false),
     ("__trace_throw", "firefly_trace_throw", "->v", false, false),
 ];

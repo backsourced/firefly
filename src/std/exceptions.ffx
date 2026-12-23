@@ -11,6 +11,7 @@ class Exception {
 class ValueError extends Exception { ValueError(string message) { super(message) } }
 class ParseError extends ValueError { ParseError(string message) { super(message) } }
 class IOError extends Exception { IOError(string message) { super(message) } }
+class DbError extends Exception { DbError(string message) { super(message) } }
 class IndexError extends Exception { IndexError(string message) { super(message) } }
 class KeyError extends Exception { KeyError(string message) { super(message) } }
 class StateError extends Exception { StateError(string message) { super(message) } }
@@ -23,6 +24,10 @@ class RuntimeError extends Exception { RuntimeError(string message) { super(mess
 
 // the runtime error that just ended a `try` body, as an exception
 Exception __caught_fault() {
+    // an exception that came through functions that are not marked `throws`
+    Exception? none = null
+    Exception? thrown = __take_exception(none)
+    if thrown != null { return thrown }
     string m = __fault_message()
     Exception e = if m.contains("out of bounds") { IndexError(m) } else if m.starts_with("key not found") { KeyError(m) } else { RuntimeError(m) }
     e.line = __fault_line()
@@ -37,6 +42,7 @@ enum __Throws<T> { __Val(T), __Exc(Exception) }
 void __uncaught(Exception e, int at) {
     int l = e.line
     if l == 0 { l = at }
+    __keep_exception(e)
     __panic_uncaught("uncaught " + e.to_string(), l)
 }
 
@@ -49,9 +55,43 @@ Result<T, Exception> try_result<T>(fn() -> T throws f) {
     }
 }
 
+/// Runs `f` and returns its result, or the message of the exception it threw, as a value:
+/// `match attempt(() -> read_file(path)) { Ok(text) => ..., Err(message) => ... }`.
+Result<T, string> attempt<T>(fn() -> T throws f) {
+    try { return Ok(f()) } catch (Exception e) { return Err(e.message) }
+}
+// what functions that throw today returned before 1.0 (for `firefly upgrade`)
+Result<T, string> __as_result<T>(__Throws<T> r) {
+    return match r { __Val(v) => Ok(v), __Exc(e) => Err(e.message) }
+}
+// `try f()`: the value, or null
+T? __try_value<T>(fn() -> T throws f) {
+    try { return f() } catch (Exception e) { return null }
+}
+T? __try_null<T>(fn() -> T? throws f) {
+    try { return f() } catch (Exception e) { return null }
+}
+// for a function without a result: did it work?
+bool __try_void(fn() -> void throws f) {
+    try { f() } catch (Exception e) { return false }
+    return true
+}
+
+impl string {
+    /// The number this text shows, like "42" or "-7" (`parse_int` returns an Option instead).
+    int to_int(self) throws {
+        if self.is_int() { return self.__to_int() }
+        throw ParseError("invalid integer: " + repr(self))
+    }
+    float to_float(self) throws {
+        if self.is_float() { return self.__to_float() }
+        throw ParseError("invalid float: " + repr(self))
+    }
+}
+
 impl<T, E> Result<T, E> {
-    // the Ok value, or throw: an Exception error is rethrown, anything else becomes a ValueError
-    T unwrap_or_throw(self) throws {
+    /// The Ok value, or throws the error (one that is no Exception as a ValueError).
+    T or_throw(self) throws {
         return match self {
             Ok(x) => x,
             Err(e) => { throw __to_exception(e) }
@@ -60,51 +100,11 @@ impl<T, E> Result<T, E> {
 }
 
 impl<T> Option<T> {
-    T unwrap_or_throw(self, string msg) throws {
+    /// The value, or throws a ValueError with `msg`.
+    T or_throw(self, string msg) throws {
         return match self {
             Some(x) => x,
             None => { throw ValueError(msg) }
         }
-    }
-}
-
-int parse_int_or_throw(string s) throws {
-    if s.is_int() { return s.__to_int() }
-    throw ParseError("invalid integer: " + repr(s))
-}
-
-float parse_float_or_throw(string s) throws {
-    if s.is_float() { return s.__to_float() }
-    throw ParseError("invalid float: " + repr(s))
-}
-
-string read_file_or_throw(string path) throws {
-    string s = __read_file(path)
-    if __is_null(s) { throw IOError(path + ": " + last_error()) }
-    return s
-}
-
-void write_file_or_throw(string path, string content) throws {
-    if !__write_file(path, content, false) { throw IOError(path + ": " + last_error()) }
-}
-
-impl<T> List<T> {
-    T at(self, int i) throws {
-        if i < 0 || i >= self.len() { throw IndexError("index {i} is out of bounds for length {self.len()}") }
-        return self[i]
-    }
-}
-
-impl<T> T[] {
-    T at(self, int i) throws {
-        if i < 0 || i >= self.len() { throw IndexError("index {i} is out of bounds for length {self.len()}") }
-        return self[i]
-    }
-}
-
-impl<K, V> Map<K, V> {
-    V get_or_throw(self, K key) throws {
-        if !self.has(key) { throw KeyError("key not found: " + repr(key)) }
-        return self[key]
     }
 }

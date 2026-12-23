@@ -787,6 +787,10 @@ crate::rt_functions! { table_coll;
             check_map_read(mp);
             match map_find(m(mp), key) {
                 Some(e) => *val_at(m(mp), e),
+                None if m(mp).kind == 1 => {
+                    let key: String = crate::text::text(key).chars().take(80).collect();
+                    rt_error(line, &format!("key not found in map: {key:?}"))
+                }
                 None => rt_error(line, "key not found in map"),
             }
         }

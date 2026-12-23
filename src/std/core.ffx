@@ -510,20 +510,18 @@ Option<string> read_line() {
     return Some(s)
 }
 
-Result<string, string> read_file(string path) {
+string read_file(string path) throws {
     string s = __read_file(path)
-    if __is_null(s) { return Err(last_error()) }
-    return Ok(s)
+    if __is_null(s) { throw IOError("cannot read '{path}': {last_error()}") }
+    return s
 }
 
-Result<bool, string> write_file(string path, string content) {
-    if __write_file(path, content, false) { return Ok(true) }
-    return Err(last_error())
+void write_file(string path, string content) throws {
+    if !__write_file(path, content, false) { throw IOError("cannot write '{path}': {last_error()}") }
 }
 
-Result<bool, string> append_file(string path, string content) {
-    if __write_file(path, content, true) { return Ok(true) }
-    return Err(last_error())
+void append_file(string path, string content) throws {
+    if !__write_file(path, content, true) { throw IOError("cannot write '{path}': {last_error()}") }
 }
 
 void assert(bool cond, string msg) {
@@ -926,10 +924,12 @@ char char_of(int code) { return code as char }
 // array concurrently as long as nobody resizes it.
 
 data class Thread<T> {
-    int id, List<T> slot
-    /// Waits for the thread and returns its result.
+    int id, List<T> slot, List<Exception> failed
+    /// Waits for the thread and returns its result. If its function failed, the exception
+    /// arrives here.
     T join() {
         __thread_join(self.id)
+        if self.failed.len() > 0 { __uncaught(self.failed[0], 0) }
         return self.slot[0]
     }
     /// `await` on a task is the same as joining it.
@@ -937,34 +937,41 @@ data class Thread<T> {
     bool is_done() { return __thread_done(self.id) }
 }
 
-/// Runs `f` on a new thread; `join()` returns its result.
+/// Runs `f` on a new thread; `join()` returns its result, or throws what `f` threw.
 Thread<T> spawn<T>(fn() -> T f) {
     List<T> slot = List<T>()
-    int id = __thread_spawn(() -> { slot.push(f()) })
-    return Thread(id, slot)
+    List<Exception> failed = List<Exception>()
+    int id = __thread_spawn(() -> {
+        try { slot.push(f()) } catch (Exception e) { failed.push(e) }
+    })
+    return Thread(id, slot, failed)
 }
 
-/// Runs a function without a result on a new thread.
+/// Runs a function without a result on a new thread. An exception that `f` does not catch ends
+/// the program.
 Thread<bool> go(fn() -> void f) {
     List<bool> slot = List<bool>()
     int id = __thread_spawn(() -> {
         f()
         slot.push(true)
     })
-    return Thread(id, slot)
+    return Thread(id, slot, List<Exception>())
 }
 
 /// A function running as a light task, from `spawn_light`.
 class LightTask<T> {
     int id
     List<T> slot
-    LightTask(int id, List<T> slot) {
+    List<Exception> failed
+    LightTask(int id, List<T> slot, List<Exception> failed) {
         this.id = id
         this.slot = slot
+        this.failed = failed
     }
     /// Waits for the task and returns its result.
     T join() {
         __thread_join(id)
+        if failed.len() > 0 { __uncaught(failed[0], 0) }
         return slot[0]
     }
     T await() { return join() }
@@ -977,8 +984,11 @@ class LightTask<T> {
 /// without waiting holds up others.
 LightTask<T> spawn_light<T>(fn() -> T f) {
     List<T> slot = List<T>()
-    int id = __task_spawn(() -> { slot.push(f()) })
-    return LightTask<T>(id, slot)
+    List<Exception> failed = List<Exception>()
+    int id = __task_spawn(() -> {
+        try { slot.push(f()) } catch (Exception e) { failed.push(e) }
+    })
+    return LightTask<T>(id, slot, failed)
 }
 
 /// `go` with a light task (see `spawn_light`).
@@ -988,7 +998,7 @@ LightTask<bool> go_light(fn() -> void f) {
         f()
         slot.push(true)
     })
-    return LightTask<bool>(id, slot)
+    return LightTask<bool>(id, slot, List<Exception>())
 }
 
 void join_all<T>(List<Thread<T>> ts) {

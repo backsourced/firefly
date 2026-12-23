@@ -30,7 +30,7 @@ open a
 open c
 close c
 close a
-caught uncaught Exception: oops
+caught oops
 open top
 last line
 183.0

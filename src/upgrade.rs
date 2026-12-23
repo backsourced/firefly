@@ -15,6 +15,9 @@
 //!   `body.byte_len()`: that header counts bytes
 //! * `load_int(addr_of(s), 0)`, the old way to read a string's length -> `s.byte_len()`
 
+//!
+//! Rewrites (1.0): upgrade_calls.rs.
+
 use crate::lexer::{lex, Tok};
 use std::path::{Path, PathBuf};
 
@@ -365,7 +368,7 @@ pub fn upgrade_markdown(src: &str) -> Result<(String, usize), String> {
                 }
                 code.push_str(c);
             }
-            match upgrade_source(&code) {
+            match upgrade_source(&code).map(|(u, n)| crate::upgrade_calls::upgrade_text(u, n)) {
                 Ok((u, n)) if n > 0 => {
                     out.push_str(&u);
                     total += n;
@@ -416,6 +419,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
         collect(p, &mut files);
     }
     let (mut changed, mut total) = (0, 0);
+    let mut upgraded: Vec<(PathBuf, String, String, usize)> = Vec::new();
     for f in &files {
         let src = std::fs::read_to_string(f).map_err(|e| format!("{}: {e}", f.display()))?;
         let is_md = f.extension().is_some_and(|e| e == "md");
@@ -426,15 +430,20 @@ pub fn run(args: &[String]) -> Result<bool, String> {
                 continue;
             }
         };
-        if n > 0 && new_src != src {
-            changed += 1;
-            total += n;
-            if check {
-                println!("{}: {n} change(s) needed", f.display());
-            } else {
-                std::fs::write(f, new_src).map_err(|e| format!("{}: {e}", f.display()))?;
-                println!("upgraded {} ({n} change(s))", f.display());
-            }
+        upgraded.push((f.clone(), src, new_src, n));
+    }
+    crate::upgrade_calls::upgrade(&mut upgraded);
+    for (f, src, new_src, n) in upgraded {
+        if n == 0 || new_src == src {
+            continue;
+        }
+        changed += 1;
+        total += n;
+        if check {
+            println!("{}: {n} change(s) needed", f.display());
+        } else {
+            std::fs::write(&f, new_src).map_err(|e| format!("{}: {e}", f.display()))?;
+            println!("upgraded {} ({n} change(s))", f.display());
         }
     }
     println!("{} file(s) checked, {changed} {} ({total} change(s))", files.len(), if check { "need upgrading" } else { "upgraded" });

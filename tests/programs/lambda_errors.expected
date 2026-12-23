@@ -1,0 +1,12 @@
+[1, 2, 3]
+Refused no 5 50
+3
+Refused: no 7
+finally
+outer 80
+IndexError: index 6 is out of bounds for length 2
+7
+thread 40
+task 50
+generator 40
+end

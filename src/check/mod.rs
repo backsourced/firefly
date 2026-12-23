@@ -228,6 +228,8 @@ pub struct Checker {
     pub gstatic_globals: HashMap<(String, Vec<Ty>), usize>,
     /// initialisers of per-instantiation statics, run at the start of main
     pub gstatic_inits: Vec<TStmt>,
+    /// the last throwing lambda had an expression without a value as its body
+    pub lambda_void: bool,
     pub shared_vars: HashSet<crate::astwalk::DeclKey>,
     pub globals: HashMap<String, usize>,
     pub global_tys: Vec<Ty>,
@@ -297,6 +299,7 @@ impl Checker {
             gstatics: HashMap::new(),
             gstatic_globals: HashMap::new(),
             gstatic_inits: Vec::new(),
+            lambda_void: false,
             shared_vars: HashSet::new(),
             globals: HashMap::new(),
             global_tys: Vec::new(),

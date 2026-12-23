@@ -81,7 +81,7 @@ void __load_session(Server app, Request req) {
         Some(v) => {
             match base64_decode(v) {
                 Some(text) => {
-                    match json_parse(text) {
+                    match attempt(() -> json_parse(text)) {
                         Ok(j) => {
                             if j["e"].int_or(0) < unix_time_ms() { return }
                             Json vals = j["v"]

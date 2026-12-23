@@ -637,7 +637,7 @@ crate::rt_functions! { table_trace;
     // Print `uncaught Type: message` with the trace of its throw point, and exit (status 1).
     fn firefly_panic_uncaught(msg: i64, line: i64) {
         let text = crate::text::text(msg);
-        crate::recover::unwind(&text, line);
+        crate::recover::unwind_exception(&text, line);
         crate::sys::flush();
         eprintln!("panic (line {}): {}", line & 0xFFFFF, text);
         print_uncaught();

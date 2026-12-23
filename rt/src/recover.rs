@@ -259,10 +259,22 @@ extern "C" fn trampoline(arg: usize) {
 /// Called by the runtime's error paths: if a catch frame is active on this thread, record the
 /// message and jump back to it (never returns). Otherwise returns and the caller exits.
 pub fn unwind(msg: &str, line: i64) {
+    jump(msg, line, false)
+}
+
+/// The same for an exception object (kept by `firefly_keep_exception`).
+pub fn unwind_exception(msg: &str, line: i64) {
+    jump(msg, line, true)
+}
+
+fn jump(msg: &str, line: i64, exception: bool) {
     if !imp::SUPPORTED || msg.starts_with("deadlock") || msg == "out of memory" {
         return;
     }
     let Some(sp) = FRAMES.with(|f| f.borrow().last().copied()) else { return };
+    if !exception {
+        crate::thread::set_exception(0);
+    }
     MESSAGE.with(|m| *m.borrow_mut() = (msg.to_string(), line));
     crate::trace::remember(); // may walk the stack through this catch frame
     FRAMES.with(|f| f.borrow_mut().pop());
@@ -286,6 +298,14 @@ crate::rt_functions! { table_recover;
         std::hint::black_box(closure);
         FRAMES.with(|f| f.borrow_mut().truncate(depth));
         r
+    }
+    // the exception that is about to be raised with `firefly_panic_uncaught`
+    fn firefly_keep_exception(e: i64) {
+        crate::thread::set_exception(e as usize);
+    }
+    // the exception that was caught, or 0 for any other runtime error
+    fn firefly_take_exception(_type: i64) -> i64 {
+        crate::thread::set_exception(0) as i64
     }
     fn firefly_panic_message() -> i64 {
         MESSAGE.with(|m| {

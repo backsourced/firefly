@@ -56,7 +56,7 @@ class Request {
     /// Query parameter, or `fallback` when missing.
     string query_param(string name, string fallback = "") { return query.get_or(name, fallback) }
     /// The body parsed as JSON.
-    Result<Json, string> json() { return json_parse(body) }
+    Json json() throws { return json_parse(body) }
     /// Cookies sent by the client.
     Map<string, string> cookies() {
         Map<string, string> out = Map<string, string>()
@@ -79,6 +79,15 @@ class Request {
         string h = if i > 0 { remote.substr(0, i) } else { remote }
         if h.starts_with("[") && h.ends_with("]") { h = h.substr(1, h.len() - 1) }
         return h
+    }
+}
+
+/// Throw it in a handler to answer with this status: `throw HttpError(404, "no such user")`.
+class HttpError extends Exception {
+    int status
+    HttpError(int status, string message) {
+        super(message)
+        this.status = status
     }
 }
 
@@ -108,10 +117,9 @@ class Response {
     static Response redirect(string url) { return Response(302, "").with_header("Location", url) }
     /// The contents of a file, with a content type from its extension (404 if it cannot be read).
     static Response file(string path) {
-        return match read_file(path) {
-            Ok(data) => Response(200, data).with_header("Content-Type", content_type_for(path)),
-            Err(_) => Response.not_found()
-        }
+        string? data = try read_file(path)
+        if data == null { return Response.not_found() }
+        return Response(200, data).with_header("Content-Type", content_type_for(path))
     }
     Response with_status(int status) {
         this.status = status
@@ -143,7 +151,9 @@ class Response {
         return false
     }
     /// The body parsed as JSON (for client responses).
-    Result<Json, string> json_body() { return json_parse(body) }
+    Json json_body() throws {
+        try { return json_parse(body) } catch (ParseError e) { throw HttpError(400, "invalid JSON: " + e.message) }
+    }
     bool ok() { return status >= 200 && status < 300 }
     string to_string() { return "Response({status}, {body.byte_len()} bytes)" }
 }
@@ -512,20 +522,19 @@ class Server {
         return Response.not_found()
     }
     /// Answers one request: middleware, routing, static files, 404/405, and a 500 response when
-    /// the handler panics. Usable directly in tests, without a network.
+    /// the handler fails (or the one its HttpError asks for). Usable directly in tests, without a network.
     Response handle(Request req) {
         float t0 = clock()
         List<Response> slot = List<Response>()
         bool failed = __catch(() -> { slot.push(this.__dispatch(req)) })
         Response resp = if failed || slot.len() == 0 {
-            eprint("error: handler for {req.method} {req.path} panicked: {__panic_message()}")
-            Response.error(500, "Internal Server Error")
+            __error_response(__caught_fault(), "handler for {req.method} {req.path}")
         } else {
             slot[0]
         }
         for a in afters {
             bool bad = __catch(() -> { a(req, resp) })
-            if bad { eprint("error: after-middleware panicked: {__panic_message()}") }
+            if bad { eprint("error: after-middleware failed: {__caught_fault()}") }
         }
         __save_session(this, req, resp)
         if logging {
@@ -535,23 +544,22 @@ class Server {
         return resp
     }
     /// Starts listening on `port` (0 = any free port) without serving yet; returns the port.
-    Result<int, string> bind(int port) { return bind_host(host, port) }
-    Result<int, string> bind_host(string host, int port) {
+    int bind(int port) throws { return bind_host(host, port) }
+    int bind_host(string host, int port) throws {
         int l = __net_listen(host, port)
-        if l < 0 { return Err(__net_error()) }
+        if l < 0 { throw IOError("cannot listen on port {port}: {__net_error()}") }
         this.host = host
         this.listener = l
         this.port = __net_local_port(l)
         this.stopped = false
         this.stopping.set(0)
-        return Ok(this.port)
+        return this.port
     }
     /// Serve HTTPS: PEM certificate chain and private key files (call before serve/start).
-    Result<bool, string> use_tls(string cert_file, string key_file) {
+    void use_tls(string cert_file, string key_file) throws {
         int t = __srv_tls(cert_file, key_file)
-        if t < 0 { return Err(__srv_error()) }
+        if t < 0 { throw IOError("cannot use TLS: {__srv_error()}") }
         tls = t
-        return Ok(true)
     }
     /// Serves until `stop()` is called (or `max_requests` is reached).
     void serve() {
@@ -623,8 +631,7 @@ class Server {
         List<Option<Response>> slot = List<Option<Response>>()
         bool failed = __catch(() -> { slot.push(this.__run_befores(req)) })
         Option<Response> early = if failed || slot.len() == 0 {
-            eprint("error: middleware for {req.method} {req.path} panicked: {__panic_message()}")
-            Some(Response.error(500, "Internal Server Error"))
+            Some(__error_response(__caught_fault(), "middleware for {req.method} {req.path}"))
         } else {
             slot[0]
         }
@@ -657,7 +664,7 @@ class Server {
         __srv_upgrade(h, conn, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + __srv_ws_accept(key) + "\r\n" + extra + "\r\n")
         if logging { eprint("{req.method} {req.target} 101 (WebSocket #{conn})") }
         bool bad = __catch(() -> { handler.on_open(ws) })
-        if bad { eprint("error: WebSocket on_open panicked: {__panic_message()}") }
+        if bad { eprint("error: WebSocket on_open failed: {__caught_fault()}") }
         __srv_done(h, conn)
     }
     Option<WebSocket> __socket(int conn, bool remove) {
@@ -673,7 +680,7 @@ class Server {
             bool bad = __catch(() -> {
                 if e[0] == "T" { ws.handler.on_message(ws, e[2]) } else { ws.handler.on_binary(ws, e[2]) }
             })
-            if bad { eprint("error: WebSocket message handler panicked: {__panic_message()}") }
+            if bad { eprint("error: WebSocket message handler failed: {__caught_fault()}") }
         }
         __srv_done(h, conn)
     }
@@ -682,7 +689,7 @@ class Server {
         if let Some(ws) = __socket(conn, true) {
             ws.open = false
             bool bad = __catch(() -> { ws.handler.on_close(ws, parse_int(e[2]).unwrap_or(1006), e[3]) })
-            if bad { eprint("error: WebSocket on_close panicked: {__panic_message()}") }
+            if bad { eprint("error: WebSocket on_close failed: {__caught_fault()}") }
         }
     }
     /// Signed-cookie sessions: `req.session.get/set/remove/clear`. `secret` should be long and
@@ -758,32 +765,27 @@ class Server {
 
     /// Binds and serves forever (prints the address first).
     void listen(int port) {
-        match bind(port) {
-            Ok(p) => {
-                string scheme = if tls > 0 { "https" } else { "http" }
-                print("Listening on {scheme}://localhost:{p}")
-                flush()
-            },
-            Err(e) => panic("cannot listen on port {port}: {e}")
-        }
+        int p = 0
+        try { p = bind(port) } catch (Exception e) { __uncaught(e, 0) }
+        string scheme = if tls > 0 { "https" } else { "http" }
+        print("Listening on {scheme}://localhost:{p}")
+        flush()
         serve()
     }
     /// HTTPS: loads the certificate and key, then listens like `listen`.
     void listen_tls(int port, string cert_file, string key_file) {
-        match use_tls(cert_file, key_file) {
-            Ok(_) => {},
-            Err(e) => panic("cannot use TLS: {e}")
-        }
+        try { use_tls(cert_file, key_file) } catch (Exception e) { __uncaught(e, 0) }
         listen(port)
     }
     /// Binds and serves on a background thread; returns the port (handy with port 0 in tests).
     int start(int port) {
-        int p = bind(port).unwrap()
+        int p = 0
+        try { p = bind(port) } catch (Exception e) { __uncaught(e, 0) }
         go(() -> { this.serve() })
         return p
     }
     int start_tls(int port, string cert_file, string key_file) {
-        use_tls(cert_file, key_file).unwrap()
+        try { use_tls(cert_file, key_file) } catch (Exception e) { __uncaught(e, 0) }
         return start(port)
     }
     /// Graceful stop: no new connections, idle ones close, requests in progress finish (up to
@@ -797,15 +799,27 @@ class Server {
 
 // ---------------------------------------------------------------- client
 
+// what the client gets when a handler threw `e`: details only for an HttpError
+Response __error_response(Exception e, string place) {
+    if e is HttpError {
+        HttpError h = e as HttpError
+        return Response.error(h.status, h.message)
+    }
+    string at = ""
+    if e.line > 0 { at = " (line {e.line & 0xFFFFF})" }
+    eprint("error: {place} failed: {e}{at}")
+    return Response.error(500, "Internal Server Error")
+}
+
 /// Sends a request and waits for the whole response (http:// and https://).
-Result<Response, string> http_request(string method, string url, Map<string, string> headers, string body, int timeout_ms = 30000) {
+Response http_request(string method, string url, Map<string, string> headers, string body, int timeout_ms = 30000) throws {
     List<string> hs = List<string>()
     for k, v in headers {
         hs.push(k)
         hs.push(v)
     }
     List<string> m = __http_fetch(method, url, hs, body, timeout_ms)
-    if m.len() == 0 { return Err(__net_error()) }
+    if m.len() == 0 { throw IOError(__net_error()) }
     Response r = Response(parse_int(m[1]).unwrap_or(0), m[m.len() - 1])
     int i = 3
     while i < m.len() - 1 {
@@ -819,16 +833,16 @@ Result<Response, string> http_request(string method, string url, Map<string, str
         }
         i += 2
     }
-    return Ok(r)
+    return r
 }
 
-Result<Response, string> http_get(string url) { return http_request("GET", url, Map<string, string>(), "") }
+Response http_get(string url) throws { return http_request("GET", url, Map<string, string>(), "") }
 
-Result<Response, string> http_post(string url, string body, string content_type) {
+Response http_post(string url, string body, string content_type) throws {
     Map<string, string> h = Map<string, string>()
     h["Content-Type"] = content_type
     return http_request("POST", url, h, body)
 }
 
 /// POSTs a JSON document.
-Result<Response, string> http_post_json(string url, Json body) { return http_post(url, body.to_string(), "application/json") }
+Response http_post_json(string url, Json body) throws { return http_post(url, body.to_string(), "application/json") }

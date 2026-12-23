@@ -87,6 +87,8 @@ pub(crate) struct ThreadInfo {
     hi: usize,
     /// Closure root (kept until the thread finishes).
     closure: usize,
+    /// An exception on its way from where it was raised to a catch frame.
+    exception: usize,
     /// The thread's allocation buffer (`gc::LocalBuf`, 0 = none yet).
     buf: usize,
     state: State,
@@ -436,9 +438,7 @@ pub(crate) fn gc_roots(g: &Sched) -> (Vec<(usize, usize)>, Vec<usize>) {
     let mut ranges = Vec::new();
     let mut words = Vec::new();
     for t in &g.threads {
-        if t.closure != 0 {
-            words.push(t.closure);
-        }
+        words.extend([t.closure, t.exception].into_iter().filter(|&w| w != 0));
         if t.id != me && t.sp != 0 && t.hi > t.sp {
             ranges.push((t.sp, t.hi));
         }
@@ -468,6 +468,15 @@ pub(crate) fn carrier_idle(g: Guard, carrier: usize, cv: &Condvar) {
         g.set_wait(Wait::No);
         drop(leave_safe(g));
     })
+}
+
+/// Keep `e` as this thread's exception in flight; returns the one before.
+pub(crate) fn set_exception(e: usize) -> usize {
+    let id = cur();
+    match lock().me(id) {
+        Some(t) => std::mem::replace(&mut t.exception, e),
+        None => 0,
+    }
 }
 
 pub(crate) fn set_current_hi(hi: usize) {
@@ -525,7 +534,7 @@ pub(crate) fn run_main(entry: extern "C" fn()) {
         let mut g = lock();
         g.reset();
         let buf = crate::gc::local_buf_enable();
-        g.threads.push(ThreadInfo { id: 0, sp: 0, hi: base, closure: 0, buf, state: State::Running, wait: Wait::No });
+        g.threads.push(ThreadInfo { id: 0, sp: 0, hi: base, closure: 0, exception: 0, buf, state: State::Running, wait: Wait::No });
         TID.with(|t| t.set(0));
         EPOCH.with(|e| e.set(g.epoch));
     }
@@ -555,7 +564,7 @@ fn start_os_thread(id: i64, epoch: u64, body: impl FnOnce() + Send + 'static) {
 fn register(g: &mut Sched, closure: usize) -> i64 {
     let id = g.next_tid;
     g.next_tid += 1;
-    g.threads.push(ThreadInfo { id, sp: 0, hi: 0, closure, buf: 0, state: State::Safe, wait: Wait::No });
+    g.threads.push(ThreadInfo { id, sp: 0, hi: 0, closure, exception: 0, buf: 0, state: State::Safe, wait: Wait::No });
     id
 }
 

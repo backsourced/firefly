@@ -56,6 +56,8 @@ NORETURN static void die(int code) {
 static char *fault_msg;
 static size_t fault_len;
 static i64 fault_line;
+static i64 thrown; /* the exception on its way to a catch, 0 for other runtime errors */
+static int raising; /* an exception object: `thrown` */
 
 #ifdef __wasm__
 IMPORT("firefly", "catch") int32_t ffjs_catch(int32_t closure);
@@ -107,11 +109,27 @@ static void unwind(const char *msg, size_t n, i64 line) {
     fault_msg = m;
     fault_len = n;
     fault_line = line;
+    if (!raising) thrown = 0;
+    raising = 0;
 #ifdef __wasm__
     ffjs_fault();
 #else
     longjmp(catching->env, 1);
 #endif
+}
+void firefly_keep_exception(i64 e) {
+    static int known;
+    if (!known) {
+        known = 1;
+        firefly_gc_add_root((i64)(uintptr_t)&thrown);
+    }
+    thrown = e;
+}
+i64 firefly_take_exception(i64 type) {
+    (void)type;
+    i64 e = thrown;
+    thrown = 0;
+    return e;
 }
 i64 firefly_fault_message(void) { return ff_mk_str(fault_msg ? fault_msg : "", fault_len); }
 i64 firefly_fault_line(void) { return (fault_line >> 20) == 1 ? 0 : fault_line; }
@@ -219,7 +237,10 @@ void firefly_panic(i64 msg, i64 line) {
     die(1);
 }
 /* stack traces are not recorded on the wasm target: an uncaught exception prints its message */
-void firefly_panic_uncaught(i64 msg, i64 line) { firefly_panic(msg, line); }
+void firefly_panic_uncaught(i64 msg, i64 line) {
+    raising = 1;
+    firefly_panic(msg, line);
+}
 void firefly_trace_throw(void) {}
 void firefly_panic_bounds(i64 idx, i64 len, i64 line) {
     char b[128];

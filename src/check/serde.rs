@@ -5,7 +5,7 @@
 //! recursive types work). Containers call the generic helpers in `std/serde.ffx` with a
 //! closure over the element's encoder/decoder. Decoders never fail early: the first error is
 //! recorded (with its JSON path) in the `__JsonDec` state and a zero value is produced;
-//! `__jd_finish` turns the state into `Result<T, string>`.
+//! `__jd_finish` returns the value or throws a ParseError.
 
 use super::expr::{bx, concat, mk};
 use super::*;
@@ -22,7 +22,7 @@ fn s(x: &str, line: u32) -> TExpr {
 
 impl Checker {
     /// A call of a prelude function by name (generic arguments inferred from `args`).
-    fn serde_call(&mut self, name: &str, args: Vec<TExpr>, line: u32) -> Result<TExpr> {
+    pub fn serde_call(&mut self, name: &str, args: Vec<TExpr>, line: u32) -> Result<TExpr> {
         let Some(&decl) = self.free_fns.get(name) else {
             return err(line, 1, format!("internal: prelude function {name} is missing"));
         };
@@ -417,12 +417,12 @@ impl Checker {
         self.encode(v, line).map_err(|e| if e.line == line { FireflyError::new(line, col, e.msg.clone()) } else { e })
     }
 
-    /// `T::from_json(x)` / `from_json(x)` with a known `Result<T, string>`: `x` is a `Json` or a
+    /// `T::from_json(x)` / `from_json(x)` with a known `T`: `x` is a `Json` or a
     /// JSON text (`string`).
     pub fn serde_from_json(&mut self, target: &Ty, arg: TExpr, line: u32, col: u32) -> Result<TExpr> {
         let t = self.deep(target);
         if super::zonk::has_var(&t) {
-            return err(line, col, "from_json needs a known result type: write `T::from_json(j)` or `Result<T, string> r = from_json(j)`");
+            return err(line, col, "from_json needs a known result type: write `T.from_json(j)` or `T x = from_json(j)`");
         }
         let dv = self.new_var(dec_ty());
         let jv = self.new_var(json_ty());
@@ -439,6 +439,7 @@ impl Checker {
             .decode(&t, mk(TK::Var(dv), dec_ty(), line), mk(TK::Var(jv), json_ty(), line), s("$", line), line)
             .map_err(|e| if e.line == line { FireflyError::new(line, col, e.msg.clone()) } else { e })?;
         let fin = self.serde_call("__jd_finish", vec![mk(TK::Var(dv), dec_ty(), line), val], line)?;
+        let fin = self.after_std_call(fin, line, col)?;
         let ty = fin.ty.clone();
         Ok(mk(TK::Block(stmts, bx(fin)), ty, line))
     }
@@ -456,8 +457,11 @@ impl Checker {
             return self.serde_to_json(v, line, col).map(Some);
         }
         let target = match hint.map(|h| self.deep(h)) {
-            Some(Ty::Adt(n, a)) if n == "Result" && a.len() == 2 && a[1] == Ty::Str && !super::zonk::has_var(&a[0]) => a[0].clone(),
-            _ => return err(line, col, "from_json needs a known result type: write `T::from_json(j)` or `Result<T, string> r = from_json(j)`"),
+            // (before 1.0 it returned a Result)
+            Some(Ty::Adt(n, a)) if n == "Result" && diag::converting() => a[0].clone(),
+            Some(Ty::Adt(n, _)) if n == "Result" => return err(line, col, "from_json returns the value itself and throws when the text does not fit: write `T x = from_json(j)`, or `attempt(() -> from_json(j))` for a Result"),
+            Some(t) if !super::zonk::has_var(&t) => t,
+            _ => return err(line, col, "from_json needs a known result type: write `T.from_json(j)` or `T x = from_json(j)`"),
         };
         self.serde_from_json(&target, v, line, col).map(Some)
     }

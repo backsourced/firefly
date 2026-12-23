@@ -31,8 +31,8 @@ class FetchResponse {
     /// A 2xx status.
     bool ok() { return status >= 200 && status < 300 }
     /// The body parsed as JSON.
-    Result<Json, string> json() {
-        if error != "" { return Err(error) }
+    Json json() throws {
+        if error != "" { throw IOError(error) }
         return json_parse(body)
     }
     string header(string name) { return headers.get_or(name.lower(), "") }

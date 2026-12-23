@@ -1,6 +1,5 @@
 // expect: a for loop has no parentheses
 // expect: there is no `a ? b : c`
-// expect: there are no map literals
 for (x in [1, 2]) { print(x) }
 print(1 > 2 ? 3 : 4)
 var m = {"a": 1}

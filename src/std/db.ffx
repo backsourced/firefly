@@ -117,10 +117,10 @@ class Db {
         this.path = path
     }
     /// Opens (creating if needed) a database file.
-    static Result<Db, string> open(string path) {
+    static Db open(string path) throws {
         int h = __db_open(path)
-        if h < 0 { return Err(__db_error()) }
-        return Ok(Db(h, path))
+        if h < 0 { throw DbError(__db_error()) }
+        return Db(h, path)
     }
     /// A new private in-memory database.
     static Db memory() {
@@ -129,51 +129,49 @@ class Db {
         return Db(h, ":memory:")
     }
     /// Runs one statement; returns the number of rows it changed.
-    Result<int, string> exec(string sql, List<Json> params = []) {
+    int exec(string sql, List<Json> params = []) throws {
         __DbParams p = __db_params(params)
         int n = __db_exec(handle, sql, p.kinds, p.vals, p.strs)
-        if n < 0 { return Err(__db_error()) }
-        return Ok(n)
+        if n < 0 { throw DbError(__db_error()) }
+        return n
     }
     /// Runs several `;`-separated statements without parameters (schema scripts).
-    Result<bool, string> exec_script(string sql) {
-        if !__db_exec_batch(handle, sql) { return Err(__db_error()) }
-        return Ok(true)
+    void exec_script(string sql) throws {
+        if !__db_exec_batch(handle, sql) { throw DbError(__db_error()) }
     }
     /// Runs a query and returns all its rows.
-    Result<List<Row>, string> query(string sql, List<Json> params = []) {
+    List<Row> query(string sql, List<Json> params = []) throws {
         __DbParams p = __db_params(params)
         List<string> strs = List<string>()
         List<int> tape = __db_query(handle, sql, p.kinds, p.vals, p.strs, strs)
-        if tape.len() == 0 { return Err(__db_error()) }
-        return Ok(__db_rows(tape, strs))
+        if tape.len() == 0 { throw DbError(__db_error()) }
+        return __db_rows(tape, strs)
     }
     /// The first row of a query, if any.
-    Result<Option<Row>, string> query_one(string sql, List<Json> params = []) {
-        List<Row> rows = query(sql, params)?
-        if rows.len() == 0 { return Ok(None) }
-        return Ok(Some(rows[0]))
+    Option<Row> query_one(string sql, List<Json> params = []) throws {
+        List<Row> rows = query(sql, params)
+        if rows.len() == 0 { return None }
+        return Some(rows[0])
     }
     /// Rowid of the last row this thread inserted through this connection.
     int last_insert_id() { return __db_last_insert_id(handle) }
     /// Rows changed by this thread's last statement on this connection.
     int changes() { return __db_changes(handle) }
     bool in_transaction() { return __db_in_transaction(handle) }
-    Result<int, string> begin() { return exec("BEGIN") }
-    Result<int, string> commit() { return exec("COMMIT") }
-    Result<int, string> rollback() { return exec("ROLLBACK") }
-    /// Runs `f` inside a transaction: committed if it returns Ok, rolled back on Err or panic.
-    Result<bool, string> transaction(fn() -> Result<bool, string> f) {
-        begin()?
-        List<Result<bool, string>> slot = List<Result<bool, string>>()
-        bool panicked = __catch(() -> { slot.push(f()) })
-        if panicked {
-            rollback()
-            return Err("panic in transaction: " + __panic_message())
+    int begin() throws { return exec("BEGIN") }
+    int commit() throws { return exec("COMMIT") }
+    int rollback() throws { return exec("ROLLBACK") }
+    /// Runs `f` inside a transaction: committed when it returns, rolled back when it throws (the
+    /// exception goes on to the caller).
+    void transaction(fn() -> void throws f) throws {
+        begin()
+        try {
+            f()
+        } catch (Exception e) {
+            try { rollback() } catch (DbError again) { }
+            throw e
         }
-        Result<bool, string> r = slot[0]
-        if r.is_ok() { commit()? } else { rollback() }
-        return r
+        commit()
     }
     void close() { __db_close(handle) }
 }
@@ -181,10 +179,10 @@ class Db {
 // ------------------------------------------------------------------ PostgreSQL
 // A pool of connections to a PostgreSQL server, usable from any number of threads (each call
 // borrows a connection). Same `Row` API as SQLite; `?` or `$1` placeholders.
-//     Pg pg = Pg.connect("postgres://app:secret@localhost:5432/app").unwrap()
-//     pg.exec("CREATE TABLE IF NOT EXISTS users (id SERIAL PRIMARY KEY, name TEXT, admin BOOL)")?
-//     Row r = pg.query_one("INSERT INTO users (name, admin) VALUES (?, ?) RETURNING id", ["Ada", true])?.unwrap()
-//     pg.transaction(tx -> { tx.exec("UPDATE ..."); tx.exec("INSERT ..."); return Ok(true) })?
+//     Pg pg = Pg.connect("postgres://app:secret@localhost:5432/app")
+//     pg.exec("CREATE TABLE IF NOT EXISTS users (id SERIAL PRIMARY KEY, name TEXT, admin BOOL)")
+//     Row r = pg.query_one("INSERT INTO users (name, admin) VALUES (?, ?) RETURNING id", ["Ada", true]).unwrap()
+//     pg.transaction(tx -> { tx.exec("UPDATE ..."); tx.exec("INSERT ...") })
 // Integers, floats, numerics, booleans and NULL arrive typed; everything else as text.
 
 class Pg {
@@ -192,62 +190,55 @@ class Pg {
     Pg(int handle) { this.handle = handle }
     /// Connects (one connection at once, to check the URL and credentials) and keeps up to
     /// `pool_size` connections. URL: postgres://user:password@host:port/database
-    static Result<Pg, string> connect(string url, int pool_size = 10) {
+    static Pg connect(string url, int pool_size = 10) throws {
         int h = __pg_connect(url, pool_size)
-        if h < 0 { return Err(__pg_error()) }
-        return Ok(Pg(h))
+        if h < 0 { throw DbError(__pg_error()) }
+        return Pg(h)
     }
     /// Runs one statement; returns the number of rows it changed.
-    Result<int, string> exec(string sql, List<Json> params = []) {
+    int exec(string sql, List<Json> params = []) throws {
         __DbParams p = __db_params(params)
         int n = __pg_exec(handle, sql, p.kinds, p.vals, p.strs)
-        if n < 0 { return Err(__pg_error()) }
-        return Ok(n)
+        if n < 0 { throw DbError(__pg_error()) }
+        return n
     }
     /// Runs several `;`-separated statements without parameters (schema scripts).
-    Result<bool, string> exec_script(string sql) {
-        if !__pg_script(handle, sql) { return Err(__pg_error()) }
-        return Ok(true)
+    void exec_script(string sql) throws {
+        if !__pg_script(handle, sql) { throw DbError(__pg_error()) }
     }
-    Result<List<Row>, string> query(string sql, List<Json> params = []) {
+    List<Row> query(string sql, List<Json> params = []) throws {
         __DbParams p = __db_params(params)
         List<string> strs = List<string>()
         List<int> tape = __pg_query(handle, sql, p.kinds, p.vals, p.strs, strs)
-        if tape.len() == 0 { return Err(__pg_error()) }
-        return Ok(__db_rows(tape, strs))
+        if tape.len() == 0 { throw DbError(__pg_error()) }
+        return __db_rows(tape, strs)
     }
-    Result<Option<Row>, string> query_one(string sql, List<Json> params = []) {
-        List<Row> rows = query(sql, params)?
-        if rows.len() == 0 { return Ok(None) }
-        return Ok(Some(rows[0]))
+    Option<Row> query_one(string sql, List<Json> params = []) throws {
+        List<Row> rows = query(sql, params)
+        if rows.len() == 0 { return None }
+        return Some(rows[0])
     }
     /// Rows changed by this thread's last statement.
     int changes() { return __pg_changes() }
-    /// Runs `f` on one connection inside a transaction: committed if it returns Ok, rolled back
-    /// on Err or panic. Use the `tx` argument (not this pool) inside.
-    Result<bool, string> transaction(fn(Pg) -> Result<bool, string> f) {
+    /// Runs `f` on one connection inside a transaction: committed when it returns, rolled back
+    /// when it throws (the exception goes on to the caller). Use the `tx` argument (not this
+    /// pool) inside.
+    void transaction(fn(Pg) -> void throws f) throws {
         int c = __pg_acquire(handle)
-        if c == 0 { return Err(__pg_error()) }
+        if c == 0 { throw DbError(__pg_error()) }
         Pg tx = Pg(c)
-        Result<int, string> b = tx.exec("BEGIN")
-        if b.is_err() {
-            __pg_release(c)
-            return Err(__pg_error())
-        }
-        List<Result<bool, string>> slot = List<Result<bool, string>>()
-        bool panicked = __catch(() -> { slot.push(f(tx)) })
-        Result<bool, string> r = if panicked { Err("panic in transaction: " + __panic_message()) } else { slot[0] }
-        if r.is_ok() {
-            Result<int, string> cm = tx.exec("COMMIT")
-            if cm.is_err() {
-                __pg_release(c)
-                return Err(__pg_error())
+        try {
+            tx.exec("BEGIN")
+            try {
+                f(tx)
+            } catch (Exception e) {
+                try { tx.exec("ROLLBACK") } catch (DbError again) { }
+                throw e
             }
-        } else {
-            tx.exec("ROLLBACK")
+            tx.exec("COMMIT")
+        } finally {
+            __pg_release(c)
         }
-        __pg_release(c)
-        return r
     }
     bool in_transaction() { return handle < 0 && __pg_tx_status(handle) != 0 }
     /// [open connections, idle connections] of the pool.

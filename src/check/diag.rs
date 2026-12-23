@@ -26,6 +26,54 @@ thread_local! {
     static D: RefCell<Diags> = RefCell::new(Diags::default());
 }
 
+/// A call of a library function in code from before 1.0, when it returned a `Result` and did
+/// not throw yet.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct OldCall {
+    pub line: u32,
+    pub col: u32,
+    pub how: Old,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Old {
+    /// an exception can propagate from here to a `try` or out of a function with `throws`
+    Throws,
+    /// or out of a lambda
+    Leaves,
+    /// or not at all
+    Stuck,
+    /// a method that is now written as an index
+    Index,
+}
+
+thread_local! {
+    static OLD: RefCell<Option<Vec<OldCall>>> = const { RefCell::new(None) };
+}
+
+/// Is code from before 1.0 being looked at (see upgrade.rs)?
+pub fn converting() -> bool {
+    OLD.with(|o| o.borrow().is_some())
+}
+
+/// Note such a call; false when code is just being checked.
+pub fn note_old_call(call: OldCall) -> bool {
+    OLD.with(|o| match &mut *o.borrow_mut() {
+        Some(v) => {
+            v.push(call);
+            true
+        }
+        None => false,
+    })
+}
+
+/// Run `f` (a check) in this mode: its result and the calls it met.
+pub fn converted<T>(f: impl FnOnce() -> T) -> (T, Vec<OldCall>) {
+    OLD.with(|o| *o.borrow_mut() = Some(Vec::new()));
+    let r = f();
+    (r, OLD.with(|o| o.borrow_mut().take()).unwrap_or_default())
+}
+
 pub fn reset() {
     D.with(|d| *d.borrow_mut() = Diags::default());
 }

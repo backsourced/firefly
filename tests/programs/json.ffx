@@ -1,6 +1,6 @@
 // JSON: parsing, accessors, builders, escaping, pretty printing, errors.
 string src = "\{\"name\": \"Ada\", \"age\": 36, \"score\": 9.75, \"admin\": false, \"tags\": [\"x\", \"y\"], \"boss\": null, \"addr\": \{\"city\": \"London\", \"zip\": \"N1\"\}\}"
-Json doc = json_parse(src).unwrap()
+Json doc = json_parse(src)
 print(doc)
 print(doc["name"].as_str(), doc["age"].as_int(), doc["score"].as_float(), doc["admin"].as_bool())
 print(doc["tags"][1].as_str(), doc["tags"].len(), doc["boss"].is_null(), doc["missing"].is_null(), doc["tags"][9].is_null())
@@ -26,21 +26,21 @@ print(user.remove("ratio"), user.remove("ratio"), user["id"], user.len())
 // escaping and unicode
 Json s = Json.from_str("quote \" backslash \\ newline \n tab \t bell " + chr(7) + " é 😀 " + chr(8232))
 print(s)
-Json back = json_parse(s.to_string()).unwrap()
+Json back = json_parse(s.to_string())
 print(back.as_str() == s.as_str())
-print(json_parse("\"\\u00e9\\ud83d\\ude00\\n\\/\"").unwrap().as_str())
-print(json_parse("[1e3, -0.5, 12345678901234567890, -9223372036854775808, 1.0E-2]").unwrap())
+print(json_parse("\"\\u00e9\\ud83d\\ude00\\n\\/\"").as_str())
+print(json_parse("[1e3, -0.5, 12345678901234567890, -9223372036854775808, 1.0E-2]"))
 
 // round trip
-string again = json_parse(user.to_string()).unwrap().to_string()
+string again = json_parse(user.to_string()).to_string()
 print(again == user.to_string())
 
 // errors carry line and column
-print(json_parse("\{\n  \"a\": [1, 2,]\n\}"))
-print(json_parse("\{\"a\" 1\}"))
-print(json_parse("[1, 2"))
-print(json_parse("\"abc"))
-print(json_parse("tru"))
-print(json_parse("[1] extra"))
-print(json_parse(""))
-print(json_parse("  \{\}  ").unwrap(), json_parse("[]").unwrap().len())
+print(attempt(() -> json_parse("\{\n  \"a\": [1, 2,]\n\}")))
+print(attempt(() -> json_parse("\{\"a\" 1\}")))
+print(attempt(() -> json_parse("[1, 2")))
+print(attempt(() -> json_parse("\"abc")))
+print(attempt(() -> json_parse("tru")))
+print(attempt(() -> json_parse("[1] extra")))
+print(attempt(() -> json_parse("")))
+print(json_parse("  \{\}  "), json_parse("[]").len())

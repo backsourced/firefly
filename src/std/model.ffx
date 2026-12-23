@@ -561,7 +561,7 @@ ModelData __gltf_load(string path) {
             o += 8 + clen
         }
     }
-    g.doc = match json_parse(json_text) {
+    g.doc = match attempt(() -> json_parse(json_text)) {
         Ok(v) => v,
         Err(e) => panic("cannot load model '{path}': {e}")
     }

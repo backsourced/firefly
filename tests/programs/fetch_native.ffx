@@ -4,14 +4,14 @@
 data class Todo { int id, string title, bool done }
 Server app = Server()
 app.get("/api/todos", req -> Response.json(to_json([Todo(1, "a", false), Todo(2, "b", true)])))
-app.post("/api/echo", req -> Response.json(Json.object().set("got", req.json().unwrap()).set("ct", req.header("content-type"))).with_status(201))
+app.post("/api/echo", req -> Response.json(Json.object().set("got", req.json()).set("ct", req.header("content-type"))).with_status(201))
 app.delete("/api/todos/:id", req -> Response.empty(204))
 int port = app.start(0)
 fetch_base("http://127.0.0.1:{port}")
 
 fetch_json("/api/todos", resp -> {
     print(resp.status, resp.ok(), resp.header("Content-Type"))
-    Result<List<Todo>, string> todos = from_json(resp.body)
+    Result<List<Todo>, string> todos = attempt(() -> from_json(resp.body))
     print(todos)
 })
 post_json("/api/echo", to_json(Todo(3, "new", false)), resp -> print(resp.status, resp.body))
@@ -30,7 +30,7 @@ ui_app("fetch", 300, 200, ui -> {
     if frame == 2 {
         started = frame
         fetch_json("/api/todos", resp -> {
-            Result<List<Todo>, string> r = from_json(resp.body)
+            Result<List<Todo>, string> r = attempt(() -> from_json(resp.body))
             todos = r.unwrap()
             delivered = frame
         })

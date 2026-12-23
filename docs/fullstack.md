@@ -60,7 +60,7 @@ data class Todo { int id, string title, bool done }
 
 Json j = to_json(Todo(1, "milk", false))           // or todo.to_json()
 string text = j.to_string()                          // {"id":1,"title":"milk","done":false}
-Result<Todo, string> t = Todo::from_json(text)       // from a JSON string or a Json value
+Result<Todo, string> t = attempt(() -> Todo::from_json(text))       // from a JSON string or a Json value
 Result<List<Todo>, string> all = from_json(body)     // any type, given by the expected type
 ```
 

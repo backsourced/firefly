@@ -112,7 +112,7 @@ class ContactPage extends Component {
         sending.set(true)
         post_json("/api/contact", to_json(f), resp -> {
             sending.set(false)
-            Result<ContactReply, string> r = from_json(resp.body)
+            Result<ContactReply, string> r = attempt(() -> from_json(resp.body))
             match r {
                 Ok(reply) => {
                     errors.set(reply.errors)

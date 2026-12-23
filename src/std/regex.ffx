@@ -21,9 +21,9 @@ class Regex {
         if id < 0 { panic("invalid regular expression '{pattern}': {__re_error()}") }
     }
     /// A pattern from user input: Err with the reason when it is invalid.
-    static Result<Regex, string> parse(string pattern) {
-        if __re_new(pattern) < 0 { return Err(__re_error()) }
-        return Ok(Regex(pattern))
+    static Regex parse(string pattern) throws {
+        if __re_new(pattern) < 0 { throw ParseError(__re_error()) }
+        return Regex(pattern)
     }
     /// Is there a match anywhere in `s`?
     bool matches(string s) { return __re_is_match(id, s) != 0 }

@@ -14,7 +14,7 @@ class NotesStore extends Store {
 
     void load() {
         string saved = storage_get("notes")
-        Result<List<Note>, string> r = from_json(saved)
+        Result<List<Note>, string> r = attempt(() -> from_json(saved))
         List<Note> l = match r { Ok(v) => v, Err(_) => List<Note>() }
         if l.len() == 0 {
             l.push(Note(1, "Welcome to Notes", "Notes is written in Firefly.\n\nThe same code runs as a desktop app and in the browser. Try the search box, the File menu (Ctrl+N, Ctrl+S, Ctrl+O) and View > Dark mode.", 3))

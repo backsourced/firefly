@@ -5,16 +5,16 @@
 //   string back = gunzip(packed).unwrap()
 
 string gzip(string data, int level = 6) { return __gzip(data, level) }
-Result<string, string> gunzip(string data) {
+string gunzip(string data) throws {
     string out = __gunzip(data)
     string e = __re_error()
-    if e != "" { return Err("not valid gzip data: {e}") }
-    return Ok(out)
+    if e != "" { throw ParseError("not valid gzip data: {e}") }
+    return out
 }
 string deflate(string data, int level = 6) { return __deflate(data, level) }
-Result<string, string> inflate(string data) {
+string inflate(string data) throws {
     string out = __inflate(data)
     string e = __re_error()
-    if e != "" { return Err("not valid deflate (zlib) data: {e}") }
-    return Ok(out)
+    if e != "" { throw ParseError("not valid deflate (zlib) data: {e}") }
+    return out
 }

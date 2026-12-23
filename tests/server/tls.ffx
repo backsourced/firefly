@@ -4,7 +4,7 @@ Server app = Server()
 app.get("/", req -> Response.text("secure={req.secure}"))
 app.ws("/echo", ws -> { ws.on_message(m -> ws.send("tls echo: " + m)) })
 int port = app.start_tls(0, env("CERT"), env("KEY"))
-Response r = http_get("https://localhost:{port}/").unwrap()
+Response r = http_get("https://localhost:{port}/")
 print(r.status, r.body)
 List<string> got = []
 WebSocket ws = ws_connect("wss://localhost:{port}/echo", w -> {
@@ -14,6 +14,6 @@ WebSocket ws = ws_connect("wss://localhost:{port}/echo", w -> {
 print(ws_run_until(() -> got.len() >= 1, 5000), got)
 ws.close()
 // plain HTTP to the TLS port fails cleanly
-print(http_get("http://localhost:{port}/").is_err())
-print(http_get("https://localhost:{port}/").unwrap().body)
+print(attempt(() -> http_get("http://localhost:{port}/")).is_err())
+print(http_get("https://localhost:{port}/").body)
 app.stop()

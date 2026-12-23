@@ -186,5 +186,5 @@ void __log(int lvl, string tag, string msg) {
     if lvl < Log.level { return }
     string line = DateTime.utc_now().to_string() + " " + tag + " " + msg
     eprint(line)
-    if Log.file != "" { append_file(Log.file, line + "\n") }
+    if Log.file != "" { try append_file(Log.file, line + "\n") }
 }

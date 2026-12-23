@@ -43,7 +43,7 @@ generic: empty
 ok job
 job failed: k KeyError
 1
-KeyError: key not found: "b"
+KeyError: key not found in map: "b"
 nothing here
 base Exception: plain
 w 0

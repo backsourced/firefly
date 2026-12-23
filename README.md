@@ -604,28 +604,28 @@ game) and `examples/character3d.ffx` (an animated glTF character with physics).
 ### Back-end services: HTTP, WebSockets, JSON, SQLite, PostgreSQL, auth
 
 ```firefly
-Db db = Db.open("app.db").unwrap()                      // SQLite (bundled), always parameterized
-db.exec("CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY, text TEXT)").unwrap()
+Db db = Db.open("app.db")                      // SQLite (bundled), always parameterized
+db.exec("CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY, text TEXT)")
 
 Server app = Server()                               // HTTP/1.1, event-driven, thousands of connections
 app.log_requests(true)
 app.get("/notes/:id", req -> {
-    return match db.query_one("SELECT * FROM notes WHERE id = ?", [req.param("id")]).unwrap() {
+    return match db.query_one("SELECT * FROM notes WHERE id = ?", [req.param("id")]) {
         Some(row) => Response.json(row.to_json()),
         None => Response.not_found()
     }
 })
 app.post("/notes", req -> {
-    Json body = req.json().unwrap()                     // a panicking handler answers 500
-    db.exec("INSERT INTO notes (text) VALUES (?)", [body["text"].as_str()]).unwrap()
+    Json body = req.json()                     // a panicking handler answers 500
+    db.exec("INSERT INTO notes (text) VALUES (?)", [body["text"].as_str()])
     return Response.json(Json.object().set("id", db.last_insert_id())).with_status(201)
 })
 app.get("/", req -> Response.html(Html.el("h1").text("<escaped> automatically").render()))
 app.static_dir("/assets", "public")
 app.listen(8080)                                        // or listen_tls(443, "cert.pem", "key.pem"); start(0)/stop()
 
-Response r = http_get("http://localhost:8080/notes/1").unwrap()  // also http_post, http_request; https
-Json j = json_parse(r.body).unwrap()                    // j["a"][0].as_int(), j.pretty(), Json.object().set(...)
+Response r = http_get("http://localhost:8080/notes/1")  // also http_post, http_request; https
+Json j = json_parse(r.body)                    // j["a"][0].as_int(), j.pretty(), Json.object().set(...)
 ```
 
 `examples/todo_server.ffx` is a complete JSON + HTML to-do service. Middleware: `app.before`,
@@ -659,9 +659,9 @@ app.use_cors(["https://app.example.com"])
 string h = hash_password("hunter2")                     // argon2id; verify_password(pw, h)
 print(sha256("abc"), hmac_sha256(key, msg), base64_encode(s), random_token(), uuid())
 
-Pg pg = Pg.connect("postgres://app:secret@localhost/app").unwrap()   // pooled, thread-safe
-for row in pg.query("SELECT * FROM users WHERE age > ?", [30]).unwrap() { print(row.get_str("name")) }
-pg.transaction(tx -> { tx.exec("UPDATE ...")?; return Ok(true) }).unwrap()
+Pg pg = Pg.connect("postgres://app:secret@localhost/app")   // pooled, thread-safe
+for row in pg.query("SELECT * FROM users WHERE age > ?", [30]) { print(row.get_str("name")) }
+pg.transaction(tx -> { tx.exec("UPDATE ..."); return })
 ```
 
 PostgreSQL speaks the wire protocol directly (SCRAM-SHA-256/MD5/cleartext auth, parameters always

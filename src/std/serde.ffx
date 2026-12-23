@@ -54,12 +54,11 @@ void __jd_fail(__JsonDec d, string path, string want, Json j) {
     if d.err == "" { d.err = "{path}: expected {want}, found {j.kind()}" }
 }
 Json __jd_parse(__JsonDec d, string text) {
-    return match json_parse(text) {
-        Ok(j) => j,
-        Err(e) => {
-            if d.err == "" { d.err = "invalid JSON: " + e }
-            JNull
-        }
+    try {
+        return json_parse(text)
+    } catch (ParseError e) {
+        if d.err == "" { d.err = "invalid JSON: " + e.message }
+        return JNull
     }
 }
 int __jd_int(__JsonDec d, Json j, string path) {
@@ -177,8 +176,8 @@ Json __jd_payload(__JsonDec d, Json j, int i, string path) {
 void __jd_bad_tag(__JsonDec d, string path, string tag, string type_name) {
     if d.err == "" { d.err = "{path}: '{tag}' is not a variant of {type_name}" }
 }
-Result<T, string> __jd_finish<T>(__JsonDec d, T v) {
-    if d.err == "" { return Ok(v) }
-    return Err(d.err)
+T __jd_finish<T>(__JsonDec d, T v) throws {
+    if d.err == "" { return v }
+    throw ParseError(d.err)
 }
 bool __jd_is_null(Json j) { return match j { JNull => true, _ => false } }

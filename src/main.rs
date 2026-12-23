@@ -26,6 +26,7 @@ mod wasm;
 mod webassets;
 mod selfupdate;
 mod upgrade;
+mod upgrade_calls;
 mod faults;
 mod generators;
 mod gpromote;

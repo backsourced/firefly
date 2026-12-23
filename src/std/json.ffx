@@ -68,16 +68,16 @@ Json __json_build(__JsonTape t) {
 }
 
 /// Parses JSON text. Errors name the line and column.
-Result<Json, string> json_parse(string text) {
+Json json_parse(string text) throws {
     if __json_native() {
         Json j = __json_tree(text)
-        if __is_null(j) { return Err(__json_error()) }
-        return Ok(j)
+        if __is_null(j) { throw ParseError(__json_error()) }
+        return j
     }
     List<string> strs = List<string>()
     List<int> tape = __json_parse(text, strs)
-    if tape.len() == 0 { return Err(__json_error()) }
-    return Ok(__json_build(__JsonTape(tape, strs, 0)))
+    if tape.len() == 0 { throw ParseError(__json_error()) }
+    return __json_build(__JsonTape(tape, strs, 0))
 }
 
 /// "\n" plus the indentation for `level` (cached, so pretty printing allocates little).
