@@ -50,7 +50,7 @@ Added C:\Users\you\.firefly\bin to your PATH: open a new terminal to use it.
 Installed firefly 1.0.0 in C:\Users\you\.firefly\bin\firefly.exe
 ```
 
-<p data-route="Linux,Mac,Windows">This downloads about 30 MB and checks it before installing it. It needs no administrator rights, and everything goes into the folder <code>.firefly</code> in your home folder.</p>
+<p data-route="Linux,Mac,Windows">This downloads 29 to 37 MB and checks it before installing it. It needs no administrator rights, and everything goes into the folder <code>.firefly</code> in your home folder.</p>
 
 <p data-route="Build it yourself">Install git and a C compiler first. Choose your system:</p>
 
