@@ -37,8 +37,6 @@ gaps.
 ## Servers and databases
 
 * HTTP/3 is not there. The client speaks HTTP/1.1 only. WebSockets are not compressed.
-* One thread of a server does all reading, writing and encryption; your code runs on all processors. For more, start several
-  copies behind a proxy.
 * Certificates come from files: no automatic certificates, one per server, no client certificates.
 * Sessions are signed, not encrypted, and can't be ended from the server except by changing the secret.
 * The rate limit counts in each copy of the program for itself.
