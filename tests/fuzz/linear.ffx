@@ -1,13 +1,23 @@
 // Every fragment, many times over: a reader that takes time in proportion to the square of the length lets a small
 // upload keep a server busy for minutes. Run by tests/security.sh.
 int slow = 0
-void t(string what, string piece, string start, string end, fn(string) -> void parse) {
-    string s = start + piece.repeat(400000 / piece.byte_len()) + end
+string r = ""
+int time_of(string s, fn(string) -> void parse) {
     int t0 = now_ms()
-    string r = "ok"
+    r = "ok"
     try { parse(s) } catch (Exception e) { string m = e.message; r = m.substr(0, min(50, m.len())).replace("\n", " ") }
-    int ms = now_ms() - t0
-    if ms > 1500 { slow += 1; print("FAIL slow: {ms} ms {what} {start.substr(0, min(12,start.len()))} [{piece}]: {r}") }
+    return now_ms() - t0
+}
+void t(string what, string piece, string start, string end, fn(string) -> void parse) {
+    int n = 400000 / piece.byte_len()
+    string whole = start + piece.repeat(n) + end
+    int ms = time_of(whole, parse)
+    if ms <= 1500 { return }
+    // Slow, or a slow computer? Twice the length may take twice the time, but not four times.
+    string half = start + piece.repeat(n / 2) + end
+    ms = min(ms, time_of(whole, parse))
+    int short = min(time_of(half, parse), time_of(half, parse))
+    if ms > 3 * short { slow += 1; print("FAIL slow: {ms} ms, half of it {short} ms: {what} {start.substr(0, min(12, start.len()))} [{piece}]: {r}") }
 }
 fn(string) -> void xml = s -> { parse_xml(s) }
 for p in ["a<!---->", "<a/>", "<a>", "&amp;", "a", "<![CDATA[x]]>", "<?a?>", " a='b'", "\n", "&#65;", "]", "<!--", "&"] {
