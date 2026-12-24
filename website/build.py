@@ -172,7 +172,7 @@ def sections(t,drop):
         if not sk: out.append(l)
     t='\n'.join(out); t=re.sub(r'(?m)^## \d+\. ','## ',t); return re.sub(r'(?m)^###+ ','### ',t)
 # shown first on a guide whose test results or timings are older than this release: update or empty at each release
-OLDER={'cross-compiling':'The test results on this page are from earlier versions. Programs built on one system for another have not been tested again since.'}
+OLDER={}
 def guide(id,title,lede,f,drop=(),start=None,end=None):
     t=S(f)
     if start: i=t.index(start); t=t[i+len(start):]; t=t[t.index('\n'):]; 
