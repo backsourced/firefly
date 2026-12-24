@@ -383,7 +383,7 @@ static void alloc_tables(MapObj *mo, i64 cap_e) {
     mo->used = 0;
 }
 static void unchanged(MapObj *mo, i64 version) {
-    if (mo->version != version) ff_rt_error(0, "a map was changed while it was being searched, by `equals` or `hash` of one of its keys");
+    if (mo->version != version) ff_rt_error(0, "a map was changed while it was being searched, by `equals` or `hash` of one of its keys or by another thread");
 }
 static i64 map_find_hash(MapObj *mo, i64 key, u64 hash) {
     u64 mask = (u64)mo->cap_i - 1;
