@@ -13,11 +13,17 @@ void t(string what, string piece, string start, string end, fn(string) -> void p
     string whole = start + piece.repeat(n) + end
     int ms = time_of(whole, parse)
     if ms <= 1500 { return }
-    // Slow, or a slow computer? Twice the length may take twice the time, but not four times.
+    // Slow, or a slow computer? Twice the length may take twice the time, but not four times. A busy computer
+    // can hold up any one run, so a reader fails only when it looks bad in every round.
     string half = start + piece.repeat(n / 2) + end
-    ms = min(ms, time_of(whole, parse))
-    int short = min(time_of(half, parse), time_of(half, parse))
-    if ms > 3 * short { slow += 1; print("FAIL slow: {ms} ms, half of it {short} ms: {what} {start.substr(0, min(12, start.len()))} [{piece}]: {r}") }
+    int short = int.MAX
+    for round in 0..4 {
+        ms = min(ms, time_of(whole, parse))
+        short = min(short, time_of(half, parse))
+        if ms <= 1500 || ms <= 3 * short { return }
+    }
+    slow += 1
+    print("FAIL slow: {ms} ms, half of it {short} ms: {what} {start.substr(0, min(12, start.len()))} [{piece}]: {r}")
 }
 fn(string) -> void xml = s -> { parse_xml(s) }
 for p in ["a<!---->", "<a/>", "<a>", "&amp;", "a", "<![CDATA[x]]>", "<?a?>", " a='b'", "\n", "&#65;", "]", "<!--", "&"] {
@@ -34,8 +40,6 @@ for p in ["- ", "a: ", "- a\n", "[", "\{", "a\n", "? ", "&a ", "!a ", "'a' ", "a
     t("yaml", p, "\"", "\"", yaml)
     t("yaml", p, "|\n ", "", yaml)
 }
-int k = 0
-string many = ""
 fn(string) -> void toml = s -> { parse_toml(s) }
 for p in ["a.", "[a]\n", "[[a]]\n", "[", "a = 1\n", "\{a=", "\n", "#", "'", "\"", "a=[", "1,", "[a.b.c.d]\n", "\"\"\"", "\\", "[[a.b]]\n[a.b.c]\n", " ", "1_", "[[a.b.c]]\n"] {
     t("toml", p, "", "", toml)
@@ -47,7 +51,9 @@ fn(string) -> void csv = s -> { parse_csv(s) }
 for p in ["a,", "\"", "\n", "\"a\",", "\"\"", "a\n", "\"\n", ","] { t("csv", p, "", "", csv); t("csv", p, "\"", "\"", csv) }
 fn(string) -> void js = s -> { parse_json(s) }
 for p in ["[", "\{\"a\":", "\"a\",", "1,", "\\u0041", "\\", " ", "\{},", "\"\\ud800\",", "1", "[1,", "-"] { t("json", p, "", "", js); t("json", p, "[", "1]", js); t("json", p, "\"", "\"", js) }
-fn(string) -> void re = s -> { Regex.parse(s) }
+// patterns are kept once compiled: the number makes each one new, or the second run would take no time
+int k = 0
+fn(string) -> void re = s -> { k += 1; Regex.parse("{s}{k}") }
 for p in ["a", "(", "(a", "a|", "a*", "[a]", "a\{100}", "(?i)", "\\d"] { t("regex", p, "", "", re) }
 if slow == 0 { print("ok   every reader takes time in proportion to the length") }
 exit(if slow > 0 { 1 } else { 0 })
