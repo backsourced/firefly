@@ -394,6 +394,7 @@ fn root_function(header: &str, body: &[&str], idx: usize, prog: &Program, out: &
                 if (crate::vlayout::is_ptr_leaf(l) || st.raw) && !l.is_floatlike() {
                     let k = st.slot(&format!("v{p}_{j}"));
                     let _ = write!(entry, "ffr[{k}] = v{p}_{j}; ");
+                    st.ints.insert(format!("v{p}_{j}")); // the body may assign it: the slot follows
                     st.ptrish.insert(format!("v{p}_{j}"));
                 }
             }
@@ -402,6 +403,7 @@ fn root_function(header: &str, body: &[&str], idx: usize, prog: &Program, out: &
         if (is_ptr(&f.var_tys[p]) || st.raw) && !f.var_tys[p].is_floatlike() {
             let k = st.slot(&format!("v{p}"));
             let _ = write!(entry, "ffr[{k}] = v{p}; ");
+            st.ints.insert(format!("v{p}"));
             st.ptrish.insert(format!("v{p}"));
         }
     }

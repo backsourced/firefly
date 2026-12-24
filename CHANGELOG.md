@@ -18,6 +18,8 @@ answers from others. Nothing to convert.
   enormous size, in WebAssembly.
 * **A list or map that one thread cleared while another read it** could show that reader memory that was no longer part of it. The reader now finds an old
   element or an empty one. Such a program still needs a `Mutex`: see [docs/limits.md](docs/limits.md).
+* **A program for the web could lose a value that it was still using:** what a function gave to one of its own parameters (`path = path + "/"`) was not protected while memory was
+  cleaned up, and could turn into another value. Build programs for the web again.
 * **Any website you had open could run programs on your computer** while `firefly playground` was running.
 * **Lines could be smuggled into the answers of a server** (cookies, a whole page) through a header, a redirect or a cookie that holds text from a visitor, and into requests of the HTTP
   client through an address or a method.

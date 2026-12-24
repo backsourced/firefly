@@ -1,0 +1,45 @@
+// A parameter that gets a new value keeps that value alive, however much memory is used up afterwards. Programs
+// for the web lost it: what it pointed to was given away while it was still in use.
+value class Pair { string a, List<int> b }
+
+int waste() {
+    int n = 0
+    for i in 0..400 { n += "garbage number {i}".len() }
+    return n
+}
+
+string text(string s, int n) {
+    s = s + " and {n}"
+    waste()
+    return s
+}
+
+int numbers(List<int> l) {
+    l = [l[0] + 1, l[1] + 1, l[2] + 1]
+    waste()
+    return l.sum()
+}
+
+string nested(string path, int depth) {
+    for i in 0..depth {
+        path = path + "/" + "folder {i}"
+        waste()
+    }
+    return path
+}
+
+string pair(Pair p) {
+    p = Pair(p.a + "!", [p.b.len(), 5])
+    waste()
+    return "{p.a} {p.b}"
+}
+
+int right = 0
+for i in 0..60 {
+    if text("text", i) == "text and {i}" { right += 1 }
+    if numbers([i, i, i]) == 3 * i + 3 { right += 1 }
+    if nested("", 3) == "/folder 0/folder 1/folder 2" { right += 1 }
+    Pair p = Pair("p{i}", [1, 2])
+    if pair(p) == "p{i}! [2, 5]" { right += 1 }
+}
+print("{right} of 240")
