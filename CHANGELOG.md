@@ -16,9 +16,11 @@ answers from others. Nothing to convert.
 * **Ordinary code could reach memory that is not its own,** without `unsafe`: a `Box<int>` cast to a `Box<string>`, also through an
   interface; a list that changed while a call in a loop was waiting; `reserve` with an enormous size; a map changed by the `equals` of its own key; an array of a value class with an
   enormous size, in WebAssembly.
+* **A list or map that one thread cleared while another read it** could show that reader memory that was no longer part of it. The reader now finds an old
+  element or an empty one. Such a program still needs a `Mutex`: see [docs/limits.md](docs/limits.md).
 * **Any website you had open could run programs on your computer** while `firefly playground` was running.
 * **Lines could be smuggled into the answers of a server** (cookies, a whole page) through a header, a redirect or a cookie that holds text from a visitor, and into requests of the HTTP
-  client through an address or a header.
+  client through an address or a method.
 * **One visitor could block a server or fill its memory:** with a form of very many parts, tiny WebSocket frames or chunks, or requests whose answers are not read. A component that failed while
   `render_to_html` made a page stopped all later pages.
 

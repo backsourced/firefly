@@ -118,6 +118,9 @@ mod imp {
         let overflow = lo != 0 && addr.abs_diff(lo) <= NEAR;
         if overflow {
             say("runtime error: stack overflow: the program called functions too deeply (is a recursive function missing its stopping case?)\n");
+        } else if addr < 4096 {
+            // an empty place read as an object: a list or map that shrank while it was read, or `unsafe`
+            say("runtime error: an object that is not there was used (does another thread change the list or map it comes from? Guard them with a Mutex, and check `unsafe` code)\n");
         } else {
             say("runtime error: invalid memory access (check `unsafe` code and C libraries, and guard data shared between threads with a Mutex)\n");
         }

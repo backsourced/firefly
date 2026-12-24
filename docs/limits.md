@@ -16,7 +16,9 @@ gaps.
 * The limits of a generic type (`T extends Number`) are checked where it is used, not where it is written.
 * Macros work on words of code, not on its meaning.
 * There is no compile-time check for data races, as Rust has. Two threads that change the same list or map without a
-  lock are mostly noticed while the program runs, and stop it with a message.
+  lock are noticed while the program runs, and get an error. A thread that only reads while another one changes the list or map is often not
+  noticed: it finds old, new or empty elements, and a program that uses an object from an empty place ends with a message. Use a
+  `Mutex` for data that several threads share, or send it through a `Channel`.
 
 ## Memory
 

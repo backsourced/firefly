@@ -27,8 +27,9 @@ The rules for memory end where you write one of these words, so they are the lin
 grep -rnE '\b(unsafe|extern|link|asm)\b' .firefly/deps src
 ```
 
-One more thing can go wrong without them: two threads that change the same list or map at once, without a `Mutex`. Firefly notices most
-such mistakes and stops with a message, but not each one. Give each thread its own data, or send it through a `Channel`.
+One more thing can go wrong without them: a thread that uses a list, map or object while another thread changes it, without a `Mutex`. Two
+threads that change one list or map at once get an error. A thread that reads meanwhile may find old, new or empty elements, and the whole
+program can end when it uses an object that is not there: in a server, that is something a visitor could bring about. Give each thread its own data, or send it through a `Channel`.
 
 ## A server for strangers
 

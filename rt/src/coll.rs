@@ -178,6 +178,25 @@ fn tag(b: &[u8]) -> Tag {
 const SMALL_MAP: i64 = 8;
 const GONE: u64 = 0xffff_ffff;
 
+/// A thread may read a map by mistake while another one changes it. `check_map_read` notices that only when the
+/// change has begun before, so a search must stay within the tables whatever happens to them meanwhile:
+/// once there are threads, they are only ever replaced by tables that are as large or larger (`map_publish`,
+/// `firefly_map_clear`), the old ones stay for as long as a thread looks at them, and a search first
+/// takes the size, with these functions, and the tables themselves after it.
+impl MapObj {
+    /// places in `idx`; 0: there is none
+    #[inline(always)]
+    fn places(&self) -> usize {
+        // SAFETY: an aligned field; other threads write it with `map_publish`
+        unsafe { AtomicI64::from_ptr(std::ptr::addr_of!(self.cap_i) as *mut i64).load(Acquire) as usize }
+    }
+    #[inline(always)]
+    fn entries(&self) -> usize {
+        // SAFETY: as above
+        unsafe { AtomicI64::from_ptr(std::ptr::addr_of!(self.used) as *mut i64).load(Acquire) as usize }
+    }
+}
+
 // ------------------------------------------------- misuse from several threads
 
 /// Marks a list or map as being changed. Collections are not synchronized; without this, two
@@ -368,19 +387,20 @@ unsafe fn val_at(mo: &MapObj, e: usize) -> *mut i64 {
 
 #[inline(always)]
 unsafe fn is_dead(mo: &MapObj, e: usize) -> bool {
-    mo.dead != 0 && *(mo.dead as *const u8).add(e) != 0
+    let dead = mo.dead;
+    dead != 0 && *(dead as *const u8).add(e) != 0
 }
 
 /// The entry for `key` in a map without `idx`.
 #[inline]
 unsafe fn map_scan(mo: &MapObj, key: i64) -> Option<usize> {
-    (0..mo.used as usize).find(|&e| !is_dead(mo, e) && keys_eq(mo.kind, *key_at(mo, e), key))
+    (0..mo.entries()).find(|&e| !is_dead(mo, e) && keys_eq(mo.kind, *key_at(mo, e), key))
 }
 
 /// The hash of `key`, or 0 when the map does not need it.
 #[inline(always)]
 fn hash_for(mo: &MapObj, key: i64) -> u64 {
-    if mo.idx == 0 {
+    if mo.places() == 0 {
         0
     } else {
         hash_key(mo.kind, key)
@@ -390,7 +410,11 @@ fn hash_for(mo: &MapObj, key: i64) -> u64 {
 /// `map_slot` for keys that are texts.
 #[inline(never)]
 unsafe fn text_slot(mo: &MapObj, key: i64, h: u64) -> Option<usize> {
-    let mask = (mo.cap_i - 1) as usize;
+    let places = mo.places();
+    if places == 0 {
+        return None;
+    }
+    let mask = places - 1;
     let mut i = h as usize & mask;
     let text = bytes(key);
     let t = tag(text);
@@ -412,7 +436,11 @@ unsafe fn text_slot(mo: &MapObj, key: i64, h: u64) -> Option<usize> {
 /// The place in `idx` of the entry for `key`, given its hash.
 #[inline]
 unsafe fn map_slot(mo: &MapObj, key: i64, h: u64) -> Option<usize> {
-    let mask = (mo.cap_i - 1) as usize;
+    let places = mo.places();
+    if places == 0 {
+        return None;
+    }
+    let mask = places - 1;
     let mut i = h as usize & mask;
     if mo.kind == 1 {
         return text_slot(mo, key, h);
@@ -436,7 +464,7 @@ unsafe fn map_recent(mo: &MapObj, key: i64) -> Option<usize> {
         return None; // boxed keys: each lookup makes its own box
     }
     let e = mo.last.load(Relaxed) as usize;
-    let used = mo.used as usize;
+    let used = mo.entries();
     if e < used && *key_at(mo, e) == key && !is_dead(mo, e) {
         return Some(e);
     }
@@ -452,11 +480,12 @@ unsafe fn map_find(mo: &MapObj, key: i64) -> Option<usize> {
     if let Some(e) = map_recent(mo, key) {
         return Some(e);
     }
-    if mo.kind == 0 && mo.idx != 0 {
+    let places = mo.places();
+    if mo.kind == 0 && places != 0 {
         // In a large map nearly all the time goes into waiting for memory. The processor waits for
         // several searches at once if each has few instructions, so this one is all in one place.
         let h = hash_int(key);
-        let mask = (mo.cap_i - 1) as usize;
+        let mask = places - 1;
         let mut i = h as usize & mask;
         loop {
             let e = *(mo.idx as *const u64).add(i);
@@ -478,10 +507,15 @@ unsafe fn map_find(mo: &MapObj, key: i64) -> Option<usize> {
 
 #[inline]
 unsafe fn map_find_hash(mo: &MapObj, key: i64, h: u64) -> Option<usize> {
-    let e = if mo.idx == 0 {
+    let e = if mo.places() == 0 {
         map_scan(mo, key)?
     } else {
-        (*(mo.idx as *const u64).add(map_slot(mo, key, h)?) & GONE) as usize - 1
+        // (another thread may have emptied the place meanwhile)
+        let e = *(mo.idx as *const u64).add(map_slot(mo, key, h)?) & GONE;
+        if e == 0 || e == GONE {
+            return None;
+        }
+        e as usize - 1
     };
     found(mo, e);
     Some(e)
@@ -546,15 +580,16 @@ impl Search {
     unsafe fn find(&self, key: i64, h: u64) -> Option<(usize, usize)> {
         // (raw reads each time: a reference would promise that nothing changes meanwhile)
         let mo = self.mp as *const MapObj;
-        if (*mo).idx == 0 {
-            for e in 0..(*mo).used as usize {
+        let places = (*mo).places();
+        if places == 0 {
+            for e in 0..(*mo).entries() {
                 if !is_dead(&*mo, e) && self.eq(*key_at(&*mo, e), key) {
                     return Some((e, 0));
                 }
             }
             return None;
         }
-        let mask = (*mo).cap_i as usize - 1;
+        let mask = places - 1;
         let mut i = h as usize & mask;
         loop {
             let e = *((*mo).idx as *const u64).add(i);
@@ -569,7 +604,7 @@ impl Search {
         }
     }
     unsafe fn hash_if_needed(&self, key: i64) -> u64 {
-        if m(self.mp).idx == 0 { 0 } else { self.hash(key) }
+        if m(self.mp).places() == 0 { 0 } else { self.hash(key) }
     }
     /// Take the map for writing, now that all functions of the program have returned.
     unsafe fn write(&self) -> Writing {
@@ -688,7 +723,7 @@ pub fn map_each(mp: i64, mut f: impl FnMut(i64, i64)) {
     unsafe {
         check_map_read(mp);
         let mo = m(mp);
-        for e in 0..mo.used as usize {
+        for e in 0..mo.entries() {
             if !is_dead(mo, e) {
                 f(*key_at(mo, e), *val_at(mo, e));
             }
@@ -700,12 +735,14 @@ pub fn map_each(mp: i64, mut f: impl FnMut(i64, i64)) {
 unsafe fn map_column(mp: i64, which: usize) -> i64 {
     check_map_read(mp);
     let l = firefly_list_new(if which == 0 { m(mp).kptr } else { m(mp).vptr });
-    list_reserve(l, m(mp).len);
     let mo = m(mp);
+    let room = mo.len;
+    list_reserve(l, room);
     let to = rd(l, 2) as *mut i64;
     let mut n = 0;
-    for e in 0..mo.used as usize {
-        if !is_dead(mo, e) {
+    for e in 0..mo.entries() {
+        // (`room`: another thread can add to the map meanwhile)
+        if n < room as usize && !is_dead(mo, e) {
             *to.add(n) = *key_at(mo, e).add(which);
             n += 1;
         }
@@ -717,6 +754,22 @@ unsafe fn map_column(mp: i64, which: usize) -> i64 {
 unsafe fn map_rebuild(mp: i64, new_cap: i64) {
     let kind = m(mp).kind;
     map_rebuild_with(mp, new_cap, |_, k| hash_key(kind, k));
+}
+
+/// Give a map new tables, which are at least as large as the old ones: the sizes last, for those who read by
+/// mistake (see `places`).
+unsafe fn map_publish(mo: &mut MapObj, new: &MapObj) {
+    use std::sync::atomic::fence;
+    mo.ents = new.ents;
+    mo.dead = new.dead;
+    mo.tags = new.tags;
+    fence(Release);
+    mo.idx = new.idx;
+    fence(Release);
+    mo.cap_i = new.cap_i;
+    mo.cap_e = new.cap_e;
+    mo.used = new.used;
+    mo.last.store(0, Relaxed);
 }
 
 /// `hash`: the hash of a key, given its number among those that are left.
@@ -748,7 +801,7 @@ unsafe fn map_rebuild_with(mp: i64, new_cap: i64, hash: impl Fn(usize, i64) -> u
     wb(&mo.dead);
     wb(&mo.idx);
     wb(&mo.tags);
-    std::ptr::write(m(mp), tmp);
+    map_publish(m(mp), &tmp);
     free_now(old_ents as usize);
     free_now(old_idx as usize);
     free_now(old_tags as usize);
@@ -778,6 +831,8 @@ unsafe fn list_reserve(l: i64, want: i64) {
         std::ptr::copy_nonoverlapping(od as *const i64, nd as *mut i64, len as usize);
     }
     store_ptr((l as *mut i64).add(2), nd);
+    // (for a thread that reads by mistake: the new place before the larger length, see `clear`)
+    std::sync::atomic::fence(std::sync::atomic::Ordering::Release);
     wr(l, 1, want);
     free_now(od as usize);
 }
@@ -1070,7 +1125,18 @@ crate::rt_functions! { table_coll;
     fn firefly_list_clear(l: i64) {
         unsafe {
             let _w = Writing::list(l, 0);
+            let len = rd(l, 0);
             wr(l, 0, 0);
+            if multi() {
+                // Another thread may be reading by mistake, and has compared its index with the old length
+                // already. So once there are threads, the elements of a list never move to a smaller
+                // place: that reader finds an old element or an empty one, not the memory behind them.
+                let d = rd(l, 2) as *mut i64;
+                for k in 0..if rd(l, 3) & 1 != 0 { len as usize } else { 0 } {
+                    store_ptr(d.add(k), 0);
+                }
+                return;
+            }
             wr(l, 1, 0);
             store_ptr((l as *mut i64).add(2), 0);
         }
@@ -1201,6 +1267,25 @@ crate::rt_functions! { table_coll;
             let mo = m(mp);
             mo.version.fetch_add(1, Relaxed);
             mo.len = 0;
+            if multi() {
+                // the tables stay, empty (see `places`)
+                let used = mo.used as usize;
+                mo.used = 0;
+                if mo.idx != 0 {
+                    std::ptr::write_bytes(mo.idx as *mut u64, 0, mo.cap_i as usize);
+                }
+                store_ptr(&mut mo.dead, 0);
+                for e in 0..used {
+                    if mo.kptr != 0 {
+                        store_ptr(key_at(mo, e), 0);
+                    }
+                    if mo.vptr != 0 {
+                        store_ptr(val_at(mo, e), 0);
+                    }
+                }
+                mo.last.store(0, Relaxed);
+                return;
+            }
             map_alloc_tables(mo, 0);
         }
     }
