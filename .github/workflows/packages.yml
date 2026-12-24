@@ -129,4 +129,12 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           docker run --rm -v "$HOME/.firefly:/firefly:ro" -v "$PWD/a folder:/dl:ro" debian:10 \
-            sh -c '/firefly/bin/firefly --version && /firefly/bin/firefly run /dl/*/examples/hello.ffx' | grep -F "Hello from Firefly!"
+            sh -c '/firefly/bin/firefly --version && /firefly/bin/firefly build /dl/*/examples/hello.ffx -o /tmp/hello && /tmp/hello' | grep -F "Hello from Firefly!"
+      - name: remove it
+        run: |
+          "$HOME/.firefly/bin/firefly" uninstall --yes
+          # (Windows removes the program when it has ended)
+          for _ in $(seq 60); do [ -e "$HOME/.firefly/bin" ] || break; sleep 1; done
+          ls -la "$HOME/.firefly" "$HOME/.firefly/bin" 2>/dev/null || true
+          [ ! -e "$HOME/.firefly/bin" ]
+          [ "$RUNNER_OS" != Windows ] || ! MSYS_NO_PATHCONV=1 reg query 'HKCU\Environment' /v Path | grep -F '.firefly\bin'

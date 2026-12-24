@@ -4,7 +4,7 @@ name: website
 on:
   push:
     branches: [main]
-    paths: ["website/dist/**", ".github/workflows/website.yml"]
+    paths: ["website/dist/**", "packaging/install.sh", "packaging/install.ps1", ".github/workflows/website.yml"]
   workflow_dispatch:
 
 permissions:
@@ -24,6 +24,8 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+      # the short addresses of the installers: https://backsourced.github.io/firefly/install.sh
+      - run: cp packaging/install.sh packaging/install.ps1 website/dist/
       - uses: actions/upload-pages-artifact@v3
         with:
           path: website/dist

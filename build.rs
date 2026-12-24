@@ -2,7 +2,7 @@
 //! `firefly build` can link standalone executables without needing Rust at run time.
 
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn main() {
@@ -16,7 +16,7 @@ fn main() {
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
     let target_dir = out.join("rt-target");
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
-    let output = Command::new(cargo)
+    let output = Command::new(&cargo)
         .args(["rustc", "--release", "--color", "never", "--manifest-path", "rt/Cargo.toml", "--features", "entry", "--message-format", "json-render-diagnostics", "--target-dir"])
         .arg(&target_dir)
         .args(["--crate-type", "staticlib", "--", "--print", "native-static-libs"])
@@ -57,6 +57,26 @@ fn main() {
     }
     gz.finish().and_then(|mut f| f.flush()).expect("cannot write the packed runtime library");
     println!("cargo:rustc-env=FIREFLY_RT_LIB={}", packed.display());
+    base_program(&cargo, &target_dir, &out);
+}
+
+/// The ready-made executable for building without a C compiler (rt/src/program.rs), packed.
+fn base_program(cargo: &str, target_dir: &Path, out: &Path) {
+    let output = Command::new(cargo)
+        .args(["build", "--release", "--color", "never", "--manifest-path", "rt/Cargo.toml", "--features", "base", "--bin", "firefly-base"])
+        .args(["--config", "profile.release.strip=true", "--target-dir"])
+        .arg(target_dir)
+        .env_remove("RUSTFLAGS")
+        .env_remove("CARGO_ENCODED_RUSTFLAGS")
+        .output()
+        .expect("failed to run cargo to build the base program");
+    assert!(output.status.success(), "building the base program failed:\n{}", String::from_utf8_lossy(&output.stderr));
+    let exe = target_dir.join("release").join(format!("firefly-base{}", std::env::consts::EXE_SUFFIX));
+    let packed = out.join("firefly_base.gz");
+    let mut gz = flate2::write::GzEncoder::new(std::fs::File::create(&packed).expect("cannot create the packed base program"), flate2::Compression::new(9));
+    std::io::copy(&mut std::fs::File::open(&exe).expect("cannot open the base program"), &mut gz).expect("cannot pack the base program");
+    gz.finish().expect("cannot write the packed base program");
+    println!("cargo:rustc-env=FIREFLY_BASE={}", packed.display());
 }
 
 /// The library folders that build scripts announced, from cargo's JSON messages.

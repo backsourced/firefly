@@ -31,7 +31,8 @@ gaps.
   compression; the compiler says so. [wasm.md](wasm.md), [cross.md](cross.md)
 * There are no phone apps, no code for the graphics card other than drawing, and no 32-bit systems.
 * The downloads are not signed. The one-line installers avoid the warnings of Windows and macOS.
-* Stepping through a program needs the C compiler; in VS Code also gdb 14 or newer, or lldb-dap on macOS.
+* Stepping through a program needs a C compiler; in VS Code also gdb 14 or newer, or lldb-dap on macOS.
+* Executables built without a C compiler are at least 17 MB, and slower where a program only calculates.
 * `firefly package` builds for other systems only what cross-compiling allows; build the rest on each system.
 
 ## Servers and databases
@@ -58,4 +59,4 @@ gaps.
 ## C libraries
 
 * No structs by value and none inside others; no lambdas as callbacks, only functions.
-* Functions like `printf`, with any number of arguments, need the C compiler (`firefly run` uses it by itself).
+* Functions like `printf`, with any number of arguments, need a C compiler.

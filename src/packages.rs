@@ -175,7 +175,7 @@ fn checksum(files: &Files) -> String {
 
 // ----------------------------------------------------------------- the package list
 
-fn home() -> Option<PathBuf> {
+pub fn home() -> Option<PathBuf> {
     if let Some(h) = std::env::var_os("FIREFLY_HOME") {
         return Some(h.into());
     }

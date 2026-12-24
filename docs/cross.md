@@ -24,7 +24,8 @@ when `-o` has no extension.
 
 **Toolchain.** zig is the C compiler, linker and libc provider for every target (it ships
 musl, MinGW-w64 and macOS libSystem stubs). It is found as for the wasm target:
-`$FIREFLY_ZIG`, `zig` on PATH, or `python3 -m ziglang` (`pip install ziglang`). Nothing else
+`$FIREFLY_ZIG`, `zig` on PATH, or `python3 -m ziglang` (`pip install ziglang`). If there is none, Firefly
+fetches it once ([tools.md](tools.md#with-and-without-a-c-compiler)). Nothing else
 is needed — no SDKs, no sysroots. The first build per target compiles the C runtime and libc
 (10–30 s); later builds take about a second. `FIREFLY_CROSS_CFLAGS` adds zig cc flags,
 `FIREFLY_KEEP_C=1` keeps the generated C next to the output.

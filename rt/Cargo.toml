@@ -52,6 +52,12 @@ backtrace = "0.3"
 [features]
 # Build the `main` entry point (used for the staticlib that executables link against).
 entry = []
+# Build the ready-made executable that programs are attached to where there is no C compiler.
+base = []
+
+[[bin]]
+name = "firefly-base"
+required-features = ["base"]
 
 [profile.release]
 opt-level = 3

@@ -8,17 +8,16 @@ already know Java, C# or Python, [the comparison](coming-from.md) may be quicker
 Linux and Mac, in a terminal:
 
 ```
-curl -fsSL https://raw.githubusercontent.com/backsourced/firefly/main/packaging/install.sh | sh
+curl -fsSL https://backsourced.github.io/firefly/install.sh | sh
 ```
 
 Windows, in PowerShell:
 
 ```
-irm https://raw.githubusercontent.com/backsourced/firefly/main/packaging/install.ps1 | iex
+irm https://backsourced.github.io/firefly/install.ps1 | iex
 ```
 
-Open a new terminal and type `firefly --version`. For VS Code, install the extension from the
-[latest release](https://github.com/backsourced/firefly/releases/latest): it marks mistakes as you type,
+Open a new terminal and type `firefly --version`. For VS Code, type `firefly setup --vscode`: its extension marks mistakes as you type,
 completes names and renames things safely.
 
 ## The first program

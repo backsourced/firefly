@@ -1,11 +1,11 @@
 #!/bin/sh
 # Firefly installer for Linux and macOS.
 #
-#   curl -fsSL https://raw.githubusercontent.com/backsourced/firefly/main/packaging/install.sh | sh
+#   curl -fsSL https://backsourced.github.io/firefly/install.sh | sh
 #
 # Downloads the latest release for this OS/CPU from GitHub (FIREFLY_REPO=owner/name, default
 # below; FIREFLY_VERSION=v1.0.0 for a specific one) into ~/.firefly (FIREFLY_HOME), puts
-# `firefly` in ~/.firefly/bin and tells you how to add it to PATH. Run inside a Firefly source
+# `firefly` in ~/.firefly/bin and adds that folder to your PATH. Run inside a Firefly source
 # checkout with --from-source to build it with cargo instead.
 set -eu
 REPO="${FIREFLY_REPO:-backsourced/firefly}"
@@ -47,11 +47,9 @@ else
 fi
 say ""
 say "Firefly installed in $HOME_DIR/bin/firefly"
-case ":$PATH:" in
-    *":$HOME_DIR/bin:"*) ;;
-    *) say "Add it to your PATH, e.g. in ~/.bashrc or ~/.zshrc:"
-       say "    export PATH=\"$HOME_DIR/bin:\$PATH\"" ;;
-esac
-command -v cc >/dev/null || command -v gcc >/dev/null || command -v clang >/dev/null || \
-    say "note: install a C compiler (gcc or clang) for 'firefly build'; 'firefly run' works without one"
+# (FIREFLY_NO_PATH=1: leave the settings of the shell alone; versions before 1.1 have no `setup`)
+if [ -n "${FIREFLY_NO_PATH:-}" ] || ! "$HOME_DIR/bin/firefly" setup 2>/dev/null; then
+    say "Add it to your PATH, e.g. in ~/.bashrc or ~/.zshrc:"
+    say "    export PATH=\"$HOME_DIR/bin:\$PATH\""
+fi
 say "Try:  firefly new --app hello && cd hello && firefly run"

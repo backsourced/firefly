@@ -31,7 +31,10 @@ mod tools;
 mod coverage;
 mod wasm;
 mod webassets;
+mod image;
+mod zig;
 mod selfupdate;
+mod setup;
 mod upgrade;
 mod upgrade_calls;
 mod faults;
@@ -78,7 +81,7 @@ building
   bundle [file] [-o out]    portable single file (.ffb, carries checksummed source): runs on any OS with Firefly
         --strip                 drop comments, doc comments and indentation from the sources
         --exe                   native executable compiled by the C backend (small; nothing else needed)
-        --embed-compiler        executable = the Firefly compiler + your source (used automatically without a C compiler)
+        --embed-compiler        executable = the Firefly compiler + your source 
   emit-c [file] [-o out.c]  print the generated C
   check [file]              type-check only (reports every error, up to 20)
   debug <file> [--break file:line|function]... [-- args]
@@ -87,6 +90,8 @@ projects
   new <name>                create a project        init            turn this directory into one
   new --web <name>          full-stack web project: shared/, server/ (HTTP API), client/ (browser UI)
   upgrade [--check]          install the newest Firefly from its repository
+  setup [--vscode]          make `firefly` work in every new terminal; --vscode: the extension for VS Code
+  uninstall [--yes]         remove Firefly from this computer
   upgrade [--check] <paths>  rewrite older Firefly code to the current syntax
   explain [code]            explain an error code (E0004) or list them all
   lint [--deny] [paths]     warnings about likely bugs and outdated style
@@ -323,7 +328,7 @@ fn main() -> ExitCode {
         "info" => {
             println!("firefly {VERSION}");
             println!("platform: {} / {}", std::env::consts::OS, std::env::consts::ARCH);
-            println!("C compiler: {}", driver::find_cc().unwrap_or_else(|| "not found (needed for `build`)".into()));
+            println!("C compiler: {}", driver::find_cc().unwrap_or_else(|| "not found (`firefly build` works without one; programs built with one are smaller and often faster)".into()));
             println!("backends: jit (cranelift), native-c, native-cranelift, wasm");
             println!("{}", wasm::info_line());
             println!("{}", cross::info_line());
@@ -413,10 +418,7 @@ fn main() -> ExitCode {
                 },
                 "bundle" => {
                     let out = o.out.clone().unwrap_or_else(|| if o.exe { driver::exe_path(default_out(&input, "")) } else { default_out(&input, ".ffb") });
-                    let embed = o.exe && (o.embed_compiler || driver::find_cc().is_none());
-                    if o.exe && !o.embed_compiler && embed {
-                        eprintln!("note: no C compiler found, so the executable embeds the Firefly compiler and compiles the program at startup (install gcc or clang for a small native executable)");
-                    }
+                    let embed = o.exe && o.embed_compiler;
                     let r = if o.exe && !embed {
                         // a native executable from the default (C) backend: small, fast, no compiler inside
                         driver::compile_file(&input).and_then(|p| driver::build_program(&p, &out, o.backend, o.native))
@@ -632,6 +634,10 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         }
+        "setup" | "uninstall" => match if args[1] == "setup" { setup::setup(rest) } else { setup::uninstall(rest) } {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => fail(e),
+        },
         "upgrade" => match upgrade::run(rest) {
             Ok(true) => ExitCode::SUCCESS,
             Ok(false) => ExitCode::FAILURE,

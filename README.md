@@ -58,13 +58,13 @@ app.listen(8080)
 **Linux and Mac,** in a terminal:
 
 ```
-curl -fsSL https://raw.githubusercontent.com/backsourced/firefly/main/packaging/install.sh | sh
+curl -fsSL https://backsourced.github.io/firefly/install.sh | sh
 ```
 
 **Windows,** in PowerShell:
 
 ```
-irm https://raw.githubusercontent.com/backsourced/firefly/main/packaging/install.ps1 | iex
+irm https://backsourced.github.io/firefly/install.ps1 | iex
 ```
 
 Then open a new terminal:
@@ -75,11 +75,11 @@ cd hello
 firefly run
 ```
 
-`firefly upgrade` installs the newest version. To remove Firefly, delete the `.firefly` folder in your home folder,
-and `~/.cache/firefly`.
+That is all: there is nothing else to install, also for executables and web pages. `firefly setup --vscode` adds Firefly to
+VS Code, `firefly upgrade` installs the newest version, and `firefly uninstall` removes everything again.
 
-`firefly run` needs nothing else. `firefly build`, which makes an executable, needs a C compiler: gcc or clang on Linux, the command
-line tools on a Mac (`xcode-select --install`), and on Windows [LLVM](https://releases.llvm.org) with the Visual Studio build tools.
+If your computer has a C compiler (gcc or clang), `firefly build` uses it, and the program becomes smaller and often faster:
+[with and without a C compiler](docs/tools.md#with-and-without-a-c-compiler).
 
 <details><summary>Downloads by hand, and building from source</summary>
 

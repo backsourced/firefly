@@ -3,6 +3,33 @@
 All notable changes to Firefly. Versions follow the rules in
 [docs/compatibility.md](docs/compatibility.md).
 
+## 1.1.0 (2026-12-24): One command installs everything
+
+Nothing to convert.
+
+### Installing
+
+* **One short command,** and `firefly` works in every new terminal: the installer now adds it to the settings of bash, zsh
+  or fish itself. (`FIREFLY_NO_PATH=1` leaves them alone.)
+
+      curl -fsSL https://backsourced.github.io/firefly/install.sh | sh
+      irm https://backsourced.github.io/firefly/install.ps1 | iex
+
+* **`firefly build` needs no C compiler any more.** On Windows that saves several gigabytes of Visual Studio. With a
+  C compiler the programs are still smaller and often faster, so Firefly uses one when it is there:
+  [the comparison](docs/tools.md#with-and-without-a-c-compiler).
+* **Web pages and programs for other systems** need no preparation either: Firefly fetches zig, the compiler for those, the first
+  time it is needed (about 100 MB).
+* **`firefly setup --vscode`** installs the extension for VS Code.
+* **`firefly uninstall`** removes everything again, and leaves your projects alone.
+
+### Changed
+
+* `firefly bundle --exe` without a C compiler makes an executable of 17 MB instead of 80, which no longer compiles
+  itself at every start.
+* `CC=none` builds without a C compiler where there is one.
+* The download grew from 37 MB to about 44.
+
 ## 1.0.0 (2026-12-24): One language for any project
 
 The largest release so far, and the first with the

@@ -12,6 +12,8 @@
 | `firefly bench`, `firefly test --coverage` | see [testing.md](testing.md) |
 | `firefly add`, `update`, `audit`, `publish`, ... | see [packages.md](packages.md) |
 | `firefly upgrade [--check]` | install the newest Firefly from its repository (`--check`: only say if there is one) |
+| `firefly uninstall [--yes]` | remove Firefly, what it keeps in its cache, and its line in the settings of your shell; your projects stay |
+| `firefly setup [--vscode]` | make the command `firefly` work in every new terminal (the installer does this); `--vscode`: install the extension for VS Code |
 | `firefly upgrade [--check] <paths>` | rewrite code (and Markdown code blocks) written for older Firefly versions |
 | `firefly profile [file]` | run at normal speed and show which functions and lines take the time; `--flame page.html` |
 | `firefly package [--targets host,web,ffb,windows-x64]` | ready-to-ship files: Linux `.tar.gz` + `.deb`, macOS `.app` (zipped), Windows zip, a web zip, the `.ffb` |
@@ -130,5 +132,23 @@ that is verified before running, so a truncated or corrupted bundle is refused â
 secrecy or authenticity). It runs on any OS with Firefly installed. `--strip` removes comments,
 doc comments and indentation but renames nothing and keeps line breaks (error line numbers stay
 right); it is light minification, not obfuscation. `bundle --exe` compiles a native executable
-with the default C backend. Without a C compiler the file holds the Firefly compiler and your source instead, which is
-larger (about 80 MB), and Firefly says so; `--embed-compiler` asks for that.
+like `firefly build`. With `--embed-compiler` the file holds the Firefly compiler and your source instead (about 85 MB).
+
+## With and without a C compiler
+
+`firefly build` needs nothing but Firefly. When it finds a C compiler (gcc or clang; on Windows clang with the
+Visual Studio build tools), it uses that, because the result is better:
+
+| | with | without |
+|---|---|---|
+| Size of a small program | 2 MB | 17 MB |
+| Speed | the numbers in [performance.md](performance.md) | half of our 19 speed programs take less than 1.3 times as long; those that only calculate take 2 to 9 times as long |
+| Time to build a small program | under half a second | a tenth of a second |
+| Inline assembly, `printf`-like C functions, static C libraries, `--debug` | yes | no, and the compiler says so |
+
+Both ways print the same: every test program runs both ways. `CC=clang` chooses a compiler, `CC=none` builds without one.
+
+Web pages (`--target wasm`) and programs for other systems (`--target windows-x64`) are always built with
+[zig](https://ziglang.org), a C compiler that brings what those need. If there is none, Firefly fetches it the first time:
+about 100 MB from the Python package index, checked against a fixed checksum, 410 MB in `~/.firefly/cache/zig`. With
+`FIREFLY_NO_DOWNLOAD=1` it never fetches anything and says what to install.

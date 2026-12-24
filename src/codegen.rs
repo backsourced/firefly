@@ -101,6 +101,8 @@ struct Shared {
     wb_stub: Option<FuncId>,
     /// object files: the stack-trace table the entry point registers (see `define_trace_table`)
     trace_tab: Option<DataId>,
+    /// the runtime's flags may be far from the code (src/image.rs)
+    far_flags: bool,
     /// first global to register as a collector root (REPL: earlier ones already are)
     roots_from: usize,
 }
@@ -124,11 +126,12 @@ fn compile_all_repl<M: Module>(module: &mut M, prog: &Program, table: &[RtFn], j
         Some(_) => (firefly_rt::thread::multi_flag_addr(), None),
         None => (0, Some(module.declare_data("firefly_multi", Linkage::Import, true, false).map_err(|e| e.to_string())?)),
     };
-    let mut sh = Shared { rt: HashMap::new(), fids: Vec::new(), strs: HashMap::new(), classes: HashMap::new(), globals: Vec::new(), devirt: prog.slot_single.clone(), externs: Vec::new(), sp_flag, sp_stub: None, wb_flag, multi_flag, wb_stub: None, trace_tab: None, roots_from: repl.unwrap_or(0) };
+    let mut sh = Shared { rt: HashMap::new(), fids: Vec::new(), strs: HashMap::new(), classes: HashMap::new(), globals: Vec::new(), devirt: prog.slot_single.clone(), externs: Vec::new(), sp_flag, sp_stub: None, wb_flag, multi_flag, wb_stub: None, trace_tab: None, far_flags: false, roots_from: repl.unwrap_or(0) };
     TRACE_LINES.with(|t| t.borrow_mut().clear());
     if jit_flag.is_none() && crate::debuginfo::trace_on() {
         sh.trace_tab = Some(module.declare_data("firefly_trace_tab", Linkage::Local, false, false).map_err(|e| e.to_string())?);
     }
+    sh.far_flags = FAR_FLAGS.get();
     if let Some((name, _)) = firefly_rt::thread::safepoint_stub() {
         let mut sig = module.make_signature();
         sig.call_conv = cranelift_codegen::isa::CallConv::PreserveAll;
@@ -451,6 +454,23 @@ fn line_ranges(ctx: &cranelift_codegen::Context) -> (u32, Vec<(u32, u32, u32)>) 
     (cc.code_info().total_size, v)
 }
 
+thread_local! {
+    static FAR_FLAGS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The program for an executable made without a C compiler (see image.rs).
+pub fn compile_image(prog: &Program, native: bool) -> Result<Vec<u8>, String> {
+    no_asm(prog)?;
+    // the same choices as for `firefly run`, but for any processor of this kind
+    let pic = if cfg!(target_arch = "x86_64") { "true" } else { "false" };
+    let isa = target_isa(native, &[("is_pic", pic), ("use_colocated_libcalls", "false")])?;
+    let mut module = crate::image::ImageModule::new(isa, default_libcall_names());
+    FAR_FLAGS.set(true);
+    let fids = compile_all(&mut module, prog, &firefly_rt::table(), None);
+    FAR_FLAGS.set(false);
+    module.finish(fids?[prog.main], prog.links.clone())
+}
+
 /// Trace table of the program: register it with the runtime (JIT).
 fn register_jit_traces(module: &JITModule, prog: &Program, fids: &[FuncId]) {
     firefly_rt::trace::clear_code();
@@ -674,7 +694,7 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
         let gv = self.module.declare_data_in_func(id, self.b.func);
         // the flag lives in the runtime library linked into the same executable
         if let cranelift_codegen::ir::GlobalValueData::Symbol { colocated, .. } = &mut self.b.func.global_values[gv] {
-            *colocated = true;
+            *colocated = !self.sh.far_flags;
         }
         self.b.ins().symbol_value(types::I64, gv)
     }
