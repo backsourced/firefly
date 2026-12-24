@@ -170,9 +170,9 @@ parse_float_or_throw: Like `parse_float`, but throws `ParseError`.
 read_file_or_throw: Like `read_file`, but throws `IOError`.
 write_file_or_throw: Like `write_file`, but throws `IOError`.
 gzip: Compresses data to the gzip format. Level 0 is fastest, 9 is smallest.
-gunzip: Unpacks gzip data.
+gunzip: Unpacks gzip data. `max` is the largest result in bytes that is allowed (0: any size).
 deflate: Compresses data to the zlib format.
-inflate: Unpacks zlib data.
+inflate: Unpacks zlib data. `max` is the largest result in bytes that is allowed (0: any size).
 csv_parse: The rows of a CSV text, each a list of fields.
 gc_stats: The collector's current statistics.
 post_json: Sends `body` as JSON with POST.
