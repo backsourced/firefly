@@ -11,7 +11,8 @@ For an introduction, see [First steps](start.md). For what may change between ve
 ## 1. Programs and files
 
 A program is one main file plus the files it imports. Source is UTF-8 text in `.ffx` files.
-Statements at the top level of the main file run from first to last; there is no `main` function.
+Statements at the top level of the main file run from first to last; there is no `main` function
+(a file with only a `main` that nothing calls is an error).
 A program ends when the main file's statements have run, also when other threads are still busy.
 Its exit code is 0, 1 after an uncaught error, or the argument of `exit(code)`.
 

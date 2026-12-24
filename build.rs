@@ -9,6 +9,10 @@ fn main() {
     println!("cargo:rerun-if-changed=rt/src");
     println!("cargo:rerun-if-changed=rt/Cargo.toml");
     println!("cargo:rerun-if-changed=build.rs");
+    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        // Windows gives a program 1 MB of stack: as much as elsewhere is needed for deeply nested code
+        println!("cargo:rustc-link-arg-bins=/STACK:16777216");
+    }
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
     let target_dir = out.join("rt-target");
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());

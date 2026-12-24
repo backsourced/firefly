@@ -116,6 +116,14 @@ pub(crate) fn raise(line: i64, msg: &str, again: bool) -> ! {
     std::process::exit(1);
 }
 
+/// Windows says "permission denied" when a folder is opened as a file.
+pub fn describe_at(path: &str, e: &std::io::Error) -> String {
+    if cfg!(windows) && e.kind() == std::io::ErrorKind::PermissionDenied && std::path::Path::new(path).is_dir() {
+        return describe(&std::io::ErrorKind::IsADirectory.into());
+    }
+    describe(e)
+}
+
 /// What went wrong, without the number the system uses for it.
 pub(crate) fn describe(e: &std::io::Error) -> String {
     match e.kind() {
@@ -382,7 +390,7 @@ crate::rt_functions! { table_sys;
         match std::fs::read(&*text(path)) {
             Ok(b) => mk_str(&b),
             Err(e) => {
-                set_err(describe(&e));
+                set_err(describe_at(&text(path), &e));
                 0
             }
         }
@@ -400,7 +408,7 @@ crate::rt_functions! { table_sys;
         match res {
             Ok(()) => 1,
             Err(e) => {
-                set_err(describe(&e));
+                set_err(describe_at(&text(path), &e));
                 0
             }
         }

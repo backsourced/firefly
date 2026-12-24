@@ -25,7 +25,14 @@ pub struct Parser {
     json_style: Option<&'static str>,
     /// in a `bench` block: has there been a `measure { }`?
     measure: Option<bool>,
+    /// how many levels of the code are open here
+    depth: usize,
 }
+
+/// Deeper code than this is refused, so that it can't exhaust the stack of the compiler.
+const MAX_DEPTH: usize = 256;
+/// The same for `a + b + c ...` and `a.b().c() ...`.
+const MAX_CHAIN: usize = 2000;
 
 /// The part of a `bench` that is timed: `__n` rounds of `body`.
 fn repeated(body: Vec<Stmt>, line: u32, col: u32) -> Stmt {
@@ -74,16 +81,29 @@ fn in_style(name: &str, style: &str) -> String {
 
 impl Parser {
     pub fn new(toks: Vec<Token>) -> Self {
-        Parser { toks, pos: 0, units: Default::default(), errors: Vec::new(), yields: None, json_style: None, measure: None }
+        Parser { toks, pos: 0, units: Default::default(), errors: Vec::new(), yields: None, json_style: None, measure: None, depth: 0 }
     }
 
     /// A parser that already knows some unit names (those of the prelude).
     pub fn with_units(toks: Vec<Token>, units: std::collections::HashSet<String>) -> Self {
-        Parser { toks, pos: 0, units, errors: Vec::new(), yields: None, json_style: None, measure: None }
+        Parser { toks, pos: 0, units, errors: Vec::new(), yields: None, json_style: None, measure: None, depth: 0 }
     }
 
     pub fn unit_names(&self) -> &std::collections::HashSet<String> {
         &self.units
+    }
+
+    /// One level deeper; whoever calls this takes it back.
+    fn deeper(&mut self) -> Result<()> {
+        if self.depth >= MAX_DEPTH {
+            return self.err("this code is nested too deeply: move a part of it into a function or variable");
+        }
+        self.depth += 1;
+        Ok(())
+    }
+
+    fn too_long<T>(&self) -> Result<T> {
+        self.err(format!("this expression has more than {MAX_CHAIN} parts: build it in several steps, or with a list and `join`"))
     }
 
     fn is_unit_decl(&self) -> bool {
@@ -131,6 +151,13 @@ impl Parser {
     }
 
     fn parse_unit_atom(&mut self) -> Result<Expr> {
+        self.deeper()?;
+        let r = self.parse_unit_atom_in();
+        self.depth -= 1;
+        r
+    }
+
+    fn parse_unit_atom_in(&mut self) -> Result<Expr> {
         let (name, line, col) = self.expect_ident("a unit")?;
         let mut e = Expr { kind: ExprKind::UnitRef(name), line, col };
         if matches!(self.peek().tok, Tok::StarStar | Tok::Caret) && matches!(self.peek_at(1), Tok::Int(_)) {
@@ -721,6 +748,13 @@ impl Parser {
     // ------------------------------------------------------------------ types
 
     fn parse_type(&mut self) -> Result<TypeExpr> {
+        self.deeper()?;
+        let r = self.parse_type_in();
+        self.depth -= 1;
+        r
+    }
+
+    fn parse_type_in(&mut self) -> Result<TypeExpr> {
         let t = self.peek().clone();
         let (line, col) = (t.line, t.col);
         let mk = |kind| TypeExpr { kind, line, col };
@@ -1598,6 +1632,13 @@ impl Parser {
     }
 
     fn parse_stmt(&mut self) -> Result<Stmt> {
+        self.deeper()?;
+        let r = self.parse_stmt_in();
+        self.depth -= 1;
+        r
+    }
+
+    fn parse_stmt_in(&mut self) -> Result<Stmt> {
         self.check_habits()?;
         let (line, col) = (self.peek().line, self.peek().col);
         let mk = |kind| Stmt { kind, line, col };
@@ -1855,6 +1896,13 @@ impl Parser {
     // --------------------------------------------------------------- patterns
 
     fn parse_pattern(&mut self) -> Result<Pattern> {
+        self.deeper()?;
+        let r = self.parse_pattern_in();
+        self.depth -= 1;
+        r
+    }
+
+    fn parse_pattern_in(&mut self) -> Result<Pattern> {
         let (line, col) = (self.peek().line, self.peek().col);
         let first = self.parse_pattern_atom()?;
         if !self.at(&Tok::Pipe) {
@@ -2020,7 +2068,10 @@ impl Parser {
 
     fn parse_binary(&mut self, min_prec: u8) -> Result<Expr> {
         let mut lhs = self.parse_unary()?;
-        loop {
+        for n in 0.. {
+            if n > MAX_CHAIN {
+                return self.too_long();
+            }
             let t = self.peek();
             if t.nl_before && !self.goes_on() {
                 break;
@@ -2070,7 +2121,10 @@ impl Parser {
                     let never = Stmt { kind: StmtKind::Expr(call_ident("panic", vec![Expr { kind: ExprKind::Str(String::new()), line, col }], line, col)), line, col };
                     Expr { kind: ExprKind::If { cond: Box::new(Expr { kind: ExprKind::Bool(true), line, col }), then_b: vec![leave], else_b: Some(vec![never]) }, line, col }
                 } else {
-                    self.parse_binary(1)?
+                    self.deeper()?;
+                    let rhs = self.parse_binary(1);
+                    self.depth -= 1;
+                    rhs?
                 };
                 let callee = Expr { kind: ExprKind::Ident("__coalesce".into()), line, col };
                 let args = vec![Arg { name: None, value: lhs }, Arg { name: None, value: rhs }];
@@ -2093,6 +2147,13 @@ impl Parser {
     }
 
     fn parse_unary(&mut self) -> Result<Expr> {
+        self.deeper()?;
+        let r = self.parse_unary_in();
+        self.depth -= 1;
+        r
+    }
+
+    fn parse_unary_in(&mut self) -> Result<Expr> {
         let (line, col) = (self.peek().line, self.peek().col);
         if self.eat(&Tok::Minus) {
             let e = self.parse_unary()?;
@@ -2142,7 +2203,10 @@ impl Parser {
 
     fn parse_postfix(&mut self) -> Result<Expr> {
         let mut e = self.parse_primary()?;
-        loop {
+        for n in 0.. {
+            if n > MAX_CHAIN {
+                return self.too_long();
+            }
             let t = self.peek().clone();
             match t.tok {
                 Tok::LParen if !t.nl_before => {
@@ -2416,6 +2480,7 @@ impl Parser {
                     let file = line >> 20;
                     let toks = lex_at(text, file, line & 0xF_FFFF, col)?;
                     let mut sub = Parser::new(toks);
+                    sub.depth = self.depth;
                     let e = sub.parse_expr()?;
                     if !sub.at(&Tok::Eof) {
                         return sub.err("unexpected tokens in string interpolation");

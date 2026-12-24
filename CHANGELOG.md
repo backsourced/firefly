@@ -71,8 +71,8 @@ Converted for you: `trait` to `interface`, `Color::Red` to `Color.Red`, `json_pa
 * **Rename and find references** in editors go by meaning, not by text.
 * **`firefly fmt`** never changes what a program does; a test checks this on every program here.
 * **`firefly run -e 'code'`.** A small program builds in under half a second.
-* **Clear answers to habits** from Java, C#, Python, Go and Rust: `i++`, `switch`, `let`, `def`, `elif` and many
-  library names.
+* **Clear answers to habits** from Java, C#, Python, Go and Rust: `i++`, `switch`, `let`, `def`, `elif`, a `main` that
+  nothing calls, and many library names.
 
 ### Faster
 

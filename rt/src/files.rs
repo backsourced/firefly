@@ -403,7 +403,7 @@ crate::rt_functions! { table_files;
                 h
             }
             Err(e) => {
-                set_err(describe(&e));
+                set_err(crate::sys::describe_at(&text(p), &e));
                 0
             }
         }

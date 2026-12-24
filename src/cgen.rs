@@ -1702,8 +1702,10 @@ fn c_flags(native: bool) -> Vec<String> {
     }
     if crate::debuginfo::profile_on() {
         v.push("-finstrument-functions".into());
+        // (`cc` is clang on a Mac)
         let cc = crate::driver::find_cc().unwrap_or_default();
-        if !cc.contains("clang") {
+        let version = std::process::Command::new(&cc).arg("--version").output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+        if !version.contains("clang") {
             // the runtime's C helpers (ff_*) are not the program's functions
             v.push("-finstrument-functions-exclude-function-list=ff_,FF_".into());
         }

@@ -389,6 +389,16 @@ pub fn keep_blocks(items: &mut ast::Items, keep: bool) {
     }
 }
 
+/// `void main() { ... }` and nothing that calls it, as other languages have it: the program would do nothing.
+fn unused_main(p: &ast::Program, blocks: Blocks) -> Option<error::FireflyError> {
+    if !p.main.is_empty() || !p.items.tests.is_empty() || matches!(blocks, Blocks::Tests | Blocks::Benches) {
+        return None;
+    }
+    let f = p.items.fns.iter().find(|f| f.name == "main")?;
+    let what = "nothing calls `main`: a program runs the statements of its file from the top, so write them without a function around them, or add `main();` below";
+    Some(error::FireflyError::new(f.line, f.col, what))
+}
+
 /// Turn the entry file into the program that runs its tests or benchmarks.
 fn test_program(program: &mut ast::Program, key: &str, blocks: Blocks) {
     use ast::{StmtKind, TestKind};
@@ -441,6 +451,9 @@ pub fn load_raw(
         test_program(&mut program, entry_key, blocks);
         wanted.used_by("__tests_next");
         load_std(&parts, &mut wanted, &mut std_items, &mut units).map_err(|e| fail(&sources, e))?;
+    }
+    if let Some(e) = unused_main(&program, blocks) {
+        return Err(fail(&sources, vec![e]));
     }
     keep_blocks(&mut program.items, blocks != Blocks::Leave);
     let base = fs.parent(entry_key);
