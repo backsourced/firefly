@@ -133,7 +133,7 @@ Silence one line with a comment `// lint: allow L002`, or the whole file with `/
 === platforms | Reference | Platforms and limits | What has been tested, and what Firefly cannot do yet.
 A system counts as supported only after every test has run on a real machine of that kind.
 
-| System | Status in 1.1 |
+| System | Status in 1.2 |
 |---|---|
 | Linux, x86-64 and ARM64 | supported, with glibc 2.28 (2018) or newer |
 | Windows 10 and 11, x86-64 | supported; tested on Windows Server 2025, which shares its core with Windows 11 |

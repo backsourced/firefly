@@ -33,7 +33,7 @@ Open a new terminal to use the command `firefly`, or type this in the one you ha
 
 ```out route="Windows"
 Added C:\Users\you\.firefly\bin to your PATH: open a new terminal to use it.
-Installed firefly 1.1.0 in C:\Users\you\.firefly\bin\firefly.exe
+Installed firefly 1.2.0 in C:\Users\you\.firefly\bin\firefly.exe
 ```
 
 <p data-route="Linux,Mac,Windows">This downloads 34 to 44 MB and checks it before installing it. It needs no administrator rights, and there is nothing else to install.</p>
@@ -78,7 +78,7 @@ cd firefly
 ```
 
 ```out route="Build it yourself"
-Installed firefly 1.1.0 in /home/you/.firefly/bin/firefly
+Installed firefly 1.2.0 in /home/you/.firefly/bin/firefly
 Added Firefly to your PATH in /home/you/.bashrc.
 Open a new terminal to use the command `firefly`, or type this in the one you have:
     export PATH="/home/you/.firefly/bin:$PATH"
@@ -93,7 +93,7 @@ firefly --version
 ```
 
 ```out
-firefly 1.1.0
+firefly 1.2.0
 ```
 
 ## Step: Run your first program
