@@ -283,6 +283,24 @@ fn size_expr(e: &TExpr) -> usize {
 
 // ------------------------------------------------------------------ affine index forms
 
+/// The arithmetic of an index that is known to be in bounds needs no overflow checks.
+fn no_overflow(e: &mut TExpr) {
+    if e.ty != Ty::Int {
+        return;
+    }
+    if let TK::Bin(op, a, b) = &mut e.kind {
+        let wraps = match op {
+            BinOp::Add => BinOp::AddW,
+            BinOp::Sub => BinOp::SubW,
+            BinOp::Mul => BinOp::MulW,
+            _ => return,
+        };
+        *op = wraps;
+        no_overflow(a);
+        no_overflow(b);
+    }
+}
+
 /// A loop-invariant integer quantity: a constant or an IR expression.
 #[derive(Clone)]
 enum Sym {
@@ -294,6 +312,13 @@ fn int(v: i64, line: u32) -> TExpr {
     TExpr { kind: TK::Int(v), ty: Ty::Int, line }
 }
 fn bin(op: BinOp, a: TExpr, b: TExpr) -> TExpr {
+    // what this pass computes itself is guarded in another way
+    let op = match op {
+        BinOp::Add => BinOp::AddW,
+        BinOp::Sub => BinOp::SubW,
+        BinOp::Mul => BinOp::MulW,
+        op => op,
+    };
     let (ty, line) = (if matches!(op, BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge | BinOp::Eq | BinOp::Ne) { Ty::Bool } else { Ty::Int }, a.line);
     TExpr { kind: TK::Bin(op, Box::new(a), Box::new(b)), ty, line }
 }
@@ -712,11 +737,14 @@ impl Cx {
         let ts = self.new_var(Ty::Int);
         let te = self.new_var(Ty::Int);
         out.push(TStmt::Let(ts, Some(start)));
+        let (known, fixed_end) = (matches!(end.kind, TK::Int(_)), end.clone());
         out.push(TStmt::Let(te, Some(end)));
         let pre = self.precondition(ts, te, step, inclusive, &conds, line);
         self.stmts(&mut fast);
         self.stmts(&mut body);
-        let lp = |body: Vec<TStmt>| TStmt::For { var, start: var_int(ts, line), end: var_int(te, line), inclusive, step, body };
+        // (a constant end stays visible: loops of a few rounds need no polls, see cgen.rs)
+        let last = if known { fixed_end } else { var_int(te, line) };
+        let lp = |body: Vec<TStmt>| TStmt::For { var, start: var_int(ts, line), end: last.clone(), inclusive, step, body };
         let block = |s: TStmt| TExpr { kind: TK::Block(vec![s], Box::new(TExpr { kind: TK::Unit, ty: Ty::Void, line })), ty: Ty::Void, line };
         out.push(TStmt::Expr(TExpr { kind: TK::If(Box::new(pre), Box::new(block(lp(fast))), Box::new(block(lp(body)))), ty: Ty::Void, line }));
     }
@@ -766,5 +794,7 @@ fn wrap(idx: &mut TExpr) {
     }
     let line = idx.line;
     let inner = std::mem::replace(idx, int(0, line));
+    let mut inner = inner;
+    no_overflow(&mut inner);
     *idx = TExpr { kind: TK::InBounds(Box::new(inner)), ty: Ty::Int, line };
 }

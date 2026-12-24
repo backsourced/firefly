@@ -12,6 +12,51 @@
 
 use crate::hir::*;
 
+/// A global that is set once, by its declaration, to a plain number or bool, is replaced by
+/// that value everywhere. So `int n = 5` costs nothing, and loops up to `n` can be unrolled.
+pub fn constants(prog: &mut Program) {
+    if std::env::var_os("FIREFLY_NO_GPROMOTE").is_some() {
+        return;
+    }
+    let n = prog.globals.len();
+    let mut sets = vec![0u32; n];
+    let mut value: Vec<Option<TK>> = vec![None; n];
+    for f in &prog.funcs {
+        stmts(&f.body, &mut |s| {
+            if let TStmt::SetGlobal(g, _) = s {
+                if *g < n {
+                    sets[*g] += 1;
+                }
+            }
+        });
+    }
+    for s in &prog.funcs[prog.main].body {
+        if let TStmt::SetGlobal(g, e) = s {
+            let plain = match (&e.kind, &e.ty) {
+                (TK::Int(_), Ty::Int) | (TK::Float(_), Ty::Float) | (TK::Bool(_), Ty::Bool) => true,
+                (TK::Neg(a), Ty::Int) => matches!(a.kind, TK::Int(_)),
+                (TK::Neg(a), Ty::Float) => matches!(a.kind, TK::Float(_)),
+                _ => false,
+            };
+            if plain && *g < n && sets[*g] == 1 && prog.globals[*g] == e.ty {
+                value[*g] = Some(e.kind.clone());
+            }
+        }
+    }
+    if value.iter().all(|v| v.is_none()) {
+        return;
+    }
+    for f in prog.funcs.iter_mut() {
+        stmts_mut(&mut f.body, &mut |e| {
+            if let TK::Global(g) = e.kind {
+                if let Some(v) = value.get(g).and_then(|v| v.clone()) {
+                    e.kind = v;
+                }
+            }
+        });
+    }
+}
+
 pub fn promote(prog: &mut Program) {
     if std::env::var_os("FIREFLY_NO_GPROMOTE").is_some() {
         return;
@@ -137,7 +182,7 @@ fn expr_stmts(e: &TExpr, f: &mut dyn FnMut(&TStmt)) {
     }
 }
 
-fn kids(e: &TExpr) -> Vec<&TExpr> {
+pub fn kids(e: &TExpr) -> Vec<&TExpr> {
     let mut v: Vec<&TExpr> = Vec::new();
     match &e.kind {
         TK::Neg(a) | TK::Not(a) | TK::Conv(a) | TK::Wrap(a) | TK::IntToFloat(a) | TK::FloatToInt(a) | TK::Field(a, _) | TK::InBounds(a) => v.push(a),

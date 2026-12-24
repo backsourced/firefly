@@ -1,0 +1,7 @@
+Point { x: 1, y: 0 }
+true
+[1, 2, 3]
+0
+Point { x: 4, y: 5 }
+not a point: []
+1 2

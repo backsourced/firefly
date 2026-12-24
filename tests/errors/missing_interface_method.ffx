@@ -1,0 +1,5 @@
+// expect: must implement the abstract method 'sound'
+interface T { string sound() }
+data class D implements T {
+    int x
+}

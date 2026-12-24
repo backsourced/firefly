@@ -1,0 +1,7 @@
+string key = random_token()
+string sealed = encrypt("geheim é\n", key)
+print(decrypt(sealed, key) == "geheim é\n", sealed != encrypt("geheim é\n", key), sealed.contains("geheim"))
+print(try decrypt(sealed, random_token()))
+print(try decrypt(sealed.replace(sealed[20], if sealed[20] == "A" { "B" } else { "A" }), key))
+print(decrypt(encrypt("", key), key) == "")
+try { decrypt("abc", key) } catch (ValueError e) { print(e.message) }

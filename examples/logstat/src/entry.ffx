@@ -1,0 +1,39 @@
+// One line of a log.
+
+data class Entry { string address, int time, string method, string path, int status, int size, string referer, string agent }
+
+/// Reads a line such as
+///     203.0.113.7 - - [23/Dec/2026:18:03:11 +0100] "GET /a?b=1 HTTP/1.1" 200 5123 "https://x.example/" "Mozilla/5.0"
+/// null when it is none.
+Entry? parse_line(string line) {
+    int open = line.find("[")
+    int close = line.find("] \"")
+    if open < 0 || close < open { return null }
+    int end = line.find("\"", close + 3)
+    if end < 0 { return null }
+    List<string> request = line.slice(close + 3, end).split(" ")
+    List<string> rest = line.slice_from(end + 1).trim().split(" ")
+    if rest.len() < 2 { return null }
+    int? status = try rest[0].to_int()
+    int? time = parse_time(line.slice(open + 1, close))
+    if status == null || time == null { return null }
+    // "-" is a size of nothing
+    int size = parse_int(rest[1]).unwrap_or(0)
+    List<string> quoted = line.slice_from(end + 1).split("\"")
+    return Entry(
+        line.slice(0, max(line.find(" "), 0)),
+        time,
+        request[0],
+        if request.len() > 1 { request[1].split("?")[0] } else { "" },
+        status,
+        size,
+        if quoted.len() > 1 { quoted[1] } else { "" },
+        if quoted.len() > 3 { quoted[3] } else { "" }
+    )
+}
+
+/// `23/Dec/2026:18:03:11 +0100` in milliseconds since 1970.
+int? parse_time(string t) {
+    DateTime? d = try DateTime.parse_as(t, "DD/MMM/YYYY:HH:mm:ss Z")
+    return d?.unix_ms
+}

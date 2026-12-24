@@ -1,0 +1,20 @@
+// XML documents.
+Xml doc = parse_xml(r#"<?xml version="1.0"?>
+<!DOCTYPE orders [ <!ENTITY x "y>"> ]>
+<!-- all orders -->
+<orders xmlns:s="urn:shop">
+  <order id="1" note='a "b" &lt; &#233;'><customer><name> Ann </name></customer><s:total>12.50</s:total></order>
+  <order id="2"><customer><name>B&amp;B</name></customer><![CDATA[<raw> & ]]>more<?php x ?></order>
+  <empty/>
+</orders>
+"#)
+for o in doc.all("order") { print(o.attr("id"), o.text("customer/name"), o.text("s:total", "none"), o.attr("note")) }
+print(doc.name, doc.elements().len(), doc.deep("name").len(), doc.all("order/customer/name").len(), doc.find("order/nothing") == null)
+print(doc.all("order")[1])
+print(parse_xml(doc.to_string()).to_string() == doc.to_string())
+Xml out = Xml("html").set("lang", "en \"x\"").add(Xml("p", "a < b & c")).add(Xml("p").add_text("one ").add("b", "two").add_text(" three")).add("br", "")
+print(out)
+print(out.pretty())
+for bad in ["", "x", "<a>", "<a></b>", "<a b=1/>", "<a b='1' b='2'/>", "<a>&foo;</a>", "<a>&</a>", "<a/><b/>", "<a>\n<b>\n</a>", "<a b='<'/>", "<!-- x", "<a>&#0;</a>", "<1/>", "<a", "</a>"] {
+    try { print(parse_xml(bad)) } catch (ParseError e) { print(e.message) }
+}

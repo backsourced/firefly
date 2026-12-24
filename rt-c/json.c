@@ -356,6 +356,17 @@ i64 firefly_json_parse(i64 src, i64 strs_out) {
     free(p.tape.v);
     return tape_list;
 }
+/* the Firefly code in std/json.ffx builds and writes the values here */
+i64 firefly_json_native(void) { return 0; }
+i64 firefly_json_tree(i64 src) {
+    (void)src;
+    return 0;
+}
+i64 firefly_json_text(i64 j, i64 indent) {
+    (void)j;
+    (void)indent;
+    return 0;
+}
 i64 firefly_json_error(void) {
     ff_gc_poll();
     return ff_mk_str(json_err, json_err_len);

@@ -161,7 +161,7 @@ pub fn strip_source(src: &str) -> String {
     res
 }
 
-fn hex(b: &[u8]) -> String {
+pub fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
@@ -451,8 +451,7 @@ pub fn cache_build(bundle_path: &Path, out: &Path) -> Result<(), String> {
     let entry_src = b.files.iter().find(|(k, _)| *k == b.entry).map(|(_, s)| s.clone()).ok_or("corrupt bundle: missing entry file")?;
     let files: HashMap<String, String> = b.files.into_iter().collect();
     let fs = MemSource { files, search: b.search };
-    let l = driver::load(&b.entry, entry_src, &fs).map_err(|e| e.to_string())?;
-    let prog = driver::check_loaded(l).map_err(|e| e.to_string())?;
+    let prog = driver::compile(&b.entry, entry_src, &fs)?;
     if let Some(d) = out.parent() {
         std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
     }
@@ -472,8 +471,7 @@ fn run_jit(data: &[u8], args: Vec<String>) -> Result<i32, String> {
     let entry_src = b.files.iter().find(|(k, _)| *k == b.entry).map(|(_, s)| s.clone()).ok_or("corrupt bundle: missing entry file")?;
     let files: HashMap<String, String> = b.files.into_iter().collect();
     let fs = MemSource { files, search: b.search };
-    let l = driver::load(&b.entry, entry_src, &fs)?;
-    let prog = driver::check_loaded(l)?;
+    let prog = driver::compile(&b.entry, entry_src, &fs)?;
     driver::run_program(&prog, args)
 }
 

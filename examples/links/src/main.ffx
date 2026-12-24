@@ -1,0 +1,25 @@
+// A service that makes short addresses: web pages, a JSON API, accounts and a database.
+// The guide docs/web-service.md builds it step by step.
+//
+//   DATABASE_URL     links.db (a file), postgres://..., or mysql://...
+//   SESSION_SECRET   any long random text; changing it logs everybody out
+//   PORT             8080
+//   BEHIND_PROXY     1 when nginx, Caddy or a cloud service stands in front
+
+import site.*
+import store.*
+
+string or_else(string name, string fallback) { return if env(name) == "" { fallback } else { env(name) } }
+
+string secret = env("SESSION_SECRET")
+if secret == "" {
+    Log.warn("SESSION_SECRET is not set: everybody is logged out when the program starts again")
+    secret = random_token()
+}
+Store store = Store(or_else("DATABASE_URL", "links.db"))
+Server app = make_site(store, secret)
+app.log_requests(true)
+if env("BEHIND_PROXY") == "1" { app.behind_proxy() }
+app.listen(or_else("PORT", "8080").to_int())      // until Ctrl-C or SIGTERM
+store.close()
+Log.info("stopped")

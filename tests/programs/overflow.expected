@@ -1,0 +1,23 @@
+add | integer overflow: 9223372036854775807 + 1 does not fit in int (`+%` wraps around instead)
+subtract | integer overflow: -9223372036854775808 - 1 does not fit in int (`-%` wraps around instead)
+multiply | integer overflow: 4000000000 * 9223372036854775807 does not fit in int (`*%` wraps around instead)
+negate | integer overflow: -(-9223372036854775808) does not fit in int (`-%` wraps around instead)
+divide | integer overflow: -9223372036854775808 / (-1) does not fit in int
+power | integer overflow: 10 ** 19 does not fit in int
+sum | integer overflow: 9223372036854775807 + 1 does not fit in int (`+%` wraps around instead)
+dot | integer overflow: the dot product does not fit in int
+array | integer overflow: 9223372036854775807 + 1 does not fit in int (`+%` wraps around instead)
+0 1000000000000000000 9223372036854775802
+-9223372036854775808 9223372036854775807 -2
+u8 | integer overflow: 250 + 6 does not fit in u8 (`+%` wraps around instead)
+u8 below 0 | integer overflow: 250 - 251 does not fit in u8 (`-%` wraps around instead)
+i8 | integer overflow: -(-128) does not fit in i8 (`-%` wraps around instead)
+u64 | integer overflow: 18446744073709551615 + 1 does not fit in u64 (`+%` wraps around instead)
+u64 below 0 | integer overflow: -1 does not fit in u64 (`-%` wraps around instead)
+u64 multiply | integer overflow: 18446744073709551615 * 2 does not fit in u64 (`*%` wraps around instead)
+i32 | integer overflow: 2147483647 + 1 does not fit in i32 (`+%` wraps around instead)
+0 -2147483648 255 127 18446744073709551614
+field | integer overflow: 65535 + 1 does not fit in u16 (`+%` wraps around instead)
+element | integer overflow: 9223372036854775807 + 1 does not fit in int (`+%` wraps around instead)
+65535 2 true
+-8842207630821764176

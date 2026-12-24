@@ -1,0 +1,6 @@
+import cart.Cart
+int limit = 10
+int twice(int x) { return x * 2 + limit - 10 }
+print("starting the shop")
+exit(5)
+test "twice" { assert(twice(4) == 8) }

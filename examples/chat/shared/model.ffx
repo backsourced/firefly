@@ -1,5 +1,5 @@
 // Shared by the browser client and the server: the messages that travel over the WebSocket,
-// as JSON derived by the compiler (`to_json(x)`, `T::from_json(text)`).
+// as JSON derived by the compiler (`to_json(x)`, `T.from_json(text)`).
 
 // client -> server
 data class Say { string name, string text }

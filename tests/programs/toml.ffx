@@ -1,0 +1,21 @@
+// Settings files in TOML.
+string text = "title = \"Shop\"\ndebug = false\nports = [8080, 8_081,]\n\n[database]\nurl = 'postgres://x'\nmax_time = \"30s\"\nstarted = 2026-05-27 07:32\n\n[[users]]\nname = \"Ann\"\n[users.rights]\nadmin = true\n[[users]]\nname = \"B\\u00e9a\"\n"
+Json j = parse_toml(text)
+print(j)
+print(j["database"]["url"].as_string(), j["users"].len())
+data class Database { string url, Duration max_time, DateTime started, int pool = 10 }
+data class Rights { bool admin = false }
+data class User { string name, Rights rights = Rights() }
+data class Settings { string title, bool debug = true, List<int> ports, Database database, List<User> users = [] }
+Settings s = from_json(j)
+print(s)
+print(to_toml(s.to_json()))
+print(parse_toml(to_toml(j)).to_string() == j.to_string())
+print(parse_toml("a = 0xff\nb = 0b101\nc = -1.5e3\nd = inf\ne.f.\"g h\" = '''\nx\ny'''\ni = \{ j = 1, k = [\{\}] \}\nt = 07:32:00.5\nd2 = 1979-05-27T00:32:00-07:00"))
+print(to_toml(parse_json("\{\"a b\": \"x\\ty\\u0001\", \"n\": null, \"l\": [1, null, \{\"q\": 1.0\}], \"e\": \{\}, \"o\": \{\"p\": \{\"r\": []\}\}\}")))
+for bad in ["a = 1\na = 2", "x = ", "\n\n[t]\nk = tru", "a = \"b", "[a]\n[a]", "a = [1 2]", "a.b = 1\n[a.b]", "k = 01", "k = \"\\q\"", "k", "= 1", "a = 1 b = 2"] {
+    try { print(parse_toml(bad)) } catch (ParseError e) { print(e.message) }
+}
+try { print(to_toml(JInt(1))) } catch (ParseError e) { print(e.message) }
+print("caf\u{e9} \u{1f600}", "\u{41}" == "A", '\u{e9}')
+print("a\nb\r\n\nc\n".lines(), "".lines(), "x".lines(), "\n".lines())

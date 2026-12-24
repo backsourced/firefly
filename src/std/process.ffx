@@ -1,0 +1,155 @@
+// ---------------------------------------------------------------- other programs
+//   ProcessResult r = run_program("git", ["status", "--short"])
+//   if r.ok() { print(r.output) } else { print("git failed ({r.code}): {r.errors}") }
+//   Command("npm", ["install"]).dir("web").env("CI", "1").show()       // its output on our screen
+//   using Process p = Command("python3", ["-i"]).start()               // talk to it while it runs
+// A program gets its arguments as they are: no shell is involved, so a file name with spaces or
+// quotes needs nothing special and text from a user cannot start another command.
+
+/// What a program did.
+data class ProcessResult {
+    /// Its exit code; 0 means success. 128 + n when signal n ended it.
+    int code
+    string output
+    /// What it wrote to its error output.
+    string errors
+    bool ok() { return code == 0 }
+    /// This result, or a ProcessError when the program failed.
+    ProcessResult or_throw() throws {
+        if code != 0 {
+            string why = errors.trim()
+            throw ProcessError("the program failed with exit code {code}" + (if why == "" { "" } else { ": " + why }), code)
+        }
+        return this
+    }
+}
+
+class ProcessError extends IOError {
+    int code
+    ProcessError(string message, int code) {
+        super(message)
+        this.code = code
+    }
+}
+
+/// Runs a program and waits for it. Throws an IOError if it can't be started.
+ProcessResult run_program(string name, List<string> args = []) throws { return Command(name, args).run() }
+
+/// A program to run, with its settings.
+class Command {
+    string name
+    List<string> args
+    List<string> __env
+    string __dir
+    string __input
+    int __timeout
+    Command(string name, List<string> args = []) {
+        this.name = name
+        this.args = args.copy()
+        __env = []
+        __dir = ""
+        __input = ""
+        __timeout = 0
+    }
+    /// Adds arguments.
+    Command arg(string... more) {
+        for a in more { args.push(a) }
+        return this
+    }
+    /// The folder it runs in.
+    Command dir(string path) { __dir = path; return this }
+    /// Sets an environment variable for it.
+    Command env(string key, string value) { __env.push(key); __env.push(value); return this }
+    /// Text for its standard input (for `run`).
+    Command input(string text) { __input = text; return this }
+    /// Stops the program when it takes longer; `run` then throws a ProcessError.
+    Command timeout_ms(int ms) { __timeout = ms; return this }
+
+    List<string> __argv() { return [name].concat(args) }
+    /// Runs it, waits for its end and returns its output.
+    ProcessResult run() throws {
+        List<string> r = __proc_run(__argv(), __env, __dir, __input, __timeout)
+        if __is_null(r) { throw IOError(__net_error()) }
+        int code = r[0].__to_int()
+        if code == -1000 { throw ProcessError("'{name}' was stopped: it took longer than {__timeout} ms", code) }
+        return ProcessResult(code, r[1], r[2])
+    }
+    /// Runs it with the input, output and errors of this program and returns its exit code.
+    int show() throws {
+        int h = __proc_start(__argv(), __env, __dir, 8)
+        if h == 0 { throw IOError(__net_error()) }
+        int code = __proc_wait(h, if __timeout > 0 { __timeout } else { -1 })
+        if code == -1000 {
+            __proc_kill(h, false)
+            throw ProcessError("'{name}' was stopped: it took longer than {__timeout} ms", code)
+        }
+        __proc_free(h)
+        return code
+    }
+    /// Starts it and goes on; see Process.
+    Process start() throws {
+        int h = __proc_start(__argv(), __env, __dir, 7)
+        if h == 0 { throw IOError(__net_error()) }
+        return Process(name, h)
+    }
+}
+
+/// A running program (`Command(...).start()`).
+class Process {
+    string name
+    int __h
+    Process(string name, int h) {
+        this.name = name
+        __h = h
+        __owns(this, 3, h)
+    }
+    /// Its number in the system.
+    int id() { return __proc_pid(__h) }
+    /// Writes to its standard input.
+    void write(string text) throws {
+        if !__proc_write(__h, text) { throw IOError("cannot write to '{name}': {__net_error()}") }
+    }
+    void write_line(string line) throws { write(line + "\n") }
+    /// Tells it that its input is complete. Many programs only then do their work.
+    void close_input() { __proc_close_input(__h) }
+    string? __take(int which, int what) {
+        string s = __proc_read(__h, which, what)
+        if __is_null(s) { return null }
+        return s
+    }
+    /// The next line of its output; null when there will be no more.
+    string? read_line() { return __take(0, 1) }
+    /// Whatever it has written, as soon as there is something; null at the end.
+    string? read() { return __take(0, 0) }
+    /// The rest of its output, until it ends.
+    string read_rest() { return __take(0, 2) ?? "" }
+    string? read_error_line() { return __take(1, 1) }
+    string read_errors() { return __take(1, 2) ?? "" }
+    /// The remaining lines of its output, as they come.
+    Iterator<string> lines() {
+        while true {
+            string? l = read_line()
+            if l == null { return }
+            yield l
+        }
+    }
+    /// Waits for its end and returns the exit code.
+    int wait() { return __proc_wait(__h, -1) }
+    /// Like `wait`, but gives up after `ms` milliseconds and returns null.
+    int? wait_for(int ms) {
+        int c = __proc_wait(__h, ms)
+        if c == -1000 { return null }
+        return c
+    }
+    bool running() { return __proc_wait(__h, 0) == -1000 }
+    /// Asks it to end (on Windows it is stopped at once).
+    void stop() { __proc_kill(__h, true) }
+    /// Stops it at once.
+    void kill() { __proc_kill(__h, false) }
+    /// Stops it if it is still running, for `using`.
+    void close() {
+        __proc_kill(__h, false)
+        __proc_wait(__h, 1000)
+        __proc_free(__h)
+    }
+}

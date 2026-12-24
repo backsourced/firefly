@@ -12,21 +12,33 @@ mod debuginfo;
 mod driver;
 mod error;
 mod hir;
+mod index;
 mod lexer;
+mod livereload;
 mod lsp;
 mod minijson;
 mod modules;
 mod macros;
 mod parser;
 mod project;
+mod prune;
 mod repl;
+mod packages;
+mod profile;
+mod semver;
+mod testing;
 mod tools;
+mod coverage;
 mod wasm;
 mod webassets;
 mod selfupdate;
 mod upgrade;
+mod upgrade_calls;
 mod faults;
+mod generators;
 mod gpromote;
+mod specialize;
+mod stdlib;
 mod explain;
 mod lint;
 mod watch;
@@ -42,12 +54,13 @@ use std::process::ExitCode;
 
 fn usage() -> ExitCode {
     eprintln!(
-        "Firefly {VERSION} — a fast, object-oriented language for games, websites and applications
+        "Firefly {VERSION} — a fast, object-oriented, general-purpose language
 
 usage: firefly <command> [options]
 
 running
   run [file] [args...]      compile in memory (JIT) and run; without a file, runs the project's main
+  run -e 'code' [args...]   run a line of code
         --target wasm           build for WebAssembly and run it under Node.js
   <file.ffx|.ffb> ...       same as `run` (.ffx = source, .ffb = bundle)
   repl                      interactive session
@@ -78,20 +91,24 @@ projects
   explain [code]            explain an error code (E0004) or list them all
   lint [--deny] [paths]     warnings about likely bugs and outdated style
   watch [run|test|build] [file] [-- args]   re-run whenever a source file changes
-  profile [file] [-- args]  run with timing and print the time spent in each function
+  profile [file] [-- args]  run and show where the time goes (`firefly profile --help`)
   package [file] [--targets host,web,ffb,windows-x64,...] [-o dist]   ready-to-ship files
   docs-site [-o site]       the documentation as a static website (with search)
   playground [--port N]     docs + a page that runs Firefly code, on http://127.0.0.1:8090
   new --app <name>          component UI app (desktop window; web page with --target wasm)
   new --game <name>         2D game on the GPU engine
   dev [--port N]            web project: build the client to wasm, run the server, rebuild on changes
-  add <name> [path|git:url[#rev]]  add a dependency (name alone: look it up in the registry)
-  install                   fetch dependencies (honours firefly.lock)   update [name]   move to newest versions
-  search <term>             search the package registry (FIREFLY_REGISTRY)
-  test [files]              run tests/*.ffx (and every `void test_*()` function)
+  add <name>[@version]      use a package (or: add <name> <path>, add <name> git:<url>[#tag])
+  remove <name>             stop using it       install [--locked]   fetch what firefly.toml says
+  update [name]             newer versions      outdated, tree       what is out, what needs what
+  search <word>             find packages       publish [--dry-run]  announce this package's version
+  audit                     known security holes in what is used    sbom [-o file]  bill of materials
+  test [files] [--filter T] run the `test \"name\"` blocks (`firefly test --help`)
+  bench [files]             measure the `bench \"name\"` blocks (`firefly bench --help`)
   clean                     remove build output
 tools
-  fmt [--check] <files>     format source code      doc <files> [-o out.md]   API docs from /// comments
+  fmt [--check] [paths]     format source code (without paths: the project)
+  doc <paths> [-o out.md]   API docs from /// comments
   lsp                       language server for editors (VS Code extension in editors/vscode)
   info                      show version, platform and toolchain
   --version  --help"
@@ -113,6 +130,13 @@ fn entry(arg: Option<&String>) -> Result<PathBuf, String> {
     match arg {
         Some(a) => Ok(PathBuf::from(a)),
         None => project::project_main(Path::new(".")),
+    }
+}
+
+fn done(r: Result<(), String>) -> ExitCode {
+    match r {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => fail(e),
     }
 }
 
@@ -305,7 +329,10 @@ fn main() -> ExitCode {
             println!("{}", cross::info_line());
             ExitCode::SUCCESS
         }
-        "check" => match entry(rest.first()).and_then(|p| driver::compile_file(&p)) {
+        "check" => match entry(rest.first()).and_then(|p| {
+            driver::set_blocks(driver::Blocks::Check);
+            driver::compile_file(&p)
+        }) {
             Ok(_) => {
                 println!("ok");
                 ExitCode::SUCCESS
@@ -336,6 +363,14 @@ fn main() -> ExitCode {
                 crate::debuginfo::TRACE.store(false, std::sync::atomic::Ordering::Relaxed);
             }
             let rest = if no_trace { &rest[1..] } else { rest };
+            // `firefly run -e 'print(1 + 2)' [args]`
+            if rest.first().is_some_and(|a| a == "-e") {
+                let Some(code) = rest.get(1) else { return fail("usage: firefly run -e 'print(1 + 2)' [arguments]".to_string()) };
+                return match driver::compile_line(code).and_then(|p| driver::run_program(&p, rest[2..].to_vec()).map_err(|e| format!("error: {e}"))) {
+                    Ok(code) => ExitCode::from(code as u8),
+                    Err(e) => fail(e),
+                };
+            }
             match entry(rest.first()) {
                 Ok(p) => run_file(&p, if rest.is_empty() { vec![] } else { rest[1..].to_vec() }, timing),
                 Err(e) => fail(e),
@@ -499,12 +534,9 @@ fn main() -> ExitCode {
                 Err(e) => fail(e),
             }
         }
-        "dev" => match webproj::find(Path::new(".")) {
-            Some(cfg) => match webproj::dev(&cfg, rest) {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(e) => fail(e),
-            },
-            None => fail("`firefly dev` needs a web project (a firefly.toml with a [web] section); create one with `firefly new --web <name>`"),
+        "dev" => match webproj::dev(webproj::find(Path::new(".")), rest) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => fail(e),
         },
         "new" if rest.len() == 1 => {
             let dir = PathBuf::from(&rest[0]);
@@ -528,62 +560,34 @@ fn main() -> ExitCode {
                 Err(e) => fail(e),
             }
         }
-        "add" if rest.len() == 1 => match (project::find_project(Path::new(".")), project::registry_lookup(&rest[0])) {
-            (Some((root, _)), Ok(spec)) => match project::add_dep(&root, &rest[0], &spec) {
-                Ok(()) => {
-                    println!("added {} ({spec}); run `firefly install`", rest[0]);
-                    ExitCode::SUCCESS
-                }
-                Err(e) => fail(e),
-            },
-            (None, _) => fail("not inside a project"),
-            (_, Err(e)) => fail(e),
-        },
-        "search" if rest.len() == 1 => match project::registry_search(&rest[0]) {
-            Ok(()) => ExitCode::SUCCESS,
+        "add" => done(packages::add(rest)),
+        "remove" if rest.len() == 1 => done(packages::remove(&rest[0])),
+        "install" => done(packages::install_command(rest, false)),
+        "update" => done(packages::install_command(rest, true)),
+        "outdated" => done(packages::outdated()),
+        "tree" => done(packages::show_tree()),
+        "search" if rest.len() == 1 => done(packages::search(&rest[0])),
+        "sbom" => done(packages::sbom(rest)),
+        "check-list" => done(packages::check_list(rest)),
+        "audit" => match packages::audit() {
+            Ok(true) => ExitCode::SUCCESS,
+            Ok(false) => ExitCode::FAILURE,
             Err(e) => fail(e),
         },
-        "update" => match project::find_project(Path::new(".")) {
-            Some((root, m)) => match project::install_with(&root, &m, true, rest.first().map(|s| s.as_str())) {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(e) => fail(e),
-            },
-            None => fail("not inside a project (no firefly.toml)"),
-        },
-        "add" if rest.len() == 2 => match project::find_project(Path::new(".")) {
-            Some((root, _)) => match project::add_dep(&root, &rest[0], &rest[1]) {
-                Ok(()) => {
-                    println!("added {}", rest[0]);
-                    ExitCode::SUCCESS
-                }
-                Err(e) => fail(e),
-            },
-            None => fail("not inside a project"),
-        },
-        "install" => match project::find_project(Path::new(".")) {
-            Some((root, m)) => match project::install(&root, &m) {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(e) => fail(e),
-            },
-            None => fail("not inside a project (no firefly.toml)"),
-        },
-        "test" => {
-            let files: Vec<PathBuf> = if rest.is_empty() {
-                match project::find_project(Path::new(".")) {
-                    Some((root, _)) => project::discover_tests(&root),
-                    None => return fail("no firefly.toml here; pass test files explicitly"),
-                }
-            } else {
-                rest.iter().map(PathBuf::from).collect()
-            };
-            if files.is_empty() {
-                println!("no tests found (put files in tests/)");
-                return ExitCode::SUCCESS;
+        "publish" if rest.iter().any(|a| a == "--help" || a == "-h") => {
+            print!("{}", packages::PUBLISH_HELP);
+            ExitCode::SUCCESS
+        }
+        "publish" => done(packages::publish(rest)),
+        "test" => testing::test(rest).unwrap_or_else(fail),
+        "bench" => testing::bench(rest).unwrap_or_else(fail),
+        "__run-tests" | "__run-whole" if rest.len() == 1 => {
+            if let Some(dir) = driver::canonical(Path::new(&rest[0])).ok().and_then(|p| p.parent().map(|d| d.to_path_buf())) {
+                std::env::set_var("FIREFLY_PROGRAM_DIR", dir);
             }
-            if project::run_tests(&files) {
-                ExitCode::SUCCESS
-            } else {
-                ExitCode::from(1)
+            match testing::run_program(Path::new(&rest[0]), args[1] == "__run-whole") {
+                Ok(code) => ExitCode::from(code as u8),
+                Err(e) => fail(e),
             }
         }
         "clean" => {
@@ -609,29 +613,7 @@ fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => fail(e),
         },
-        "profile" => {
-            // build an instrumented executable, run it, print time per function at the end
-            let (own, prog_args): (Vec<String>, Vec<String>) = match rest.iter().position(|a| a == "--") {
-                Some(i) => (rest[..i].to_vec(), rest[i + 1..].to_vec()),
-                None => (rest.to_vec(), vec![]),
-            };
-            let input = match entry(own.first()) {
-                Ok(p) => p,
-                Err(e) => return fail(e),
-            };
-            debuginfo::PROFILE.store(true, std::sync::atomic::Ordering::Relaxed);
-            let exe = driver::exe_path(std::env::temp_dir().join(format!("firefly-profile-{}", std::process::id())));
-            let r = driver::compile_file(&input).and_then(|p| driver::build_program(&p, &exe, driver::Backend::C, false));
-            if let Err(e) = r {
-                return fail(e);
-            }
-            let st = std::process::Command::new(&exe).args(&prog_args).status();
-            let _ = std::fs::remove_file(&exe);
-            match st {
-                Ok(s) => ExitCode::from(s.code().unwrap_or(1) as u8),
-                Err(e) => fail(format!("cannot run the profiled program: {e}")),
-            }
-        }
+        "profile" => profile::run(rest, entry).unwrap_or_else(fail),
         "watch" => match watch::run(rest) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => fail(e),
@@ -657,10 +639,17 @@ fn main() -> ExitCode {
         },
         "fmt" => {
             let check = rest.iter().any(|a| a == "--check");
-            let files: Vec<String> = rest.iter().filter(|a| !a.starts_with("--")).cloned().collect();
-            if files.is_empty() {
-                return usage();
+            let mut paths: Vec<String> = rest.iter().filter(|a| !a.starts_with("--")).cloned().collect();
+            if paths.is_empty() {
+                if !Path::new("firefly.toml").is_file() {
+                    return fail("error: name the files or folders to format, or run this in a project's folder");
+                }
+                paths.push(".".into());
             }
+            let files = match lint::source_files(&paths) {
+                Ok(files) => files,
+                Err(e) => return fail(format!("error: {e}")),
+            };
             if tools::fmt_files(&files, check) {
                 ExitCode::SUCCESS
             } else {
@@ -680,6 +669,10 @@ fn main() -> ExitCode {
                     i += 1;
                 }
             }
+            let files: Vec<String> = match lint::source_files(&files) {
+                Ok(files) => files.iter().map(|f| f.display().to_string()).collect(),
+                Err(e) => return fail(format!("error: {e}")),
+            };
             let md = tools::generate_docs(&files);
             match out {
                 Some(p) => match std::fs::write(&p, md) {
@@ -696,6 +689,7 @@ fn main() -> ExitCode {
             }
         }
         "lsp" => {
+            driver::set_blocks(driver::Blocks::Check);
             lsp::run();
             ExitCode::SUCCESS
         }

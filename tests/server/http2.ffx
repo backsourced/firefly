@@ -1,0 +1,9 @@
+// The server for the HTTP/2 checks of tests/server.sh.
+Server app = Server()
+app.get("/", req -> Response.text(req.version + "\n"))
+app.get("/item/:id", req -> { sleep_ms(5); return Response.text(req.param("id")) })
+app.get("/count", req -> Response.stream(out -> { for i in 0..3 { out.write("line {i}\n"); sleep_ms(2) } }))
+app.upload("/up/:name", req -> Response.text("{req.save_to(req.param("name"))}"))
+app.get("/up/:name", req -> Response.file(req.param("name")))
+app.upload("/refuse", req -> Response.error(403, "no"))
+app.listen(parse_int(env("PORT")).unwrap())

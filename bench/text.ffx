@@ -1,0 +1,11 @@
+List<string> parts = []
+for i in 0..1000000 { parts.push("item {i}: {i * 3}") }
+string all = parts.join("\n")
+int n = 0
+for line in all.lines() {
+    List<string> fields = line.split(" ")
+    n += fields[2].len()
+    if line.contains("99") { n += 1 }
+    n += fields[1].to_upper().len()
+}
+print(all.len(), n)

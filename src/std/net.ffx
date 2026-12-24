@@ -1,0 +1,191 @@
+// ---------------------------------------------------------------- network connections
+// TCP, TLS and UDP, for protocols that the standard library doesn't speak itself. For the web
+// there are `Server` and `http_get`.
+//   using TcpConnection c = TcpConnection.connect("example.org", 80)
+//   c.write("GET / HTTP/1.0\r\nHost: example.org\r\n\r\n")
+//   print(c.read_rest())
+//
+//   TcpServer s = TcpServer.listen(7000)
+//   s.serve(c -> { for line in c.lines() { c.write_line("you said: " + line) } })
+// `serve` runs a light task for each connection, so thousands can be open at the same time.
+
+/// A connection to another computer or program.
+class TcpConnection {
+    int __h
+    /// Address and port of the other side.
+    string peer
+    TcpConnection(int handle) {
+        __h = handle
+        peer = __net_peer(handle)
+        __owns(this, 2, handle)
+    }
+    /// Connects to a computer (name or address).
+    static TcpConnection connect(string host, int port, int timeout_ms = 10000) throws {
+        int h = __net_connect(host, port, timeout_ms)
+        if h < 0 { throw IOError(__net_error()) }
+        return TcpConnection(h)
+    }
+    /// Connects and encrypts (TLS). The other side must show a valid certificate for `host`.
+    static TcpConnection connect_tls(string host, int port, int timeout_ms = 10000) throws {
+        TcpConnection c = TcpConnection.connect(host, port, timeout_ms)
+        c.set_timeout(timeout_ms)
+        try { c.start_tls(host) } catch (IOError e) {
+            c.close()
+            throw e
+        }
+        c.set_timeout(0)
+        return c
+    }
+    /// Encrypts a connection that is open already, as protocols with STARTTLS want it.
+    void start_tls(string host) throws {
+        if !__net_tls_client(__h, host) { throw IOError("cannot connect securely to {host}: {__net_error()}") }
+    }
+    /// A `read` or `write` that waits longer than this throws. 0: no limit.
+    void set_timeout(int ms) { __net_set_timeout(__h, ms) }
+    IOError __failed(string what) { return IOError("cannot {what} {peer}: {__net_error()}") }
+
+    /// The next bytes, at most `max`, as soon as some arrive. "" when the other side has closed
+    /// the connection.
+    string read(int max = 65536) throws {
+        string s = __net_read(__h, max)
+        if __is_null(s) { throw __failed("read from") }
+        return s
+    }
+    /// Exactly `count` bytes.
+    string read_exact(int count) throws {
+        string s = __net_read_exact(__h, count)
+        if __is_null(s) { throw __failed("read from") }
+        return s
+    }
+    /// Everything until the other side closes the connection.
+    string read_rest() throws {
+        List<string> parts = []
+        while true {
+            string s = read()
+            if s == "" { return parts.join("") }
+            parts.push(s)
+        }
+    }
+    /// The next line without its line end; null when the other side has closed the connection.
+    /// A line longer than `max` bytes is an error.
+    string? read_line(int max = 1048576) throws {
+        string s = __net_read_line(__h, max)
+        if __is_null(s) {
+            if __net_error() != "" { throw __failed("read from") }
+            return null
+        }
+        return s
+    }
+    /// The lines that arrive, until the connection ends (also when it breaks).
+    Iterator<string> lines() {
+        while true {
+            string s = __net_read_line(__h, 1048576)
+            if __is_null(s) { return }
+            yield s
+        }
+    }
+    void write(string data) throws { if !__net_write(__h, data) { throw __failed("write to") } }
+    void write_line(string line) throws { write(line + "\n") }
+    /// Tells the other side that nothing more will be written. Reading goes on.
+    void finish() { __net_finish(__h) }
+    void close() { __net_close(__h) }
+}
+
+/// Waits for connections on a port.
+class TcpServer {
+    int __h
+    int __tls
+    private TcpServer(int h, int tls) {
+        __h = h
+        __tls = tls
+        __owns(this, 2, h)
+    }
+    /// Port 0 picks a free one (see `port`). With host "127.0.0.1" only programs on this
+    /// computer can connect.
+    static TcpServer listen(int port, string host = "0.0.0.0") throws {
+        int h = __net_listen(host, port)
+        if h < 0 { throw IOError(__net_error()) }
+        return TcpServer(h, 0)
+    }
+    /// Encrypted connections, with a certificate and its key (PEM files).
+    static TcpServer listen_tls(int port, string cert_file, string key_file, string host = "0.0.0.0") throws {
+        int t = __srv_tls(cert_file, key_file)
+        if t < 0 { throw IOError(__srv_error()) }
+        TcpServer s = TcpServer.listen(port, host)
+        s.__tls = t
+        return s
+    }
+    int port() { return __net_local_port(__h) }
+    /// Waits for the next connection.
+    TcpConnection accept() throws {
+        int c = __net_accept(__h)
+        if c < 0 { throw IOError(__net_error()) }
+        TcpConnection conn = TcpConnection(c)
+        if __tls > 0 { __secure(conn) }
+        return conn
+    }
+    void __secure(TcpConnection c) throws {
+        c.set_timeout(10000)
+        if !__net_tls_server(c.__h, __tls) {
+            string e = __net_error()
+            c.close()
+            throw IOError("no secure connection with {c.peer}: {e}")
+        }
+        c.set_timeout(0)
+    }
+    /// Runs `handler` in a light task for each connection and closes the connection after it.
+    /// Returns when the server is closed. An error in a handler is printed and ends only that
+    /// connection.
+    void serve(fn(TcpConnection) -> void throws handler) {
+        while true {
+            int c = __net_accept(__h)
+            if c < 0 { return }
+            TcpConnection conn = TcpConnection(c)
+            go_light(() -> {
+                try {
+                    if __tls > 0 { __secure(conn) }
+                    handler(conn)
+                } catch (Exception e) { eprint("error: connection with {conn.peer}: {e.message}") }
+                conn.close()
+            })
+        }
+    }
+    void close() { __net_close(__h) }
+}
+
+/// One UDP message and who sent it.
+data class Packet { string data, string host, int port }
+
+/// Sends and receives single messages (UDP). They can get lost or arrive in another order.
+class UdpSocket {
+    int __h
+    private UdpSocket(int h) {
+        __h = h
+        __owns(this, 2, h)
+    }
+    /// Port 0 picks a free one.
+    static UdpSocket bind(int port = 0, string host = "0.0.0.0") throws {
+        int h = __net_udp_bind(host, port)
+        if h < 0 { throw IOError(__net_error()) }
+        return UdpSocket(h)
+    }
+    int port() { return __net_local_port(__h) }
+    void send(string data, string host, int port) throws {
+        if !__net_udp_send(__h, host, port, data) { throw IOError("cannot send to {host}:{port}: {__net_error()}") }
+    }
+    /// Waits for the next message; null when `timeout_ms` (0: no limit) passed without one.
+    Packet? receive(int timeout_ms = 0) throws {
+        List<string> v = __net_udp_recv(__h, timeout_ms)
+        if __is_null(v) { throw IOError("cannot receive: {__net_error()}") }
+        if v.len() == 0 { return null }
+        return Packet(v[0], v[1], v[2].__to_int())
+    }
+    void close() { __net_close(__h) }
+}
+
+/// The addresses of a computer name.
+List<string> lookup_host(string name) throws {
+    List<string> v = __net_lookup(name)
+    if __is_null(v) { throw IOError(__net_error()) }
+    return v
+}

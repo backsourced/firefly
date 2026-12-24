@@ -1,12 +1,13 @@
 // ---------------------------------------------------------------- dates and times
-// DateTime is an instant (milliseconds since 1970-01-01 UTC) plus the time-zone offset used to
-// show it; Duration is a length of time. Calendar maths is proleptic Gregorian, done in
-// Firefly, so it gives the same answers on every platform.
+// DateTime is an instant (milliseconds since 1970-01-01 UTC) plus the time zone used to show
+// it; Date is a day without a time; Duration is a length of time. Calendar maths is proleptic
+// Gregorian, done in Firefly, and the time zones of the world are built in (timezones.txt, made
+// by packaging/timezones.py), so the answers are the same on every platform.
 //   DateTime now = DateTime.now()                       // local time
 //   print(now.format("YYYY-MM-DD HH:mm"))
-//   DateTime due = DateTime.parse("2026-12-24T18:00:00Z").unwrap()
+//   DateTime due = DateTime.parse("2026-12-24T18:00:00Z")
 //   print(due.diff(now).total_hours())
-//   print(now.plus(Duration.days(7)).weekday_name())
+//   print(due.in_zone("Asia/Tokyo"), now.plus_days(7).weekday_name())
 
 /// A length of time, in milliseconds (may be negative).
 data class Duration {
@@ -24,12 +25,15 @@ data class Duration {
     Duration add(Duration o) { return Duration(ms + o.ms) }
     Duration sub(Duration o) { return Duration(ms - o.ms) }
     Duration neg() { return Duration(-ms) }
+    Duration mul(float f) { return Duration(int(round(float(ms) * f))) }
+    Duration abs() { return Duration(if ms < 0 { -ms } else { ms }) }
+    int cmp(Duration o) { return if ms < o.ms { -1 } else if ms > o.ms { 1 } else { 0 } }
     /// "2d 3h 4m 5s", "1.5s", "250ms"
     string to_string() {
         int a = if ms < 0 { -ms } else { ms }
         string sign = if ms < 0 { "-" } else { "" }
         if a < 1000 { return "{sign}{a}ms" }
-        if a < 60000 { return "{sign}{float(a) / 1000.0:.1}s" }
+        if a < 60000 && a % 1000 != 0 { return "{sign}{float(a) / 1000.0:.1}s" }
         int d = a / 86400000
         int h = a % 86400000 / 3600000
         int m = a % 3600000 / 60000
@@ -40,6 +44,72 @@ data class Duration {
         if m > 0 { parts.push("{m}m") }
         if s > 0 { parts.push("{s}s") }
         return sign + parts.join(" ")
+    }
+    /// ISO 8601: "PT1H30M", "PT0.25S", "P2DT3H"
+    string to_iso() {
+        if ms == 0 { return "PT0S" }
+        int a = if ms < 0 { -ms } else { ms }
+        string out = if ms < 0 { "-P" } else { "P" }
+        if a >= 86400000 { out = out + "{a / 86400000}D" }
+        a = a % 86400000
+        if a == 0 { return out }
+        out = out + "T"
+        if a >= 3600000 { out = out + "{a / 3600000}H" }
+        if a % 3600000 >= 60000 { out = out + "{a % 3600000 / 60000}M" }
+        int s = a % 60000
+        if s % 1000 != 0 {
+            string f = "{s % 1000:03}"
+            while f.ends_with("0") { f = f.substr(0, f.len() - 1) }
+            out = out + "{s / 1000}.{f}S"
+        } else if s > 0 { out = out + "{s / 1000}S" }
+        return out
+    }
+    /// "90s", "1h 30m", "250ms", "2d 3h", "1.5h" or ISO 8601 ("PT1H30M")
+    static Duration parse(string text) throws {
+        string s = text.trim().to_lower()
+        bool minus = s.starts_with("-")
+        if minus { s = s.slice_from(1) }
+        bool iso = s.starts_with("p")
+        bool time = !iso
+        if iso { s = s.slice_from(1) }
+        float total = 0.0
+        bool any = false
+        int i = 0
+        int n = s.byte_len()
+        while i < n {
+            int b = s.byte_at(i)
+            if b == 32 { i += 1; continue }
+            if b == 116 && iso && !time { time = true; i += 1; continue }
+            int from = i
+            while i < n && (s.byte_at(i) >= 48 && s.byte_at(i) <= 57 || s.byte_at(i) == 46 || s.byte_at(i) == 44) { i += 1 }
+            Option<float> v = parse_float(s.byte_slice(from, i).replace(",", "."))
+            int u = i
+            while i < n && s.byte_at(i) >= 97 && s.byte_at(i) <= 122 && !(iso && i > u) { i += 1 }
+            float unit = match s.byte_slice(u, i) {
+                "w" => 604800000.0,
+                "d" => 86400000.0,
+                "h" => 3600000.0,
+                "m" => if time { 60000.0 } else { 0.0 },
+                "min" => 60000.0,
+                "s" => 1000.0,
+                "ms" => 1.0,
+                _ => 0.0
+            }
+            if v.is_none() || unit == 0.0 { throw ParseError("not a length of time (write 90s, 1h 30m or 250ms): '{text}'") }
+            total += v.unwrap() * unit
+            any = true
+        }
+        if !any { throw ParseError("not a length of time (write 90s, 1h 30m or 250ms): '{text}'") }
+        return Duration(int(round(if minus { -total } else { total })))
+    }
+    /// In JSON: ISO 8601 text. A number is read as milliseconds.
+    Json to_json() { return JStr(to_iso()) }
+    static Duration from_json(Json j) throws {
+        return match j {
+            JStr(s) => Duration.parse(s),
+            JInt(n) => Duration(n),
+            _ => throw ParseError("expected a length of time such as \"PT1H30M\", found {j.kind()}")
+        }
     }
 }
 
@@ -74,16 +144,329 @@ int __floor_div(int a, int b) {
     return q
 }
 
-string __two(int n) { return if n < 10 { "0{n}" } else { "{n}" } }
+string __two(int n) { return if n >= 0 && n < 10 { "0{n}" } else { "{n}" } }
 
-/// A moment in time, shown in a time zone (`offset` minutes east of UTC).
+int __month_days(int y, int m) {
+    return match m {
+        2 => if y % 4 == 0 && (y % 100 != 0 || y % 400 == 0) { 29 } else { 28 },
+        4 | 6 | 9 | 11 => 30,
+        _ => 31
+    }
+}
+
+// ---- time zones
+
+/// One stretch of a zone's local time: seconds east of UTC, short name, summer time?
+data class __ZoneType { int offset, string name, bool summer }
+/// The start or the end of summer time in a rule: `M3.5.0/2`, `J60/2` or `59/2`.
+data class __RuleDay { int kind, int month, int week, int day, int second }
+
+class __Zone {
+    string name
+    List<__ZoneType> types = []
+    // from `starts[i]` on, `types[kinds[i]]` holds
+    List<int> starts = []
+    List<int> kinds = []
+    // after the last start
+    __ZoneType standard = __ZoneType(0, "UTC", false)
+    __ZoneType? summer
+    __RuleDay from = __RuleDay(0, 0, 0, 0, 0)
+    __RuleDay to = __RuleDay(0, 0, 0, 0, 0)
+
+    __Zone(string line) {
+        List<string> p = line.split("|")
+        name = p[0]
+        for t in p[2].split(",") {
+            List<string> f = t.split(" ")
+            types.push(__ZoneType(parse_int(f[0]).unwrap(), f[1], f[2] == "1"))
+        }
+        int at = 0
+        int v = 0
+        bool minus = false
+        string d = p[3]
+        for i in 0..d.byte_len() {
+            int b = d.byte_at(i)
+            if b == 45 { minus = true }
+            else if b >= 97 { v = v * 36 + b - 87 }
+            else if b >= 65 {
+                at += if minus { -v } else { v }
+                starts.push(at)
+                kinds.push(b - 65)
+                v = 0
+                minus = false
+            } else { v = v * 36 + b - 48 }
+        }
+        read_rule(p[1])
+    }
+
+    void read_rule(string rule) {
+        int i = 0
+        fn() -> string word = () -> {
+            int from = i
+            if rule.byte_at(i) == 60 {
+                while rule.byte_at(i) != 62 { i += 1 }
+                i += 1
+                return rule.byte_slice(from + 1, i - 1)
+            }
+            while i < rule.byte_len() && rule.byte_at(i) >= 65 { i += 1 }
+            return rule.byte_slice(from, i)
+        }
+        fn() -> int number = () -> {
+            int v = 0
+            while i < rule.byte_len() && rule.byte_at(i) >= 48 && rule.byte_at(i) <= 57 { v = v * 10 + rule.byte_at(i) - 48; i += 1 }
+            return v
+        }
+        // hours, or hours:minutes:seconds, as seconds
+        fn() -> int time = () -> {
+            int sign = 1
+            if rule.byte_at(i) == 45 { sign = -1; i += 1 } else if rule.byte_at(i) == 43 { i += 1 }
+            int s = number() * 3600
+            int unit = 60
+            while i < rule.byte_len() && rule.byte_at(i) == 58 { i += 1; s += number() * unit; unit = unit / 60 }
+            return s * sign
+        }
+        fn() -> __RuleDay day = () -> {
+            i += 1 // the comma
+            __RuleDay r = __RuleDay(0, 0, 0, 0, 7200)
+            if rule.byte_at(i) == 77 {
+                i += 1
+                int m = number()
+                i += 1
+                int w = number()
+                i += 1
+                r = __RuleDay(2, m, w, number(), 7200)
+            } else if rule.byte_at(i) == 74 {
+                i += 1
+                r = __RuleDay(1, 0, 0, number(), 7200)
+            } else { r = __RuleDay(0, 0, 0, number(), 7200) }
+            if i < rule.byte_len() && rule.byte_at(i) == 47 { i += 1; r = r.with(second: time()) }
+            return r
+        }
+        string a = word()
+        int off = -time()
+        standard = __ZoneType(off, a, false)
+        if i >= rule.byte_len() { return }
+        string b = word()
+        int summer_off = off + 3600
+        if rule.byte_at(i) != 44 { summer_off = -time() }
+        summer = __ZoneType(summer_off, b, true)
+        from = day()
+        to = day()
+    }
+
+    // `day` of `year` in seconds since 1970, in local time
+    static int rule_time(__RuleDay r, int year) {
+        int first = __days_from_civil(year, 1, 1)
+        int d = 0
+        if r.kind == 2 {
+            int start = __days_from_civil(year, r.month, 1)
+            int weekday = ((start + 4) % 7 + 7) % 7 // 0 = Sunday
+            d = start + (r.day - weekday + 7) % 7 + (r.week - 1) * 7
+            if d >= start + __month_days(year, r.month) { d -= 7 }
+        } else if r.kind == 1 {
+            d = first + r.day - 1 + (if r.day >= 60 && __month_days(year, 2) == 29 { 1 } else { 0 })
+        } else { d = first + r.day }
+        return d * 86400 + r.second
+    }
+
+    /// What holds at `secs` (seconds since 1970, UTC).
+    __ZoneType at(int secs) {
+        int n = starts.len()
+        if n > 0 && secs < starts[0] || n == 0 && summer == null && types.len() == 1 { return types[0] }
+        if n > 0 && secs < starts[n - 1] {
+            int lo = 0
+            int hi = n - 1
+            while lo + 1 < hi {
+                int mid = (lo + hi) / 2
+                if starts[mid] <= secs { lo = mid } else { hi = mid }
+            }
+            return types[kinds[lo]]
+        }
+        __ZoneType? s = summer
+        if s == null { return standard }
+        int year = __civil_from_days(__floor_div(secs + standard.offset, 86400))[0]
+        int a = __Zone.rule_time(from, year) - standard.offset
+        int b = __Zone.rule_time(to, year) - s.offset
+        bool on = if a < b { secs >= a && secs < b } else { secs >= a || secs < b }
+        return if on { s } else { standard }
+    }
+}
+
+class __Zones {
+    static Map<int, __Zone> loaded = {}
+    static Mutex lock = Mutex()
+    static __Zone get(int id) {
+        lock.lock()
+        defer lock.unlock()
+        if !loaded.has(id) {
+            string data = __tz_data()
+            string line = data.byte_slice(id, data.byte_find("\n", id))
+            int eq = line.find("=")
+            if eq > 0 {
+                int other = data.find("\n" + line.slice_from(eq + 1) + "|") + 1
+                string rest = data.byte_slice(other, data.byte_find("\n", other))
+                line = line.substr(0, eq) + rest.slice_from(rest.find("|"))
+            }
+            loaded[id] = __Zone(line)
+        }
+        return loaded[id]
+    }
+    static int find(string name) {
+        if name == "" || name.contains("|") || name.contains("=") || name.contains("\n") { return -2 }
+        string data = __tz_data()
+        int i = data.find("\n" + name + "|")
+        if i < 0 { i = data.find("\n" + name + "=") }
+        return if i < 0 { -2 } else { i + 1 }
+    }
+}
+
+/// A time zone such as `TimeZone.of("Europe/Berlin")`: what clocks show there, now and in the
+/// past, with summer time.
+data class TimeZone {
+    // -1: the computer's own; 0: a fixed offset; else the place of its line in timezones.txt
+    int __id, int __offset = 0
+
+    /// By its name in the IANA list ("Europe/Berlin", "America/New_York", "UTC").
+    static TimeZone of(string name) throws {
+        if name == "UTC" || name == "Z" { return TimeZone.utc() }
+        int id = __Zones.find(name)
+        if id < 0 { throw ParseError("unknown time zone '{name}' (names look like Europe/Berlin or America/New_York)") }
+        return TimeZone(id)
+    }
+    static TimeZone utc() { return TimeZone(0) }
+    /// The computer's own.
+    static TimeZone local() { return TimeZone(-1) }
+    /// Always the same number of minutes east of UTC.
+    static TimeZone fixed(int minutes) { return TimeZone(0, minutes) }
+    /// Every name `of` knows, sorted.
+    static List<string> names() {
+        List<string> out = __tz_data().trim().lines().map(l -> l.split(if l.contains("|") { "|" } else { "=" })[0])
+        out.sort()
+        return out
+    }
+
+    /// "Europe/Berlin", "local", "UTC" or "+05:30"
+    string name() {
+        if __id < 0 { return "local" }
+        if __id > 0 { return __Zones.get(__id).name }
+        return if __offset == 0 { "UTC" } else { __offset_text(__offset) }
+    }
+    /// The time there now.
+    DateTime now() { return DateTime(unix_time_ms(), 0).in_zone(this) }
+    /// A date and time as the clocks there show it. A time that clocks skip in spring is moved
+    /// on by the hour they skip; of a time that comes twice in autumn, the first is meant.
+    DateTime at(int year, int month, int day, int hour = 0, int minute = 0, int second = 0) {
+        return __from_local((((__days_from_civil(year, month, day) * 24 + hour) * 60 + minute) * 60 + second) * 1000)
+    }
+    DateTime __from_local(int local_ms) {
+        // the offsets a day before and a day after are the two that can hold
+        int before = __offset_at(__floor_div(local_ms, 1000) - 86400)
+        int after = __offset_at(__floor_div(local_ms, 1000) + 86400)
+        int a = local_ms - before * 60000
+        if before == after || __offset_at(__floor_div(a, 1000)) == before { return DateTime(a, before, __id) }
+        int b = local_ms - after * 60000
+        if __offset_at(__floor_div(b, 1000)) == after { return DateTime(b, after, __id) }
+        return DateTime(a, __offset_at(__floor_div(a, 1000)), __id)
+    }
+    /// Minutes east of UTC at that moment. (Offsets from before about 1920 with odd seconds
+    /// are cut to the minute.)
+    int offset_at(DateTime t) { return __offset_at(t.unix_seconds()) }
+    int __offset_at(int secs) {
+        if __id == 0 { return __offset }
+        if __id < 0 { return __local_offset_min(secs) }
+        return __floor_div(__Zones.get(__id).at(secs).offset, 60)
+    }
+    /// Is it summer time there at that moment? (Not known for the computer's own zone: false.)
+    bool is_summer_time(DateTime t) { return __id > 0 && __Zones.get(__id).at(t.unix_seconds()).summer }
+    string to_string() { return name() }
+}
+
+string __offset_text(int minutes) {
+    int a = if minutes < 0 { -minutes } else { minutes }
+    return (if minutes < 0 { "-" } else { "+" }) + __two(a / 60) + ":" + __two(a % 60)
+}
+
+// ---- a day
+
+/// A day without a time: a birthday, a due date.
+data class Date {
+    int year, int month, int day
+
+    static Date today() { return DateTime.now().date() }
+    /// `n` days after 1970-01-01
+    static Date from_days(int n) {
+        List<int> p = __civil_from_days(n)
+        return Date(p[0], p[1], p[2])
+    }
+    /// "2026-12-24"
+    static Date parse(string text) throws {
+        List<string> p = text.trim().split("-")
+        if p.len() == 3 && p[0].len() == 4 && p[1].len() == 2 && p[2].len() == 2 && p.all(x -> x.is_int()) {
+            Date d = Date(parse_int(p[0]).unwrap(), parse_int(p[1]).unwrap(), parse_int(p[2]).unwrap())
+            if d.is_valid() { return d }
+        }
+        throw ParseError("not a date (YYYY-MM-DD): '{text}'")
+    }
+    bool is_valid() { return month >= 1 && month <= 12 && day >= 1 && day <= __month_days(year, month) }
+    int days_since_1970() { return __days_from_civil(year, month, day) }
+    Date plus_days(int n) { return Date.from_days(days_since_1970() + n) }
+    /// Calendar months later (the day is cut: Jan 31 + 1 month = Feb 28/29).
+    Date plus_months(int n) {
+        int total = year * 12 + month - 1 + n
+        int y = __floor_div(total, 12)
+        int m = total - y * 12 + 1
+        return Date(y, m, min(day, __month_days(y, m)))
+    }
+    Date plus_years(int n) { return plus_months(n * 12) }
+    /// How many days from this one to `other` (negative when it is earlier).
+    int days_until(Date other) { return other.days_since_1970() - days_since_1970() }
+    /// Full years from this day to `other`: an age.
+    int years_until(Date other) {
+        int n = other.year - year
+        return if other.month < month || other.month == month && other.day < day { n - 1 } else { n }
+    }
+    /// 1 = Monday .. 7 = Sunday
+    int weekday() { return ((days_since_1970() % 7) + 10) % 7 + 1 }
+    bool is_weekend() { return weekday() >= 6 }
+    int days_in_month() { return __month_days(year, month) }
+    bool is_leap_year() { return __month_days(year, 2) == 29 }
+    /// The week of the year (ISO 8601: weeks start on Monday, the first has the year's first Thursday)
+    int week() {
+        Date thursday = plus_days(4 - weekday())
+        return Date(thursday.year, 1, 1).days_until(thursday) / 7 + 1
+    }
+    /// That day at a time in a zone.
+    DateTime at(int hour = 0, int minute = 0, int second = 0, TimeZone zone = TimeZone.utc()) { return zone.at(year, month, day, hour, minute, second) }
+    bool is_before(Date o) { return cmp(o) < 0 }
+    bool is_after(Date o) { return cmp(o) > 0 }
+    int cmp(Date o) {
+        int a = (year * 16 + month) * 32 + day
+        int b = (o.year * 16 + o.month) * 32 + o.day
+        return if a < b { -1 } else if a > b { 1 } else { 0 }
+    }
+    /// See `DateTime.format`.
+    string format(string pattern) { return at().format(pattern) }
+    string to_string() { return "{year:04}-{month:02}-{day:02}" }
+    Json to_json() { return JStr(to_string()) }
+    static Date from_json(Json j) throws {
+        return match j {
+            JStr(s) => Date.parse(s),
+            _ => throw ParseError("expected a date such as \"2026-12-24\", found {j.kind()}")
+        }
+    }
+}
+
+/// A moment in time, shown in a time zone (`offset` minutes east of UTC). Two of them are equal
+/// when they are the same moment, wherever it is shown.
 data class DateTime {
     int unix_ms, int offset
+    // see TimeZone.__id
+    int __zone = 0
 
     /// Now, in the computer's local time zone.
     static DateTime now() {
         int ms = unix_time_ms()
-        return DateTime(ms, __local_offset_min(__floor_div(ms, 1000)))
+        return DateTime(ms, __local_offset_min(__floor_div(ms, 1000)), -1)
     }
     /// Now, in UTC.
     static DateTime utc_now() { return DateTime(unix_time_ms(), 0) }
@@ -96,13 +479,13 @@ data class DateTime {
     }
     /// ISO 8601: "2026-12-24", "2026-12-24T18:00", "2026-12-24 18:00:00.250", with "Z" or
     /// "+01:00" / "-0500" for the zone (no zone means UTC).
-    static Result<DateTime, string> parse(string s0) {
+    static DateTime parse(string s0) throws {
         string s = s0.trim()
-        if s.len() < 10 || s.char_at(4) != "-" || s.char_at(7) != "-" { return Err("not an ISO date (YYYY-MM-DD...): '{s0}'") }
+        if s.len() < 10 || s.char_at(4) != "-" || s.char_at(7) != "-" { throw ParseError("not an ISO date (YYYY-MM-DD...): '{s0}'") }
         int y = parse_int(s.substr(0, 4)).unwrap_or(-1)
         int mo = parse_int(s.substr(5, 7)).unwrap_or(-1)
         int d = parse_int(s.substr(8, 10)).unwrap_or(-1)
-        if y < 0 || mo < 1 || mo > 12 || d < 1 || d > 31 { return Err("invalid date: '{s0}'") }
+        if y < 0 || mo < 1 || mo > 12 || d < 1 || d > __month_days(y, mo) { throw ParseError("invalid date: '{s0}'") }
         int h = 0
         int mi = 0
         int sec = 0
@@ -110,7 +493,7 @@ data class DateTime {
         int off = 0
         string rest = s.slice_from(10)
         if rest.len() > 0 && (rest.char_at(0) == "T" || rest.char_at(0) == " ") {
-            if rest.len() < 6 || rest.char_at(3) != ":" { return Err("invalid time in '{s0}'") }
+            if rest.len() < 6 || rest.char_at(3) != ":" { throw ParseError("invalid time in '{s0}'") }
             h = parse_int(rest.substr(1, 3)).unwrap_or(-1)
             mi = parse_int(rest.substr(4, 6)).unwrap_or(-1)
             rest = rest.slice_from(6)
@@ -125,20 +508,120 @@ data class DateTime {
                     rest = rest.slice_from(k)
                 }
             }
-            if h < 0 || h > 23 || mi < 0 || mi > 59 || sec < 0 || sec > 60 { return Err("invalid time in '{s0}'") }
+            if h < 0 || h > 23 || mi < 0 || mi > 59 || sec < 0 || sec > 60 { throw ParseError("invalid time in '{s0}'") }
         }
         if rest == "Z" || rest == "z" {
             off = 0
         } else if rest.len() > 0 {
             string sign = rest.char_at(0)
-            string digits = rest.slice_from(1).replace(":", "")
-            if (sign != "+" && sign != "-") || digits.len() != 4 { return Err("invalid time zone '{rest}' in '{s0}'") }
+            string digits = rest.slice_from(1).replace(":", "") + (if rest.len() == 3 { "00" } else { "" })
+            if (sign != "+" && sign != "-") || digits.len() != 4 { throw ParseError("invalid time zone '{rest}' in '{s0}'") }
             off = parse_int(digits.substr(0, 2)).unwrap_or(0) * 60 + parse_int(digits.substr(2, 4)).unwrap_or(0)
             if sign == "-" { off = -off }
         }
         int days = __days_from_civil(y, mo, d)
         int local_ms = ((days * 24 + h) * 60 + mi) * 60000 + sec * 1000 + msec
-        return Ok(DateTime(local_ms - off * 60000, off))
+        return DateTime(local_ms - off * 60000, off)
+    }
+
+    /// Text in another form, with the tokens of `format`: `parse_as("24.12.2026 18:30",
+    /// "DD.MM.YYYY HH:mm", berlin)`. The zone is used when the text has no offset.
+    static DateTime parse_as(string text, string pattern, TimeZone zone = TimeZone.utc()) throws {
+        int year = 1970
+        int month = 1
+        int day = 1
+        int hour = 0
+        int minute = 0
+        int second = 0
+        int ms = 0
+        int half = -1
+        int? offset = null
+        int at = 0
+        fn(string) -> ParseError bad = what -> ParseError("'{text}' is not a time like '{pattern}': {what}")
+        int len = 0
+        fn(int, int) -> int number = (least, most) -> {
+            int v = 0
+            len = 0
+            while len < most && at < text.byte_len() && text.byte_at(at) >= 48 && text.byte_at(at) <= 57 {
+                v = v * 10 + text.byte_at(at) - 48
+                at += 1
+                len += 1
+            }
+            return if len < least { -1 } else { v }
+        }
+        fn(List<string>, bool) -> int name = (names, short) -> {
+            string rest = text.byte_slice(min(at, text.byte_len()), min(at + 9, text.byte_len())).to_lower()
+            for i, n in names {
+                int size = if short { 3 } else { n.byte_len() }
+                if rest.byte_len() < size { continue }
+                int k = 0
+                // (all names are plain ASCII; 32 makes a letter small)
+                while k < size && rest.byte_at(k) == (n.byte_at(k) | 32) { k += 1 }
+                if k == size {
+                    at += size
+                    return i + 1
+                }
+            }
+            return -1
+        }
+        __TimePattern p = __TimePattern.last
+        if p.text != pattern {
+            p = __TimePattern(pattern, __time_tokens(pattern))
+            __TimePattern.last = p
+        }
+        for tok in p.tokens {
+            int got = 0
+            match tok {
+                "YYYY" => { year = number(4, 4); got = year },
+                "YY" => { got = number(2, 2); year = if got < 70 { 2000 + got } else { 1900 + got } },
+                "MMMM" => { month = name(__months, false); got = month },
+                "MMM" => { month = name(__months, true); got = month },
+                "MM" => { month = number(2, 2); got = month },
+                "M" => { month = number(1, 2); got = month },
+                "DD" => { day = number(2, 2); got = day },
+                "D" => { day = number(1, 2); got = day },
+                "dddd" => { got = name(__weekdays, false) },
+                "ddd" => { got = name(__weekdays, true) },
+                "HH" | "hh" => { hour = number(2, 2); got = hour },
+                "H" | "h" => { hour = number(1, 2); got = hour },
+                "mm" => { minute = number(2, 2); got = minute },
+                "ss" => { second = number(2, 2); got = second },
+                "SSS" => { ms = number(1, 3); got = ms; if len == 1 { ms = ms * 100 } else if len == 2 { ms = ms * 10 } },
+                "A" => {
+                    string w = text.byte_slice(at, min(at + 2, text.byte_len())).to_lower()
+                    half = if w == "am" { 0 } else if w == "pm" { 1 } else { -1 }
+                    got = half
+                    at += 2
+                },
+                "Z" => {
+                    if at < text.byte_len() && (text.byte_at(at) == 90 || text.byte_at(at) == 122) { offset = 0; at += 1 } else {
+                        int sign = if at < text.byte_len() && text.byte_at(at) == 43 { 1 } else if at < text.byte_len() && text.byte_at(at) == 45 { -1 } else { 0 }
+                        at += 1
+                        int h = number(2, 2)
+                        if at < text.byte_len() && text.byte_at(at) == 58 { at += 1 }
+                        int m = number(2, 2)
+                        got = if sign == 0 || h < 0 || m < 0 { -1 } else { 0 }
+                        offset = sign * (h * 60 + m)
+                    }
+                },
+                _ => {
+                    string w = if tok.starts_with("[") { tok.substr(1, tok.len() - 1) } else { tok }
+                    if text.byte_slice(at, min(at + w.byte_len(), text.byte_len())) != w { throw bad("expected '{w}' at character {at + 1}") }
+                    at += w.byte_len()
+                }
+            }
+            if got < 0 { throw bad("no {tok} at character {at + 1}") }
+        }
+        if at < text.byte_len() { throw bad("more text after the time") }
+        if half >= 0 {
+            if hour < 1 || hour > 12 { throw bad("the hour is not between 1 and 12") }
+            hour = hour % 12 + half * 12
+        }
+        if !Date(year, month, day).is_valid() { throw bad("there is no such day") }
+        if hour > 23 || minute > 59 || second > 60 { throw bad("there is no such time") }
+        int local = ((__days_from_civil(year, month, day) * 24 + hour) * 60 + minute) * 60000 + second * 1000 + ms
+        if offset != null { return DateTime(local - offset * 60000, offset) }
+        return zone.__from_local(local)
     }
 
     /// milliseconds since 1970 in this zone's wall-clock time
@@ -157,84 +640,137 @@ data class DateTime {
         return ((d % 7) + 7 + 3) % 7 + 1
     }
     int day_of_year() { return __floor_div(local_ms(), 86400000) - __days_from_civil(year(), 1, 1) + 1 }
-    string weekday_name() { return ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"][weekday() - 1] }
-    string month_name() { return ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"][month() - 1] }
+    string weekday_name() { return __weekdays[weekday() - 1] }
+    string month_name() { return __months[month() - 1] }
     int unix_seconds() { return __floor_div(unix_ms, 1000) }
 
-    DateTime to_utc() { return DateTime(unix_ms, 0) }
-    DateTime to_local() { return DateTime(unix_ms, __local_offset_min(unix_seconds())) }
-    DateTime with_offset(int minutes) { return DateTime(unix_ms, minutes) }
-    DateTime plus(Duration d) { return DateTime(unix_ms + d.ms, offset) }
-    DateTime minus(Duration d) { return DateTime(unix_ms - d.ms, offset) }
-    /// Calendar months later (the day is clamped: Jan 31 + 1 month = Feb 28/29).
-    DateTime plus_months(int n) {
-        List<int> p = ymd()
-        int total = p[0] * 12 + (p[1] - 1) + n
-        int y = __floor_div(total, 12)
-        int m = total - y * 12 + 1
-        int last = __days_from_civil(if m == 12 { y + 1 } else { y }, if m == 12 { 1 } else { m + 1 }, 1) - __days_from_civil(y, m, 1)
-        int d = min(p[2], last)
-        int time_of_day = local_ms() - __floor_div(local_ms(), 86400000) * 86400000
-        return DateTime(__days_from_civil(y, m, d) * 86400000 + time_of_day - offset * 60000, offset)
+    /// The day, without the time.
+    Date date() { return Date.from_days(__floor_div(local_ms(), 86400000)) }
+    /// The zone it is shown in.
+    TimeZone zone() { return TimeZone(__zone, if __zone == 0 { offset } else { 0 }) }
+    /// The same moment shown in another zone.
+    DateTime in_zone(TimeZone z) { return DateTime(unix_ms, z.offset_at(this), z.__id) }
+    /// By name; an unknown name is a RuntimeError (see `TimeZone.of`).
+    DateTime in_zone(string name) {
+        TimeZone z = TimeZone.utc()
+        try { z = TimeZone.of(name) } catch (ParseError e) { panic(e.message) }
+        return in_zone(z)
     }
+    DateTime to_utc() { return DateTime(unix_ms, 0) }
+    DateTime to_local() { return in_zone(TimeZone.local()) }
+    DateTime with_offset(int minutes) { return DateTime(unix_ms, minutes) }
+
+    /// That much later. (A day here is 24 hours; see `plus_days`.)
+    DateTime plus(Duration d) { return __moved(unix_ms + d.ms) }
+    DateTime minus(Duration d) { return __moved(unix_ms - d.ms) }
+    DateTime add(Duration d) { return plus(d) }
+    DateTime sub(Duration d) { return minus(d) }
+    Duration sub(DateTime other) { return diff(other) }
+    DateTime __moved(int ms) { return DateTime(ms, if __zone == 0 { offset } else { zone().__offset_at(__floor_div(ms, 1000)) }, __zone) }
+    DateTime __on(Date d) {
+        int time_of_day = local_ms() - __floor_div(local_ms(), 86400000) * 86400000
+        return zone().__from_local(d.days_since_1970() * 86400000 + time_of_day)
+    }
+    /// The same time of day `n` days later, also when clocks change in between.
+    DateTime plus_days(int n) { return __on(date().plus_days(n)) }
+    /// Calendar months later (the day is cut: Jan 31 + 1 month = Feb 28/29).
+    DateTime plus_months(int n) { return __on(date().plus_months(n)) }
     DateTime plus_years(int n) { return plus_months(n * 12) }
     /// this - other
     Duration diff(DateTime other) { return Duration(unix_ms - other.unix_ms) }
     bool is_before(DateTime o) { return unix_ms < o.unix_ms }
     bool is_after(DateTime o) { return unix_ms > o.unix_ms }
     int cmp(DateTime o) { return if unix_ms < o.unix_ms { -1 } else if unix_ms > o.unix_ms { 1 } else { 0 } }
+    bool equals(DateTime o) { return unix_ms == o.unix_ms }
+    int hash() { return hash_of(unix_ms) }
     /// The start of this day (midnight) in the same zone.
-    DateTime start_of_day() { return DateTime(__floor_div(local_ms(), 86400000) * 86400000 - offset * 60000, offset) }
+    DateTime start_of_day() { return zone().__from_local(__floor_div(local_ms(), 86400000) * 86400000) }
 
     /// Tokens: YYYY year, MM month (01), M month (1), MMMM month name, MMM short name, DD day,
     /// D day, dddd weekday, ddd short weekday, HH hour (00-23), hh hour (01-12), A AM/PM,
-    /// mm minute, ss second, SSS millisecond, Z offset (+01:00 / Z). Text in [brackets] is
-    /// copied as is.
+    /// mm minute, ss second, SSS millisecond, Z offset (+01:00 / Z), z name of the zone's time
+    /// (CET), zz name of the zone (Europe/Berlin). Text in [brackets] is copied as is.
     string format(string pattern) {
-        List<int> p = ymd()
+        Date d = date()
         string out = ""
-        int i = 0
-        while i < pattern.len() {
-            string c = pattern.char_at(i)
-            if c == "[" {
-                int j = i + 1
-                while j < pattern.len() && pattern.char_at(j) != "]" { j += 1 }
-                out = out + pattern.substr(i + 1, j)
-                i = j + 1
-                continue
+        for tok in __time_tokens(pattern) {
+            out = out + match tok {
+                "YYYY" => "{d.year:04}",
+                "YY" => __two(d.year % 100),
+                "MMMM" => month_name(),
+                "MMM" => month_name().substr(0, 3),
+                "MM" => __two(d.month),
+                "M" => "{d.month}",
+                "DD" => __two(d.day),
+                "D" => "{d.day}",
+                "dddd" => weekday_name(),
+                "ddd" => weekday_name().substr(0, 3),
+                "HH" => __two(hour()),
+                "H" => "{hour()}",
+                "hh" => __two((hour() + 11) % 12 + 1),
+                "h" => "{(hour() + 11) % 12 + 1}",
+                "A" => if hour() < 12 { "AM" } else { "PM" },
+                "mm" => __two(minute()),
+                "ss" => __two(second()),
+                "SSS" => "{millisecond():03}",
+                "Z" => if offset == 0 { "Z" } else { __offset_text(offset) },
+                "z" => if __zone > 0 { __Zones.get(__zone).at(unix_seconds()).name } else if offset == 0 { "UTC" } else { __offset_text(offset) },
+                "zz" => zone().name(),
+                _ => if tok.starts_with("[") { tok.substr(1, tok.len() - 1) } else { tok }
             }
-            int n = 1
-            while i + n < pattern.len() && pattern.char_at(i + n) == c { n += 1 }
-            string tok = pattern.substr(i, i + n)
-            if tok == "YYYY" { out = out + "{p[0]}" }
-            else if tok == "YY" { out = out + __two(p[0] % 100) }
-            else if tok == "MMMM" { out = out + month_name() }
-            else if tok == "MMM" { out = out + month_name().substr(0, 3) }
-            else if tok == "MM" { out = out + __two(p[1]) }
-            else if tok == "M" { out = out + "{p[1]}" }
-            else if tok == "DD" { out = out + __two(p[2]) }
-            else if tok == "D" { out = out + "{p[2]}" }
-            else if tok == "dddd" { out = out + weekday_name() }
-            else if tok == "ddd" { out = out + weekday_name().substr(0, 3) }
-            else if tok == "HH" { out = out + __two(hour()) }
-            else if tok == "H" { out = out + "{hour()}" }
-            else if tok == "hh" { out = out + __two(if hour() % 12 == 0 { 12 } else { hour() % 12 }) }
-            else if tok == "h" { out = out + "{if hour() % 12 == 0 { 12 } else { hour() % 12 }}" }
-            else if tok == "A" { out = out + (if hour() < 12 { "AM" } else { "PM" }) }
-            else if tok == "mm" { out = out + __two(minute()) }
-            else if tok == "ss" { out = out + __two(second()) }
-            else if tok == "SSS" { out = out + "{millisecond()}".pad_left(3, "0") }
-            else if tok == "Z" {
-                if offset == 0 { out = out + "Z" } else {
-                    int a = if offset < 0 { -offset } else { offset }
-                    out = out + (if offset < 0 { "-" } else { "+" }) + __two(a / 60) + ":" + __two(a % 60)
-                }
-            }
-            else { out = out + tok }
-            i += n
         }
         return out
     }
     /// ISO 8601, e.g. 2026-12-24T18:00:00.000Z
-    string to_string() { return format("YYYY-MM-DD[T]HH:mm:ss.SSSZ") }
+    string to_string() {
+        Date d = date()
+        int t = local_ms() - __floor_div(local_ms(), 86400000) * 86400000
+        string zone = if offset == 0 { "Z" } else { __offset_text(offset) }
+        return "{d.year:04}-{d.month:02}-{d.day:02}T{t / 3600000:02}:{t / 60000 % 60:02}:{t / 1000 % 60:02}.{t % 1000:03}{zone}"
+    }
+    /// In JSON: ISO 8601 text. A number is read as seconds since 1970.
+    Json to_json() { return JStr(to_string()) }
+    static DateTime from_json(Json j) throws {
+        return match j {
+            JStr(s) => DateTime.parse(s),
+            JInt(n) => DateTime.from_unix(n),
+            _ => throw ParseError("expected a time such as \"2026-12-24T18:00:00Z\", found {j.kind()}")
+        }
+    }
+}
+
+const List<string> __weekdays = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+const List<string> __months = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+
+// The parts of the pattern used last: the lines of a file mostly have the same one.
+class __TimePattern {
+    string text
+    List<string> tokens
+    static __TimePattern last = __TimePattern("", [])
+    __TimePattern(string text, List<string> tokens) {
+        this.text = text
+        this.tokens = tokens
+    }
+}
+
+/// A pattern in pieces: runs of one letter, "[text]", other characters one by one.
+List<string> __time_tokens(string pattern) {
+    List<string> out = []
+    int i = 0
+    int n = pattern.byte_len()
+    while i < n {
+        int b = pattern.byte_at(i)
+        int j = i + 1
+        if b == 91 {
+            while j < n && pattern.byte_at(j) != 93 { j += 1 }
+            out.push(pattern.byte_slice(i, j) + "]")
+            i = j + 1
+            continue
+        }
+        // (a character of several bytes stays whole)
+        if b >= 128 { while j < n && pattern.byte_at(j) >= 128 { j += 1 } } else { while j < n && pattern.byte_at(j) == b { j += 1 } }
+        out.push(pattern.byte_slice(i, j))
+        i = j
+    }
+    return out
 }

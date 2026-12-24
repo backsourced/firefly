@@ -1,0 +1,14 @@
+[package]
+name = "json"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "json"
+path = "../json.rs"
+
+[dependencies]
+serde_json = { version = "1", features = ["preserve_order"] }
+
+[workspace]

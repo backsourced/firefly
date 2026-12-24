@@ -44,12 +44,6 @@ impl<T> List<T> {
         if self.len() == 0 { return None }
         return Some(self.pop())
     }
-    List<T> copy(self) {
-        List<T> out = List<T>()
-        for x in self { out.push(x) }
-        return out
-    }
-    void extend(self, List<T> other) { for x in other { self.push(x) } }
     bool contains(self, T x) {
         for y in self { if y == x { return true } }
         return false
@@ -57,6 +51,11 @@ impl<T> List<T> {
     int index_of(self, T x) {
         for i, y in self { if y == x { return i } }
         return -1
+    }
+    Set<T> to_set(self) {
+        Set<T> out = Set<T>()
+        for x in self { out.add(x) }
+        return out
     }
     void reverse(self) {
         int i = 0
@@ -83,12 +82,31 @@ impl<T> List<T> {
     List<T> to_list(self) { return self.copy() }
     List<U> map<U>(self, fn(T) -> U f) {
         List<U> out = List<U>()
-        for x in self { out.push(f(x)) }
+        out.reserve(self.len())
+        int k = 0
+        for x in self {
+            __put(out, k, f(x))
+            k += 1
+        }
+        __filled(out, k)
         return out
     }
     List<T> filter(self, fn(T) -> bool f) {
         List<T> out = List<T>()
-        for x in self { if f(x) { out.push(x) } }
+        int k = 0
+        int room = 0
+        for x in self {
+            if f(x) {
+                if k == room {
+                    __filled(out, k)
+                    room = max(8, room * 2)
+                    out.reserve(room)
+                }
+                __put(out, k, x)
+                k += 1
+            }
+        }
+        __filled(out, k)
         return out
     }
     U fold<U>(self, U init, fn(U, T) -> U f) {
@@ -127,10 +145,27 @@ impl<T> List<T> {
     }
     void sort(self) {
         int n = self.len()
-        if n < 2 { return }
+        if n < 2 || __sort_fast(self) { return }
+        // short runs by insertion, then merge them in pairs; equal elements keep their order
         List<T> src = self.copy()
-        List<T> dst = self.copy()
-        int width = 1
+        int start = 0
+        while start < n {
+            int end = min(start + 8, n)
+            int i = start + 1
+            while i < end {
+                T x = __at(src, i)
+                int j = i
+                while j > start && x < __at(src, j - 1) {
+                    __put(src, j, __at(src, j - 1))
+                    j -= 1
+                }
+                __put(src, j, x)
+                i += 1
+            }
+            start = end
+        }
+        List<T> dst = src.copy()
+        int width = 8
         while width < n {
             int lo = 0
             while lo < n {
@@ -139,15 +174,40 @@ impl<T> List<T> {
                 int a = lo
                 int b = mid
                 int k = lo
-                while k < hi {
-                    if a < mid && (b >= hi || !(src[b] < src[a])) {
-                        dst[k] = src[a]
-                        a += 1
-                    } else {
-                        dst[k] = src[b]
-                        b += 1
+                if mid < hi && !(__at(src, mid) < __at(src, mid - 1)) { b = hi }   // in order already
+                if b == mid && mid < hi {
+                    T x = __at(src, a)
+                    T y = __at(src, b)
+                    while true {
+                        if y < x {
+                            __put(dst, k, y)
+                            k += 1
+                            b += 1
+                            if b == hi { break }
+                            y = __at(src, b)
+                        } else {
+                            __put(dst, k, x)
+                            k += 1
+                            a += 1
+                            if a == mid { break }
+                            x = __at(src, a)
+                        }
                     }
-                    k += 1
+                    while a < mid {
+                        __put(dst, k, __at(src, a))
+                        a += 1
+                        k += 1
+                    }
+                    while b < hi {
+                        __put(dst, k, __at(src, b))
+                        b += 1
+                        k += 1
+                    }
+                } else {
+                    while k < hi {
+                        __put(dst, k, __at(src, k))
+                        k += 1
+                    }
                 }
                 lo += 2 * width
             }
@@ -156,14 +216,31 @@ impl<T> List<T> {
             dst = t
             width *= 2
         }
-        for i in 0..n { self[i] = src[i] }
+        for i in 0..n { self[i] = __at(src, i) }
     }
     void sort_by(self, fn(T, T) -> int cmp) {
         int n = self.len()
         if n < 2 { return }
+        // short runs by insertion, then merge them in pairs; equal elements keep their order
         List<T> src = self.copy()
-        List<T> dst = self.copy()
-        int width = 1
+        int start = 0
+        while start < n {
+            int end = min(start + 8, n)
+            int i = start + 1
+            while i < end {
+                T x = __at(src, i)
+                int j = i
+                while j > start && cmp(x, __at(src, j - 1)) < 0 {
+                    __put(src, j, __at(src, j - 1))
+                    j -= 1
+                }
+                __put(src, j, x)
+                i += 1
+            }
+            start = end
+        }
+        List<T> dst = src.copy()
+        int width = 8
         while width < n {
             int lo = 0
             while lo < n {
@@ -172,15 +249,40 @@ impl<T> List<T> {
                 int a = lo
                 int b = mid
                 int k = lo
-                while k < hi {
-                    if a < mid && (b >= hi || cmp(src[b], src[a]) >= 0) {
-                        dst[k] = src[a]
-                        a += 1
-                    } else {
-                        dst[k] = src[b]
-                        b += 1
+                if mid < hi && !(cmp(__at(src, mid), __at(src, mid - 1)) < 0) { b = hi }   // in order already
+                if b == mid && mid < hi {
+                    T x = __at(src, a)
+                    T y = __at(src, b)
+                    while true {
+                        if cmp(y, x) < 0 {
+                            __put(dst, k, y)
+                            k += 1
+                            b += 1
+                            if b == hi { break }
+                            y = __at(src, b)
+                        } else {
+                            __put(dst, k, x)
+                            k += 1
+                            a += 1
+                            if a == mid { break }
+                            x = __at(src, a)
+                        }
                     }
-                    k += 1
+                    while a < mid {
+                        __put(dst, k, __at(src, a))
+                        a += 1
+                        k += 1
+                    }
+                    while b < hi {
+                        __put(dst, k, __at(src, b))
+                        b += 1
+                        k += 1
+                    }
+                } else {
+                    while k < hi {
+                        __put(dst, k, __at(src, k))
+                        k += 1
+                    }
                 }
                 lo += 2 * width
             }
@@ -189,7 +291,7 @@ impl<T> List<T> {
             dst = t
             width *= 2
         }
-        for i in 0..n { self[i] = src[i] }
+        for i in 0..n { self[i] = __at(src, i) }
     }
     List<T> sorted(self) {
         List<T> out = self.copy()
@@ -290,6 +392,20 @@ impl<T> T[] {
         out.reverse()
         return out
     }
+    /// The smallest value; None for an empty array.
+    Option<T> min(self) {
+        if self.len() == 0 { return None }
+        T best = self[0]
+        for x in self { if x < best { best = x } }
+        return Some(best)
+    }
+    /// The largest value; None for an empty array.
+    Option<T> max(self) {
+        if self.len() == 0 { return None }
+        T best = self[0]
+        for x in self { if best < x { best = x } }
+        return Some(best)
+    }
     T[] sorted(self) {
         T[] out = self.copy()
         out.sort()
@@ -355,12 +471,13 @@ impl string[] {
 impl<K, V> Map<K, V> {
     bool is_empty(self) { return self.len() == 0 }
     Option<V> find(self, K k) {
-        if self.has(k) { return Some(self.get(k)) }
-        return None
+        int e = self.__find(k)
+        if e < 0 { return None }
+        return Some(self.__at(e))
     }
     V get_or(self, K k, V fallback) {
-        if self.has(k) { return self.get(k) }
-        return fallback
+        int e = self.__find(k)
+        return if e < 0 { fallback } else { self.__at(e) }
     }
     List<(K, V)> items(self) {
         List<(K, V)> out = List<(K, V)>()
@@ -374,15 +491,102 @@ impl<K, V> Map<K, V> {
 impl string {
     bool is_empty(self) { return self.len() == 0 }
     int find(self, string sub) { return self.find_from(sub, 0) }
+    /// The first `sub` at or after a position, -1 when there is none.
+    int find(self, string sub, int from) { return self.find_from(sub, from) }
     bool contains(self, string sub) { return self.find_from(sub, 0) >= 0 }
     List<string> chars(self) { return self.split("") }
-    List<string> lines(self) { return self.split("\n") }
-    string pad_left(self, int width, string fill) {
+    /// Is it well-formed UTF-8? (Text read from files or the network can hold any bytes.)
+    /// Without spaces, tabs and line ends at the start.
+    string trim_start(self) {
+        int n = self.byte_len()
+        int i = 0
+        while i < n && (self.byte_at(i) == 32 || (self.byte_at(i) >= 9 && self.byte_at(i) <= 13)) { i += 1 }
+        return if i == 0 { self } else { self.byte_slice(i, n) }
+    }
+    /// Without spaces, tabs and line ends at the end.
+    string trim_end(self) {
+        int n = self.byte_len()
+        int i = n
+        while i > 0 && (self.byte_at(i - 1) == 32 || (self.byte_at(i - 1) >= 9 && self.byte_at(i - 1) <= 13)) { i -= 1 }
+        return if i == n { self } else { self.byte_slice(0, i) }
+    }
+    /// Without `start`, if the text starts with it.
+    string remove_prefix(self, string start) { return if self.starts_with(start) { self.byte_slice(start.byte_len(), self.byte_len()) } else { self } }
+    /// Without `end`, if the text ends with it.
+    string remove_suffix(self, string end) { return if self.ends_with(end) { self.byte_slice(0, self.byte_len() - end.byte_len()) } else { self } }
+    /// How often `part` occurs (without overlaps).
+    int count(self, string part) {
+        if part == "" { return 0 }
+        int n = 0
+        int at = self.byte_find(part, 0)
+        while at >= 0 {
+            n += 1
+            at = self.byte_find(part, at + part.byte_len())
+        }
+        return n
+    }
+    /// What stands before and after the first `sep`: `"key=a=b".split_once("=")` is `("key", "a=b")`.
+    Option<(string, string)> split_once(self, string sep) {
+        int at = self.byte_find(sep, 0)
+        if at < 0 { return None }
+        return Some((self.byte_slice(0, at), self.byte_slice(at + sep.byte_len(), self.byte_len())))
+    }
+    bool equals_ignore_case(self, string other) { return self.to_lower() == other.to_lower() }
+    /// Position of the last `part`, -1 when there is none.
+    int find_last(self, string part) {
+        int at = -1
+        int next = self.find(part)
+        while next >= 0 {
+            at = next
+            next = self.find_from(part, at + 1)
+        }
+        return at
+    }
+    bool is_utf8(self) {
+        int n = self.byte_len()
+        int i = 0
+        while i < n {
+            int b = self.byte_at(i)
+            i += 1
+            if b < 128 { continue }
+            int more = if b >= 194 && b < 224 { 1 } else if b >= 224 && b < 240 { 2 } else if b >= 240 && b < 245 { 3 } else { 0 }
+            if more == 0 || i + more > n { return false }
+            int c = self.byte_at(i)
+            if b == 224 && c < 160 || b == 237 && c > 159 || b == 240 && c < 144 || b == 244 && c > 143 { return false }
+            for k in 0..more { if self.byte_at(i + k) / 64 != 2 { return false } }
+            i += more
+        }
+        return true
+    }
+    /// The parts between blanks, tabs and line ends.
+    List<string> words(self) {
+        List<string> out = List<string>()
+        int from = -1
+        int n = self.byte_len()
+        for i in 0..n {
+            int b = self.byte_at(i)
+            bool gap = b == 32 || b >= 9 && b <= 13
+            if gap && from >= 0 { out.push(self.byte_slice(from, i)); from = -1 } else if !gap && from < 0 { from = i }
+        }
+        if from >= 0 { out.push(self.byte_slice(from, n)) }
+        return out
+    }
+    /// The lines, without their line ends (`\n` or `\r\n`). A line end at the very end of the
+    /// text does not start another line.
+    List<string> lines(self) {
+        List<string> out = self.split("\n")
+        if out[out.len() - 1] == "" { out.pop() }
+        if self.contains("\r") {
+            for i, l in out { if l.ends_with("\r") { out[i] = l.byte_slice(0, l.byte_len() - 1) } }
+        }
+        return out
+    }
+    string pad_left(self, int width, string fill = " ") {
         string s = self
         while s.len() < width { s = fill + s }
         return s
     }
-    string pad_right(self, int width, string fill) {
+    string pad_right(self, int width, string fill = " ") {
         string s = self
         while s.len() < width { s = s + fill }
         return s
@@ -412,20 +616,28 @@ Option<string> read_line() {
     return Some(s)
 }
 
-Result<string, string> read_file(string path) {
+/// What is typed or sent to the program, line by line, up to its end.
+///     for line in stdin_lines() { print(line.to_upper()) }
+Iterator<string> stdin_lines() {
+    while true {
+        string s = __read_line()
+        if __is_null(s) { return }
+        yield s
+    }
+}
+
+string read_file(string path) throws {
     string s = __read_file(path)
-    if __is_null(s) { return Err(last_error()) }
-    return Ok(s)
+    if __is_null(s) { throw IOError("cannot read '{path}': {last_error()}") }
+    return s
 }
 
-Result<bool, string> write_file(string path, string content) {
-    if __write_file(path, content, false) { return Ok(true) }
-    return Err(last_error())
+void write_file(string path, string content) throws {
+    if !__write_file(path, content, false) { throw IOError("cannot write '{path}': {last_error()}") }
 }
 
-Result<bool, string> append_file(string path, string content) {
-    if __write_file(path, content, true) { return Ok(true) }
-    return Err(last_error())
+void append_file(string path, string content) throws {
+    if !__write_file(path, content, true) { throw IOError("cannot write '{path}': {last_error()}") }
 }
 
 void assert(bool cond, string msg) {
@@ -442,6 +654,12 @@ void assert_ne<T>(T left, T right) {
 
 // ----------------------------------------------------------------- math
 
+/// The largest and the smallest int.
+const int MAX_INT = 9223372036854775807
+const int MIN_INT = -9223372036854775807 - 1
+
+/// `x`, but not under `lo` and not over `hi`.
+int clamp(int x, int lo, int hi) { return if x < lo { lo } else if x > hi { hi } else { x } }
 float clamp(float x, float lo, float hi) {
     if x < lo { return lo }
     if x > hi { return hi }
@@ -538,6 +756,12 @@ bool __eq_list<T>(List<T> a, List<T> b) {
     return true
 }
 
+int __hash_list<T>(List<T> a) {
+    int h = a.len()
+    for x in a { h = __hash_mix(h, hash_of(x)) }
+    return h
+}
+
 bool __eq_arr<T>(T[] a, T[] b) {
     if a.len() != b.len() { return false }
     for i in 0..a.len() {
@@ -599,6 +823,152 @@ impl string {
 
 // ------------------------------------------------------------------ Set
 
+/// Something that hands out values one at a time. `for x in it` uses it, and so do its methods
+/// `map`, `filter`, `take`, ..., which make a new iterator and only do work when a value is
+/// asked for. A function with `yield` returns one:
+///
+///     Iterator<int> evens(int from) {
+///         int n = from
+///         while true { yield n; n += 2 }
+///     }
+///     print(evens(10).take(3).to_list())   // [10, 12, 14]
+interface Iterator<T> {
+    /// Is there another value?
+    bool has_next()
+    /// The next value; an error when there is none.
+    T next()
+    /// All remaining values in a list (don't use it on one that never ends).
+    List<T> to_list() {
+        List<T> out = List<T>()
+        while has_next() { out.push(next()) }
+        return out
+    }
+    /// `f(x)` for every value.
+    Iterator<U> map<U>(fn(T) -> U f) { return __iter_map(this, f) }
+    /// The values for which `keep` is true.
+    Iterator<T> filter(fn(T) -> bool keep) { return __iter_filter(this, keep) }
+    /// The first `n` values at most.
+    Iterator<T> take(int n) { return __iter_take(this, n) }
+    /// All but the first `n` values.
+    Iterator<T> skip(int n) { return __iter_skip(this, n) }
+    /// Values as long as `ok` is true for them.
+    Iterator<T> take_while(fn(T) -> bool ok) { return __iter_take_while(this, ok) }
+    /// How many values remain (they are used up).
+    int count() {
+        int n = 0
+        while has_next() { next(); n += 1 }
+        return n
+    }
+    /// Combines all values: `fold(0, (sum, x) -> sum + x)`.
+    A fold<A>(A start, fn(A, T) -> A f) {
+        A acc = start
+        while has_next() { acc = f(acc, next()) }
+        return acc
+    }
+    /// Calls `f` with every value.
+    void for_each(fn(T) -> void f) { while has_next() { f(next()) } }
+    /// The first value for which `ok` is true, or None.
+    Option<T> find(fn(T) -> bool ok) {
+        while has_next() {
+            T x = next()
+            if ok(x) { return Some(x) }
+        }
+        return None
+    }
+    bool any(fn(T) -> bool ok) {
+        while has_next() { if ok(next()) { return true } }
+        return false
+    }
+    bool all(fn(T) -> bool ok) {
+        while has_next() { if !ok(next()) { return false } }
+        return true
+    }
+}
+
+Iterator<T> __iter_list<T>(List<T> xs) { for x in xs { yield x } }
+Iterator<U> __iter_map<T, U>(Iterator<T> it, fn(T) -> U f) { while it.has_next() { yield f(it.next()) } }
+Iterator<T> __iter_filter<T>(Iterator<T> it, fn(T) -> bool keep) {
+    while it.has_next() {
+        T x = it.next()
+        if keep(x) { yield x }
+    }
+}
+Iterator<T> __iter_take<T>(Iterator<T> it, int n) {
+    int left = n
+    while left > 0 && it.has_next() { left -= 1; yield it.next() }
+}
+Iterator<T> __iter_skip<T>(Iterator<T> it, int n) {
+    int left = n
+    while left > 0 && it.has_next() { left -= 1; it.next() }
+    while it.has_next() { yield it.next() }
+}
+Iterator<T> __iter_take_while<T>(Iterator<T> it, fn(T) -> bool ok) {
+    while it.has_next() {
+        T x = it.next()
+        if !ok(x) { return }
+        yield x
+    }
+}
+
+/// What a function with `yield` returns. `step` runs it up to its next `yield` (true: there is
+/// a value) or to its end; `state` and `locals` belong to the compiler (generators.rs).
+class __Generator<T> implements Iterator<T> {
+    fn(__Generator<T>) -> bool step
+    int state
+    string locals
+    T value
+    bool ready
+    bool ended
+    __Generator(fn(__Generator<T>) -> bool step) {
+        this.step = step
+        state = 0
+        locals = ""
+        ready = false
+        ended = false
+    }
+    bool has_next() {
+        if ready { return true }
+        if ended { return false }
+        ready = step(this)
+        if !ready { ended = true }
+        return ready
+    }
+    T next() {
+        if !has_next() { panic("next() on an iterator that has ended (ask has_next() first)") }
+        ready = false
+        return value
+    }
+}
+Iterator<T> __generator<T>(fn(__Generator<T>) -> bool step) { return __Generator<T>(step) }
+
+/// Runs `f` when the program ends: at the end of the code, by `exit()` or by an error nobody
+/// caught. Several run in reverse order. `defer` and `using` at the top level use it.
+void at_exit(fn() -> void f) {
+    if __ExitHooks.list.len() == 0 {
+        // the runtime does not keep it alive
+        __ExitHooks.hook = () -> __ExitHooks.run()
+        __set_exit_hook(__ExitHooks.hook)
+    }
+    __ExitHooks.list.push(f)
+}
+class __ExitHooks {
+    static List<fn() -> void> list = List<fn() -> void>()
+    static fn() -> void hook = () -> {}
+    static void run() {
+        while list.len() > 0 {
+            fn() -> void f = list[list.len() - 1]
+            list.pop()
+            f()
+        }
+    }
+}
+
+Set<T> __set_lit<T>(List<T> xs) {
+    Set<T> out = Set<T>()
+    for x in xs { out.add(x) }
+    return out
+}
+
 data class Set<T> {
     Map<T, bool> items
     static Set<T> new() { return Set(Map<T, bool>()) }
@@ -609,6 +979,12 @@ data class Set<T> {
     bool is_empty() { return self.items.len() == 0 }
     void clear() { self.items.clear() }
     List<T> to_list() { return self.items.keys() }
+    /// In JSON a set is an array.
+    Json to_json() { return self.to_list().to_json() }
+    static Set<T> from_json(Json j) throws {
+        List<T> items = from_json(j)
+        return items.to_set()
+    }
     Set<T> copy() {
         Set<T> out = Set<T>()
         for x in self.to_list() { out.add(x) }
@@ -634,6 +1010,11 @@ data class Set<T> {
         return true
     }
     bool eq(Set<T> o) { return self.len() == o.len() && self.is_subset(o) }
+    int hash() {
+        int h = 0
+        for x in self.to_list() { h = h ^ __hash_mix(1, hash_of(x)) }
+        return h
+    }
     string to_string() {
         List<string> parts = ["\{"]
         for x in self.to_list() {
@@ -683,10 +1064,12 @@ char char_of(int code) { return code as char }
 // array concurrently as long as nobody resizes it.
 
 data class Thread<T> {
-    int id, List<T> slot
-    /// Waits for the thread and returns its result.
+    int id, List<T> slot, List<Exception> failed
+    /// Waits for the thread and returns its result. If its function failed, the exception
+    /// arrives here.
     T join() {
         __thread_join(self.id)
+        if self.failed.len() > 0 { __uncaught(self.failed[0], 0) }
         return self.slot[0]
     }
     /// `await` on a task is the same as joining it.
@@ -694,21 +1077,68 @@ data class Thread<T> {
     bool is_done() { return __thread_done(self.id) }
 }
 
-/// Runs `f` on a new thread; `join()` returns its result.
-Thread<T> spawn<T>(fn() -> T f) {
+/// Runs `f` on a new thread; `join()` returns its result, or throws what `f` threw.
+Thread<T> spawn<T>(fn() -> T throws f) {
     List<T> slot = List<T>()
-    int id = __thread_spawn(() -> { slot.push(f()) })
-    return Thread(id, slot)
+    List<Exception> failed = List<Exception>()
+    int id = __thread_spawn(() -> {
+        try { slot.push(f()) } catch (Exception e) { failed.push(e) }
+    })
+    return Thread(id, slot, failed)
 }
 
-/// Runs a function without a result on a new thread.
+/// Runs a function without a result on a new thread. An exception that `f` does not catch ends
+/// the program.
 Thread<bool> go(fn() -> void f) {
     List<bool> slot = List<bool>()
     int id = __thread_spawn(() -> {
         f()
         slot.push(true)
     })
-    return Thread(id, slot)
+    return Thread(id, slot, List<Exception>())
+}
+
+/// A function running as a light task, from `spawn_light`.
+class LightTask<T> {
+    int id
+    List<T> slot
+    List<Exception> failed
+    LightTask(int id, List<T> slot, List<Exception> failed) {
+        this.id = id
+        this.slot = slot
+        this.failed = failed
+    }
+    /// Waits for the task and returns its result.
+    T join() {
+        __thread_join(id)
+        if failed.len() > 0 { __uncaught(failed[0], 0) }
+        return slot[0]
+    }
+    T await() { return join() }
+    bool is_done() { return __thread_done(id) }
+}
+
+/// Runs `f` as a light task: it needs no operating system thread of its own, so a program can
+/// have 100,000 of them waiting. `sleep_ms`, channels, `select`, locks, `join` and sockets let the
+/// other tasks go on meanwhile. For long computations use `spawn`: a light task that computes
+/// without waiting holds up others.
+LightTask<T> spawn_light<T>(fn() -> T throws f) {
+    List<T> slot = List<T>()
+    List<Exception> failed = List<Exception>()
+    int id = __task_spawn(() -> {
+        try { slot.push(f()) } catch (Exception e) { failed.push(e) }
+    })
+    return LightTask<T>(id, slot, failed)
+}
+
+/// `go` with a light task (see `spawn_light`).
+LightTask<bool> go_light(fn() -> void f) {
+    List<bool> slot = List<bool>()
+    int id = __task_spawn(() -> {
+        f()
+        slot.push(true)
+    })
+    return LightTask<bool>(id, slot, List<Exception>())
 }
 
 void join_all<T>(List<Thread<T>> ts) {
@@ -737,8 +1167,12 @@ data class Condition {
     int[] cell
     static Condition new() { return Condition(__sync_new(2)) }
     void wait(Mutex m) { __condvar_wait(self.cell, m.cell) }
+    /// Like `wait`, but at most `ms` milliseconds: false when the time ran out.
+    bool wait_for(Mutex m, int ms) { return __condvar_wait_ms(self.cell, m.cell, ms) }
+    /// Wakes everyone who waits.
     void notify_all() { __condvar_notify(self.cell) }
-    void notify_one() { __condvar_notify(self.cell) }
+    /// Wakes the one who has waited longest.
+    void notify_one() { __condvar_notify_one(self.cell) }
 }
 
 /// An integer with sequentially consistent atomic operations.
@@ -762,11 +1196,11 @@ data class Atomic {
 /// A FIFO channel; `bounded(cap)` makes `send` wait while `cap` values are queued.
 /// Any number of threads may send and receive.
 data class Channel<T> {
-    List<T> buf, int head, Mutex m, Condition readable, Condition writable, bool closed, int cap
-    static Channel<T> new() { return Channel(List<T>(), 0, Mutex(), Condition(), Condition(), false, 0) }
+    List<T> buf, int head, Mutex m, Condition readable, Condition writable, bool closed, int cap, List<__Bell> bells
+    static Channel<T> new() { return Channel(List<T>(), 0, Mutex(), Condition(), Condition(), false, 0, List<__Bell>()) }
     static Channel<T> bounded(int cap) {
         if cap < 1 { panic("a bounded channel needs a capacity of at least 1") }
-        return Channel(List<T>(), 0, Mutex(), Condition(), Condition(), false, cap)
+        return Channel(List<T>(), 0, Mutex(), Condition(), Condition(), false, cap, List<__Bell>())
     }
     void send(T v) {
         self.m.lock()
@@ -776,8 +1210,13 @@ data class Channel<T> {
             panic("send on a closed channel")
         }
         self.buf.push(v)
+        self.ring()
         self.m.unlock()
-        self.readable.notify_all()
+        self.readable.notify_one()
+    }
+    // tell every `select` that watches this channel (the caller holds the lock)
+    void ring() {
+        for b in self.bells { b.ring() }
     }
     // the caller holds the lock and the queue is not empty
     T take() {
@@ -806,9 +1245,27 @@ data class Channel<T> {
         }
         T v = self.take()
         self.m.unlock()
-        if self.cap > 0 { self.writable.notify_all() }
+        if self.cap > 0 { self.writable.notify_one() }
         return Some(v)
     }
+    /// Like `recv`, but waits at most `ms` milliseconds: `None` when nothing came.
+    Option<T> recv_for(int ms) {
+        int end = now_ms() + ms
+        self.m.lock()
+        while self.buf.len() == self.head {
+            int left = end - now_ms()
+            if self.closed || left <= 0 {
+                self.m.unlock()
+                return None
+            }
+            self.readable.wait_for(self.m, left)
+        }
+        T v = self.take()
+        self.m.unlock()
+        if self.cap > 0 { self.writable.notify_one() }
+        return Some(v)
+    }
+    /// A value if one is there, without waiting.
     Option<T> try_recv() {
         self.m.lock()
         if self.buf.len() == self.head {
@@ -817,12 +1274,13 @@ data class Channel<T> {
         }
         T v = self.take()
         self.m.unlock()
-        if self.cap > 0 { self.writable.notify_all() }
+        if self.cap > 0 { self.writable.notify_one() }
         return Some(v)
     }
     void close() {
         self.m.lock()
         self.closed = true
+        self.ring()
         self.m.unlock()
         self.readable.notify_all()
         self.writable.notify_all()
@@ -833,6 +1291,145 @@ data class Channel<T> {
         self.m.unlock()
         return n
     }
+    /// The values until the channel is closed: `for x in channel { ... }`.
+    Iterator<T> iterator() { return __channel_values(self) }
+}
+Iterator<T> __channel_values<T>(Channel<T> c) {
+    while true {
+        match c.recv() {
+            Some(v) => { yield v }
+            None => { return }
+        }
+    }
+}
+
+/// What a waiting `select` sleeps on: a channel it watches rings it when something happens.
+class __Bell {
+    Mutex m
+    Condition c
+    bool rung
+    int id
+    static Atomic ids = Atomic(0)
+    __Bell() {
+        id = __Bell.ids.add(1)
+        m = Mutex()
+        c = Condition()
+        rung = false
+    }
+    void ring() {
+        m.lock()
+        rung = true
+        m.unlock()
+        c.notify_one()
+    }
+    // false when the time (if any, -1: none) ran out
+    bool wait(int ms) {
+        int end = 0
+        if ms >= 0 { end = now_ms() + ms }
+        m.lock()
+        while !rung {
+            if ms < 0 {
+                c.wait(m)
+            } else {
+                int left = end - now_ms()
+                if left <= 0 {
+                    m.unlock()
+                    return false
+                }
+                c.wait_for(m, left)
+            }
+        }
+        rung = false
+        m.unlock()
+        return true
+    }
+}
+
+/// One channel of a `select`.
+interface __Choice {
+    /// 0: nothing there, 1: took a value, 2: closed and empty
+    int attempt()
+    void watch(__Bell b)
+    void unwatch(__Bell b)
+}
+class __ChannelChoice<T> implements __Choice {
+    Channel<T> source
+    List<T> taken
+    __ChannelChoice(Channel<T> source) {
+        this.source = source
+        taken = List<T>()
+    }
+    int attempt() {
+        source.m.lock()
+        if source.buf.len() > source.head {
+            taken.push(source.take())
+            source.m.unlock()
+            if source.cap > 0 { source.writable.notify_one() }
+            return 1
+        }
+        bool closed = source.closed
+        source.m.unlock()
+        return if closed { 2 } else { 0 }
+    }
+    void watch(__Bell b) {
+        source.m.lock()
+        source.bells.push(b)
+        source.m.unlock()
+    }
+    void unwatch(__Bell b) {
+        source.m.lock()
+        for i in 0..source.bells.len() {
+            if source.bells[i].id == b.id {
+                source.bells.remove(i)
+                break
+            }
+        }
+        source.m.unlock()
+    }
+}
+
+/// The compiler turns `select { ... }` into one of these: `on` for every channel, then `pick`.
+class __Selection {
+    List<__Choice> choices
+    static Atomic turn = Atomic(0)
+    __Selection() { choices = List<__Choice>() }
+    // which channel gave a value; -1: `after`, -2: `else`, -3: all are closed
+    int look() {
+        int n = choices.len()
+        int closed = 0
+        // start at another one each time, so that a busy channel does not shut out the rest
+        int first = __Selection.turn.add(1) & 0x3FFFFFFF
+        for k in 0..n {
+            int i = (first + k) % n
+            int r = choices[i].attempt()
+            if r == 1 { return i }
+            if r == 2 { closed += 1 }
+        }
+        return if closed == n { -3 } else { -2 }
+    }
+    int pick(int ms, bool may_wait) {
+        int r = look()
+        if r != -2 || !may_wait { return r }
+        __Bell bell = __Bell()
+        for c in choices { c.watch(bell) }
+        int end = 0
+        if ms >= 0 { end = now_ms() + ms }
+        while true {
+            r = look()
+            if r != -2 { break }
+            if !bell.wait(if ms < 0 { -1 } else { max(0, end - now_ms()) }) {
+                r = -1
+                break
+            }
+        }
+        for c in choices { c.unwatch(bell) }
+        return r
+    }
+}
+__ChannelChoice<T> __select_on<T>(__Selection s, Channel<T> c) {
+    __ChannelChoice<T> choice = __ChannelChoice<T>(c)
+    s.choices.push(choice)
+    return choice
 }
 
 /// Counts outstanding tasks: `add(n)`, `done()` from each task, `wait()` until zero.

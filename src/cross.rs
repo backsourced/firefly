@@ -155,8 +155,8 @@ fn unsupported_reason(name: &str, t: &Target) -> String {
         format!("networking (sockets, the HTTP server and client) is not available when cross-compiling for {tn}")
     } else if f.starts_with("re_") || matches!(f, "gzip" | "gunzip" | "deflate" | "inflate") {
         format!("regular expressions and gzip/deflate are not available when cross-compiling for {tn} (build on the target OS)")
-    } else if f.starts_with("db_pg_") {
-        format!("PostgreSQL is not available when cross-compiling for {tn}")
+    } else if f.starts_with("sql_") {
+        format!("PostgreSQL and MySQL are not available when cross-compiling for {tn}")
     } else if f.starts_with("crypto_") {
         format!("the crypto/auth helpers (hashing, passwords, random tokens) are not available when cross-compiling for {tn}")
     } else if f.starts_with("db_") {

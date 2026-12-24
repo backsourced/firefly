@@ -51,7 +51,8 @@ pub fn lint_source(src: &str) -> Result<Vec<Warning>, String> {
 
     // ---- syntax-tree rules
     let mut units = HashSet::new();
-    let prog = crate::driver::parse_file(src, 0, &mut units).map_err(|es| es.first().map(|e| format!("line {}: {}", e.line & 0xFFFFF, e.msg)).unwrap_or_default())?;
+    let mut prog = crate::driver::parse_file(src, 0, &mut units).map_err(|es| es.first().map(|e| format!("line {}: {}", e.line & 0xFFFFF, e.msg)).unwrap_or_default())?;
+    crate::driver::keep_blocks(&mut prog.items, true);
     let items = &prog.items;
 
     // L007: impl blocks of a class/data class defined in this file
@@ -59,7 +60,7 @@ pub fn lint_source(src: &str) -> Result<Vec<Warning>, String> {
     // (a data/value class's methods are lowered to an impl at the class's own position)
     let lowered: HashSet<(u32, u32)> = items.structs.iter().map(|s| (s.line, s.col)).collect();
     for im in &items.impls {
-        if im.trait_name.is_none() && !lowered.contains(&(im.line, im.col)) {
+        if !lowered.contains(&(im.line, im.col)) {
             if let TyKind::Named(n, _) = &im.self_ty.kind {
                 if local_types.contains(n.as_str()) {
                     add("L007", im.line, im.col, format!("methods of `{n}` can go inside its class body instead of an `impl` block (`firefly upgrade .` moves them)"));
@@ -284,6 +285,19 @@ fn self_compare(e: &Expr, f: &mut dyn FnMut(&'static str, u32, u32, String)) {
     }
 }
 
+/// The source files that the arguments of `fmt`, `doc` and `lint` name: files, and folders with
+/// all that is in them.
+pub fn source_files(paths: &[String]) -> Result<Vec<PathBuf>, String> {
+    let mut files = Vec::new();
+    for p in paths {
+        if !Path::new(p).exists() {
+            return Err(format!("{p}: no such file or folder"));
+        }
+        collect(Path::new(p), &mut files);
+    }
+    Ok(files)
+}
+
 fn collect(p: &Path, out: &mut Vec<PathBuf>) {
     if p.is_dir() {
         let Ok(rd) = std::fs::read_dir(p) else { return };
@@ -304,14 +318,17 @@ fn collect(p: &Path, out: &mut Vec<PathBuf>) {
 /// when there are warnings (for CI).
 pub fn run(args: &[String]) -> bool {
     let deny = args.iter().any(|a| a == "--deny");
-    let mut paths: Vec<PathBuf> = args.iter().filter(|a| !a.starts_with("--")).map(PathBuf::from).collect();
+    let mut paths: Vec<String> = args.iter().filter(|a| !a.starts_with("--")).cloned().collect();
     if paths.is_empty() {
-        paths.push(PathBuf::from("."));
+        paths.push(".".into());
     }
-    let mut files = Vec::new();
-    for p in &paths {
-        collect(p, &mut files);
-    }
+    let files = match source_files(&paths) {
+        Ok(files) => files,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return false;
+        }
+    };
     let mut total = 0;
     for f in &files {
         let Ok(src) = std::fs::read_to_string(f) else { continue };

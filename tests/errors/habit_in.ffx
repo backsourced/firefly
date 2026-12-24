@@ -1,0 +1,2 @@
+// expect: write `xs.contains(x)`
+print(3 in [1, 2, 3])

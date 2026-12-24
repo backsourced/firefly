@@ -1,9 +1,11 @@
 // ------------------------------------------------------------------ HTTP
-// An HTTP/1.1 server with a router, and a client.
+// An HTTP server (HTTP/2 and HTTP/1.1) with a router, and a client.
 //     Server app = new Server()
 //     app.get("/users/:id", req -> Response.json(Json.object().set("id", req.param("id"))))
 //     app.post("/echo", req -> Response.text(req.body))
 //     app.static_dir("/assets", "public")
+//     app.upload("/files/:name", req -> { req.save_to("in/" + req.param("name")); return Response.empty(201) })
+//     app.get("/report", req -> Response.stream(out -> { for r in rows { out.write(r) } }))
 //     app.listen(8080)
 // An event-driven I/O core (rt/src/backend/server.rs: epoll/kqueue via mio) holds every
 // connection — thousands of idle keep-alive or WebSocket connections cost no thread — and hands
@@ -34,6 +36,10 @@ class Request {
     bool secure
     /// The session (`app.use_sessions(secret)`): signed-cookie key/value storage.
     Session session
+    // a body that the handler reads itself (`Server.upload`): how, and what is left of a piece
+    Option<fn() -> string throws> __source
+    string __rest
+    bool __ended
     Request() {
         method = "GET"
         path = "/"
@@ -47,16 +53,62 @@ class Request {
         remote = ""
         secure = false
         session = Session()
+        __source = None
+        __rest = ""
+        __ended = false
+    }
+    /// The next piece of the body, "" at its end. For routes made with `upload`, where the body
+    /// is not kept in memory; for the others all of `body` is one piece.
+    string read_chunk() throws {
+        if __rest != "" {
+            string r = __rest
+            __rest = ""
+            return r
+        }
+        if __ended { return "" }
+        if __source.is_none() {
+            __ended = true
+            return body
+        }
+        string s = __source.unwrap()()
+        if s == "" { __ended = true }
+        return s
+    }
+    /// The body piece by piece: `for part in req.chunks() { ... }`.
+    Iterator<string> chunks() {
+        while true {
+            string s = read_chunk()
+            if s == "" { break }
+            yield s
+        }
+    }
+    /// Writes the body to a file, without keeping all of it in memory. Returns its size.
+    int save_to(string path) throws {
+        int n = 0
+        using File f = File.create(path)
+        for s in chunks() {
+            f.write(s)
+            n += s.byte_len()
+        }
+        return n
+    }
+    /// The parts of a form with files (`<form enctype="multipart/form-data">`), in order. Read a
+    /// part before going on to the next one.
+    Iterator<FormPart> parts() throws {
+        string mark = __header_option(header("content-type"), "boundary")
+        if mark == "" { throw HttpError(400, "expected a form (multipart/form-data)") }
+        __Multipart m = __Multipart(this, "\r\n--" + mark)
+        return __form_parts(m)
     }
     /// Header value ("" when missing); the name is case-insensitive.
-    string header(string name) { return headers.get_or(name.lower(), "") }
-    bool has_header(string name) { return headers.has(name.lower()) }
+    string header(string name) { return headers.get_or(name.to_lower(), "") }
+    bool has_header(string name) { return headers.has(name.to_lower()) }
     /// Route parameter ("" when missing).
     string param(string name) { return params.get_or(name, "") }
     /// Query parameter, or `fallback` when missing.
     string query_param(string name, string fallback = "") { return query.get_or(name, fallback) }
     /// The body parsed as JSON.
-    Result<Json, string> json() { return json_parse(body) }
+    Json json() throws { return parse_json(body) }
     /// Cookies sent by the client.
     Map<string, string> cookies() {
         Map<string, string> out = Map<string, string>()
@@ -67,8 +119,13 @@ class Request {
         return out
     }
     string cookie(string name) { return cookies().get_or(name, "") }
-    /// The body as an HTML form (application/x-www-form-urlencoded).
-    Map<string, string> form() { return parse_query(body) }
+    /// The fields of an HTML form. For one with files see `parts`; here you get their names.
+    Map<string, string> form() throws {
+        if !header("content-type").to_lower().starts_with("multipart/form-data") { return parse_query(body) }
+        Map<string, string> out = Map<string, string>()
+        for p in parts() { out[p.name] = if p.filename != "" { p.filename } else { p.text() } }
+        return out
+    }
     /// The client's IP address (without the port).
     string ip() {
         int i = remote.len() - 1
@@ -82,6 +139,207 @@ class Request {
     }
 }
 
+/// Throw it in a handler to answer with this status: `throw HttpError(404, "no such user")`.
+class HttpError extends Exception {
+    int status
+    HttpError(int status, string message) {
+        super(message)
+        this.status = status
+    }
+}
+
+/// One field or file of a form, from `Request.parts()`.
+class FormPart {
+    /// The name of the field.
+    string name
+    /// The name of the file on the client ("" for a plain field), without folders. Never use it
+    /// as a path without checking it.
+    string filename
+    string content_type
+    __Multipart __from
+    FormPart(__Multipart from, string name, string filename, string content_type) {
+        __from = from
+        this.name = name
+        this.filename = filename
+        this.content_type = content_type
+    }
+    /// The next piece of the content, "" at its end.
+    string read_chunk() throws { return __from.piece() }
+    Iterator<string> chunks() {
+        while true {
+            string s = read_chunk()
+            if s == "" { break }
+            yield s
+        }
+    }
+    /// All of it as text. More than `max` bytes are an error (413).
+    string text(int max = 1048576) throws {
+        List<string> b = List<string>()
+        int n = 0
+        for s in chunks() {
+            n += s.byte_len()
+            if n > max { throw HttpError(413, "the field '{name}' is too long") }
+            b.push(s)
+        }
+        return concat_all(b)
+    }
+    /// Writes the content to a file and returns its size.
+    int save_to(string path) throws {
+        int n = 0
+        using File f = File.create(path)
+        for s in chunks() {
+            f.write(s)
+            n += s.byte_len()
+        }
+        return n
+    }
+}
+
+// reads the parts of a form from a request body that arrives in pieces
+class __Multipart {
+    Request req
+    // the line that ends a part, with the line end before it
+    string mark
+    string buf
+    bool in_part
+    bool finished
+    __Multipart(Request req, string mark) {
+        this.req = req
+        this.mark = mark
+        // the first line has no line end before it
+        buf = "\r\n"
+        in_part = true
+        finished = false
+    }
+    void more() throws {
+        string s = req.read_chunk()
+        if s == "" { throw HttpError(400, "the form ends too early") }
+        buf += s
+    }
+    string piece() throws {
+        while in_part {
+            int at = buf.byte_find(mark, 0)
+            if at == 0 {
+                in_part = false
+                buf = buf.byte_slice(mark.byte_len(), buf.byte_len())
+                return ""
+            }
+            // what could be the start of the mark stays
+            int n = if at > 0 { at } else { buf.byte_len() - mark.byte_len() }
+            if n > 0 {
+                string s = buf.byte_slice(0, n)
+                buf = buf.byte_slice(n, buf.byte_len())
+                return s
+            }
+            more()
+        }
+        return ""
+    }
+    FormPart? next() throws {
+        while piece() != "" { }
+        if finished { return null }
+        while buf.byte_len() < 2 { more() }
+        if buf.starts_with("--") { finished = true; return null }
+        int end = buf.byte_find("\r\n\r\n", 0)
+        while end < 0 {
+            if buf.byte_len() > 16384 { throw HttpError(400, "the header of a form field is too long") }
+            more()
+            end = buf.byte_find("\r\n\r\n", 0)
+        }
+        string head = buf.byte_slice(0, end)
+        // (the line end stays: a part without content ends with it)
+        buf = buf.byte_slice(end + 2, buf.byte_len())
+        if !buf.starts_with("\r\n--") || buf.byte_find(mark, 0) != 0 { buf = buf.byte_slice(2, buf.byte_len()) }
+        in_part = true
+        string name = ""
+        string file = ""
+        string type = "text/plain"
+        for line in head.split("\r\n") {
+            string low = line.to_lower()
+            if low.starts_with("content-disposition:") {
+                name = __header_option(line, "name")
+                file = __header_option(line, "filename")
+            } else if low.starts_with("content-type:") {
+                type = line.slice_from(13).trim()
+            }
+        }
+        file = file.slice_from(max(file.find_last("/"), file.find_last("\\")) + 1)
+        return FormPart(this, name, file, type)
+    }
+}
+
+Iterator<FormPart> __form_parts(__Multipart m) {
+    while true {
+        FormPart? p = m.next()
+        if p == null { break }
+        yield p
+    }
+}
+
+// `boundary` of `multipart/form-data; boundary="x"`
+string __header_option(string value, string name) {
+    int i = 0
+    int n = value.byte_len()
+    while i < n {
+        while i < n && value.byte_at(i) != 59 { i += 1 }
+        i += 1
+        while i < n && value.byte_at(i) == 32 { i += 1 }
+        int start = i
+        while i < n && value.byte_at(i) != 61 && value.byte_at(i) != 59 { i += 1 }
+        if i >= n || value.byte_at(i) == 59 { continue }
+        string key = value.byte_slice(start, i).trim().to_lower()
+        i += 1
+        string v = ""
+        if i < n && value.byte_at(i) == 34 {
+            i += 1
+            int from = i
+            while i < n && value.byte_at(i) != 34 {
+                if value.byte_at(i) == 92 && i + 1 < n && value.byte_at(i + 1) == 34 {
+                    v += value.byte_slice(from, i)
+                    i += 1
+                    from = i
+                }
+                i += 1
+            }
+            v += value.byte_slice(from, min(i, n))
+        } else {
+            int from = i
+            while i < n && value.byte_at(i) != 59 { i += 1 }
+            v = value.byte_slice(from, i).trim()
+        }
+        if key == name { return v }
+    }
+    return ""
+}
+
+/// Writes an answer in pieces, in `Response.stream`.
+class ResponseWriter {
+    int __h
+    int __conn
+    // in tests, without a network: what was written
+    List<string>? __kept
+    ResponseWriter(int h, int conn, List<string>? kept) {
+        __h = h
+        __conn = conn
+        __kept = kept
+    }
+    /// Sends a piece. Waits while the client is slow; an IOError when it is gone.
+    void write(string data) throws {
+        List<string>? kept = __kept
+        if kept != null { kept.push(data); return }
+        if !__srv_data(__h, __conn, data) { throw IOError("the client closed the connection") }
+    }
+    /// Sends one event to a browser's `EventSource` (see `Response.events`).
+    void event(string data, string name = "", string id = "") throws {
+        List<string> b = List<string>()
+        if id != "" { b.push("id: {id}\n") }
+        if name != "" { b.push("event: {name}\n") }
+        for line in data.split("\n") { b.push("data: {line}\n") }
+        b.push("\n")
+        write(concat_all(b))
+    }
+}
+
 class Response {
     int status
     /// Headers as set (lookups through `header(name)` ignore case).
@@ -89,9 +347,22 @@ class Response {
     /// `Set-Cookie` values (one header each).
     List<string> set_cookies
     string body
+    /// Of an answer to a client: the address it came from, after redirects.
+    string url
+    // writes the body instead of `body`
+    Option<fn(ResponseWriter) -> void throws> __writer
+    // a file: its version, for `If-None-Match`; its path and size when `body` does not hold it
+    string __etag
+    string __file
+    int __size
     Response(int status, string body) {
         this.status = status
         this.body = body
+        url = ""
+        __writer = None
+        __etag = ""
+        __file = ""
+        __size = 0
         headers = Map<string, string>()
         set_cookies = List<string>()
     }
@@ -107,11 +378,100 @@ class Response {
     /// 302 redirect (use `.with_status(301)` for a permanent one).
     static Response redirect(string url) { return Response(302, "").with_header("Location", url) }
     /// The contents of a file, with a content type from its extension (404 if it cannot be read).
+    /// Large files are sent piece by piece. A client that has the file already, or asks for a
+    /// part of it (a video, a download that goes on), gets the right answer.
     static Response file(string path) {
-        return match read_file(path) {
-            Ok(data) => Response(200, data).with_header("Content-Type", content_type_for(path)),
-            Err(_) => Response.not_found()
+        FileInfo? info = try file_info(path)
+        if info == null || info.is_dir { return Response.not_found() }
+        Response r = Response(200, "").with_header("Content-Type", content_type_for(path))
+        r.__etag = "\"{info.size:x}-{info.modified_ms:x}\""
+        r.headers["ETag"] = r.__etag
+        r.__size = info.size
+        if info.size > 262144 {
+            r.__file = path
+            r.headers["Accept-Ranges"] = "bytes"
+            return r
         }
+        string? data = try read_file(path)
+        if data == null { return Response.not_found() }
+        r.body = data
+        return r
+    }
+    /// A body that `write` makes piece by piece while it is being sent, in a light task:
+    /// `Response.stream(out -> { for r in rows { out.write(r.to_csv()) } })`. Set the header
+    /// `Content-Length` if you know the length.
+    static Response stream(fn(ResponseWriter) -> void throws write) {
+        Response r = Response(200, "").with_header("Content-Type", "text/plain; charset=utf-8")
+        r.__writer = Some(write)
+        return r
+    }
+    /// Events for a browser's `EventSource`: `Response.events(out -> { out.event("hello") })`.
+    /// The connection stays open until the function returns; each one is a light task, no thread.
+    static Response events(fn(ResponseWriter) -> void throws write) {
+        return Response.stream(write).with_header("Content-Type", "text/event-stream").with_header("Cache-Control", "no-cache")
+    }
+    // the part of a file, or nothing at all, that this request wants
+    void __fit(Request req) {
+        if __etag == "" || status != 200 || (req.method != "GET" && req.method != "HEAD") { return }
+        string have = req.header("if-none-match")
+        if have != "" {
+            for t in have.split(",") {
+                if t.trim() == __etag || t.trim() == "*" || t.trim() == "W/" + __etag {
+                    status = 304
+                    body = ""
+                    __file = ""
+                    headers.remove("Content-Type")
+                    return
+                }
+            }
+        }
+        int from = 0
+        int end = __size
+        string range = req.header("range")
+        string cond = req.header("if-range")
+        if range.starts_with("bytes=") && !range.contains(",") && (cond == "" || cond == __etag) {
+            List<string> p = range.slice_from(6).split("-")
+            if p.len() == 2 {
+                Option<int> a = parse_int(p[0].trim())
+                Option<int> b = parse_int(p[1].trim())
+                if a.is_some() {
+                    from = a.unwrap()
+                    if b.is_some() { end = min(end, b.unwrap() + 1) }
+                } else if b.is_some() {
+                    from = max(0, __size - b.unwrap())
+                } else {
+                    range = ""
+                }
+                if range != "" {
+                    if from >= end {
+                        status = 416
+                        headers["Content-Range"] = "bytes */{__size}"
+                        body = ""
+                        __file = ""
+                        return
+                    }
+                    status = 206
+                    headers["Content-Range"] = "bytes {from}-{end - 1}/{__size}"
+                }
+            }
+        }
+        if __file == "" {
+            if status == 206 { body = body.byte_slice(from, end) }
+            return
+        }
+        string path = __file
+        headers["Content-Length"] = "{end - from}"
+        __writer = Some(out -> {
+            using File f = File.open(path)
+            f.seek(from)
+            int left = end - from
+            while left > 0 {
+                string s = f.read(min(left, 131072))
+                if s == "" { throw IOError("'{path}' became shorter") }
+                left -= s.byte_len()
+                out.write(s)
+            }
+        })
     }
     Response with_status(int status) {
         this.status = status
@@ -119,8 +479,8 @@ class Response {
     }
     /// Sets a header (replacing one of the same name, whatever its case).
     Response with_header(string name, string value) {
-        string low = name.lower()
-        for k in headers.keys() { if k.lower() == low { headers.remove(k) } }
+        string low = name.to_lower()
+        for k in headers.keys() { if k.to_lower() == low { headers.remove(k) } }
         headers[name] = value
         return this
     }
@@ -133,18 +493,25 @@ class Response {
     }
     /// Header value ("" when missing); the name is case-insensitive.
     string header(string name) {
-        string low = name.lower()
-        for k, v in headers { if k.lower() == low { return v } }
+        string low = name.to_lower()
+        for k, v in headers { if k.to_lower() == low { return v } }
         return ""
     }
     bool has_header(string name) {
-        string low = name.lower()
-        for k in headers.keys() { if k.lower() == low { return true } }
+        string low = name.to_lower()
+        for k in headers.keys() { if k.to_lower() == low { return true } }
         return false
     }
     /// The body parsed as JSON (for client responses).
-    Result<Json, string> json_body() { return json_parse(body) }
+    Json json_body() throws {
+        try { return parse_json(body) } catch (ParseError e) { throw HttpError(400, "invalid JSON: " + e.message) }
+    }
     bool ok() { return status >= 200 && status < 300 }
+    /// An HttpError if this is not a success: `api.get("/x").check().body`.
+    Response check() throws {
+        if !ok() { throw __bad_status(status, url, body) }
+        return this
+    }
     string to_string() { return "Response({status}, {body.byte_len()} bytes)" }
 }
 
@@ -185,7 +552,7 @@ string content_type_for(string path) {
         i -= 1
     }
     if dot < 0 { return "application/octet-stream" }
-    string ext = path.substr(dot + 1, path.len()).lower()
+    string ext = path.substr(dot + 1, path.len()).to_lower()
     return match ext {
         "html" | "htm" => "text/html; charset=utf-8",
         "css" => "text/css; charset=utf-8",
@@ -268,7 +635,7 @@ Request __http_request(List<string> m, string remote) { return __http_request_at
 /// name, value, ..., body.
 Request __http_request_at(List<string> m, int at, string remote) {
     Request req = Request()
-    req.method = m[at].upper()
+    req.method = m[at].to_upper()
     req.target = m[at + 1]
     req.version = m[at + 2]
     int q = req.target.find("?")
@@ -282,7 +649,7 @@ Request __http_request_at(List<string> m, int at, string remote) {
     int n = m.len()
     int i = at + 3
     while i + 1 < n - 1 {
-        string k = m[i].lower()
+        string k = m[i].to_lower()
         if req.headers.has(k) {
             string sep = if k == "cookie" { "; " } else { ", " }
             req.headers[k] = req.headers.get(k) + sep + m[i + 1]
@@ -297,10 +664,19 @@ Request __http_request_at(List<string> m, int at, string remote) {
 }
 
 string __http_serialize(Response r, bool head, bool keep_alive) {
+    List<string> out = __http_head(r, keep_alive)
+    bool bodiless = r.status == 204 || r.status == 304 || (r.status >= 100 && r.status < 200)
+    if !bodiless { out.push("Content-Length: {r.body.byte_len()}\r\n") }
+    out.push("\r\n")
+    if !head && !bodiless { out.push(r.body) }
+    return concat_all(out)
+}
+
+List<string> __http_head(Response r, bool keep_alive) {
     List<string> out = List<string>()
     out.push("HTTP/1.1 {r.status} {http_status_text(r.status)}\r\n")
     for k, v in r.headers {
-        string low = k.lower()
+        string low = k.to_lower()
         if low != "content-length" && low != "connection" && low != "transfer-encoding" {
             out.push(k)
             out.push(": ")
@@ -316,11 +692,8 @@ string __http_serialize(Response r, bool head, bool keep_alive) {
     if !r.has_header("content-type") && r.body.len() > 0 { out.push("Content-Type: text/plain; charset=utf-8\r\n") }
     if !r.has_header("date") { out.push("Date: " + http_date() + "\r\n") }
     if !r.has_header("server") { out.push("Server: firefly\r\n") }
-    bool bodiless = r.status == 204 || r.status == 304 || (r.status >= 100 && r.status < 200)
-    if !bodiless { out.push("Content-Length: {r.body.byte_len()}\r\n") }
-    out.push(if keep_alive { "Connection: keep-alive\r\n\r\n" } else { "Connection: close\r\n\r\n" })
-    if !head && !bodiless { out.push(r.body) }
-    return concat_all(out)
+    out.push(if keep_alive { "Connection: keep-alive\r\n" } else { "Connection: close\r\n" })
+    return out
 }
 
 data class __WsRoute { List<string> segs, WebSocketHandler handler }
@@ -338,6 +711,15 @@ class Server {
     int max_requests
     /// Largest accepted request body in bytes (larger: 413).
     int max_body
+    /// Largest body of a route made with `upload` (0: no limit).
+    int max_upload
+    /// Answer in HTTP/2 to clients that can: browsers do over HTTPS.
+    bool http2
+    // routes whose handler reads the body: method and pattern
+    List<string> __uploads
+    // compress texts from this size on (0: never)
+    int __compress
+    string __reload = env("FIREFLY_RELOAD")
     /// Largest request head (request line + headers) in bytes (larger: 431).
     int max_header
     /// How long an idle keep-alive connection stays open.
@@ -384,7 +766,9 @@ class Server {
     int session_max_age
     /// Mark cookies `Secure` even without TLS here (e.g. behind an HTTPS proxy).
     bool cookie_secure
+    int __proxies
     Server() {
+        __proxies = 0
         routes = List<__Route>()
         ws_routes = List<__WsRoute>()
         static_prefixes = List<string>()
@@ -395,6 +779,10 @@ class Server {
         max_requests = 0
         max_body = 16 * 1024 * 1024
         max_header = 64 * 1024
+        max_upload = 0
+        http2 = true
+        __uploads = List<string>()
+        __compress = 0
         keep_alive_ms = 5000
         header_timeout_ms = 10000
         body_timeout_ms = 60000
@@ -426,13 +814,44 @@ class Server {
     }
     /// Adds a route. Patterns: "/users/:id" (named segment), "/files/*path" (rest of the path).
     void route(string method, string pattern, fn(Request) -> Response handler) {
-        routes.push(__Route(method.upper(), __path_segments(pattern), handler))
+        routes.push(__Route(method.to_upper(), __path_segments(pattern), handler))
     }
     void get(string pattern, fn(Request) -> Response h) { route("GET", pattern, h) }
     void post(string pattern, fn(Request) -> Response h) { route("POST", pattern, h) }
     void put(string pattern, fn(Request) -> Response h) { route("PUT", pattern, h) }
     void patch(string pattern, fn(Request) -> Response h) { route("PATCH", pattern, h) }
     void delete(string pattern, fn(Request) -> Response h) { route("DELETE", pattern, h) }
+    /// A route for large bodies: the handler runs as soon as the request's head is there and
+    /// reads the body itself, with `req.chunks()`, `req.save_to(path)` or `req.parts()`; the
+    /// client is slowed down to the handler's speed. `max_upload` limits the size.
+    void upload(string pattern, fn(Request) -> Response h, string method = "POST") {
+        route(method, pattern, h)
+        __uploads.push(method.to_upper())
+        __uploads.push(pattern)
+    }
+    /// Sends texts (HTML, CSS, JavaScript, JSON, SVG...) of at least `min_size` bytes
+    /// compressed to clients that understand it.
+    void use_compression(int min_size = 1024) { __compress = max(1, min_size) }
+    /// While `firefly dev` runs, pages reload themselves when the project changes.
+    void __add_reload(Response r) {
+        if r.body == "" || r.status == 206 || !r.header("content-type").starts_with("text/html") || r.has_header("content-encoding") { return }
+        r.body += "\n<script>\{const s = document.createElement('script'); s.src = 'http://' + location.hostname + ':{__reload}/reload.js'; document.head.append(s)}</script>\n"
+    }
+    void __pack(Request req, Response r) {
+        if r.body.byte_len() < __compress || r.status < 200 || r.status == 206 || r.has_header("content-encoding") { return }
+        string type = r.header("content-type")
+        if !(type.starts_with("text/") || type.contains("json") || type.contains("javascript") || type.contains("xml") || type.contains("wasm")) { return }
+        r.with_header("Vary", if r.has_header("vary") { r.header("vary") + ", Accept-Encoding" } else { "Accept-Encoding" })
+        for e in req.header("accept-encoding").split(",") {
+            string x = e.trim().to_lower()
+            if x == "gzip" || (x.starts_with("gzip;") && !x.ends_with("q=0")) {
+                r.body = gzip(r.body, 5)
+                r.with_header("Content-Encoding", "gzip")
+                if r.__etag != "" { r.headers["ETag"] = "W/" + r.__etag }
+                return
+            }
+        }
+    }
     /// A WebSocket endpoint served by a handler object (one object for all its connections;
     /// keep per-connection state in `ws.data` or keyed by `ws.id()`).
     void ws(string pattern, WebSocketHandler handler) { ws_routes.push(__WsRoute(__path_segments(pattern), handler)) }
@@ -512,22 +931,24 @@ class Server {
         return Response.not_found()
     }
     /// Answers one request: middleware, routing, static files, 404/405, and a 500 response when
-    /// the handler panics. Usable directly in tests, without a network.
+    /// the handler fails (or the one its HttpError asks for). Usable directly in tests, without a network.
     Response handle(Request req) {
         float t0 = clock()
         List<Response> slot = List<Response>()
         bool failed = __catch(() -> { slot.push(this.__dispatch(req)) })
         Response resp = if failed || slot.len() == 0 {
-            eprint("error: handler for {req.method} {req.path} panicked: {__panic_message()}")
-            Response.error(500, "Internal Server Error")
+            __error_response(__caught_fault(), "handler for {req.method} {req.path}")
         } else {
             slot[0]
         }
         for a in afters {
             bool bad = __catch(() -> { a(req, resp) })
-            if bad { eprint("error: after-middleware panicked: {__panic_message()}") }
+            if bad { eprint("error: after-middleware failed: {__caught_fault()}") }
         }
         __save_session(this, req, resp)
+        resp.__fit(req)
+        if __reload != "" { __add_reload(resp) }
+        if __compress > 0 { __pack(req, resp) }
         if logging {
             float ms = (clock() - t0) * 1000.0
             eprint("{req.method} {req.target} {resp.status} {ms:.2}ms")
@@ -535,30 +956,29 @@ class Server {
         return resp
     }
     /// Starts listening on `port` (0 = any free port) without serving yet; returns the port.
-    Result<int, string> bind(int port) { return bind_host(host, port) }
-    Result<int, string> bind_host(string host, int port) {
+    int bind(int port) throws { return bind_host(host, port) }
+    int bind_host(string host, int port) throws {
         int l = __net_listen(host, port)
-        if l < 0 { return Err(__net_error()) }
+        if l < 0 { throw IOError("cannot listen on port {port}: {__net_error()}") }
         this.host = host
         this.listener = l
         this.port = __net_local_port(l)
         this.stopped = false
         this.stopping.set(0)
-        return Ok(this.port)
+        return this.port
     }
     /// Serve HTTPS: PEM certificate chain and private key files (call before serve/start).
-    Result<bool, string> use_tls(string cert_file, string key_file) {
+    void use_tls(string cert_file, string key_file) throws {
         int t = __srv_tls(cert_file, key_file)
-        if t < 0 { return Err(__srv_error()) }
+        if t < 0 { throw IOError("cannot use TLS: {__srv_error()}") }
         tls = t
-        return Ok(true)
     }
     /// Serves until `stop()` is called (or `max_requests` is reached).
     void serve() {
         if listener < 0 { panic("Server.serve: call bind(port) first") }
         List<int> cfg = [max_body, keep_alive_ms, header_timeout_ms, body_timeout_ms, write_timeout_ms,
-                         max_connections, queue_size, ws_max_message, ws_ping_ms, shutdown_timeout_ms, max_header]
-        int h = __srv_start(listener, tls, cfg)
+                         max_connections, queue_size, ws_max_message, ws_ping_ms, shutdown_timeout_ms, max_header, 0, max(1, workers), if http2 { 1 } else { 0 }, max_upload]
+        int h = __srv_start(listener, tls, cfg, __uploads)
         if h < 0 { panic("cannot start the server: " + __srv_error()) }
         core = h
         if stopped { __srv_stop(h) }
@@ -586,7 +1006,7 @@ class Server {
             string k = e[0]
             if k == "X" { break }
             if __srv_saturated(h) && __nworkers.get() < max_workers { __add_worker(h) }
-            if k == "R" || k == "S" {
+            if k == "R" || k == "S" || k == "r" || k == "s" {
                 __serve_request(h, e)
             } else if k == "T" || k == "B" {
                 __ws_event(h, e)
@@ -598,8 +1018,17 @@ class Server {
     void __serve_request(int h, List<string> e) {
         int conn = parse_int(e[1]).unwrap_or(0)
         Request req = __http_request_at(e, 3, e[2])
-        req.secure = e[0] == "S"
-        if ws_routes.len() > 0 && req.header("upgrade").lower() == "websocket" {
+        req.secure = e[0] == "S" || e[0] == "s"
+        if __proxies > 0 { __from_proxy(req) }
+        bool streamed = e[0] == "r" || e[0] == "s"
+        if streamed {
+            req.__source = Some(() -> {
+                List<string> p = __srv_read(h, conn)
+                if p.len() == 2 { throw IOError("the request body did not arrive: {p[1]}") }
+                return if p.len() == 0 { "" } else { p[0] }
+            })
+        }
+        if ws_routes.len() > 0 && req.header("upgrade").to_lower() == "websocket" {
             List<string> segs = __path_segments(req.path)
             for r in ws_routes {
                 Map<string, string> params = Map<string, string>()
@@ -611,20 +1040,51 @@ class Server {
             }
         }
         Response resp = handle(req)
-        string c = req.header("connection").lower()
+        string c = req.header("connection").to_lower()
         bool keep = if req.version == "HTTP/1.0" { c == "keep-alive" } else { c != "close" }
         int n = served.add(1)
         if max_requests > 0 && n >= max_requests { keep = false }
-        if stopped { keep = false }
+        if stopped || (streamed && !req.__ended) { keep = false }
+        if resp.__writer.is_some() {
+            __stream_answer(h, conn, req, resp, keep)
+            if max_requests > 0 && n >= max_requests { stop() }
+            return
+        }
         __srv_respond(h, conn, __http_serialize(resp, req.method == "HEAD", keep), keep)
         if max_requests > 0 && n >= max_requests { stop() }
+    }
+    void __stream_answer(int h, int conn, Request req, Response resp, bool keep_open) {
+        bool sized = resp.has_header("content-length")
+        bool head = req.method == "HEAD"
+        // before HTTP/1.1 the end of the connection was the end of the body
+        bool old = req.version == "HTTP/1.0"
+        bool keep = keep_open && (sized || !old)
+        List<string> out = __http_head(resp, keep)
+        if sized { out.push("Content-Length: " + resp.header("content-length")) }
+        else if !old { out.push("Transfer-Encoding: chunked") }
+        __srv_begin(h, conn, concat_all(out), if head { 2 } else if sized || old { 0 } else { 1 })
+        if head {
+            __srv_end(h, conn, keep)
+            return
+        }
+        ResponseWriter w = ResponseWriter(h, conn, null)
+        fn(ResponseWriter) -> void throws write = resp.__writer.unwrap()
+        go_light(() -> {
+            try {
+                write(w)
+                __srv_end(h, conn, keep)
+            } catch (Exception e) {
+                // a client that went away is nothing to report
+                if __srv_data(h, conn, "") { eprint("error: the answer to {req.method} {req.path} broke off: {e}") }
+                __srv_end(h, conn, false)
+            }
+        })
     }
     void __ws_upgrade(int h, int conn, Request req, WebSocketHandler handler) {
         List<Option<Response>> slot = List<Option<Response>>()
         bool failed = __catch(() -> { slot.push(this.__run_befores(req)) })
         Option<Response> early = if failed || slot.len() == 0 {
-            eprint("error: middleware for {req.method} {req.path} panicked: {__panic_message()}")
-            Some(Response.error(500, "Internal Server Error"))
+            Some(__error_response(__caught_fault(), "middleware for {req.method} {req.path}"))
         } else {
             slot[0]
         }
@@ -657,7 +1117,7 @@ class Server {
         __srv_upgrade(h, conn, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + __srv_ws_accept(key) + "\r\n" + extra + "\r\n")
         if logging { eprint("{req.method} {req.target} 101 (WebSocket #{conn})") }
         bool bad = __catch(() -> { handler.on_open(ws) })
-        if bad { eprint("error: WebSocket on_open panicked: {__panic_message()}") }
+        if bad { eprint("error: WebSocket on_open failed: {__caught_fault()}") }
         __srv_done(h, conn)
     }
     Option<WebSocket> __socket(int conn, bool remove) {
@@ -673,7 +1133,7 @@ class Server {
             bool bad = __catch(() -> {
                 if e[0] == "T" { ws.handler.on_message(ws, e[2]) } else { ws.handler.on_binary(ws, e[2]) }
             })
-            if bad { eprint("error: WebSocket message handler panicked: {__panic_message()}") }
+            if bad { eprint("error: WebSocket message handler failed: {__caught_fault()}") }
         }
         __srv_done(h, conn)
     }
@@ -682,7 +1142,7 @@ class Server {
         if let Some(ws) = __socket(conn, true) {
             ws.open = false
             bool bad = __catch(() -> { ws.handler.on_close(ws, parse_int(e[2]).unwrap_or(1006), e[3]) })
-            if bad { eprint("error: WebSocket on_close panicked: {__panic_message()}") }
+            if bad { eprint("error: WebSocket on_close failed: {__caught_fault()}") }
         }
     }
     /// Signed-cookie sessions: `req.session.get/set/remove/clear`. `secret` should be long and
@@ -708,6 +1168,23 @@ class Server {
             if want == "" || !constant_time_eq(got, want) { return Some(Response.error(403, "invalid or missing CSRF token")) }
             return None
         })
+    }
+
+    /// Say this when all requests come through a proxy such as nginx or Caddy: `req.ip()` and
+    /// `req.secure` are then what the proxy tells in `X-Forwarded-For` and `X-Forwarded-Proto`,
+    /// not the proxy itself. Only then: whoever reaches the server directly could write anything
+    /// there. `proxies` is how many stand in a row.
+    void behind_proxy(int proxies = 1) { __proxies = max(proxies, 0) }
+    void __from_proxy(Request req) {
+        List<string> way = req.header("x-forwarded-for").split(",")
+        if way.len() >= __proxies {
+            // each proxy adds an address at the end; what stands before is the client's word
+            string ip = way[way.len() - __proxies].trim()
+            if ip != "" { req.remote = (if ip.contains(":") && !ip.starts_with("[") { "[{ip}]" } else { ip }) + ":0" }
+        }
+        List<string> protos = req.header("x-forwarded-proto").split(",")
+        string proto = protos[protos.len() - 1].trim().to_lower()
+        if proto != "" { req.secure = proto == "https" }
     }
 
     /// At most `limit` requests per `window_ms` from one client IP (token bucket); others get
@@ -757,33 +1234,34 @@ class Server {
     }
 
     /// Binds and serves forever (prints the address first).
+    /// Ctrl-C or SIGTERM ends it as `stop()` does, and the program goes on after this line.
     void listen(int port) {
-        match bind(port) {
-            Ok(p) => {
-                string scheme = if tls > 0 { "https" } else { "http" }
-                print("Listening on {scheme}://localhost:{p}")
-                flush()
-            },
-            Err(e) => panic("cannot listen on port {port}: {e}")
-        }
+        int p = 0
+        try { p = bind(port) } catch (Exception e) { __uncaught(e, 0) }
+        string scheme = if tls > 0 { "https" } else { "http" }
+        print("Listening on {scheme}://localhost:{p}")
+        flush()
+        // asked to end (Ctrl-C, a new version being installed): finish what was begun
+        go_light(() -> {
+            while !stopped && !stop_requested() { sleep_ms(200) }
+            stop()
+        })
         serve()
     }
     /// HTTPS: loads the certificate and key, then listens like `listen`.
     void listen_tls(int port, string cert_file, string key_file) {
-        match use_tls(cert_file, key_file) {
-            Ok(_) => {},
-            Err(e) => panic("cannot use TLS: {e}")
-        }
+        try { use_tls(cert_file, key_file) } catch (Exception e) { __uncaught(e, 0) }
         listen(port)
     }
     /// Binds and serves on a background thread; returns the port (handy with port 0 in tests).
     int start(int port) {
-        int p = bind(port).unwrap()
+        int p = 0
+        try { p = bind(port) } catch (Exception e) { __uncaught(e, 0) }
         go(() -> { this.serve() })
         return p
     }
     int start_tls(int port, string cert_file, string key_file) {
-        use_tls(cert_file, key_file).unwrap()
+        try { use_tls(cert_file, key_file) } catch (Exception e) { __uncaught(e, 0) }
         return start(port)
     }
     /// Graceful stop: no new connections, idle ones close, requests in progress finish (up to
@@ -797,19 +1275,35 @@ class Server {
 
 // ---------------------------------------------------------------- client
 
-/// Sends a request and waits for the whole response (http:// and https://).
-Result<Response, string> http_request(string method, string url, Map<string, string> headers, string body, int timeout_ms = 30000) {
+// what the client gets when a handler threw `e`: details only for an HttpError
+Response __error_response(Exception e, string place) {
+    if e is HttpError {
+        HttpError h = e as HttpError
+        return Response.error(h.status, h.message)
+    }
+    string at = ""
+    if e.line > 0 { at = " (line {e.line & 0xFFFFF})" }
+    eprint("error: {place} failed: {e}{at}")
+    return Response.error(500, "Internal Server Error")
+}
+
+// name, value, name, value, ...
+List<string> __header_list(Map<string, string> headers) {
     List<string> hs = List<string>()
     for k, v in headers {
         hs.push(k)
         hs.push(v)
     }
-    List<string> m = __http_fetch(method, url, hs, body, timeout_ms)
-    if m.len() == 0 { return Err(__net_error()) }
+    return hs
+}
+
+// [version, status, address, name, value, ..., body]
+Response __http_answer_of(List<string> m) {
     Response r = Response(parse_int(m[1]).unwrap_or(0), m[m.len() - 1])
+    r.url = m[2]
     int i = 3
     while i < m.len() - 1 {
-        string k = m[i].lower()
+        string k = m[i].to_lower()
         if k == "set-cookie" {
             r.set_cookies.push(m[i + 1])
         } else if r.headers.has(k) {
@@ -819,16 +1313,379 @@ Result<Response, string> http_request(string method, string url, Map<string, str
         }
         i += 2
     }
-    return Ok(r)
+    return r
 }
 
-Result<Response, string> http_get(string url) { return http_request("GET", url, Map<string, string>(), "") }
+/// Sends a request and waits for the whole response (http:// and https://). Redirects are
+/// followed (at most `redirects`; 0 gives you the redirect itself). `timeout_ms` is the longest
+/// wait without any progress. For several requests to one service, large files or retries see
+/// `HttpClient`.
+Response http_request(string method, string url, Map<string, string> headers, string body, int timeout_ms = 30000, int redirects = 10) throws {
+    List<string> m = __http_fetch(method, url, __header_list(headers), body, timeout_ms, redirects)
+    if m.len() == 0 { throw IOError("{method} {url}: {__net_error()}") }
+    return __http_answer_of(m)
+}
 
-Result<Response, string> http_post(string url, string body, string content_type) {
+Response http_get(string url) throws { return http_request("GET", url, Map<string, string>(), "") }
+
+Response http_post(string url, string body, string content_type) throws {
     Map<string, string> h = Map<string, string>()
     h["Content-Type"] = content_type
     return http_request("POST", url, h, body)
 }
 
 /// POSTs a JSON document.
-Result<Response, string> http_post_json(string url, Json body) { return http_post(url, body.to_string(), "application/json") }
+Response http_post_json(string url, Json body) throws { return http_post(url, body.to_string(), "application/json") }
+
+/// The client for a web service: common headers, a common start of all addresses, retries, and
+/// answers and uploads that don't fit into memory. Threads and light tasks can share one.
+///     HttpClient api = HttpClient("https://api.example.com/v1")
+///     api.bearer(env("API_KEY"))
+///     api.retries = 3
+///     User u = from_json(api.get("/users/7").check().json_body())
+/// Connections are kept and used again by all clients of the program. The proxy that the
+/// environment names (`HTTPS_PROXY`, `NO_PROXY`...) is used.
+class HttpClient {
+    /// Put in front of addresses that don't start with http:// or https://.
+    string base
+    /// Sent with every request.
+    Map<string, string> headers
+    /// The longest wait without any progress.
+    int timeout_ms
+    /// Redirects to follow at most (0: none, you get the redirect itself).
+    int redirects
+    /// How often to try again when the service can't be reached or answers 429, 502, 503 or 504.
+    /// Only for methods that may be repeated without harm (GET, HEAD, PUT, DELETE, OPTIONS).
+    int retries
+    /// Wait before the first new try; it doubles each time. A `Retry-After` of the service counts more.
+    int retry_wait_ms
+    /// The cookies of `keep_cookies()`.
+    CookieStore cookies
+    bool __with_cookies
+    HttpClient(string base = "") {
+        cookies = CookieStore()
+        __with_cookies = false
+        this.base = base
+        headers = Map<string, string>()
+        timeout_ms = 30000
+        redirects = 10
+        retries = 0
+        retry_wait_ms = 200
+    }
+    /// Keeps the cookies that services set and sends them back, as a browser does: after a login
+    /// the next requests are logged in.
+    HttpClient keep_cookies() { __with_cookies = true; return this }
+    /// `Authorization: Bearer <token>` with every request.
+    HttpClient bearer(string token) { headers["Authorization"] = "Bearer " + token; return this }
+    /// Name and password with every request.
+    HttpClient basic_auth(string user, string password) { headers["Authorization"] = "Basic " + base64_encode(user + ":" + password); return this }
+    string __address(string url) {
+        if base == "" || url.starts_with("http://") || url.starts_with("https://") { return url }
+        if url == "" { return base }
+        if base.ends_with("/") && url.starts_with("/") { return base + url.slice_from(1) }
+        return if base.ends_with("/") || url.starts_with("/") || url.starts_with("?") { base + url } else { base + "/" + url }
+    }
+    Map<string, string> __with(Map<string, string> own) {
+        Map<string, string> all = Map<string, string>()
+        for k, v in headers { all[k] = v }
+        for k, v in own {
+            for o in all.keys() { if o.to_lower() == k.to_lower() { all.remove(o) } }
+            all[k] = v
+        }
+        return all
+    }
+    // One request with redirects; `ask(method, url, headers, body, redirects)` makes a single one.
+    // With cookies the redirects are followed here, since each answer may set some.
+    List<string> __follow(string method, string address, Map<string, string> own, string body, fn(string, string, List<string>, string, int) -> List<string> ask, bool streamed) throws {
+        if !__with_cookies { return ask(method, address, __header_list(own), body, redirects) }
+        string m = method
+        string url = address
+        string sent = body
+        Map<string, string> hs = own
+        for i in 0..redirects + 1 {
+            Map<string, string> all = hs.copy()
+            string c = cookies.header_for(url)
+            // (cookies the program sends itself count)
+            if c != "" && !hs.keys().any(k -> k.to_lower() == "cookie") { all["Cookie"] = c }
+            List<string> got = ask(m, url, __header_list(all), sent, 0)
+            if got.len() == 0 { return got }
+            Response r = __http_answer_of(got)
+            for s in r.set_cookies { cookies.set(url, s) }
+            string to = r.header("location")
+            if redirects == 0 || to == "" || ![301, 302, 303, 307, 308].contains(r.status) { return got }
+            if streamed { __http_close(parse_int(r.body).unwrap_or(0)) }
+            string next = join_url(url, to)
+            if next == "" { throw IOError("{method} {url}: a redirect to '{to}' is not possible") }
+            if url.starts_with("https:") && !next.starts_with("https:") { throw IOError("{method} {url}: it redirects to an address that is not secure: {next}") }
+            bool elsewhere = __origin(url) != __origin(next)
+            bool as_get = r.status == 303 || (r.status <= 302 && m == "POST")
+            hs = hs.filter((k, v) -> {
+                string n = k.to_lower()
+                return !(elsewhere && ["authorization", "cookie", "host"].contains(n)) && !(as_get && n.starts_with("content-"))
+            })
+            if as_get { sent = ""; if m != "HEAD" { m = "GET" } }
+            url = next
+        }
+        throw IOError("{method} {address}: too many redirects")
+    }
+    /// Any request. `own` headers replace the common ones of the same name.
+    Response request(string method, string url, string body = "", Map<string, string> own = {}) throws {
+        string m = method.to_upper()
+        int tries = if m == "GET" || m == "HEAD" || m == "PUT" || m == "DELETE" || m == "OPTIONS" { retries } else { 0 }
+        Map<string, string> hs = __with(own)
+        int wait = retry_wait_ms
+        while true {
+            int pause = wait
+            try {
+                string to = __address(url)
+                List<string> got = __follow(m, to, hs, body, (a, u, h, b, n) -> __http_fetch(a, u, h, b, timeout_ms, n), false)
+                if got.len() == 0 { throw IOError("{m} {to}: {__net_error()}") }
+                Response r = __http_answer_of(got)
+                if tries == 0 || !(r.status == 429 || (r.status >= 502 && r.status <= 504)) { return r }
+                pause = parse_int(r.header("retry-after")).map(s -> s * 1000).unwrap_or(wait)
+            } catch (IOError e) {
+                if tries == 0 { throw e }
+            }
+            tries -= 1
+            // (not all clients at the same moment)
+            sleep_ms(pause + random_int(0, pause / 4 + 1))
+            wait *= 2
+        }
+        throw StateError("unreachable")
+    }
+    /// `query` is added to the address: `api.get("/users", {"page": "2"})`.
+    Response get(string url, Map<string, string> query = {}) throws {
+        return request("GET", if query.len() == 0 { url } else { url + (if url.contains("?") { "&" } else { "?" }) + encode_query(query) })
+    }
+    Response post(string url, Json body) throws { return request("POST", url, body.to_string(), {"Content-Type": "application/json"}) }
+    Response put(string url, Json body) throws { return request("PUT", url, body.to_string(), {"Content-Type": "application/json"}) }
+    Response patch(string url, Json body) throws { return request("PATCH", url, body.to_string(), {"Content-Type": "application/json"}) }
+    Response delete(string url) throws { return request("DELETE", url) }
+    /// Sends the fields of a form.
+    Response post_form(string url, Map<string, string> fields) throws {
+        return request("POST", url, encode_query(fields), {"Content-Type": "application/x-www-form-urlencoded"})
+    }
+    /// A request whose answer you read piece by piece; close it when you are done:
+    /// `using HttpStream s = api.stream("GET", "/export")`.
+    HttpStream stream(string method, string url, string body = "", Map<string, string> own = {}) throws {
+        List<string> m = __follow(method, __address(url), __with(own), body, (a, u, h, b, n) -> __http_stream(a, u, h, b, timeout_ms, n), true)
+        if m.len() == 0 { throw IOError("{method} {__address(url)}: {__net_error()}") }
+        return HttpStream(__http_answer_of(m))
+    }
+    /// Saves what the address gives as a file, piece by piece. Returns its size. An answer that
+    /// is not a success is an HttpError, and the file is not touched.
+    int download(string url, string path) throws {
+        using HttpStream s = stream("GET", url)
+        s.check()
+        return s.save_to(path)
+    }
+    /// Sends a file, piece by piece.
+    Response upload(string url, string path, string method = "PUT", string content_type = "") throws {
+        using File f = File.open(path)
+        int left = f.size()
+        return send(method, url, {"Content-Type": if content_type == "" { content_type_for(path) } else { content_type }}, left, () -> f.read(131072))
+    }
+    /// Sends a body that `next` gives piece by piece ("" at the end). `length` is its size, -1
+    /// when you don't know it. Redirects are not followed.
+    Response send(string method, string url, Map<string, string> own, int length, fn() -> string throws next) throws {
+        Map<string, string> hs = __with(own)
+        string c = if __with_cookies { cookies.header_for(__address(url)) } else { "" }
+        if c != "" && !hs.keys().any(k -> k.to_lower() == "cookie") { hs["Cookie"] = c }
+        int h = __http_open(method, __address(url), __header_list(hs), length, timeout_ms)
+        if h == 0 { throw IOError("{method} {__address(url)}: {__net_error()}") }
+        defer __http_close(h)
+        string failed = ""
+        while true {
+            string s = next()
+            if s == "" { break }
+            // a server that has seen enough answers early: its answer is what counts
+            if !__http_send(h, s) { failed = __net_error(); break }
+        }
+        List<string> m = __http_answer(h)
+        if m.len() == 0 { throw IOError("{method} {__address(url)}: {if failed != "" { failed } else { __net_error() }}") }
+        Response r = __http_answer_of(m)
+        if __with_cookies { for s in r.set_cookies { cookies.set(__address(url), s) } }
+        r.body = __read_all(h)
+        return r
+    }
+}
+
+// scheme://host:port
+string __origin(string url) { return Regex("^[a-z]+://[^/?]*").find(url.to_lower()).map(m -> m.text).unwrap_or("") }
+
+class __Cookie {
+    string name
+    string value
+    string domain
+    bool whole_domain
+    string path
+    bool secure
+    int until
+    __Cookie(string name, string value, string domain, string path) {
+        this.name = name
+        this.value = value
+        this.domain = domain
+        this.path = path
+        whole_domain = false
+        secure = false
+        until = 0
+    }
+    bool fits(string scheme, string host, string p) {
+        return (host == domain || (whole_domain && host.ends_with("." + domain)))
+            && (p == path || (p.starts_with(path) && (path.ends_with("/") || p.slice_from(path.len()).starts_with("/"))))
+            && (!secure || scheme == "https" || host == "localhost" || host.starts_with("127."))
+    }
+}
+
+/// The cookies a client keeps, for each service its own.
+class CookieStore {
+    List<__Cookie> __all
+    Mutex __lock
+    CookieStore() {
+        __all = []
+        __lock = Mutex.new()
+    }
+    /// The value of a cookie, "" when there is none.
+    string get(string name) {
+        string out = ""
+        with_lock(__lock, () -> { for c in __all { if c.name == name { out = c.value } } })
+        return out
+    }
+    void clear() { with_lock(__lock, () -> __all.clear()) }
+    int len() { return __all.len() }
+    // scheme, host, path
+    static List<string> __parts(string url) {
+        int i = url.find("://")
+        string rest = url.slice_from(i + 3).split("?")[0].split("#")[0]
+        int slash = rest.find("/")
+        string host = if slash < 0 { rest } else { rest.slice(0, slash) }
+        // the port doesn't count
+        if host.find(":") >= 0 && !host.ends_with("]") { host = host.slice(0, host.find_last(":")) }
+        return [url.slice(0, i).to_lower(), host.to_lower(), if slash < 0 { "/" } else { rest.slice_from(slash) }]
+    }
+    /// Takes in what a service at `url` said in `Set-Cookie`.
+    void set(string url, string line) {
+        List<string> at = __parts(url)
+        List<string> fields = line.split(";")
+        int eq = fields[0].find("=")
+        if eq <= 0 { return }
+        int last = at[2].find_last("/")
+        __Cookie c = __Cookie(fields[0].slice(0, eq).trim(), fields[0].slice_from(eq + 1).trim(), at[1], if last <= 0 { "/" } else { at[2].slice(0, last) })
+        bool aged = false
+        for f in fields.slice(1, fields.len()) {
+            int i = f.find("=")
+            string k = (if i < 0 { f } else { f.slice(0, i) }).trim().to_lower()
+            string v = if i < 0 { "" } else { f.slice_from(i + 1).trim() }
+            if k == "secure" { c.secure = true }
+            if k == "path" && v.starts_with("/") { c.path = v }
+            if k == "domain" && v != "" {
+                string d = (if v.starts_with(".") { v.slice_from(1) } else { v }).to_lower()
+                // a service can only speak for its own names, and not for all of "com"
+                if d != at[1] && !(at[1].ends_with("." + d) && d.contains(".")) { return }
+                c.domain = d
+                c.whole_domain = true
+            }
+            if k == "max-age" {
+                int secs = parse_int(v).unwrap_or(0)
+                c.until = if secs <= 0 { -1 } else { unix_time_ms() + min(secs, 100000000000) * 1000 }
+                aged = true
+            }
+            if k == "expires" && !aged {
+                DateTime? t = try DateTime.parse_as(v.slice_from(v.find(",") + 1).replace("-", " ").replace("GMT", "").trim(), "DD MMM YYYY HH:mm:ss")
+                if t != null { c.until = max(t.unix_ms, 1) }
+            }
+        }
+        if c.secure && at[0] != "https" && at[1] != "localhost" && !at[1].starts_with("127.") { return }
+        with_lock(__lock, () -> {
+            __all = __all.filter(o -> !(o.name == c.name && o.domain == c.domain && o.path == c.path))
+            if c.until == 0 || c.until > unix_time_ms() { __all.push(c) }
+        })
+    }
+    /// The `Cookie` header for a request to `url`, "" for none.
+    string header_for(string url) {
+        List<string> at = __parts(url)
+        List<string> out = []
+        with_lock(__lock, () -> {
+            int now = unix_time_ms()
+            // the closest path first
+            List<__Cookie> fit = __all.filter(c -> (c.until == 0 || c.until > now) && c.fits(at[0], at[1], at[2]))
+            fit.sort_by_key(c -> 0 - c.path.len())
+            for c in fit { out.push(c.name + "=" + c.value) }
+        })
+        return out.join("; ")
+    }
+}
+
+string __read_all(int h) throws {
+    List<string> all = List<string>()
+    while true {
+        List<string> p = __http_read(h)
+        if p.len() == 0 { break }
+        if p.len() == 2 { throw IOError("the answer broke off: {p[1]}") }
+        all.push(p[0])
+    }
+    return concat_all(all)
+}
+
+/// An answer that is read piece by piece, from `HttpClient.stream`.
+class HttpStream {
+    int status
+    Map<string, string> headers
+    /// The address it came from, after redirects.
+    string url
+    int __h
+    HttpStream(Response r) {
+        status = r.status
+        headers = r.headers
+        url = r.url
+        __h = parse_int(r.body).unwrap_or(0)
+    }
+    /// Header value ("" when missing); the name is case-insensitive.
+    string header(string name) { return headers.get_or(name.to_lower(), "") }
+    bool ok() { return status >= 200 && status < 300 }
+    /// An HttpError if the service did not answer with success.
+    HttpStream check() throws {
+        if !ok() { throw __bad_status(status, url, __read_all(__h)) }
+        return this
+    }
+    /// The next piece, "" at the end.
+    string read_chunk() throws {
+        List<string> p = __http_read(__h)
+        if p.len() == 2 { throw IOError("the answer of {url} broke off: {p[1]}") }
+        return if p.len() == 0 { "" } else { p[0] }
+    }
+    Iterator<string> chunks() {
+        while true {
+            string s = read_chunk()
+            if s == "" { break }
+            yield s
+        }
+    }
+    /// Line by line, without line ends.
+    Iterator<string> lines() {
+        string rest = ""
+        for s in chunks() {
+            List<string> parts = (rest + s).split("\n")
+            for i in 0..parts.len() - 1 { yield if parts[i].ends_with("\r") { parts[i].slice(0, parts[i].len() - 1) } else { parts[i] } }
+            rest = parts[parts.len() - 1]
+        }
+        if rest != "" { yield rest }
+    }
+    /// Writes the rest to a file and returns its size.
+    int save_to(string path) throws {
+        int n = 0
+        using File f = File.create(path)
+        for s in chunks() {
+            f.write(s)
+            n += s.byte_len()
+        }
+        return n
+    }
+    void close() { __http_close(__h) }
+}
+
+HttpError __bad_status(int status, string url, string body) {
+    string more = body.trim()
+    if more.len() > 200 { more = more.slice(0, 200) + "..." }
+    return HttpError(status, "{url} answered {status} {http_status_text(status)}{if more == "" { "" } else { ": " + more }}")
+}

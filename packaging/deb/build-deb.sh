@@ -41,7 +41,7 @@ Recommends: gcc | clang
 Section: devel
 Priority: optional
 Description: Firefly programming language
- A fast, object-oriented language for games, websites and applications:
+ A fast, object-oriented, general-purpose language:
  compiler (native, WebAssembly, cross targets), JIT runner, formatter, linter,
  language server and package tools in one executable.
 X

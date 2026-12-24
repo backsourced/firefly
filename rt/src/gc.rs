@@ -4,12 +4,11 @@
 //! (36 classes, 4 per doubling); larger objects get their own 64 KiB-aligned span. A two-level
 //! page table maps every 64 KiB page to its block descriptor, so "is this word a pointer into a
 //! live object?" is O(1) and interior pointers (and one-past-the-end pointers: every object has
-//! 8 spare bytes) keep objects alive. Each block keeps one flag byte (allocated, scan) and one
-//! mark byte per object; a mark byte holds the *epoch* of the cycle that last marked it, so
-//! marks never have to be cleared.
+//! 8 spare bytes) keep objects alive. Each block keeps one state byte per object: allocated,
+//! scan, and the *epoch* of the cycle that last marked it, so marks never have to be cleared.
 //!
 //! **Allocation.** Every Firefly thread owns one block per size class (a thread-local
-//! allocation buffer): allocating is a free-list pop without locks. A thread takes the heap
+//! allocation buffer): allocating takes the next object whose state byte is 0, without locks. A thread takes the heap
 //! lock only to get a new block (every 64 KiB at most), and that slow path is also where the
 //! collector does its incremental work, paced by allocation.
 //!
@@ -28,7 +27,8 @@
 //!
 //! **Lazy sweeping.** Dead objects are freed block by block afterwards: when a thread needs a
 //! block of some size class it sweeps unswept blocks of that class first, and every slow path
-//! sweeps a few more, so no pause ever sweeps the whole heap.
+//! sweeps a few more, so no pause ever sweeps the whole heap. Sweeping a block of small objects
+//! touches only its state bytes.
 //!
 //! `gc_set_mode("stw")` (or `FIREFLY_GC_MODE=stw`) marks the whole heap in one pause instead.
 //! Stress testing: `FIREFLY_GC_THRESHOLD=<bytes>` (small values also send every allocation
@@ -47,6 +47,8 @@ const MAX_SMALL: usize = 16384;
 const CHUNK_BLOCKS: usize = 16;
 const F_ALLOC: u8 = 1;
 const F_SCAN: u8 = 2;
+/// The epoch shares a byte with the two flags.
+const MAX_EPOCH: u8 = 63;
 /// Largest piece of one object scanned at once (big pointer arrays are scanned in pieces).
 const SCAN_PIECE: usize = 16 << 10;
 /// Programs get addresses up to here: 47 bits, and 48 on ARM64 (Linux really hands out the upper half).
@@ -93,25 +95,28 @@ static CLASS_OF: [u8; MAX_SMALL / 16 + 1] = class_table();
 
 // ------------------------------------------------------------------ blocks and page table
 
+#[repr(C)]
 struct Block {
+    start: usize,
+    objsize: usize,
+    nobj: usize,
+    /// small blocks: no object below this index is free; touched only by the owning thread or,
+    /// for unowned blocks, under the heap lock
+    next: usize,
+    /// one byte per object: 0 = free, else F_ALLOC, F_SCAN and the epoch it was marked in
+    /// (`meta_of`)
+    meta: Box<[AtomicU8]>,
     /// 1 = small-object block, 2 = large object
     kind: u8,
     cls: u8,
-    objsize: usize,
-    nobj: usize,
     /// ceil(2^32 / objsize): `off / objsize == (off * mul) >> 32` for off < 64 KiB
     mul: u64,
-    start: usize,
     /// large: object size in bytes; small: BLOCK
     size: usize,
     /// large: the allocation that holds the object (it starts at the next 64 KiB boundary)
     raw: usize,
-    /// free list (index + 1 of the first free object, 0 = none); touched only by the owning
-    /// thread or, for unowned blocks, under the heap lock
-    free: u32,
-    nfree: u32,
-    flags: Box<[AtomicU8]>,
-    marks: Box<[AtomicU8]>,
+    /// large: bytes from `start` that belong to it (whole 64 KiB pages)
+    span: usize,
 }
 
 type Leaf = [AtomicPtr<Block>; 1 << 16];
@@ -244,7 +249,12 @@ enum Phase {
 }
 
 /// Per-thread allocation state: one owned block per size class and the barrier buffer.
+#[repr(C)]
 pub(crate) struct LocalBuf {
+    /// allocate without the lock: a registered thread, and not stress testing
+    fast: bool,
+    /// is this a registered Firefly thread (whose buffer the collector can reach)?
+    buffered: bool,
     cur: [*mut Block; NCLS],
     satb: Vec<usize>,
     /// bytes allocated from `cur` blocks not yet added to the heap's `alloc_total`
@@ -253,7 +263,7 @@ pub(crate) struct LocalBuf {
 
 impl LocalBuf {
     const fn new() -> LocalBuf {
-        LocalBuf { cur: [null_mut(); NCLS], satb: Vec::new(), bytes: 0 }
+        LocalBuf { fast: false, buffered: false, cur: [null_mut(); NCLS], satb: Vec::new(), bytes: 0 }
     }
 }
 
@@ -295,7 +305,26 @@ struct Heap {
     scanned: usize,
     /// bytes in small blocks and large objects in use (approximate footprint)
     footprint: usize,
+    /// memory of freed large objects, kept for the next ones: fresh pages from the system cost
+    /// more than clearing used ones
+    cache: Vec<Cached>,
+    /// bytes in `cache`
+    cached: usize,
+    /// (object, kind, handle): system resources that go when nobody has the object any more
+    owned: Vec<(usize, i64, i64)>,
+    /// (kind, handle) of objects that are gone, still to be closed
+    lost: Vec<(i64, i64)>,
 }
+
+struct Cached {
+    raw: usize,
+    span: usize,
+    /// sweep count when it was put here; what a whole cycle did not use goes back to the system
+    age: u64,
+}
+
+/// Most memory kept in `Heap::cache`.
+const CACHE_MAX: usize = 64 << 20;
 
 const fn heap_new() -> Heap {
     Heap {
@@ -320,6 +349,10 @@ const fn heap_new() -> Heap {
         marked: 0,
         scanned: 0,
         footprint: 0,
+        cache: Vec::new(),
+        cached: 0,
+        owned: Vec::new(),
+        lost: Vec::new(),
     }
 }
 
@@ -365,29 +398,46 @@ fn try_lock_heap() -> Option<HeapLock> {
 }
 
 thread_local! {
-    static LOCAL: UnsafeCell<LocalBuf> = const { UnsafeCell::new(LocalBuf::new()) };
-    /// Is this a registered Firefly thread (whose buffer the collector can reach)?
-    static BUFFERED: Cell<bool> = const { Cell::new(false) };
+    // never dropped: `local_buf_disable` hands everything back, and a destructor would make
+    // every access check for one
+    static LOCAL: std::mem::ManuallyDrop<UnsafeCell<LocalBuf>> = const { std::mem::ManuallyDrop::new(UnsafeCell::new(LocalBuf::new())) };
+}
+
+#[inline(always)]
+fn local() -> *mut LocalBuf {
+    LOCAL.with(|l| l.get())
+}
+
+#[inline(always)]
+fn buffered() -> bool {
+    unsafe { (*local()).buffered }
+}
+
+fn set_buffered(on: bool) {
+    let fast = on && !stress();
+    unsafe {
+        (*local()).buffered = on;
+        (*local()).fast = fast;
+    }
 }
 
 /// Address of this thread's allocation buffer; enables buffering. The caller registers the
 /// address with the thread registry (under the scheduler lock) so collections reach it.
 pub(crate) fn local_buf_enable() -> usize {
-    BUFFERED.with(|b| b.set(true));
-    LOCAL.with(|l| l.get() as usize)
+    set_buffered(true);
+    local() as usize
 }
 
 /// Give this thread's blocks and barrier buffer back to the heap and stop buffering (thread end).
 pub(crate) fn local_buf_disable() {
     let g = lock_heap();
-    let buf = LOCAL.with(|l| l.get());
-    g.0.release_buf(buf);
-    BUFFERED.with(|b| b.set(false));
+    g.0.release_buf(local());
+    set_buffered(false);
 }
 
 /// Stop buffering without flushing (the buffer was released by `drain_all`).
 pub(crate) fn local_buf_off() {
-    BUFFERED.with(|b| b.set(false));
+    set_buffered(false);
 }
 
 /// The program ended (the world is stopped for good): give back the blocks of all threads and
@@ -484,45 +534,130 @@ compile_error!("the Firefly garbage collector supports x86_64 and aarch64 only")
 
 // ------------------------------------------------------------------ allocation
 
-/// Pop an object from an owned block (no lock); 0 if the block is full.
+/// The state byte of an object that is in use.
+#[inline(always)]
+fn meta_of(epoch: u8, scan: bool) -> u8 {
+    epoch << 2 | if scan { F_SCAN | F_ALLOC } else { F_ALLOC }
+}
+
+/// Clear a small object (`n` is a multiple of 16).
+#[inline(always)]
+unsafe fn zero(p: usize, n: usize) {
+    if n > 64 {
+        std::ptr::write_bytes(p as *mut u8, 0, n);
+        return;
+    }
+    // two or four stores that may overlap, instead of a call
+    let q = p as *mut [u8; 16];
+    let end = (p + n - 16) as *mut [u8; 16];
+    *q = [0; 16];
+    *end = [0; 16];
+    if n > 32 {
+        *q.add(1) = [0; 16];
+        *end.sub(1) = [0; 16];
+    }
+}
+
+/// Ask the processor to fetch the memory at `a`, without waiting for it.
+#[inline(always)]
+fn prefetch(a: usize) {
+    unsafe {
+        #[cfg(target_arch = "x86_64")]
+        std::arch::x86_64::_mm_prefetch(a as *const i8, std::arch::x86_64::_MM_HINT_T0);
+        #[cfg(target_arch = "aarch64")]
+        std::arch::asm!("prfm pldl1keep, [{}]", in(reg) a, options(nostack, readonly, preserves_flags));
+    }
+}
+
+/// Take a free object from an owned block (no lock); 0 if the block is full.
 #[inline(always)]
 unsafe fn take(b: *mut Block, scan: bool) -> usize {
     if b.is_null() {
         return 0;
     }
     let b = &mut *b;
-    if b.free == 0 {
-        return 0;
+    let mut i = b.next;
+    loop {
+        if i >= b.nobj {
+            b.next = i;
+            return 0;
+        }
+        if b.meta.get_unchecked(i).load(Relaxed) == 0 {
+            break;
+        }
+        i += 1;
     }
-    let i = (b.free - 1) as usize;
+    b.next = i + 1;
     let p = b.start + i * b.objsize;
-    b.free = *(p as *const u32);
-    b.nfree -= 1;
-    std::ptr::write_bytes(p as *mut u8, 0, b.objsize);
-    b.marks[i].store(EPOCH.load(Relaxed), Relaxed);
-    b.flags[i].store(F_ALLOC | if scan { F_SCAN } else { 0 }, Release);
+    zero(p, b.objsize);
+    b.meta.get_unchecked(i).store(meta_of(EPOCH.load(Relaxed), scan), Release);
     p
 }
 
+#[inline]
 pub fn alloc(size: usize, scan: bool) -> usize {
     // +8 so a pointer one past the last element still points inside the object
     let total = (size + 8 + 15) & !15;
     if total > MAX_SMALL {
-        return alloc_large(total, scan);
+        return alloc_large(total, scan, 0);
     }
     let c = CLASS_OF[total >> 4] as usize;
-    if BUFFERED.with(|b| b.get()) {
-        let tl = LOCAL.with(|l| l.get());
-        if !stress() {
-            let p = unsafe { take((*tl).cur[c], scan) };
+    let tl = local();
+    unsafe {
+        if (*tl).fast {
+            let p = take((*tl).cur[c], scan);
             if p != 0 {
-                unsafe { (*tl).bytes += CLASSES.0[c] as usize };
+                (*tl).bytes += CLASSES.0[c] as usize;
                 return p;
             }
         }
-        return alloc_slow(tl, c, scan);
+        alloc_slow(if (*tl).buffered { tl } else { null_mut() }, c, scan)
     }
-    alloc_slow(null_mut(), c, scan)
+}
+
+/// Memory for the elements of a list: like `alloc`, but the first `filled` bytes are not
+/// cleared (and none are when it holds no pointers), because the caller fills them at once.
+pub(crate) fn alloc_elems(size: usize, scan: bool, filled: usize) -> usize {
+    let total = (size + 8 + 15) & !15;
+    if total <= MAX_SMALL {
+        return alloc(size, scan);
+    }
+    alloc_large(total, scan, if scan { filled } else { total })
+}
+
+/// Give back memory that nothing refers to any more (the old elements of a list that grew),
+/// without waiting for a collection. Only a hint: when it is not simple to do, the collector
+/// finds the memory later.
+pub(crate) fn free_now(p: usize) {
+    if crate::thread::multi() || firefly_gc_marking.load(Relaxed) != 0 || p == 0 {
+        return;
+    }
+    let bp = page_get(p);
+    if bp.is_null() {
+        return;
+    }
+    let b = unsafe { &mut *bp };
+    if b.kind == 1 {
+        let tl = local();
+        if unsafe { !(*tl).fast || (*tl).cur[b.cls as usize] != bp } {
+            return;
+        }
+        let i = (((p - b.start) as u64 * b.mul) >> 32) as usize;
+        if poison() {
+            unsafe { std::ptr::write_bytes(p as *mut u8, 0xA5, b.objsize) };
+        }
+        b.meta[i].store(0, Relaxed);
+        b.next = b.next.min(i);
+        return;
+    }
+    let g = lock_heap();
+    let h = &mut *g.0;
+    let n = h.larges.len();
+    // recently made, so near the end
+    if let Some(k) = (n.saturating_sub(16)..n).rev().find(|k| h.larges[*k] == bp) {
+        h.larges.swap_remove(k);
+        h.free_large(bp);
+    }
 }
 
 #[inline(never)]
@@ -550,21 +685,36 @@ fn alloc_slow(tl: *mut LocalBuf, c: usize, scan: bool) -> usize {
     }
 }
 
-fn alloc_large(total: usize, scan: bool) -> usize {
+/// `filled`: the caller overwrites that many bytes itself.
+fn alloc_large(total: usize, scan: bool, filled: usize) -> usize {
     if total > (1 << 40) {
         crate::sys::rt_error(0, "out of memory");
     }
     let span = (total + BLOCK - 1) & !(BLOCK - 1);
-    // aligned by hand (see new_block): big arrays come from lazily zeroed fresh pages
-    let raw = unsafe { alloc_zeroed(Layout::from_size_align_unchecked(span + BLOCK, 16)) } as usize;
-    if raw == 0 {
-        crate::sys::rt_error(0, "out of memory");
-    }
-    let p = (raw + BLOCK - 1) & !(BLOCK - 1);
     let g = lock_heap();
     let h = &mut *g.0;
-    let tl = if BUFFERED.with(|b| b.get()) { LOCAL.with(|l| l.get()) } else { &mut h.shared as *mut LocalBuf };
+    let tl = if buffered() { local() } else { &mut h.shared as *mut LocalBuf };
     h.tick(tl);
+    let (raw, span) = match h.cached_span(span) {
+        Some((raw, have)) => {
+            let p = (raw + BLOCK - 1) & !(BLOCK - 1);
+            if filled < total {
+                unsafe { std::ptr::write_bytes((p + filled) as *mut u8, 0, total - filled) };
+            }
+            (raw, have)
+        }
+        None => {
+            // aligned by hand (see new_block): big arrays come from lazily zeroed fresh pages
+            let raw = unsafe { alloc_zeroed(Layout::from_size_align_unchecked(span + BLOCK, 16)) } as usize;
+            if raw == 0 {
+                drop(g);
+                crate::sys::rt_error(0, "out of memory");
+            }
+            large_pages(raw, span);
+            (raw, span)
+        }
+    };
+    let p = (raw + BLOCK - 1) & !(BLOCK - 1);
     let b = Box::into_raw(Box::new(Block {
         kind: 2,
         cls: 0,
@@ -574,10 +724,9 @@ fn alloc_large(total: usize, scan: bool) -> usize {
         start: p,
         size: total,
         raw,
-        free: 0,
-        nfree: 0,
-        flags: atomic_bytes(1, F_ALLOC | if scan { F_SCAN } else { 0 }),
-        marks: atomic_bytes(1, EPOCH.load(Relaxed)),
+        span,
+        next: 1,
+        meta: atomic_bytes(1, meta_of(EPOCH.load(Relaxed), scan)),
     }));
     let mut a = p;
     while a < p + span {
@@ -590,6 +739,21 @@ fn alloc_large(total: usize, scan: bool) -> usize {
     p
 }
 
+/// The size of a large page on nearly every system.
+const HUGE: usize = 2 << 20;
+
+/// Asks Linux to back the whole large pages in this memory with large pages: fewer page faults,
+/// and the processor finds objects faster. Memory that is never touched still costs nothing.
+fn large_pages(start: usize, len: usize) {
+    let (a, b) = ((start + HUGE - 1) & !(HUGE - 1), (start + len) & !(HUGE - 1));
+    #[cfg(target_os = "linux")]
+    if b > a {
+        // (a refusal does no harm)
+        unsafe { libc::madvise(a as *mut libc::c_void, b - a, libc::MADV_HUGEPAGE) };
+    }
+    let _ = (a, b);
+}
+
 impl Heap {
     /// A swept block of class `c` with free objects, now owned by the caller.
     fn get_block(&mut self, c: usize) -> *mut Block {
@@ -598,8 +762,7 @@ impl Heap {
         }
         while let Some(b) = self.unswept[c].pop() {
             unsafe {
-                self.sweep_block(b);
-                if (*b).nfree > 0 {
+                if self.sweep_block(b) > 0 {
                     return b;
                 }
             }
@@ -614,12 +777,15 @@ impl Heap {
             None => {
                 // 16-byte alignment, aligned by hand: the system allocator then hands out fresh
                 // zero pages (calloc) instead of clearing an over-aligned allocation
-                let raw = unsafe { alloc_zeroed(Layout::from_size_align_unchecked((CHUNK_BLOCKS + 1) * BLOCK, 16)) } as usize;
+                // (a larger heap grows in steps of large pages)
+                let (blocks, align) = if self.footprint < 4 * HUGE { (CHUNK_BLOCKS, BLOCK) } else { (2 * HUGE / BLOCK, HUGE) };
+                let raw = unsafe { alloc_zeroed(Layout::from_size_align_unchecked(blocks * BLOCK + align, 16)) } as usize;
                 if raw == 0 {
                     fatal_oom();
                 }
-                let a = (raw + BLOCK - 1) & !(BLOCK - 1);
-                for i in (1..CHUNK_BLOCKS).rev() {
+                let a = (raw + align - 1) & !(align - 1);
+                large_pages(a, blocks * BLOCK);
+                for i in (1..blocks).rev() {
                     self.spare.push(a + i * BLOCK);
                 }
                 a
@@ -636,50 +802,42 @@ impl Heap {
             start: mem,
             size: BLOCK,
             raw: 0,
-            free: 0,
-            nfree: 0,
-            flags: atomic_bytes(nobj, 0),
-            marks: atomic_bytes(nobj, 0),
+            span: BLOCK,
+            next: 0,
+            meta: atomic_bytes(nobj, 0),
         }));
-        unsafe {
-            let mut head = 0u32;
-            for i in (0..nobj).rev() {
-                *((mem + i * objsize) as *mut u32) = head;
-                head = i as u32 + 1;
-            }
-            (*b).free = head;
-            (*b).nfree = nobj as u32;
-        }
         page_set(mem, b);
         self.footprint += BLOCK;
         b
     }
 
-    /// Free the dead objects of an unowned small block and rebuild its free list.
-    unsafe fn sweep_block(&mut self, b: *mut Block) {
+    /// Free the dead objects of an unowned small block; how many objects are free now. Only the
+    /// state bytes are touched, not the objects.
+    unsafe fn sweep_block(&mut self, b: *mut Block) -> usize {
         let ep = self.sweep_epoch;
-        let poison = poison();
         let b = &mut *b;
-        let mut head = 0u32;
-        let mut nfree = 0u32;
-        for i in (0..b.nobj).rev() {
-            let f = b.flags[i].load(Relaxed);
-            let p = b.start + i * b.objsize;
-            if f & F_ALLOC != 0 {
-                if b.marks[i].load(Relaxed) == ep {
-                    continue;
-                }
-                b.flags[i].store(0, Relaxed);
-                if poison {
-                    std::ptr::write_bytes(p as *mut u8, 0xA5, b.objsize);
+        if poison() {
+            for (i, m) in b.meta.iter().enumerate() {
+                let v = m.load(Relaxed);
+                if v != 0 && v >> 2 != ep {
+                    std::ptr::write_bytes((b.start + i * b.objsize) as *mut u8, 0xA5, b.objsize);
                 }
             }
-            *(p as *mut u32) = head;
-            head = i as u32 + 1;
-            nfree += 1;
         }
-        b.free = head;
-        b.nfree = nfree;
+        // nobody else writes here now, so plain bytes: this becomes vector code
+        let meta = std::slice::from_raw_parts_mut(b.meta.as_mut_ptr() as *mut u8, b.meta.len());
+        let mut used = 0;
+        for piece in meta.chunks_mut(128) {
+            let mut n = 0u8;
+            for m in piece {
+                let keep = (*m >> 2 == ep) as u8;
+                *m &= keep.wrapping_neg();
+                n += keep;
+            }
+            used += n as usize;
+        }
+        b.next = 0;
+        b.nobj - used
     }
 
     /// Sweep up to `n` unswept blocks (any class) and `n` large objects; true when done.
@@ -689,10 +847,10 @@ impl Heap {
                 let Some(b) = self.unswept[c].pop() else { break };
                 n -= 1;
                 unsafe {
-                    self.sweep_block(b);
-                    if (*b).nfree as usize == (*b).nobj {
+                    let nfree = self.sweep_block(b);
+                    if nfree == (*b).nobj {
                         self.release_block(b);
-                    } else if (*b).nfree > 0 {
+                    } else if nfree > 0 {
                         self.avail[c].push(b);
                     } else {
                         self.full.push(b);
@@ -726,12 +884,18 @@ impl Heap {
 
     fn sweep_large(&mut self, b: *mut Block) {
         unsafe {
-            if (*b).marks[0].load(Relaxed) == self.sweep_epoch {
+            if (*b).meta[0].load(Relaxed) >> 2 == self.sweep_epoch {
                 self.larges.push(b);
                 return;
             }
-            let start = (*b).start;
-            let span = ((*b).size + BLOCK - 1) & !(BLOCK - 1);
+        }
+        self.free_large(b);
+    }
+
+    /// Free a large object that is in none of the lists.
+    fn free_large(&mut self, b: *mut Block) {
+        unsafe {
+            let (start, span, raw) = ((*b).start, (*b).span, (*b).raw);
             let mut a = start;
             while a < start + span {
                 if page_get(a) == b {
@@ -742,10 +906,45 @@ impl Heap {
             if poison() {
                 std::ptr::write_bytes(start as *mut u8, 0xA5, (*b).size);
             }
-            dealloc((*b).raw as *mut u8, Layout::from_size_align_unchecked(span + BLOCK, 16));
             self.footprint -= span;
             drop(Box::from_raw(b));
+            if self.cached + span <= CACHE_MAX {
+                self.cached += span;
+                self.cache.push(Cached { raw, span, age: SWEEPS.load(Relaxed) });
+            } else {
+                dealloc(raw as *mut u8, Layout::from_size_align_unchecked(span + BLOCK, 16));
+            }
         }
+    }
+
+    /// Kept memory for a large object of `want` bytes: the smallest that fits without wasting
+    /// more than a quarter.
+    fn cached_span(&mut self, want: usize) -> Option<(usize, usize)> {
+        let mut best: Option<usize> = None;
+        for (i, c) in self.cache.iter().enumerate() {
+            if c.span >= want && c.span <= want + want / 4 && best.is_none_or(|b| c.span < self.cache[b].span) {
+                best = Some(i);
+            }
+        }
+        let c = self.cache.swap_remove(best?);
+        self.cached -= c.span;
+        Some((c.raw, c.span))
+    }
+
+    /// Give kept memory that a whole cycle did not need back to the system.
+    fn trim_cache(&mut self) {
+        let now = SWEEPS.load(Relaxed);
+        let mut cached = 0;
+        self.cache.retain(|c| {
+            let keep = c.age + 1 >= now;
+            if keep {
+                cached += c.span;
+            } else {
+                unsafe { dealloc(c.raw as *mut u8, Layout::from_size_align_unchecked(c.span + BLOCK, 16)) };
+            }
+            keep
+        });
+        self.cached = cached;
     }
 
     /// A thread ends (or the program): its owned blocks go back to the heap, its barrier
@@ -795,11 +994,11 @@ impl Heap {
             }
             0
         };
-        let f = b.flags[i].load(Acquire);
-        if f & F_ALLOC == 0 || b.marks[i].load(Relaxed) == ep {
+        let f = b.meta[i].load(Acquire);
+        if f & F_ALLOC == 0 || f >> 2 == ep {
             return;
         }
-        b.marks[i].store(ep, Relaxed);
+        b.meta[i].store(ep << 2 | f & 3, Relaxed);
         self.marked += b.objsize;
         if f & F_SCAN != 0 {
             self.gray.push((b.start + i * b.objsize, b.objsize));
@@ -820,7 +1019,24 @@ impl Heap {
     fn mark(&mut self, budget: usize, deadline: Option<Instant>) -> bool {
         let mut done = 0usize;
         let mut since_check = 0usize;
-        while let Some((start, len)) = self.gray.pop() {
+        // Objects wait here for a few turns while the processor fetches them from memory: most
+        // of the time of marking is waiting for objects that are not in the cache.
+        const AHEAD: usize = 8;
+        let mut queue = [(0usize, 0usize); AHEAD];
+        let (mut head, mut n) = (0usize, 0usize);
+        loop {
+            while n < AHEAD {
+                let Some(x) = self.gray.pop() else { break };
+                prefetch(x.0);
+                queue[(head + n) % AHEAD] = x;
+                n += 1;
+            }
+            if n == 0 {
+                break;
+            }
+            let (start, len) = queue[head];
+            head = (head + 1) % AHEAD;
+            n -= 1;
             let piece = len.min(SCAN_PIECE);
             if len > piece {
                 self.gray.push((start + piece, len - piece));
@@ -828,12 +1044,12 @@ impl Heap {
             self.scan_range(start, start + piece);
             done += piece;
             self.scanned += piece;
-            // a scanned word costs up to a cache miss or two: look at the clock every ~2 KiB
-            since_check += piece + 256;
+            // a scanned object costs up to a cache miss or two: look at the clock about every 10 us
+            since_check += piece + 64;
             if done >= budget {
                 break;
             }
-            if since_check >= 2048 {
+            if since_check >= 8192 {
                 since_check = 0;
                 if let Some(d) = deadline {
                     if Instant::now() >= d {
@@ -841,6 +1057,9 @@ impl Heap {
                     }
                 }
             }
+        }
+        for k in 0..n {
+            self.gray.push(queue[(head + k) % AHEAD]);
         }
         self.gray.is_empty()
     }
@@ -864,7 +1083,7 @@ impl Heap {
     /// With the world stopped: new epoch, shade the roots.
     fn snapshot_roots(&mut self, world: &crate::thread::World) {
         let e = EPOCH.load(Relaxed);
-        EPOCH.store(if e == 255 { 1 } else { e + 1 }, Relaxed);
+        EPOCH.store(if e == MAX_EPOCH { 1 } else { e + 1 }, Relaxed);
         self.marked = 0;
         self.scanned = 0;
         self.gray.clear();
@@ -918,7 +1137,18 @@ impl Heap {
         }
         self.large_unswept.extend(std::mem::take(&mut self.larges));
         self.sweep_epoch = EPOCH.load(Relaxed);
+        if !self.owned.is_empty() {
+            let (ep, lost) = (self.sweep_epoch, &mut self.lost);
+            self.owned.retain(|&(obj, kind, handle)| {
+                let live = is_marked(obj, ep);
+                if !live {
+                    lost.push((kind, handle));
+                }
+                live
+            });
+        }
         SWEEPS.fetch_add(1, Relaxed);
+        self.trim_cache();
         self.phase = Phase::Sweeping;
         self.live = self.marked + (self.alloc_total - self.mark_alloc0);
         self.cycle_alloc0 = self.alloc_total;
@@ -1146,15 +1376,12 @@ impl Heap {
 #[cold]
 #[inline(never)]
 fn wb_slow(slot: usize) {
-    if no_barrier() {
-        return;
-    }
     let old = unsafe { std::ptr::read_volatile(slot as *const usize) };
-    if !(0x10000..ADDR_LIMIT).contains(&old) {
+    if !(0x10000..ADDR_LIMIT).contains(&old) || no_barrier() {
         return;
     }
-    if BUFFERED.with(|b| b.get()) {
-        let tl = LOCAL.with(|l| l.get());
+    if buffered() {
+        let tl = local();
         let n = unsafe {
             (*tl).satb.push(old);
             (*tl).satb.len()
@@ -1263,19 +1490,50 @@ pub(crate) fn exit_report() {
 /// Bytes in use: live after the last cycle plus everything handed out since.
 pub fn heap_bytes() -> usize {
     let g = lock_heap();
-    let own = if BUFFERED.with(|b| b.get()) { LOCAL.with(|l| unsafe { (*l.get()).bytes }) } else { 0 };
+    let own = if buffered() { unsafe { (*local()).bytes } } else { 0 };
     g.0.live + (g.0.alloc_total - g.0.cycle_alloc0) + own
 }
 
 fn current_buf(h: &mut Heap) -> *mut LocalBuf {
-    if BUFFERED.with(|b| b.get()) {
-        LOCAL.with(|l| l.get())
+    if buffered() {
+        local()
     } else {
         &mut h.shared as *mut LocalBuf
     }
 }
 
+/// Is the object that starts at `p` marked in cycle `ep`?
+fn is_marked(p: usize, ep: u8) -> bool {
+    let b = page_get(p);
+    if b.is_null() {
+        return false;
+    }
+    let b = unsafe { &*b };
+    let i = if b.kind == 1 { (((p - b.start) as u64 * b.mul) >> 32) as usize } else { 0 };
+    b.meta[i].load(Relaxed) >> 2 == ep
+}
+
+/// Close what belonged to objects that the collector found dead (files, sockets, programs).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn close_lost() {
+    let lost = std::mem::take(&mut lock_heap().0.lost);
+    for (kind, handle) in lost {
+        match kind {
+            1 => drop(crate::files::firefly_file_close(handle)),
+            2 => crate::sock::firefly_net_close(handle),
+            _ => crate::process::firefly_proc_free(handle),
+        }
+    }
+}
+
 crate::rt_functions! { table_gc;
+    // The system resource `handle` (kind: 1 file, 2 socket, 3 program) belongs to `obj`: it is
+    // closed some time after the program has lost the object without closing it.
+    fn firefly_gc_owns(obj: i64, kind: i64, handle: i64) {
+        lock_heap().0.owned.push((obj as usize, kind, handle));
+        #[cfg(not(target_arch = "wasm32"))]
+        close_lost();
+    }
     fn firefly_alloc(size: i64, flags: i64) -> i64 {
         if !(0..=(1i64 << 40)).contains(&size) {
             crate::sys::rt_error(0, "invalid allocation size");

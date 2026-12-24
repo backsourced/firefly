@@ -1,0 +1,20 @@
+// `try from_json(x)` knows what to read from where it stands
+data class Point { int x, int y = 0 }
+
+Point read(string s) throws { return try from_json(s) ?? throw ValueError("not a point: {s}") }
+
+Point? a = try from_json("\{\"x\": 1}")
+print(a)
+Point? b = try from_json("oops")
+print(b == null)
+List<int> xs = try from_json("[1, 2, 3]") ?? []
+print(xs)
+List<int> none = try from_json("[1, \"a\"]") ?? []
+print(none.len())
+print(read("\{\"x\": 4, \"y\": 5}"))
+try { read("[]") } catch (ValueError e) { print(e.message) }
+
+Map<string, int> m = {"a": 1}
+var n = m.copy()
+n["b"] = 2
+print(m.len(), n.len())

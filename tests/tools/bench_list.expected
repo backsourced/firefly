@@ -1,0 +1,7 @@
+benches/sort.ffx
+  sorting 10000 numbers
+  nothing
+  breaks
+src/cart.ffx
+  sum of 1000
+exit 0

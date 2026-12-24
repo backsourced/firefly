@@ -1,11 +1,11 @@
 // ---------------------------------------------------------------- CSV
 // RFC 4180: fields separated by commas (or `sep`), "quoted" fields may contain the separator,
 // newlines and doubled quotes (""), \r\n or \n line ends.
-//   List<List<string>> rows = csv_parse(read_file("scores.csv"))
-//   List<Map<string, string>> people = csv_records("name,age\nAda,36\n")   // people[0]["age"] == "36"
-//   write_file("out.csv", csv_write(rows))
+//   List<List<string>> rows = parse_csv(read_file("scores.csv"))
+//   List<Map<string, string>> people = parse_csv_records("name,age\nAda,36\n")   // people[0]["age"] == "36"
+//   write_file("out.csv", to_csv(rows))
 
-List<List<string>> csv_parse(string text, string sep = ",") {
+List<List<string>> parse_csv(string text, string sep = ",") {
     List<List<string>> rows = List<List<string>>()
     List<string> row = List<string>()
     string field = ""
@@ -53,8 +53,8 @@ List<List<string>> csv_parse(string text, string sep = ",") {
 }
 
 /// Rows as maps from the header (first row) names to values.
-List<Map<string, string>> csv_records(string text, string sep = ",") {
-    List<List<string>> rows = csv_parse(text, sep)
+List<Map<string, string>> parse_csv_records(string text, string sep = ",") {
+    List<List<string>> rows = parse_csv(text, sep)
     List<Map<string, string>> out = List<Map<string, string>>()
     if rows.len() == 0 { return out }
     List<string> head = rows[0]
@@ -76,7 +76,7 @@ string __csv_field(string f, string sep) {
 }
 
 /// Rows to CSV text (quoting only where needed), with \n line ends.
-string csv_write(List<List<string>> rows, string sep = ",") {
+string to_csv(List<List<string>> rows, string sep = ",") {
     List<string> lines = List<string>()
     for row in rows {
         List<string> cells = List<string>()

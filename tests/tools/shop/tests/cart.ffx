@@ -1,0 +1,27 @@
+import cart.*
+Cart cart = Cart()
+int runs = 0
+before { cart = Cart() runs += 1 }
+after { if runs > 100 { panic("?") } }
+test "adds up" {
+    cart.add(3)
+    cart.add(4)
+    assert(cart.total() == 7)
+    assert_eq(cart.size(), "small")
+}
+test "starts empty" { assert(cart.prices.len() == 0) assert(runs == 2, "before ran") }
+test "refuses negative prices" {
+    Exception e = assert_throws(() -> cart.add(-1), "negative")
+    assert(e is ValueError)
+}
+test "fails: compare" {
+    print("some output")
+    cart.add(1)
+    assert(cart.total() + 1 == 7)
+}
+test "fails: throws" { cart.add(-5) }
+test "fails: exits" { print("bye") exit(3) }
+test "fails: too slow" { while true { sleep_ms(10) } }
+test "later" { skip_test("needs a \"network\"") }
+test "near" { assert_near(0.1 + 0.2, 0.3) assert_contains("abc", "b") assert_contains([1, 2], 2) }
+void test_old_style() { assert_ne(1, 2) }

@@ -28,11 +28,12 @@ pub const TABLE: &[Entry] = &[
     ("pow", "firefly_pow", "f,f->f", false, false),
     ("atan2", "firefly_atan2", "f,f->f", false, false),
     ("hypot", "firefly_hypot", "f,f->f", false, false),
-    ("rand", "firefly_rand", "->f", false, false),
-    ("seed", "firefly_seed", "i->v", false, false),
+    ("random_float", "firefly_rand", "->f", false, false),
+    ("random_seed", "firefly_seed", "i->v", false, false),
     ("clock", "firefly_clock", "->f", false, false),
     // process / memory / io
     ("exit", "firefly_exit", "i->v", false, false),
+    ("__set_exit_hook", "firefly_set_exit_hook", "z->v", false, false),
     ("flush", "firefly_flush", "->v", false, false),
     ("gc", "firefly_gc_collect", "->v", false, false),
     ("heap_bytes", "firefly_heap_bytes", "->i", false, false),
@@ -50,9 +51,10 @@ pub const TABLE: &[Entry] = &[
     ("byte_slice", "firefly_str_byte_slice", "s,i,i->s", true, true),
     ("starts_with", "firefly_str_starts_with", "s,s->b", false, true),
     ("ends_with", "firefly_str_ends_with", "s,s->b", false, true),
+    ("byte_find", "firefly_str_byte_find", "s,s,i->i", false, true),
     ("find_from", "firefly_str_find", "s,s,i->i", false, true),
-    ("upper", "firefly_str_upper", "s->s", false, true),
-    ("lower", "firefly_str_lower", "s->s", false, true),
+    ("to_upper", "firefly_str_upper", "s->s", false, true),
+    ("to_lower", "firefly_str_lower", "s->s", false, true),
     ("trim", "firefly_str_trim", "s->s", false, true),
     ("replace", "firefly_str_replace", "s,s,s->s", false, true),
     ("split", "firefly_str_split", "s,s->L<s>", false, true),
@@ -72,6 +74,7 @@ pub const TABLE: &[Entry] = &[
     ("__cond_new", "firefly_cond_new", "->i", false, false),
     ("__cond_wait", "firefly_cond_wait", "i->v", false, false),
     ("__cond_notify", "firefly_cond_notify_all", "i->v", false, false),
+    ("stop_requested", "firefly_stop_requested", "->b", false, false),
     ("cpu_count", "firefly_cpu_count", "->i", false, false),
     ("now_ms", "firefly_now_ms", "->i", false, false),
     ("unix_time_ms", "firefly_unix_time_ms", "->i", false, false),
@@ -97,6 +100,9 @@ pub const TABLE: &[Entry] = &[
     ("__from_chars", "firefly_str_from_chars", "L<c>->s", false, false),
     // lists
     ("push", "firefly_list_push", "L<A>,A->v", false, true),
+    ("reserve", "firefly_list_reserve", "L<A>,i->v", false, true),
+    ("copy", "firefly_list_copy", "L<A>->L<A>", false, true),
+    ("extend", "firefly_list_extend", "L<A>,L<A>->v", false, true),
     ("pop", "firefly_list_pop", "L<A>->A", true, true),
     ("insert", "firefly_list_insert", "L<A>,i,A->v", true, true),
     ("remove", "firefly_list_remove", "L<A>,i->A", true, true),
@@ -104,6 +110,8 @@ pub const TABLE: &[Entry] = &[
     // maps
     ("has", "firefly_map_has", "M<A,B>,A->b", false, true),
     ("get", "firefly_map_get", "M<A,B>,A->B", true, true),
+    ("__find", "firefly_map_find", "M<A,B>,A->i", false, true),
+    ("__at", "firefly_map_at", "M<A,B>,i->B", false, true),
     ("set", "firefly_map_set", "M<A,B>,A,B->v", false, true),
     ("remove", "firefly_map_remove", "M<A,B>,A->b", false, true),
     ("clear", "firefly_map_clear", "M<A,B>->v", false, true),
@@ -118,6 +126,10 @@ pub const TABLE: &[Entry] = &[
     ("__mutex_unlock", "firefly_mutex_unlock", "[i]->v", false, false),
     ("__condvar_wait", "firefly_condvar_wait", "[i],[i]->v", false, false),
     ("__condvar_notify", "firefly_condvar_notify", "[i]->v", false, false),
+    ("__condvar_notify_one", "firefly_condvar_notify_one", "[i]->v", false, false),
+    ("__condvar_wait_ms", "firefly_condvar_wait_ms", "[i],[i],i->b", false, false),
+    ("__task_spawn", "firefly_task_spawn", "z->i", false, false),
+    ("__in_task", "firefly_in_task", "->b", false, false),
     ("__atomic_load", "firefly_atomic_load", "[i]->i", false, false),
     ("__atomic_store", "firefly_atomic_store", "[i],i->v", false, false),
     ("__atomic_add", "firefly_atomic_add", "[i],i->i", false, false),
@@ -130,6 +142,9 @@ pub const TABLE: &[Entry] = &[
     ("__gc_set_mode", "firefly_gc_set_mode", "i->b", false, false),
     ("__gc_set_pause_target_us", "firefly_gc_set_pause_target_us", "i->v", false, false),
     // == section: net/json/db ==
+    ("__json_tree", "firefly_json_tree", "s->A", false, false),
+    ("__json_text", "firefly_json_text", "A,i->s", false, false),
+    ("__json_native", "firefly_json_native", "->b", false, false),
     ("__json_parse", "firefly_json_parse", "s,L<s>->L<i>", false, false),
     ("__json_error", "firefly_json_error", "->s", false, false),
     ("__json_quote", "firefly_json_quote", "s->s", false, false),
@@ -154,11 +169,52 @@ pub const TABLE: &[Entry] = &[
     ("__net_set_timeout", "firefly_net_set_timeout", "i,i->v", false, false),
     ("__net_peer", "firefly_net_peer", "i->s", false, false),
     ("__net_read", "firefly_net_read", "i,i->s", false, false),
-    ("__net_read_line", "firefly_net_read_line", "i->s", false, false),
+    ("__net_read_line", "firefly_net_read_line", "i,i->s", false, false),
     ("__net_write", "firefly_net_write", "i,s->b", false, false),
+    // == section: files, other programs, sockets ==
+    ("__net_read_exact", "firefly_net_read_exact", "i,i->s", false, false),
+    ("__net_finish", "firefly_net_finish", "i->v", false, false),
+    ("__net_tls_client", "firefly_net_tls_client", "i,s->b", false, false),
+    ("__net_tls_server", "firefly_net_tls_server", "i,i->b", false, false),
+    ("__net_lookup", "firefly_net_lookup", "s->L<s>", false, false),
+    ("__net_udp_bind", "firefly_net_udp_bind", "s,i->i", false, false),
+    ("__net_udp_send", "firefly_net_udp_send", "i,s,i,s->b", false, false),
+    ("__net_udp_recv", "firefly_net_udp_recv", "i,i->L<s>", false, false),
+    ("__owns", "firefly_gc_owns", "A,i,i->v", false, false),
+    ("__hash_mix", "firefly_hash_mix", "i,i->i", false, false),
+    ("os_name", "firefly_os_name", "->s", false, false),
+    ("__fs_change", "firefly_fs_change", "i,s,s->b", false, false),
+    ("__fs_path", "firefly_fs_path", "i,s->s", false, false),
+    ("__fs_list", "firefly_fs_list", "s->L<s>", false, false),
+    ("__fs_info", "firefly_fs_info", "s->L<i>", false, false),
+    ("__fs_set_mode", "firefly_fs_set_mode", "s,i->b", false, false),
+    ("__file_open", "firefly_file_open", "s,i->i", false, false),
+    ("__file_read", "firefly_file_read", "i,i->s", false, false),
+    ("__file_read_line", "firefly_file_read_line", "i->s", false, false),
+    ("__file_write", "firefly_file_write", "i,s->b", false, false),
+    ("__file_flush", "firefly_file_flush", "i,b->b", false, false),
+    ("__file_seek", "firefly_file_seek", "i,i,i->i", false, false),
+    ("__file_size", "firefly_file_size", "i->i", false, false),
+    ("__file_resize", "firefly_file_resize", "i,i->b", false, false),
+    ("__file_close", "firefly_file_close", "i->b", false, false),
+    ("__proc_start", "firefly_proc_start", "L<s>,L<s>,s,i->i", false, false),
+    ("__proc_pid", "firefly_proc_pid", "i->i", false, false),
+    ("__proc_write", "firefly_proc_write", "i,s->b", false, false),
+    ("__proc_close_input", "firefly_proc_close_input", "i->v", false, false),
+    ("__proc_read", "firefly_proc_read", "i,i,i->s", false, false),
+    ("__proc_wait", "firefly_proc_wait", "i,i->i", false, false),
+    ("__proc_kill", "firefly_proc_kill", "i,b->v", false, false),
+    ("__proc_free", "firefly_proc_free", "i->v", false, false),
+    ("__proc_run", "firefly_proc_run", "L<s>,L<s>,s,s,i->L<s>", false, false),
     ("__net_close", "firefly_net_close", "i->v", false, false),
-    ("__http_read_request", "firefly_http_read_request", "i,i->L<s>", false, false),
-    ("__http_fetch", "firefly_http_fetch", "s,s,L<s>,s,i->L<s>", false, false),
+    ("__http_fetch", "firefly_http_fetch", "s,s,L<s>,s,i,i->L<s>", false, false),
+    ("__http_open", "firefly_http_open", "s,s,L<s>,i,i->i", false, false),
+    ("__http_send", "firefly_http_send", "i,s->b", false, false),
+    ("__http_answer", "firefly_http_answer", "i->L<s>", false, false),
+    ("__http_stream", "firefly_http_stream", "s,s,L<s>,s,i,i->L<s>", false, false),
+    ("__http_read", "firefly_http_read", "i->L<s>", false, false),
+    ("__http_close", "firefly_http_close", "i->v", false, false),
+    ("join_url", "firefly_join_url", "s,s->s", false, false),
     ("http_date", "firefly_http_date", "->s", false, false),
     ("__db_error", "firefly_db_error", "->s", false, false),
     ("__db_open", "firefly_db_open", "s->i", false, false),
@@ -172,9 +228,13 @@ pub const TABLE: &[Entry] = &[
     // backend (rt/src/backend): event-driven server, WebSocket, crypto/auth, PostgreSQL
     ("__srv_error", "firefly_net_srv_error", "->s", false, false),
     ("__srv_tls", "firefly_net_srv_tls", "s,s->i", false, false),
-    ("__srv_start", "firefly_net_srv_start", "i,i,L<i>->i", false, false),
+    ("__srv_start", "firefly_net_srv_start", "i,i,L<i>,L<s>->i", false, false),
     ("__srv_next", "firefly_net_srv_next", "i->L<s>", false, false),
     ("__srv_respond", "firefly_net_srv_respond", "i,i,s,b->v", false, false),
+    ("__srv_begin", "firefly_net_srv_begin", "i,i,s,i->v", false, false),
+    ("__srv_data", "firefly_net_srv_data", "i,i,s->b", false, false),
+    ("__srv_end", "firefly_net_srv_end", "i,i,b->v", false, false),
+    ("__srv_read", "firefly_net_srv_read", "i,i->L<s>", false, false),
     ("__srv_upgrade", "firefly_net_srv_upgrade", "i,i,s->v", false, false),
     ("__srv_done", "firefly_net_srv_done", "i,i->v", false, false),
     ("__srv_ws_accept", "firefly_net_srv_ws_accept", "s->s", false, false),
@@ -209,20 +269,23 @@ pub const TABLE: &[Entry] = &[
     ("constant_time_eq", "firefly_crypto_ct_eq", "s,s->b", false, false),
     ("__hash_password", "firefly_crypto_hash_password", "s->s", false, false),
     ("verify_password", "firefly_crypto_verify_password", "s,s->b", false, false),
+    ("__encrypt", "firefly_crypto_encrypt", "s,s->s", false, false),
+    ("__decrypt", "firefly_crypto_decrypt", "s,s->s", false, false),
     ("__sign", "firefly_crypto_sign", "s,s->s", false, false),
     ("__unsign", "firefly_crypto_unsign", "s,s->s", false, false),
     ("__rate_hit", "firefly_crypto_rate_hit", "s,i,i->i", false, false),
-    ("__pg_error", "firefly_db_pg_error", "->s", false, false),
-    ("__pg_connect", "firefly_db_pg_connect", "s,i->i", false, false),
-    ("__pg_close", "firefly_db_pg_close", "i->v", false, false),
-    ("__pg_exec", "firefly_db_pg_exec", "i,s,L<i>,L<i>,L<s>->i", false, false),
-    ("__pg_script", "firefly_db_pg_script", "i,s->b", false, false),
-    ("__pg_query", "firefly_db_pg_query", "i,s,L<i>,L<i>,L<s>,L<s>->L<i>", false, false),
-    ("__pg_changes", "firefly_db_pg_changes", "->i", false, false),
-    ("__pg_acquire", "firefly_db_pg_acquire", "i->i", false, false),
-    ("__pg_release", "firefly_db_pg_release", "i->v", false, false),
-    ("__pg_tx_status", "firefly_db_pg_tx_status", "i->i", false, false),
-    ("__pg_stats", "firefly_db_pg_stats", "i->L<i>", false, false),
+    ("__sql_error", "firefly_sql_error", "->s", false, false),
+    ("__sql_connect", "firefly_sql_connect", "s,i->i", false, false),
+    ("__sql_close", "firefly_sql_close", "i->v", false, false),
+    ("__sql_exec", "firefly_sql_exec", "i,s,L<i>,L<i>,L<s>->i", false, false),
+    ("__sql_script", "firefly_sql_script", "i,s->b", false, false),
+    ("__sql_query", "firefly_sql_query", "i,s,L<i>,L<i>,L<s>,L<s>->L<i>", false, false),
+    ("__sql_changes", "firefly_sql_changes", "->i", false, false),
+    ("__sql_last_id", "firefly_sql_last_id", "->i", false, false),
+    ("__sql_acquire", "firefly_sql_acquire", "i->i", false, false),
+    ("__sql_release", "firefly_sql_release", "i->v", false, false),
+    ("__sql_tx_status", "firefly_sql_tx_status", "i->i", false, false),
+    ("__sql_stats", "firefly_sql_stats", "i->L<i>", false, false),
     // == section: gui ==
     ("__ui_run", "firefly_ui_run", "s,i,i,z->v", false, false),
     // component UI host protocol (std/app.ffx, docs/ui.md)
@@ -358,13 +421,22 @@ pub const TABLE: &[Entry] = &[
     ("__fetch_inflight", "firefly_fetch_inflight", "->i", false, false),
     // == section: language/tooling ==
     ("__panic_at", "firefly_panic", "s,i->v", false, false),
+    ("__test_mark", "firefly_test_mark", "s->v", false, false),
+    ("__trace_text", "firefly_trace_text", "->s", false, false),
+    ("__now_ns", "firefly_now_ns", "->i", false, false),
+    ("__keep", "firefly_keep", "A->v", false, false),
+    ("__cov_start", "firefly_cov_start", "i->v", false, false),
+    ("__cov_hit", "firefly_cov_hit", "i->v", false, false),
+    ("__cov_save", "firefly_cov_save", "->v", false, false),
+    ("__keep_exception", "firefly_keep_exception", "A->v", false, false),
+    ("__take_exception", "firefly_take_exception", "A->A", false, false),
     ("__panic_uncaught", "firefly_panic_uncaught", "s,i->v", false, false),
     ("__trace_throw", "firefly_trace_throw", "->v", false, false),
 ];
 
 pub(super) const HAND_CODED: &[&str] = &[
-    "print", "write", "len", "str", "repr", "fmt", "int", "float", "sqrt", "floor", "ceil", "abs", "min", "max", "sum",
-    "dot", "copy", "panic", "__is_null", "__arr_alloc",
+    "print", "write", "len", "str", "repr", "hash_of", "fmt", "int", "float", "sqrt", "floor", "ceil", "abs", "min", "max", "sum",
+    "dot", "copy", "panic", "__tz_data", "__is_null", "__arr_alloc", "__at", "__put", "__sort_fast", "__filled",
     "alloc", "load_int", "store_int", "load_byte", "store_byte", "load_float", "store_float", "addr_of",
     "load_i32", "store_i32", "load_f32", "store_f32", "load_ptr", "store_ptr", "from_cstr", "to_cstr", "c_alloc", "c_free",
 ];
@@ -627,7 +699,7 @@ impl Checker {
                 match (name, &t) {
                     ("copy", Ty::Array(_)) => mk(TK::Intr(Intr::Rt("firefly_arr_copy", false), vec![x]), t.clone(), line),
                     ("sum", Ty::Array(el)) => match self.shallow(el) {
-                        Ty::Int => mk(TK::Intr(Intr::Rt("firefly_sum_i", false), vec![x]), Ty::Int, line),
+                        Ty::Int => mk(TK::Intr(Intr::Rt("firefly_sum_i", true), vec![x]), Ty::Int, line),
                         Ty::Float => mk(TK::Intr(Intr::Rt("firefly_sum_f", false), vec![x]), Ty::Float, line),
                         _ => return err(a, c, "sum() needs an int[] or float[]"),
                     },
@@ -659,15 +731,52 @@ impl Checker {
                     }
                 }
             }
+            "hash_of" => {
+                arity(1)?;
+                let x = self.check_expr(&args[0].value, None)?;
+                mk(TK::Intr(Intr::HashOp, vec![x]), Ty::Int, line)
+            }
             "panic" => {
                 arity(1)?;
                 let m = self.check_to(&args[0].value, &Ty::Str)?;
                 mk(TK::Intr(Intr::Panic, vec![m]), Ty::Never, line)
             }
+            "__tz_data" => {
+                arity(0)?;
+                mk(TK::Str(include_str!("../std/timezones.txt").into()), Ty::Str, line)
+            }
             "__is_null" => {
                 arity(1)?;
                 let x = self.check_expr(&args[0].value, None)?;
                 mk(TK::Intr(Intr::IsNull, vec![x]), Ty::Bool, line)
+            }
+            // list access without a bounds check, for library code that has made sure of the index
+            "__at" | "__put" => {
+                arity(if name == "__at" { 2 } else { 3 })?;
+                let x = self.check_expr(&args[0].value, None)?;
+                let Ty::List(el) = self.shallow(&x.ty) else {
+                    return err(args[0].value.line, args[0].value.col, format!("{name}() needs a list"));
+                };
+                let i = self.check_to(&args[1].value, &Ty::Int)?;
+                let i = mk(TK::InBounds(Box::new(i)), Ty::Int, line);
+                if name == "__at" {
+                    mk(TK::Intr(Intr::ListGet, vec![x, i]), *el, line)
+                } else {
+                    let v = self.check_to(&args[2].value, &el)?;
+                    mk(TK::Intr(Intr::ListSet, vec![x, i, v]), Ty::Void, line)
+                }
+            }
+            // `__filled(xs, n)`: the first n elements have been written with `__put`
+            "__filled" => {
+                arity(2)?;
+                let x = self.check_expr(&args[0].value, None)?;
+                let n = self.check_to(&args[1].value, &Ty::Int)?;
+                mk(TK::Intr(Intr::Rt("firefly_list_filled", false), vec![x, n]), Ty::Void, line)
+            }
+            "__sort_fast" => {
+                arity(1)?;
+                let x = self.check_expr(&args[0].value, None)?;
+                mk(TK::Intr(Intr::ListSort, vec![x]), Ty::Bool, line)
             }
             "__arr_alloc" => {
                 arity(1)?;

@@ -40,16 +40,14 @@ impl Checker {
         Ok(super::units::erase_units(d))
     }
 
-    fn validate(&mut self, t: &Ty) -> Result<()> {
+    pub(super) fn validate(&mut self, t: &Ty) -> Result<()> {
         match t {
             Ty::Nullable(x) => {
                 self.validate(x)
             }
             Ty::Array(x) | Ty::List(x) => self.validate(x),
             Ty::Map(k, v) => {
-                if !matches!(**k, Ty::Int | Ty::Bool | Ty::Str) && !self.value_key_ok(k)? {
-                    return err(self.st.zline, 1, format!("map keys must be int, bool, string or a value class, not {}", k.display()));
-                }
+                self.check_map_key(k)?;
                 self.validate(v)
             }
             Ty::Tuple(ts) => {
@@ -273,6 +271,13 @@ impl Checker {
                 let a = args.pop().unwrap();
                 *e = if nullable { self.null_eq(a, b, neg, line)? } else { self.lower_eq(a, b, neg, line)? };
             }
+            TK::Intr(Intr::HashOp, mut args) => *e = self.lower_hash(args.pop().unwrap(), line)?,
+            TK::Intr(Intr::MapNew, _) => {
+                let Ty::Map(k, _) = &e.ty else { unreachable!("MapNew of {:?}", e.ty) };
+                let k = (**k).clone();
+                let args = if super::hash::plain_key(&k) || self.is_value_ty(&k) { vec![] } else { self.map_key_fns(&k, line)? };
+                e.kind = TK::Intr(Intr::MapNew, args);
+            }
             TK::Intr(Intr::Print { newline }, args) => {
                 let mut out = Vec::new();
                 for (i, a) in args.into_iter().enumerate() {
@@ -323,7 +328,7 @@ impl Checker {
         idx
     }
 
-    fn method_with_self(&mut self, ty: &Ty, name: &str, ret: Ty) -> Option<usize> {
+    pub(super) fn method_with_self(&mut self, ty: &Ty, name: &str, ret: Ty) -> Option<usize> {
         let (decl, vars) = self.find_method(ty, name)?;
         if self.fns[decl].item.params.first().map(|p| p.name.as_str()) != Some("self") {
             return None;
@@ -339,7 +344,12 @@ impl Checker {
         Some(self.instance(decl, targs))
     }
 
-    fn prelude_call(&mut self, name: &str, targs: Vec<Ty>, args: Vec<TExpr>, ret: Ty, line: u32) -> TExpr {
+    /// `bool equals(T other)` (or `eq`) of a data class.
+    pub(super) fn own_eq(&mut self, ty: &Ty) -> Option<usize> {
+        self.method_with_self(ty, "equals", Ty::Bool).or_else(|| self.method_with_self(ty, "eq", Ty::Bool))
+    }
+
+    pub(super) fn prelude_call(&mut self, name: &str, targs: Vec<Ty>, args: Vec<TExpr>, ret: Ty, line: u32) -> TExpr {
         let decl = *self.free_fns.get(name).unwrap_or_else(|| panic!("prelude function {name} missing"));
         let idx = self.instance(decl, targs);
         mk(TK::Call(FnRef::Done(idx), args), ret, line)
@@ -428,7 +438,7 @@ impl Checker {
                 }
             }
             _ => {
-                if let Some(idx) = self.method_with_self(&t, "eq", Ty::Bool) {
+                if let Some(idx) = self.own_eq(&t) {
                     mk(TK::Call(FnRef::Done(idx), vec![a, b]), Ty::Bool, line)
                 } else {
                     match &t {

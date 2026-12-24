@@ -50,7 +50,7 @@ List<int> squares = [0, 0, 0, 0, 0, 0, 0, 0]
 parallel_for(0, 8, i -> { squares[i] = i * i })
 print(squares)
 print(cpu_count() >= 1, now_ms() >= 0, thread_id())
-Channel<string> bounded = Channel::bounded(2)
+Channel<string> bounded = Channel.bounded(2)
 var w = go(() -> {
     for s in ["a", "b", "c", "d"] { bounded.send(s) }
     bounded.close()

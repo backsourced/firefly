@@ -2,7 +2,7 @@
 #   irm https://raw.githubusercontent.com/backsourced/firefly/main/packaging/install.ps1 | iex
 # Downloads the latest release, or uses the files next to this script in an unpacked download.
 # Installs into %USERPROFILE%\.firefly (FIREFLY_HOME) and adds its bin folder to the user PATH.
-# FIREFLY_REPO=owner/name and FIREFLY_VERSION=v0.9.1 are optional.
+# FIREFLY_REPO=owner/name and FIREFLY_VERSION=v1.0.0 are optional.
 & {
     $ErrorActionPreference = "Stop"
     $ProgressPreference = "SilentlyContinue" # the progress bar makes downloads many times slower

@@ -1,0 +1,122 @@
+// The pages and the JSON API.
+
+import store.*
+
+Server make_site(Store store, string secret) {
+    Server app = Server()
+    app.use_sessions(secret)
+    app.use_csrf()
+    app.use_rate_limit(300, 60000)
+    app.use_compression()
+
+    app.get("/", req -> {
+        string user = req.session.get("user")
+        return page(if user == "" { welcome(req) } else { overview(req, user, store.links_of(user)) })
+    })
+    app.post("/signup", req -> enter(store, req, true))
+    app.post("/login", req -> enter(store, req, false))
+    app.post("/logout", req -> { req.session.clear(); return back() })
+
+    app.post("/links", req -> {
+        string user = signed_in(req)
+        var form = req.form()
+        try { store.add(user, form.get_or("url", ""), form.get_or("code", "")) } catch (ValueError e) { return back(e.message) }
+        return back()
+    })
+    app.post("/links/:code/delete", req -> {
+        store.remove(signed_in(req), req.param("code"))
+        return back()
+    })
+
+    app.get("/api/links", req -> Response.json(store.links_of(signed_in(req)).to_json()))
+    app.post("/api/links", req -> {
+        string user = signed_in(req)
+        NewLink wanted = try from_json(req.body) ?? throw HttpError(400, "send \{\"url\": \"https://...\"}")
+        try {
+            return Response.json(store.add(user, wanted.url, wanted.code).to_json()).with_status(201)
+        } catch (ValueError e) { throw HttpError(422, e.message) }
+    })
+
+    app.get("/health", req -> Response.text("ok"))
+    app.get("/:code", req -> {
+        string url = store.follow(req.param("code")) ?? throw HttpError(404, "there is no such link")
+        return Response.redirect(url)
+    })
+    return app
+}
+
+data class NewLink { string url, string code = "" }
+
+string signed_in(Request req) throws {
+    string user = req.session.get("user")
+    if user == "" { throw HttpError(401, "log in first") }
+    return user
+}
+
+Response enter(Store store, Request req, bool is_new) throws {
+    var form = req.form()
+    string name = form.get_or("name", "")
+    string password = form.get_or("password", "")
+    if is_new {
+        try { store.sign_up(name, password) } catch (ValueError e) { return back(e.message) }
+    } else if !store.may_enter(name, password) {
+        return back("wrong name or password")
+    }
+    req.session.clear()
+    req.session.set("user", name)
+    return back()
+}
+
+Response back(string problem = "") {
+    return Response.redirect(if problem == "" { "/" } else { "/?problem=" + url_encode(problem) }).with_status(303)
+}
+
+// ---------------------------------------------------------------- pages
+
+const string STYLE = r#"
+body { font: 1rem/1.5 system-ui, sans-serif; max-width: 44rem; margin: 2rem auto; padding: 0 1rem; color: #222 }
+form { display: flex; gap: .5rem; flex-wrap: wrap; margin: 1rem 0 }
+input { flex: 1; min-width: 10rem; padding: .5rem; font: inherit }
+button { padding: .5rem 1rem; font: inherit }
+td { padding: .3rem .8rem .3rem 0; word-break: break-word }
+.problem { color: #a00 }
+"#
+
+Response page(Html content) {
+    return Response.html(Html.document("Links", Html.fragment().add(Html.el("style").add_raw(STYLE)).add(content)).render())
+}
+
+Html form(Request req, string action, List<Html> fields, string button) {
+    return Html.el("form").attr("method", "post").attr("action", action).add_raw(csrf_field(req)).add_all(fields).add(Html.el("button").text(button))
+}
+
+Html field(string name, string label, string type = "text") {
+    return Html.el("input").attr("name", name).attr("type", type).attr("placeholder", label).attr("aria-label", label)
+}
+
+Html heading(Request req) {
+    Html h = Html.fragment().add(Html.el("h1").text("Links"))
+    string problem = req.query_param("problem")
+    return if problem == "" { h } else { h.add(Html.el("p").cls("problem").attr("role", "alert").text(problem)) }
+}
+
+Html welcome(Request req) {
+    List<Html> fields = [field("name", "Name"), field("password", "Password", "password")]
+    return heading(req).add(form(req, "/login", fields, "Log in")).add(form(req, "/signup", fields, "New account"))
+}
+
+Html overview(Request req, string user, List<Link> links) {
+    Html table = Html.el("table")
+    for l in links {
+        table.add(Html.el("tr")
+            .add(Html.el("td").add(Html.el("a").attr("href", "/" + l.code).text("/" + l.code)))
+            .add(Html.el("td").text(l.url))
+            .add(Html.el("td").text(if l.clicks == 1 { "1 click" } else { "{l.clicks} clicks" }))
+            .add(Html.el("td").add(form(req, "/links/{l.code}/delete", [], "Delete"))))
+    }
+    return heading(req)
+        .add(Html.el("p").text("Hello, {user}."))
+        .add(form(req, "/links", [field("url", "https://a.very.long/address", "url"), field("code", "Short name (or leave empty)")], "Shorten"))
+        .add(table)
+        .add(form(req, "/logout", [], "Log out"))
+}

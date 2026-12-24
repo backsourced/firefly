@@ -2,21 +2,21 @@
 # Formula/firefly.rb), set the release URLs and sha256 values printed by the CI release job,
 # then: brew install backsourced/firefly/firefly
 class Firefly < Formula
-  desc "Fast object-oriented language for games, websites and applications"
+  desc "Fast object-oriented general-purpose language"
   homepage "https://github.com/backsourced/firefly"
-  version "0.9.1"
+  version "1.0.0"
 
   on_macos do
     if Hardware::CPU.arm?
-      url "https://github.com/backsourced/firefly/releases/download/v0.9.1/firefly-macos-arm64.tar.gz"
+      url "https://github.com/backsourced/firefly/releases/download/v1.0.0/firefly-macos-arm64.tar.gz"
       sha256 "REPLACE_WITH_SHA256"
     else
-      url "https://github.com/backsourced/firefly/releases/download/v0.9.1/firefly-macos-x64.tar.gz"
+      url "https://github.com/backsourced/firefly/releases/download/v1.0.0/firefly-macos-x64.tar.gz"
       sha256 "REPLACE_WITH_SHA256"
     end
   end
   on_linux do
-    url "https://github.com/backsourced/firefly/releases/download/v0.9.1/firefly-linux-x64.tar.gz"
+    url "https://github.com/backsourced/firefly/releases/download/v1.0.0/firefly-linux-x64.tar.gz"
     sha256 "REPLACE_WITH_SHA256"
   end
 

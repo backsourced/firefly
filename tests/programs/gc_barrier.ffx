@@ -42,7 +42,7 @@ List<Item> mine = List<Item>()
 for i in 0..200 { mine.push(Item(6 * N + i)) }
 
 gc_set_pause_target_ms(0.01) // 10 µs slices: marking stays active across many stores
-seed(7)
+random_seed(7)
 
 int work(int k, int rounds) {
     int lo = k * band

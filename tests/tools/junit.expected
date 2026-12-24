@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="tests/asserts.ffx" tests="6" failures="4" skipped="0">
+    <testcase classname="tests/asserts.ffx" name="ok"/>
+    <testcase classname="tests/asserts.ffx" name="void"/>
+    <testcase classname="tests/asserts.ffx" name="none">
+      <failure message="assertion failed: nothing was thrown">assertion failed: nothing was thrown
+        at tests/asserts.ffx:23
+          23 | test &quot;none&quot; { assert_throws(() -&gt; 1 + 1) }
+</failure>
+    </testcase>
+    <testcase classname="tests/asserts.ffx" name="fail1">
+      <failure message="assertion failed: left = D { a: 1, b: &quot;x&quot; }, right = D { a: 2, b: &quot;x&quot; }">assertion failed: left = D { a: 1, b: &quot;x&quot; }, right = D { a: 2, b: &quot;x&quot; }
+        at tests/asserts.ffx:24
+          24 | test &quot;fail1&quot; { D d = D(1, &quot;x&quot;) assert(d == D(2, &quot;x&quot;)) }
+</failure>
+    </testcase>
+    <testcase classname="tests/asserts.ffx" name="fail2">
+      <failure message="assertion failed: left = 5, right = null">assertion failed: left = 5, right = null
+        at tests/asserts.ffx:25
+          25 | test &quot;fail2&quot; { int? n = 5 assert(n == null) }
+</failure>
+    </testcase>
+    <testcase classname="tests/asserts.ffx" name="fail3">
+      <failure message="assertion failed">assertion failed
+        at tests/asserts.ffx:26
+          26 | test &quot;fail3&quot; { assert(1 &lt; 2 &amp;&amp; 3 &gt; 4) }
+</failure>
+    </testcase>
+  </testsuite>
+  <testsuite name="tests/cart.ffx" tests="10" failures="4" skipped="1">
+    <testcase classname="tests/cart.ffx" name="adds up"/>
+    <testcase classname="tests/cart.ffx" name="starts empty"/>
+    <testcase classname="tests/cart.ffx" name="refuses negative prices"/>
+    <testcase classname="tests/cart.ffx" name="fails: compare">
+      <failure message="assertion failed: left = 2, right = 7">assertion failed: left = 2, right = 7
+        at tests/cart.ffx:20
+          20 | assert(cart.total() + 1 == 7)
+</failure>
+    </testcase>
+    <testcase classname="tests/cart.ffx" name="fails: throws">
+      <failure message="ValueError: a price can't be negative">ValueError: a price can't be negative
+        at cart.Cart.add(int) (src/cart.ffx:5)
+          5 | throw ValueError(&quot;a price can't be negative&quot;)
+        at tests/cart.ffx:22
+          22 | test &quot;fails: throws&quot; { cart.add(-5) }
+</failure>
+    </testcase>
+    <testcase classname="tests/cart.ffx" name="fails: exits">
+      <failure message="the program ended in the middle of the test (exit code 3)">the program ended in the middle of the test (exit code 3)
+</failure>
+    </testcase>
+    <testcase classname="tests/cart.ffx" name="fails: too slow">
+      <failure message="took longer than 2 seconds (`--timeout` changes this limit)">took longer than 2 seconds (`--timeout` changes this limit)
+</failure>
+    </testcase>
+    <testcase classname="tests/cart.ffx" name="later">
+      <skipped message="needs a &quot;network&quot;"/>
+    </testcase>
+    <testcase classname="tests/cart.ffx" name="near"/>
+    <testcase classname="tests/cart.ffx" name="test_old_style"/>
+  </testsuite>
+  <testsuite name="tests/whole.ffx" tests="1" failures="1" skipped="0">
+    <testcase classname="tests/whole.ffx" name="whole">
+      <failure message="the output differs from tests/whole.expected in line 2">the output differs from tests/whole.expected in line 2
+  expected: c
+  printed:  b
+</failure>
+    </testcase>
+  </testsuite>
+  <testsuite name="src/main.ffx" tests="1" failures="0" skipped="0">
+    <testcase classname="src/main.ffx" name="twice"/>
+  </testsuite>
+</testsuites>
+exit 0

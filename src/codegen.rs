@@ -95,6 +95,8 @@ struct Shared {
     sp_stub: Option<FuncId>,
     /// GC write-barrier flag (`firefly_gc_marking`): its address (JIT) or an imported symbol
     wb_flag: (usize, Option<DataId>),
+    /// `firefly_multi`, nonzero once a second thread has started
+    multi_flag: (usize, Option<DataId>),
     /// register-preserving barrier slow path (x86-64), else `firefly_gc_wb` is called
     wb_stub: Option<FuncId>,
     /// object files: the stack-trace table the entry point registers (see `define_trace_table`)
@@ -118,7 +120,11 @@ fn compile_all_repl<M: Module>(module: &mut M, prog: &Program, table: &[RtFn], j
         Some(_) => (firefly_rt::gc::marking_flag_addr(), None),
         None => (0, Some(module.declare_data("firefly_gc_marking", Linkage::Import, true, false).map_err(|e| e.to_string())?)),
     };
-    let mut sh = Shared { rt: HashMap::new(), fids: Vec::new(), strs: HashMap::new(), classes: HashMap::new(), globals: Vec::new(), devirt: prog.slot_single.clone(), externs: Vec::new(), sp_flag, sp_stub: None, wb_flag, wb_stub: None, trace_tab: None, roots_from: repl.unwrap_or(0) };
+    let multi_flag = match jit_flag {
+        Some(_) => (firefly_rt::thread::multi_flag_addr(), None),
+        None => (0, Some(module.declare_data("firefly_multi", Linkage::Import, true, false).map_err(|e| e.to_string())?)),
+    };
+    let mut sh = Shared { rt: HashMap::new(), fids: Vec::new(), strs: HashMap::new(), classes: HashMap::new(), globals: Vec::new(), devirt: prog.slot_single.clone(), externs: Vec::new(), sp_flag, sp_stub: None, wb_flag, multi_flag, wb_stub: None, trace_tab: None, roots_from: repl.unwrap_or(0) };
     TRACE_LINES.with(|t| t.borrow_mut().clear());
     if jit_flag.is_none() && crate::debuginfo::trace_on() {
         sh.trace_tab = Some(module.declare_data("firefly_trace_tab", Linkage::Local, false, false).map_err(|e| e.to_string())?);
@@ -612,17 +618,8 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
         if std::env::var_os("FIREFLY_NO_POLL").is_some_and(|v| v == "1") {
             return; // measuring the cost of polls only (see cgen.rs)
         }
-        let a = match self.sh.sp_flag {
-            (_, Some(id)) => {
-                let gv = self.module.declare_data_in_func(id, self.b.func);
-                // the flag lives in the runtime library linked into the same executable
-                if let cranelift_codegen::ir::GlobalValueData::Symbol { colocated, .. } = &mut self.b.func.global_values[gv] {
-                    *colocated = true;
-                }
-                self.b.ins().symbol_value(types::I64, gv)
-            }
-            (addr, None) => self.iconst(addr as i64),
-        };
+        let flag = self.sh.sp_flag;
+        let a = self.flag_addr(flag);
         let f = self.b.ins().atomic_load(types::I64, TRUSTED, a);
         let slow = self.b.create_block();
         let cont = self.b.create_block();
@@ -649,16 +646,8 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
         if std::env::var_os("FIREFLY_NO_WB").is_some_and(|v| v == "1") {
             return; // measuring the cost of barriers only: incremental collection is then unsafe
         }
-        let a = match self.sh.wb_flag {
-            (_, Some(id)) => {
-                let gv = self.module.declare_data_in_func(id, self.b.func);
-                if let cranelift_codegen::ir::GlobalValueData::Symbol { colocated, .. } = &mut self.b.func.global_values[gv] {
-                    *colocated = true;
-                }
-                self.b.ins().symbol_value(types::I64, gv)
-            }
-            (addr, None) => self.iconst(addr as i64),
-        };
+        let flag = self.sh.wb_flag;
+        let a = self.flag_addr(flag);
         let f = self.b.ins().atomic_load(types::I64, TRUSTED, a);
         let slow = self.b.create_block();
         let cont = self.b.create_block();
@@ -674,6 +663,45 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
                 self.call_rt("firefly_gc_wb", &[slot]);
             }
         }
+        self.b.ins().jump(cont, &[]);
+        self.b.switch_to_block(cont);
+    }
+
+    /// The address of a flag of the runtime.
+    fn flag_addr(&mut self, flag: (usize, Option<DataId>)) -> Value {
+        let (addr, Some(id)) = flag else { return self.iconst(flag.0 as i64) };
+        debug_assert_eq!(addr, 0);
+        let gv = self.module.declare_data_in_func(id, self.b.func);
+        // the flag lives in the runtime library linked into the same executable
+        if let cranelift_codegen::ir::GlobalValueData::Symbol { colocated, .. } = &mut self.b.func.global_values[gv] {
+            *colocated = true;
+        }
+        self.b.ins().symbol_value(types::I64, gv)
+    }
+
+    /// `list.push(v)`: in place while there is room and one thread, else in the runtime.
+    fn list_push(&mut self, l: Value, v: Value) {
+        let n = self.b.ins().load(types::I64, TRUSTED, l, 0);
+        let cap = self.b.ins().load(types::I64, TRUSTED, l, 8);
+        let flag = self.sh.multi_flag;
+        let a = self.flag_addr(flag);
+        let multi = self.b.ins().atomic_load(types::I64, TRUSTED, a);
+        let full = self.b.ins().icmp(IntCC::SignedGreaterThanOrEqual, n, cap);
+        let full = self.b.ins().uextend(types::I64, full);
+        let slow_way = self.b.ins().bor(full, multi);
+        let (slow, fast, cont) = (self.b.create_block(), self.b.create_block(), self.b.create_block());
+        self.b.ins().brif(slow_way, slow, &[], fast, &[]);
+        self.b.set_cold_block(slow);
+        self.b.switch_to_block(slow);
+        self.call_rt("firefly_list_push", &[l, v]);
+        self.b.ins().jump(cont, &[]);
+        self.b.switch_to_block(fast);
+        let d = self.b.ins().load(types::I64, TRUSTED, l, 16);
+        let off = self.b.ins().ishl_imm_s(n, 3);
+        let slot = self.b.ins().iadd(d, off);
+        self.b.ins().store(TRUSTED, v, slot, 0);
+        let n1 = self.b.ins().iadd_imm_s(n, 1);
+        self.b.ins().store(TRUSTED, n1, l, 0);
         self.b.ins().jump(cont, &[]);
         self.b.switch_to_block(cont);
     }
@@ -724,6 +752,12 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
         self.call_rt(name, args);
         self.b.ins().trap(TrapCode::unwrap_user(1));
         self.b.switch_to_block(cont);
+    }
+
+    fn fail_overflow(&mut self, bad: Value, a: Value, b: Value, code: i64, line: u32) {
+        let c = self.iconst(code);
+        let l = self.iconst(line as i64);
+        self.fail_if(bad, "firefly_panic_overflow", &[a, b, c, l]);
     }
 
     fn str_lit(&mut self, s: &str) -> Value {
@@ -887,11 +921,42 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
     fn binop(&mut self, op: BinOp, ty: &Ty, a: Value, b: Value, line: u32) -> Value {
         use BinOp::*;
         match ty {
-            Ty::Char | Ty::Sized(_) if ty.is_unsigned() => {
+            Ty::Sized(k) if matches!(op, Add | Sub | Mul) || (op == Div && k.signed()) => {
+                let code = crate::cgen::overflow_code(op, *k);
+                if k.bits() == 64 {
+                    if k.signed() {
+                        return self.binop(op, &Ty::Int, a, b, line);
+                    }
+                    let (r, bad) = match op {
+                        Add => {
+                            let r = self.b.ins().iadd(a, b);
+                            (r, self.b.ins().icmp(IntCC::UnsignedLessThan, r, a))
+                        }
+                        Sub => (self.b.ins().isub(a, b), self.b.ins().icmp(IntCC::UnsignedLessThan, a, b)),
+                        _ => {
+                            let hi = self.b.ins().umulhi(a, b);
+                            (self.b.ins().imul(a, b), self.b.ins().icmp_imm_s(IntCC::NotEqual, hi, 0))
+                        }
+                    };
+                    self.fail_overflow(bad, a, b, code, line);
+                    return r;
+                }
                 let r = match op {
                     Add => self.b.ins().iadd(a, b),
                     Sub => self.b.ins().isub(a, b),
                     Mul => self.b.ins().imul(a, b),
+                    _ => self.binop(Div, &Ty::Int, a, b, line),
+                };
+                let w = self.wrap_to(ty, r);
+                let bad = self.b.ins().icmp(IntCC::NotEqual, r, w);
+                self.fail_overflow(bad, a, b, code, line);
+                w
+            }
+            Ty::Char | Ty::Sized(_) if ty.is_unsigned() => {
+                let r = match op {
+                    Add | AddW => self.b.ins().iadd(a, b),
+                    Sub | SubW => self.b.ins().isub(a, b),
+                    Mul | MulW => self.b.ins().imul(a, b),
                     Div | Rem => {
                         let zero = self.b.ins().icmp_imm_s(IntCC::Equal, b, 0);
                         let l = self.iconst(line as i64);
@@ -945,9 +1010,9 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
                 // signed sized ints: compute in 64 bits (no overflow possible for add/sub/mul of
                 // narrow values except via Shl), then wrap
                 let r = match op {
-                    Add => self.b.ins().iadd(a, b),
-                    Sub => self.b.ins().isub(a, b),
-                    Mul => self.b.ins().imul(a, b),
+                    Add | AddW => self.b.ins().iadd(a, b),
+                    Sub | SubW => self.b.ins().isub(a, b),
+                    Mul | MulW => self.b.ins().imul(a, b),
                     Div | Rem => {
                         let zero = self.b.ins().icmp_imm_s(IntCC::Equal, b, 0);
                         let l = self.iconst(line as i64);
@@ -980,9 +1045,24 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
                 self.wrap_to(ty, r)
             }
             Ty::Int => match op {
-                Add => self.b.ins().iadd(a, b),
-                Sub => self.b.ins().isub(a, b),
-                Mul => self.b.ins().imul(a, b),
+                AddW => self.b.ins().iadd(a, b),
+                SubW => self.b.ins().isub(a, b),
+                MulW => self.b.ins().imul(a, b),
+                Add => {
+                    let (r, bad) = self.b.ins().sadd_overflow(a, b);
+                    self.fail_overflow(bad, a, b, 0, line);
+                    r
+                }
+                Sub => {
+                    let (r, bad) = self.b.ins().ssub_overflow(a, b);
+                    self.fail_overflow(bad, a, b, 1, line);
+                    r
+                }
+                Mul => {
+                    let (r, bad) = self.b.ins().smul_overflow(a, b);
+                    self.fail_overflow(bad, a, b, 2, line);
+                    r
+                }
                 Div | Rem => {
                     let zero = self.b.ins().icmp_imm_s(IntCC::Equal, b, 0);
                     let l = self.iconst(line as i64);
@@ -997,6 +1077,9 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
                         self.b.ins().select(neg1, z, r)
                     } else {
                         let q = self.b.ins().sdiv(a, safe);
+                        let least = self.b.ins().icmp_imm_s(IntCC::Equal, a, i64::MIN);
+                        let bad = self.b.ins().band(neg1, least);
+                        self.fail_overflow(bad, a, b, 3, line);
                         let n = self.b.ins().ineg(a);
                         self.b.ins().select(neg1, n, q)
                     }
@@ -1022,7 +1105,7 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
                 Div => self.b.ins().fdiv(a, b),
                 Rem => self.call_rt("firefly_fmod", &[a, b]).unwrap(),
                 Pow => self.call_rt("firefly_pow", &[a, b]).unwrap(),
-                BitAnd | BitOr | BitXor | Shl | Shr => unreachable!(),
+                AddW | SubW | MulW | BitAnd | BitOr | BitXor | Shl | Shr => unreachable!(),
                 Lt => self.b.ins().fcmp(FloatCC::LessThan, a, b),
                 Le => self.b.ins().fcmp(FloatCC::LessThanOrEqual, a, b),
                 Gt => self.b.ins().fcmp(FloatCC::GreaterThan, a, b),
@@ -1329,8 +1412,8 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
                 Some(if a.ty.is_floatlike() {
                     self.b.ins().fneg(v)
                 } else {
-                    let n = self.b.ins().ineg(v);
-                    self.wrap_to(&a.ty, n)
+                    let zero = self.iconst(0);
+                    self.binop(BinOp::Sub, &a.ty, zero, v, line)
                 })
             }
             TK::Not(a) => {
@@ -1659,6 +1742,10 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
                 if *with_line {
                     vals.push(self.iconst(line as i64));
                 }
+                if *name == "firefly_list_push" {
+                    self.list_push(vals[0], vals[1]);
+                    return None;
+                }
                 let r = self.call_rt(name, &vals)?;
                 Some(self.rt_ret(r, ret?, &e.ty))
             }
@@ -1737,6 +1824,11 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
                     Ty::Map(k, v) => ((**k).clone(), (**v).clone()),
                     t => unreachable!("MapNew of {t:?}"),
                 };
+                if !args.is_empty() {
+                    let (h, eq) = (self.val(&args[0]), self.val(&args[1]));
+                    let vp = self.iconst(is_ptr(&v) as i64);
+                    return self.call_rt("firefly_map_new_by", &[h, eq, vp]);
+                }
                 let kind = self.iconst(self.vl.map_kind(&k));
                 let kp = self.iconst(is_ptr(&k) as i64);
                 let vp = self.iconst(is_ptr(&v) as i64);
@@ -1746,7 +1838,18 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
                 let env = self.val(&args[0]);
                 Some(self.load_slot(&e.ty, env, 8 * (1 + *k as i32)))
             }
-            Intr::TryMark => unreachable!("removed by faults::outline"),
+            Intr::TryMark | Intr::Yield => unreachable!("removed by faults::outline and generators::lower"),
+            Intr::ListSort => {
+                let l = self.val(&args[0]);
+                match crate::hir::sort_kind(&args[0].ty) {
+                    Some(k) => {
+                        let k = self.iconst(k);
+                        let r = self.call_rt("firefly_list_sort", &[l, k])?;
+                        Some(self.b.ins().icmp_imm_s(IntCC::NotEqual, r, 0))
+                    }
+                    None => Some(self.b.ins().iconst(types::I8, 0)),
+                }
+            }
             Intr::IsNull => {
                 let v = self.val(&args[0]);
                 Some(self.b.ins().icmp_imm_s(IntCC::Equal, v, 0))
@@ -1759,7 +1862,7 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
                 self.term = true;
                 None
             }
-            Intr::ToStr(_) | Intr::EqOp(_) => unreachable!("lowered by the checker"),
+            Intr::ToStr(_) | Intr::EqOp(_) | Intr::HashOp => unreachable!("lowered by the checker"),
         }
     }
 }

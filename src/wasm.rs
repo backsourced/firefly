@@ -110,17 +110,21 @@ pub fn implemented() -> HashSet<String> {
 
 fn unsupported_reason(name: &str) -> String {
     let f = name.trim_start_matches("firefly_");
-    let threads = ["thread_", "cond_", "mutex_", "atomic_", "sync_", "condvar_", "safepoint", "chan"];
+    let threads = ["thread_", "cond_", "mutex_", "atomic_", "sync_", "condvar_", "safepoint", "chan", "task_", "in_task"];
     if threads.iter().any(|p| f.starts_with(p)) {
-        "threads are not available on the wasm target yet (go, async/await, Channel, Mutex, Atomic and parallel_for use them)".into()
+        "threads are not available on the wasm target yet (go, async/await, spawn_light, Channel, Mutex, Atomic and parallel_for use them)".into()
     } else if f.starts_with("ui_") || name.starts_with("__ui_") {
         "this UI builtin is not available on the wasm target".into()
     } else if f.starts_with("http") || f.starts_with("net_") {
         "networking (sockets, the HTTP server and client) is not available on the wasm target".into()
+    } else if f.starts_with("file_") || f.starts_with("fs_") {
+        "files and folders are not available on the wasm target (use web_storage, or load over HTTP)".into()
+    } else if f.starts_with("proc_") {
+        "a web page can't start other programs".into()
     } else if f.starts_with("re_") || matches!(f, "gzip" | "gunzip" | "deflate" | "inflate") {
         "regular expressions and gzip/deflate are not available on the wasm target yet".to_string()
-    } else if f.starts_with("db_pg_") {
-        "PostgreSQL is not available on the wasm target (talk to a server that uses it)".into()
+    } else if f.starts_with("sql_") {
+        "databases are not available on the wasm target (talk to a server that uses them)".into()
     } else if f.starts_with("crypto_") {
         "the crypto/auth helpers (hashing, passwords, random tokens) are not available on the wasm target".into()
     } else if f.starts_with("db_") {
@@ -170,10 +174,10 @@ fn is_ptr(t: &Ty) -> bool {
 
 /// Runtime functions whose `i64` result is never a heap pointer.
 const RT_NUMERIC: &[&str] = &[
-    "firefly_str_len", "firefly_str_byte_len", "firefly_str_byte_at", "firefly_str_starts_with", "firefly_str_ends_with", "firefly_str_eq", "firefly_str_cmp", "firefly_str_find", "firefly_str_code", "firefly_str_is_int",
-    "firefly_str_to_int", "firefly_str_is_float", "firefly_map_len", "firefly_map_has", "firefly_map_remove",
+    "firefly_str_len", "firefly_str_byte_len", "firefly_str_byte_at", "firefly_str_starts_with", "firefly_str_ends_with", "firefly_str_eq", "firefly_str_cmp", "firefly_str_find", "firefly_str_byte_find", "firefly_str_code", "firefly_str_is_int",
+    "firefly_str_to_int", "firefly_str_is_float", "firefly_map_len", "firefly_map_has", "firefly_map_find", "firefly_map_remove",
     "firefly_is_instance", "firefly_ipow", "firefly_heap_bytes", "firefly_args_count", "firefly_now_ms",
-    "firefly_unix_time_ms", "firefly_cpu_count", "firefly_thread_current", "firefly_write_file", "firefly_file_exists",
+    "firefly_unix_time_ms", "firefly_cpu_count", "firefly_stop_requested", "firefly_thread_current", "firefly_write_file", "firefly_file_exists",
     "firefly_sum_i", "firefly_dot_i", "firefly_load8",
 ];
 /// Raw-memory builtins: a function using them may keep pointers in `int` variables.
@@ -267,8 +271,8 @@ const NO_GC: &[&str] = &[
     "LDI", "LDF", "LDB", "STI", "STF", "ff_chk", "ff_r32", "ff_f_of_bits", "ff_bits_of_f", "ff_div", "ff_rem", "ff_udiv",
     "ff_urem", "ff_f2i", "ff_f2u", "ff_smin", "ff_smax", "ff_umin", "ff_umax", "ff_clamp", "ff_iabs", "ff_fmin", "ff_fmax",
     "INT64_C", "UNLIKELY", "FF_POLL", "FF_WB", "fmod", "pow", "sqrt", "floor", "ceil", "firefly_str_len", "firefly_str_byte_len", "firefly_str_byte_at", "firefly_str_starts_with", "firefly_str_ends_with", "firefly_str_eq", "firefly_str_cmp",
-    "firefly_str_find", "firefly_str_code", "firefly_str_is_int", "firefly_str_to_int", "firefly_str_is_float",
-    "firefly_str_to_float", "firefly_map_len", "firefly_map_has", "firefly_map_get", "firefly_map_remove",
+    "firefly_str_find", "firefly_str_byte_find", "firefly_str_code", "firefly_str_is_int", "firefly_str_to_int", "firefly_str_is_float",
+    "firefly_str_to_float", "firefly_map_len", "firefly_map_has", "firefly_map_get", "firefly_map_find", "firefly_map_at", "firefly_map_remove",
     "firefly_list_pop", "firefly_list_remove", "firefly_list_clear", "firefly_is_instance", "firefly_class_cast",
     "firefly_sum_i", "firefly_sum_f", "firefly_dot_i", "firefly_dot_f", "firefly_ipow", "firefly_gc_add_root",
     "firefly_heap_bytes", "firefly_now_ms", "firefly_unix_time_ms", "firefly_clock", "firefly_rand", "firefly_seed",

@@ -1,12 +1,12 @@
 import shared.model.*
 
-void test_todo_round_trip() {
+test "a todo survives JSON" {
     Todo t = Todo(7, "milk \"2%\"", true)
-    assert(Todo::from_json(to_json(t)).unwrap() == t, "Todo survives JSON")
+    assert(Todo.from_json(to_json(t)) == t)
 }
 
-void test_patch_partial() {
-    TodoPatch p = TodoPatch::from_json("\{\"done\": true\}").unwrap()
-    assert(p.title == None, "missing title is None")
-    assert(p.done == Some(true), "done is set")
+test "a patch may leave fields out" {
+    TodoPatch p = TodoPatch.from_json("\{\"done\": true\}")
+    assert(p.title == None)
+    assert(p.done == Some(true))
 }

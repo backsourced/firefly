@@ -73,12 +73,23 @@ pub mod audio;
 pub mod assets;
 pub mod sys;
 pub mod text;
+pub mod task;
 pub mod thread;
 pub mod json;
 pub mod recover;
+pub mod sampler;
+pub mod testing;
 pub mod trace;
 pub(crate) mod fault;
 pub mod prof;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod wait;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod sock;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod files;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod process;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod net;
 #[cfg(not(target_arch = "wasm32"))]
@@ -97,6 +108,7 @@ pub fn table() -> Vec<RtFn> {
     v.extend(coll::table_coll());
     v.extend(sys::table_sys());
     v.extend(thread::table_thread());
+    v.extend(task::table_task());
     v.extend(prof::table_prof());
     // == more runtime tables (one line each) ==
     v.extend(gui::table_gui());
@@ -113,9 +125,16 @@ pub fn table() -> Vec<RtFn> {
     v.extend(json::table_json());
     v.extend(recover::table_recover());
     v.extend(trace::table_trace());
+    v.extend(testing::table_testing());
     v.extend(ffi::table_ffi());
     #[cfg(not(target_arch = "wasm32"))]
     v.extend(net::table_net());
+    #[cfg(not(target_arch = "wasm32"))]
+    v.extend(sock::table_sock());
+    #[cfg(not(target_arch = "wasm32"))]
+    v.extend(files::table_files());
+    #[cfg(not(target_arch = "wasm32"))]
+    v.extend(process::table_process());
     #[cfg(not(target_arch = "wasm32"))]
     v.extend(db::table_db());
     #[cfg(not(target_arch = "wasm32"))]
@@ -161,19 +180,19 @@ macro_rules! ff_call_c {
 pub(crate) use ff_call_c;
 
 /// A C function's name in assembly: macOS puts an underscore in front.
-#[cfg(all(target_arch = "x86_64", target_os = "macos"))]
+#[cfg(target_os = "macos")]
 macro_rules! ff_c_name {
     ($n:literal) => {
         concat!("_", $n)
     };
 }
-#[cfg(all(target_arch = "x86_64", not(target_os = "macos")))]
+#[cfg(not(target_os = "macos"))]
 macro_rules! ff_c_name {
     ($n:literal) => {
         $n
     };
 }
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 pub(crate) use ff_c_name;
 
 /// Stack size of the main program thread.

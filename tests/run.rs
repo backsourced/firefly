@@ -167,22 +167,44 @@ fn debugger_maps_to_firefly_sources() {
 /// Every ```firefly block of the language definition runs, and prints what it says after
 /// `// prints:`.
 #[test]
-fn language_definition_examples() {
-    let doc = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/language.md")).unwrap();
+fn examples_of_the_documentation() {
+    let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs");
     let tmp = std::env::temp_dir().join(format!("firefly-doc-test-{}", std::process::id()));
     fs::create_dir_all(&tmp).unwrap();
-    let mut n = 0;
-    for block in doc.split("\n```firefly\n").skip(1) {
-        let code = &block[..block.find("\n```").expect("closed code block")];
-        let (_, want) = code.split_once("// prints:\n").unwrap_or_else(|| panic!("an example without `// prints:`:\n{code}"));
-        let want: String = want.lines().map(|l| l.trim_start_matches("//").strip_prefix(' ').unwrap_or("").to_string() + "\n").collect();
-        let file = tmp.join(format!("example{n}.ffx"));
-        fs::write(&file, code).unwrap();
-        let out = firefly(&file);
-        assert!(out.status.success(), "{code}\nfailed: {}", String::from_utf8_lossy(&out.stderr));
-        assert_eq!(String::from_utf8_lossy(&out.stdout), want, "output of:\n{code}");
-        n += 1;
+    let mut jobs = Vec::new();
+    let readme = Path::new(env!("CARGO_MANIFEST_DIR")).join("README.md");
+    for path in fs::read_dir(docs).unwrap().map(|e| e.unwrap().path()).chain([readme]) {
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if !name.ends_with(".md") {
+            continue;
+        }
+        let doc = fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
+        for block in doc.split("\n```firefly\n").skip(1) {
+            let code = &block[..block.find("\n```").expect("closed code block")];
+            let Some((_, want)) = code.split_once("// prints:\n") else {
+                // the definition of the language shows nothing that isn't tried
+                assert!(name != "language.md", "an example without `// prints:`:\n{code}");
+                continue;
+            };
+            let want: String = want.lines().map(|l| l.trim_start_matches("//").strip_prefix(' ').unwrap_or("").to_string() + "\n").collect();
+            let file = tmp.join(format!("{}{}.ffx", name.trim_end_matches(".md").replace('-', "_"), jobs.len()));
+            fs::write(&file, code).unwrap();
+            jobs.push((name.clone(), file, code.to_string(), want));
+        }
     }
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|s| {
+        for _ in 0..4 {
+            s.spawn(|| {
+                while let Some((name, file, code, want)) = jobs.get(next.fetch_add(1, std::sync::atomic::Ordering::SeqCst)) {
+                    let out = firefly(file);
+                    assert!(out.status.success(), "{name}:\n{code}\nfailed: {}", String::from_utf8_lossy(&out.stderr));
+                    assert_eq!(String::from_utf8_lossy(&out.stdout), *want, "{name}: output of:\n{code}");
+                }
+            });
+        }
+    });
+    let n = jobs.len();
     let _ = fs::remove_dir_all(&tmp);
-    assert!(n >= 10, "expected at least 10 examples, found {n}");
+    assert!(n >= 40, "expected at least 40 examples, found {n}");
 }

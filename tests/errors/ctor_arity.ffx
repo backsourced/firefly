@@ -4,4 +4,4 @@ class P {
     P() { this.a = 0 }
     P(int a) { this.a = a }
 }
-P p = new P(1, 2, 3)
+P p = P(1, 2, 3)

@@ -264,6 +264,9 @@ fn depth_delta(t: &Tok) -> i32 {
 
 /// Collect definitions (removing them) and expand every call.
 pub fn expand(toks: Vec<Token>) -> Result<Vec<Token>> {
+    if !toks.iter().any(|t| matches!(&t.tok, Tok::Ident(w) if w == "macro")) {
+        return Ok(toks);
+    }
     let mut macros: HashMap<String, Macro> = HashMap::new();
     let mut rest: Vec<Token> = Vec::new();
     let mut i = 0;
@@ -310,6 +313,10 @@ pub fn expand(toks: Vec<Token>) -> Result<Vec<Token>> {
                 while i < toks.len() {
                     if depth == 0 && !body.is_empty() && toks[i].nl_before {
                         break;
+                    }
+                    if toks[i].tok == Tok::Eof {
+                        let why = if body.is_empty() { "has an empty body" } else { "has an opening bracket that is never closed" };
+                        return Err(FireflyError::new(dl, dc, format!("macro '{name}' {why}")));
                     }
                     depth += depth_delta(&toks[i].tok);
                     body.push(toks[i].clone());
@@ -361,6 +368,9 @@ fn expand_calls(toks: Vec<Token>, macros: &HashMap<String, Macro>, depth: u32) -
             continue;
         };
         let at = toks[i].clone();
+        if out.len() > 2_000_000 {
+            return Err(FireflyError::new(at.line, at.col, format!("macro '{name}' makes the program too large")));
+        }
         if depth > 64 {
             return Err(FireflyError::new(at.line, at.col, format!("macro '{name}' expands recursively without end")));
         }

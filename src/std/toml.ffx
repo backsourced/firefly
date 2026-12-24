@@ -1,0 +1,505 @@
+// ------------------------------------------------------------------ TOML
+// Settings files. A TOML document is read as a Json value, so everything that works with Json
+// works here too: `Settings s = from_json(parse_toml(read_file("app.toml")))`. Dates and times
+// become ISO text, which DateTime and Date read.
+
+/// Reads TOML 1.1. The message of the ParseError says which line is wrong.
+Json parse_toml(string text) throws { return __Toml(text).document() }
+
+/// A Json object as TOML text. (TOML has no null: such members are left out.)
+string to_toml(Json value) throws {
+    __TomlOut w = __TomlOut()
+    match value {
+        JObj(m) => { w.table(m, "") },
+        _ => throw ParseError("a TOML document is a table: expected an object, found {value.kind()}")
+    }
+    return w.out.join("")
+}
+
+// the bytes that may stand in a key without quotes
+bool __toml_bare(int b) { return b >= 97 && b <= 122 || b >= 65 && b <= 90 || b >= 48 && b <= 57 || b == 95 || b == 45 }
+
+class __Toml {
+    string s
+    int at = 0
+    int n
+    // how the table or value at a path came to be; the path is its keys, each behind a byte 1
+    Map<string, int> made = {}
+
+    __Toml(string text) {
+        s = text
+        n = text.byte_len()
+        if text.starts_with("\u{feff}") { at = 3 }
+    }
+
+    int peek() { return if at < n { s.byte_at(at) } else { -1 } }
+    int ahead(int k) { return if at + k < n { s.byte_at(at + k) } else { -1 } }
+    ParseError bad(string what) {
+        int line = 1
+        for i in 0..min(at, n) { if s.byte_at(i) == 10 { line += 1 } }
+        return ParseError("line {line}: {what}")
+    }
+    string shown() {
+        int b = peek()
+        return if b < 0 { "the end of the text" } else if b == 10 || b == 13 { "the end of the line" } else { "'{s.byte_slice(at, n).substr(0, 1)}'" }
+    }
+
+    void blanks() { while peek() == 32 || peek() == 9 { at += 1 } }
+    void comment() throws {
+        if peek() != 35 { return }
+        while at < n && peek() != 10 {
+            int b = peek()
+            if b == 13 && ahead(1) == 10 { return }
+            if b < 32 && b != 9 || b == 127 { throw bad("a control character in a comment") }
+            at += 1
+        }
+    }
+    bool newline() {
+        if peek() == 13 && ahead(1) == 10 { at += 2; return true }
+        if peek() == 10 { at += 1; return true }
+        return false
+    }
+    // blanks, comments and line ends
+    void space() throws {
+        while true {
+            blanks()
+            comment()
+            if !newline() { return }
+        }
+    }
+    void line_end() throws {
+        blanks()
+        comment()
+        if at < n && !newline() { throw bad("expected the end of the line, found {shown()}") }
+    }
+
+    Json document() throws {
+        if !s.is_utf8() { throw ParseError("the text is not valid UTF-8") }
+        Map<string, Json> root = {}
+        Map<string, Json> now = root
+        string where = ""
+        while true {
+            space()
+            if at >= n { return JObj(root) }
+            if peek() == 91 {
+                bool many = ahead(1) == 91
+                at += if many { 2 } else { 1 }
+                List<string> keys = key()
+                if peek() != 93 || many && ahead(1) != 93 { throw bad("expected ']' after the name of the table, found {shown()}") }
+                at += if many { 2 } else { 1 }
+                now = root
+                where = ""
+                for i, k in keys {
+                    string path = where + "\u{1}" + k
+                    bool last = i == keys.len() - 1
+                    int how = made.get_or(path, 0)
+                    if last && many {
+                        if how != 0 && how != 5 { throw bad("'{keys.join(".")}' is already something else than a list of tables") }
+                        if how == 0 { now[k] = JArr([]); made[path] = 5 }
+                    } else if last {
+                        if how > 1 { throw bad("the table '{keys.join(".")}' is there twice") }
+                        if how == 0 { now[k] = JObj({}) }
+                        made[path] = 2
+                    } else if how == 0 {
+                        now[k] = JObj({})
+                        made[path] = 1
+                    } else if how == 4 { throw bad("'{k}' is a value and can't be added to") }
+                    match now[k] {
+                        JObj(m) => { now = m },
+                        JArr(xs) => {
+                            if last { xs.push(JObj({})) }
+                            path = "{path}\u{1}{xs.len()}"
+                            match xs[xs.len() - 1] { JObj(m) => { now = m }, _ => {} }
+                        },
+                        _ => {}
+                    }
+                    where = path
+                }
+                line_end()
+            } else {
+                pair(now, where, made)
+                line_end()
+            }
+        }
+        return JNull
+    }
+
+    // `a.b = value` into the table `into`
+    void pair(Map<string, Json> into, string where, Map<string, int> made) throws {
+        List<string> keys = key()
+        if peek() != 61 { throw bad("expected '=' after the key '{keys.join(".")}', found {shown()}") }
+        at += 1
+        blanks()
+        Map<string, Json> now = into
+        for i, k in keys {
+            where = where + "\u{1}" + k
+            int how = made.get_or(where, 0)
+            if i == keys.len() - 1 {
+                if how != 0 { throw bad("the key '{keys.join(".")}' is there twice") }
+                now[k] = value()
+                made[where] = 4
+                return
+            }
+            if how == 0 { now[k] = JObj({}) } else if how != 1 && how != 3 { throw bad("'{k}' is already there and can't be added to") }
+            made[where] = 3
+            match now[k] { JObj(m) => { now = m }, _ => {} }
+        }
+    }
+
+    List<string> key() throws {
+        List<string> out = []
+        while true {
+            blanks()
+            int b = peek()
+            if b == 34 || b == 39 {
+                if ahead(1) == b && ahead(2) == b { throw bad("a key can't be text of several lines") }
+                out.push(if b == 34 { quoted() } else { literal() })
+            } else {
+                int from = at
+                while __toml_bare(peek()) { at += 1 }
+                if at == from { throw bad("expected a key, found {shown()}") }
+                out.push(s.byte_slice(from, at))
+            }
+            blanks()
+            if peek() != 46 { return out }
+            at += 1
+        }
+        return out
+    }
+
+    int depth = 0
+    Json value() throws {
+        depth += 1
+        if depth > 500 { throw bad("too many levels") }
+        defer depth -= 1
+        int b = peek()
+        if b == 34 { return JStr(if ahead(1) == 34 && ahead(2) == 34 { long_quoted() } else { quoted() }) }
+        if b == 39 { return JStr(if ahead(1) == 39 && ahead(2) == 39 { long_literal() } else { literal() }) }
+        if b == 91 {
+            at += 1
+            List<Json> xs = []
+            while true {
+                space()
+                if peek() == 93 { at += 1; return JArr(xs) }
+                xs.push(value())
+                space()
+                if peek() == 44 { at += 1 } else if peek() != 93 { throw bad("expected ',' or ']' in the list, found {shown()}") }
+            }
+        }
+        if b == 123 {
+            at += 1
+            Map<string, Json> m = {}
+            Map<string, int> made = {}
+            while true {
+                space()
+                if peek() == 125 { at += 1; return JObj(m) }
+                pair(m, "", made)
+                space()
+                if peek() == 44 { at += 1 } else if peek() != 125 { throw bad("expected ',' or '\}' in the table, found {shown()}") }
+            }
+        }
+        int from = at
+        while __toml_bare(peek()) || peek() == 43 || peek() == 46 || peek() == 58 { at += 1 }
+        // a date, a blank and a time
+        if at - from == 10 && s.byte_at(from + 4) == 45 && peek() == 32 && ahead(1) >= 48 && ahead(1) <= 57 {
+            at += 1
+            while __toml_bare(peek()) || peek() == 43 || peek() == 46 || peek() == 58 { at += 1 }
+        }
+        string word = s.byte_slice(from, at)
+        if word == "" { throw bad("expected a value, found {shown()}") }
+        if word == "true" { return JBool(true) }
+        if word == "false" { return JBool(false) }
+        return time(word) ?? number(word) ?? throw bad("'{word}' is not a value (text needs quotes)")
+    }
+
+    Json? number(string word) {
+        string w = word
+        bool sign = w.starts_with("-") || w.starts_with("+")
+        bool minus = w.starts_with("-")
+        if sign { w = w.slice_from(1) }
+        if w == "inf" { return JFloat(if minus { -1.0 / 0.0 } else { 1.0 / 0.0 }) }
+        if w == "nan" { return JFloat(0.0 / 0.0) }
+        if w.contains("_") {
+            // only between digits
+            int top = if w.starts_with("0x") { 16 } else { 10 }
+            for i in 0..w.byte_len() {
+                if w.byte_at(i) != 95 { continue }
+                if i == 0 || i == w.byte_len() - 1 { return null }
+                for b in [w.byte_at(i - 1), w.byte_at(i + 1)] { if __hex_digit(b) < 0 || __hex_digit(b) >= top { return null } }
+            }
+            w = w.replace("_", "")
+        }
+        int len = w.byte_len()
+        if len > 2 && w.byte_at(0) == 48 && w.byte_at(1) > 57 && !sign {
+            int base = match w.byte_at(1) { 120 => 16, 111 => 8, 98 => 2, _ => 0 }
+            if base > 0 {
+                int v = 0
+                for i in 2..len {
+                    int d = __hex_digit(w.byte_at(i))
+                    if d < 0 || d >= base || v > (MAX_INT - d) / base { return null }
+                    v = v * base + d
+                }
+                return JInt(v)
+            }
+        }
+        int digits = 0
+        while digits < len && w.byte_at(digits) >= 48 && w.byte_at(digits) <= 57 { digits += 1 }
+        if digits == 0 || digits > 1 && w.byte_at(0) == 48 { return null }
+        if digits == len {
+            return match parse_int((if minus { "-" } else { "" }) + w) { Some(v) => JInt(v), None => null }
+        }
+        int i = digits
+        if w.byte_at(i) == 46 {
+            i += 1
+            int first = i
+            while i < len && w.byte_at(i) >= 48 && w.byte_at(i) <= 57 { i += 1 }
+            if i == first { return null }
+        }
+        if i < len && (w.byte_at(i) == 101 || w.byte_at(i) == 69) {
+            i += 1
+            if i < len && (w.byte_at(i) == 43 || w.byte_at(i) == 45) { i += 1 }
+            int first = i
+            while i < len && w.byte_at(i) >= 48 && w.byte_at(i) <= 57 { i += 1 }
+            if i == first { return null }
+        }
+        if i < len { return null }
+        return match parse_float(w) { Some(v) => JFloat(if minus { -v } else { v }), None => null }
+    }
+
+    // dates and times, as ISO text with seconds
+    Json? time(string word) {
+        int i = 0
+        int len = word.byte_len()
+        // two or four digits, not above `most`
+        fn(int, int) -> int num = (count, most) -> {
+            int v = 0
+            for k in 0..count {
+                if i >= len || word.byte_at(i) < 48 || word.byte_at(i) > 57 { return -1 }
+                v = v * 10 + word.byte_at(i) - 48
+                i += 1
+            }
+            return if v > most { -1 } else { v }
+        }
+        fn(int) -> bool sign = b -> {
+            if i < len && word.byte_at(i) == b { i += 1; return true }
+            return false
+        }
+        string out = ""
+        if len >= 10 && word.byte_at(4) == 45 {
+            int y = num(4, 9999)
+            bool a = sign(45)
+            int m = num(2, 12)
+            bool b = sign(45)
+            int d = num(2, 31)
+            if y < 0 || m < 1 || d < 1 || !a || !b || !Date(y, m, d).is_valid() { return null }
+            out = word.byte_slice(0, 10)
+            if i == len { return JStr(out) }
+            if !sign(84) && !sign(116) && !sign(32) { return null }
+            out = out + "T"
+        } else if len < 5 || word.byte_at(2) != 58 { return null }
+        int from = i
+        if num(2, 23) < 0 || !sign(58) || num(2, 59) < 0 { return null }
+        out = out + word.byte_slice(from, i)
+        if sign(58) {
+            int sec = i
+            if num(2, 60) < 0 { return null }
+            if sign(46) {
+                int first = i
+                while i < len && word.byte_at(i) >= 48 && word.byte_at(i) <= 57 { i += 1 }
+                if i == first { return null }
+            }
+            out = out + ":" + word.byte_slice(sec, i)
+        } else { out = out + ":00" }
+        if i == len { return JStr(out) }
+        if from == 0 { return null }
+        if sign(90) || sign(122) { return if i == len { JStr(out + "Z") } else { null } }
+        int zone = i
+        if !sign(43) && !sign(45) || num(2, 23) < 0 || !sign(58) || num(2, 59) < 0 || i < len { return null }
+        return JStr(out + word.byte_slice(zone, i))
+    }
+
+    string literal() throws {
+        at += 1
+        int from = at
+        while peek() != 39 {
+            if at >= n || peek() == 10 { throw bad("the text has no closing '") }
+            if peek() < 32 && peek() != 9 || peek() == 127 { throw bad("a control character in text") }
+            at += 1
+        }
+        at += 1
+        return s.byte_slice(from, at - 1)
+    }
+    string long_literal() throws {
+        at += 3
+        newline()
+        int from = at
+        while true {
+            if at >= n { throw bad("the text has no closing '''") }
+            int b = peek()
+            if b == 39 && ahead(1) == 39 && ahead(2) == 39 {
+                // up to two quotes may stand right before the closing ones
+                int more = 0
+                while __extra(39) && more < 2 { at += 1; more += 1 }
+                at += 3
+                return s.byte_slice(from, at - 3)
+            }
+            if b < 32 && b != 9 && b != 10 && !(b == 13 && ahead(1) == 10) || b == 127 { throw bad("a control character in text") }
+            at += 1
+        }
+        return ""
+    }
+    // one more quote after three, and not more than five in a row
+    bool __extra(int q) {
+        int k = 0
+        while ahead(k) == q { k += 1 }
+        return k > 3
+    }
+    string quoted() throws {
+        at += 1
+        List<string> out = []
+        int from = at
+        while peek() != 34 {
+            if at >= n || peek() == 10 { throw bad("the text has no closing \"") }
+            if peek() < 32 && peek() != 9 || peek() == 127 { throw bad("a control character in text") }
+            if peek() == 92 {
+                out.push(s.byte_slice(from, at))
+                out.push(escape())
+                from = at
+            } else { at += 1 }
+        }
+        out.push(s.byte_slice(from, at))
+        at += 1
+        return out.join("")
+    }
+    string long_quoted() throws {
+        at += 3
+        newline()
+        List<string> out = []
+        int from = at
+        while true {
+            if at >= n { throw bad("the text has no closing \"\"\"") }
+            int b = peek()
+            if b == 34 && ahead(1) == 34 && ahead(2) == 34 {
+                int more = 0
+                while __extra(34) && more < 2 { at += 1; more += 1 }
+                out.push(s.byte_slice(from, at))
+                at += 3
+                return out.join("")
+            }
+            if b == 92 {
+                out.push(s.byte_slice(from, at))
+                int k = 1
+                while ahead(k) == 32 || ahead(k) == 9 { k += 1 }
+                if ahead(k) == 10 || ahead(k) == 13 && ahead(k + 1) == 10 {
+                    // a line that goes on: skip the line end and all blanks after it
+                    at += k
+                    while newline() || peek() == 32 || peek() == 9 { if peek() == 32 || peek() == 9 { at += 1 } }
+                } else { out.push(escape()) }
+                from = at
+                continue
+            }
+            if b < 32 && b != 9 && b != 10 && !(b == 13 && ahead(1) == 10) || b == 127 { throw bad("a control character in text") }
+            at += 1
+        }
+        return ""
+    }
+    string escape() throws {
+        int b = ahead(1)
+        int digits = match b { 120 => 2, 117 => 4, 85 => 8, _ => 0 }
+        if digits > 0 {
+            int v = 0
+            for k in 0..digits {
+                int d = __hex_digit(ahead(2 + k))
+                if d < 0 { throw bad("expected {digits} hexadecimal digits after \\{chr(b)}") }
+                v = v * 16 + d
+            }
+            if v > 1114111 || v >= 55296 && v < 57344 { throw bad("there is no character with that number") }
+            at += 2 + digits
+            return chr(v)
+        }
+        string r = match b {
+            98 => "\u{8}", 116 => "\t", 110 => "\n", 102 => "\u{c}", 114 => "\r", 101 => "\u{1b}", 34 => "\"", 92 => "\\",
+            _ => throw bad("unknown escape \\{if b > 32 { chr(b) } else { "" }} in text (for a backslash write \\\\)")
+        }
+        at += 2
+        return r
+    }
+}
+
+/// 0 to 15, or -1
+int __hex_digit(int b) {
+    if b >= 48 && b <= 57 { return b - 48 }
+    if b >= 97 && b <= 102 { return b - 87 }
+    if b >= 65 && b <= 70 { return b - 55 }
+    return -1
+}
+
+class __TomlOut {
+    List<string> out = []
+
+    string key(string k) {
+        if k == "" { return "\"\"" }
+        for i in 0..k.byte_len() { if !__toml_bare(k.byte_at(i)) { return quote(k) } }
+        return k
+    }
+    string quote(string s) {
+        List<string> parts = ["\""]
+        int from = 0
+        for i in 0..s.byte_len() {
+            int b = s.byte_at(i)
+            if b >= 32 && b != 34 && b != 92 && b != 127 { continue }
+            parts.push(s.byte_slice(from, i))
+            from = i + 1
+            parts.push(match b { 34 => "\\\"", 92 => "\\\\", 10 => "\\n", 9 => "\\t", 13 => "\\r", _ => "\\u{b:04X}" })
+        }
+        parts.push(s.byte_slice(from, s.byte_len()))
+        parts.push("\"")
+        return parts.join("")
+    }
+    // lists of nothing but objects become [[tables]]
+    bool tables(Json j) {
+        return match j {
+            JArr(xs) => xs.len() > 0 && xs.all(x -> match x { JObj(_) => true, _ => false }),
+            _ => false
+        }
+    }
+    void table(Map<string, Json> m, string path) {
+        for k, v in m {
+            match v {
+                JNull | JObj(_) => {},
+                _ => { if !tables(v) { out.push("{key(k)} = {value(v)}\n") } }
+            }
+        }
+        for k, v in m {
+            string p = if path == "" { key(k) } else { path + "." + key(k) }
+            match v {
+                JObj(inner) => { head("[{p}]\n"); table(inner, p) },
+                JArr(xs) => {
+                    if tables(v) {
+                        for x in xs { match x { JObj(inner) => { head("[[{p}]]\n"); table(inner, p) }, _ => {} } }
+                    }
+                },
+                _ => {}
+            }
+        }
+    }
+    void head(string line) {
+        if out.len() > 0 { out.push("\n") }
+        out.push(line)
+    }
+    string value(Json j) {
+        return match j {
+            JStr(s) => quote(s),
+            JInt(v) => "{v}",
+            JFloat(f) => if f != f { "nan" } else if f == 1.0 / 0.0 { "inf" } else if f == -1.0 / 0.0 { "-inf" } else { str(f) },
+            JBool(b) => "{b}",
+            JArr(xs) => "[" + xs.filter(x -> !x.is_null()).map(x -> value(x)).join(", ") + "]",
+            JObj(m) => {
+                List<string> parts = []
+                for k, v in m { if !v.is_null() { parts.push("{key(k)} = {value(v)}") } }
+                if parts.len() == 0 { "\{\}" } else { "\{ " + parts.join(", ") + " \}" }
+            },
+            JNull => "\"\""
+        }
+    }
+}

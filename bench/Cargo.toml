@@ -1,0 +1,70 @@
+# The Rust half of the speed tests: `cargo build --release` here.
+[package]
+name = "firefly-bench"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+serde_json = { version = "1", features = ["preserve_order"] }
+
+[profile.release]
+opt-level = 3
+
+[workspace]
+
+[[bin]]
+name = "fib"
+path = "fib.rs"
+
+[[bin]]
+name = "mandel"
+path = "mandel.rs"
+
+[[bin]]
+name = "matmul"
+path = "matmul.rs"
+
+[[bin]]
+name = "nbody"
+path = "nbody.rs"
+
+[[bin]]
+name = "sieve"
+path = "sieve.rs"
+
+[[bin]]
+name = "closures"
+path = "closures.rs"
+
+[[bin]]
+name = "sorts"
+path = "sorts.rs"
+
+[[bin]]
+name = "text"
+path = "text.rs"
+
+[[bin]]
+name = "json"
+path = "json.rs"
+
+[[bin]]
+name = "trees"
+path = "trees.rs"
+
+[[bin]]
+name = "words"
+path = "words.rs"
+
+[[bin]]
+name = "intmap"
+path = "intmap.rs"
+
+[[bin]]
+name = "shapes"
+path = "shapes.rs"
+
+[[bin]]
+name = "objects"
+path = "objects.rs"

@@ -18,6 +18,8 @@ configs=(
   "slices|FIREFLY_GC_THRESHOLD=4096 FIREFLY_GC_SLICE_BYTES=64 FIREFLY_GC_POISON=1"
   "stw|FIREFLY_GC_MODE=stw FIREFLY_GC_THRESHOLD=4096 FIREFLY_GC_POISON=1"
 )
+# text_scaling compares times, which mean nothing with the collector running all the time
+[ $# -gt 0 ] || progs=$(echo "$progs" | grep -v '^text_scaling$')
 total=0
 for p in $progs; do
   src=tests/programs/$p.ffx

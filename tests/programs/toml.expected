@@ -1,0 +1,52 @@
+{"title":"Shop","debug":false,"ports":[8080,8081],"database":{"url":"postgres://x","max_time":"30s","started":"2026-05-27T07:32:00"},"users":[{"name":"Ann","rights":{"admin":true}},{"name":"Béa"}]}
+postgres://x 2
+Settings { title: "Shop", debug: false, ports: [8080, 8081], database: Database { url: "postgres://x", max_time: 30s, started: 2026-05-27T07:32:00.000Z, pool: 10 }, users: [User { name: "Ann", rights: Rights { admin: true } }, User { name: "Béa", rights: Rights { admin: false } }] }
+title = "Shop"
+debug = false
+ports = [8080, 8081]
+
+[database]
+url = "postgres://x"
+max_time = "PT30S"
+started = "2026-05-27T07:32:00.000Z"
+pool = 10
+
+[[users]]
+name = "Ann"
+
+[users.rights]
+admin = true
+
+[[users]]
+name = "Béa"
+
+[users.rights]
+admin = false
+
+true
+{"a":255,"b":5,"c":-1500.0,"d":null,"e":{"f":{"g h":"x\ny"}},"i":{"j":1,"k":[{}]},"t":"07:32:00.5","d2":"1979-05-27T00:32:00-07:00"}
+"a b" = "x\ty\u0001"
+l = [1, { q = 1.0 }]
+
+[e]
+
+[o]
+
+[o.p]
+r = []
+
+line 2: the key 'a' is there twice
+line 1: expected a value, found the end of the text
+line 4: 'tru' is not a value (text needs quotes)
+line 1: the text has no closing "
+line 2: the table 'a' is there twice
+line 1: expected ',' or ']' in the list, found '2'
+line 2: the table 'a.b' is there twice
+line 1: '01' is not a value (text needs quotes)
+line 1: unknown escape \q in text (for a backslash write \\)
+line 1: expected '=' after the key 'k', found the end of the text
+line 1: expected a key, found '='
+line 1: expected the end of the line, found 'b'
+a TOML document is a table: expected an object, found int
+café 😀 true é
+["a", "b", "", "c"] [] ["x"] [""]

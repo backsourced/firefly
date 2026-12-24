@@ -17,7 +17,7 @@ print(bytes.reversed(), bytes.filter(x -> x > 1), bytes.last())
 value class V { int x, int y }
 V[] vs = [V(1, 2), V(3, 4)]
 print(vs.reversed(), vs.first(), vs.filter(v -> v.x > 1))
-try { print(a.at(7)) } catch (IndexError e) { print(e.message) }
+try { print(a[7]) } catch (IndexError e) { print(e.message) }
 int[] none = []
 print(none.is_empty(), none.first(), none.sorted())
 var xs = [1, 2]

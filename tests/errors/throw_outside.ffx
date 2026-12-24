@@ -1,4 +1,4 @@
 // expect: a call of a throwing function must be inside
-int f(string s) throws { return parse_int_or_throw(s) }
+int f(string s) throws { return s.to_int() }
 int g() { return f("1") }
 print(g())

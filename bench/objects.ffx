@@ -1,0 +1,36 @@
+class Ball {
+    float x
+    float y
+    float vx
+    float vy
+    int hits = 0
+    Ball(float x, float y, float vx, float vy) {
+        this.x = x
+        this.y = y
+        this.vx = vx
+        this.vy = vy
+    }
+    void step(float dt) {
+        this.x += this.vx * dt
+        this.y += this.vy * dt
+        if this.x < 0.0 || this.x > 100.0 {
+            this.vx = -this.vx
+            this.hits += 1
+        }
+        if this.y < 0.0 || this.y > 100.0 {
+            this.vy = -this.vy
+            this.hits += 1
+        }
+    }
+}
+
+List<Ball> balls = []
+for i in 0..10000 {
+    balls.push(Ball(float(i % 100), float(i % 77), float(i % 13) - 6.0, float(i % 9) - 4.0))
+}
+for round in 0..5000 {
+    for b in balls { b.step(0.016) }
+}
+int hits = 0
+for b in balls { hits += b.hits }
+print(hits)

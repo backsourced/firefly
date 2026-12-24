@@ -6,7 +6,7 @@
 
 int check(int v) throws {
     if v < 0 {
-        throw new ValueError("negative")
+        throw ValueError("negative")
     }
     return v
 }

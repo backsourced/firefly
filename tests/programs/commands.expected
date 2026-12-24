@@ -1,0 +1,16 @@
+add x hello a 0 false
+list notes.db   5 true
+list notes.db   10 false
+usage: notes [options] <command>
+
+Keep notes
+
+commands:
+  add                   write a note
+  list                  show notes
+
+options:
+  -f, --file <value>    where the notes are (default: notes.db)
+  -h, --help            show this help
+
+`notes <command> --help` says more about a command

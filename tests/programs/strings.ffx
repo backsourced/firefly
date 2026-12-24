@@ -1,6 +1,6 @@
 string s = "  Hello, Firefly  "
 string t = s.trim()
-print(t, t.len(), t.upper(), t.lower())
+print(t, t.len(), t.to_upper(), t.to_lower())
 print(t.contains("Fire"), t.starts_with("Hello"), t.ends_with("fly"), t.find("Fire"), t.find("zzz"))
 print(t.replace("Hello", "Bye"), t.substr(7, 14))
 List<string> parts = "a,b,,c".split(",")

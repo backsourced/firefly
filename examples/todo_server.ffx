@@ -11,36 +11,36 @@
 string db_path = if env("TODO_DB") != "" { env("TODO_DB") } else { "todos.db" }
 int port = parse_int(env("PORT")).unwrap_or(8080)
 
-Db db = Db.open(db_path).unwrap()
+Db db = Db.open(db_path)
 db.exec("CREATE TABLE IF NOT EXISTS todos (" +
     "id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, " +
-    "done INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL)").unwrap()
+    "done INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL)")
 
 // ------------------------------------------------------------------ data access
 
 Json todo_json(Row r) {
     return Json.object()
         .set("id", r.get_int("id"))
-        .set("title", r.get_str("title"))
+        .set("title", r.get_string("title"))
         .set("done", r.get_bool("done"))
         .set("created_at", r.get_int("created_at"))
 }
 
-List<Row> all_todos() { return db.query("SELECT * FROM todos ORDER BY id").unwrap() }
+List<Row> all_todos() { return attempt(() -> db.query("SELECT * FROM todos ORDER BY id")).unwrap() }
 
-Option<Row> find_todo(int id) { return db.query_one("SELECT * FROM todos WHERE id = ?", [id]).unwrap() }
+Option<Row> find_todo(int id) { return attempt(() -> db.query_one("SELECT * FROM todos WHERE id = ?", [id])).unwrap() }
 
 Result<int, string> create_todo(string title) {
     string t = title.trim()
     if t.len() == 0 { return Err("title must not be empty") }
     if t.len() > 200 { return Err("title is too long (200 bytes at most)") }
-    db.exec("INSERT INTO todos (title, created_at) VALUES (?, ?)", [t, unix_time_ms() / 1000])?
+    attempt(() -> db.exec("INSERT INTO todos (title, created_at) VALUES (?, ?)", [t, unix_time_ms() / 1000]))?
     return Ok(db.last_insert_id())
 }
 
-bool toggle_todo(int id) { return db.exec("UPDATE todos SET done = 1 - done WHERE id = ?", [id]).unwrap() > 0 }
+bool toggle_todo(int id) { return attempt(() -> db.exec("UPDATE todos SET done = 1 - done WHERE id = ?", [id])).unwrap() > 0 }
 
-bool delete_todo(int id) { return db.exec("DELETE FROM todos WHERE id = ?", [id]).unwrap() > 0 }
+bool delete_todo(int id) { return attempt(() -> db.exec("DELETE FROM todos WHERE id = ?", [id])).unwrap() > 0 }
 
 int id_param(Request req) { return parse_int(req.param("id")).unwrap_or(-1) }
 
@@ -67,12 +67,12 @@ app.get("/api/todos/:id", req -> {
 })
 
 app.post("/api/todos", req -> {
-    Json body = match req.json() {
+    Json body = match attempt(() -> req.json()) {
         Ok(j) => j,
         Err(e) => { return json_error(400, "invalid JSON: " + e) }
     }
-    if !body["title"].is_str() { return json_error(422, "\"title\" (a string) is required") }
-    return match create_todo(body["title"].as_str()) {
+    if !body["title"].is_string() { return json_error(422, "\"title\" (a string) is required") }
+    return match create_todo(body["title"].as_string()) {
         Ok(id) => Response.json(todo_json(find_todo(id).unwrap())).with_status(201).with_header("Location", "/api/todos/{id}"),
         Err(e) => json_error(422, e)
     }
@@ -103,7 +103,7 @@ Html todo_item(Row r) {
     Html remove = Html.el("form").attr("method", "post").attr("action", "/todos/{id}/delete")
         .add(Html.el("button").attr("title", "delete").text("✕"))
     return Html.el("li").cls(if done { "done" } else { "open" })
-        .add(toggle).add(Html.el("span").cls("grow").text(r.get_str("title"))).add(remove)
+        .add(toggle).add(Html.el("span").cls("grow").text(r.get_string("title"))).add(remove)
 }
 
 app.get("/", req -> {

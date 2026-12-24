@@ -28,7 +28,7 @@ bump(a)
 print("after", a.x)
 
 // operators, equality, methods
-print(a + b, a - b, a * 2.0, -a, a.dot(b), a == Vec2(1.0, 2.0), a != b, Vec2::zero())
+print(a + b, a - b, a * 2.0, -a, a.dot(b), a == Vec2(1.0, 2.0), a != b, Vec2.zero())
 print(a.with_x(5.0), a)
 
 // nested values
@@ -148,7 +148,7 @@ try {
 
 // JSON and reflection
 print(to_json(a), to_json(r))
-Result<Vec2, string> back = from_json("\{\"x\": 1.5, \"y\": -2.0\}")
+Result<Vec2, string> back = attempt(() -> from_json("\{\"x\": 1.5, \"y\": -2.0\}"))
 print(back)
 print(type_name(a), fields(a))
 

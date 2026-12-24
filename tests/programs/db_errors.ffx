@@ -1,0 +1,10 @@
+Db db = Db.memory()
+db.migrate(["CREATE TABLE a (id INTEGER PRIMARY KEY, n TEXT UNIQUE NOT NULL, d TEXT, CHECK (n <> 'bad')); CREATE TABLE b (a INT REFERENCES a(id))"])
+db.exec("INSERT INTO a (n, d) VALUES (?, ?)", ["x", Decimal("1.10")])
+for q in ["INSERT INTO a (n) VALUES ('x')", "INSERT INTO a (n) VALUES (NULL)", "INSERT INTO a (n) VALUES ('bad')", "INSERT INTO b VALUES (77)", "SELEC"] {
+    try { db.exec(q) } catch (DbError e) { print(e.kind, e.code, e.message) }
+}
+db.transaction(() -> { db.exec("INSERT INTO a (n) VALUES ('y')") })
+db.transaction(tx -> { tx.exec("INSERT INTO a (n) VALUES ('z')") })
+print(db.query("SELECT * FROM a").len(), db.query_one("SELECT d FROM a").unwrap().get_decimal("d"), db.kind())
+try { db.migrate(["CREATE TABLE other (x INT)"]) } catch (DbError e) { print(e.message) }

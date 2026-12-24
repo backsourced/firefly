@@ -1,0 +1,4 @@
+// expect: there is no `elif`: write `else if`
+int x = 1
+if x == 2 { print(1) }
+elif x == 1 { print(2) }

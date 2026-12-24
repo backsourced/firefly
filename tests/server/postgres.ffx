@@ -1,54 +1,70 @@
 // PostgreSQL end to end (run by tests/server.sh when FIREFLY_PG_URL points at a server).
-Pg pg = Pg.connect(env("FIREFLY_PG_URL"), 4).unwrap()
-pg.exec_script("DROP TABLE IF EXISTS ff_users; CREATE TABLE ff_users (id SERIAL PRIMARY KEY, name TEXT NOT NULL, age INT, score DOUBLE PRECISION, admin BOOLEAN, bio TEXT)").unwrap()
-print(pg.exec("INSERT INTO ff_users (name, age, score, admin, bio) VALUES (?, ?, ?, ?, ?)", ["Ada", 36, 9.5, true, "it's \"quoted\"; DROP TABLE x"]).unwrap())
-Row r = pg.query_one("INSERT INTO ff_users (name, age, admin) VALUES ($1, $2, $3) RETURNING id", ["Bob", 41, false]).unwrap().unwrap()
+Db pg = Db.open(env("FIREFLY_PG_URL"), 4)
+pg.exec_script("DROP TABLE IF EXISTS ff_users; CREATE TABLE ff_users (id SERIAL PRIMARY KEY, name TEXT NOT NULL, age INT, score DOUBLE PRECISION, admin BOOLEAN, bio TEXT)")
+print(pg.exec("INSERT INTO ff_users (name, age, score, admin, bio) VALUES (?, ?, ?, ?, ?)", ["Ada", 36, 9.5, true, "it's \"quoted\"; DROP TABLE x"]))
+Row r = pg.query_one("INSERT INTO ff_users (name, age, admin) VALUES ($1, $2, $3) RETURNING id", ["Bob", 41, false]).unwrap()
 print("new id", r.get_int("id"))
-for row in pg.query("SELECT * FROM ff_users WHERE age > ? ORDER BY id", [30]).unwrap() {
-    print(row.get_int("id"), row.get_str("name"), row.get_int("age"), row.get_float("score"), row.get_bool("admin"), row.is_null("bio"), row.get_str("bio"))
+for row in pg.query("SELECT * FROM ff_users WHERE age > ? ORDER BY id", [30]) {
+    print(row.get_int("id"), row.get_string("name"), row.get_int("age"), row.get_float("score"), row.get_bool("admin"), row.is_null("bio"), row.get_string("bio"))
 }
-print(rows_to_json(pg.query("SELECT name, admin, score FROM ff_users ORDER BY id").unwrap()))
-print(pg.exec("UPDATE ff_users SET age = age + 1").unwrap(), pg.changes())
-match pg.query("SELECT * FROM no_such_table") {
+print(rows_to_json(pg.query("SELECT name, admin, score FROM ff_users ORDER BY id")))
+print(pg.exec("UPDATE ff_users SET age = age + 1"), pg.changes())
+match attempt(() -> pg.query("SELECT * FROM no_such_table")) {
     Ok(_) => print("?"),
     Err(e) => print("error:", e)
 }
 // transactions: commit, rollback on Err, rollback on panic
 pg.transaction(tx -> {
-    tx.exec("INSERT INTO ff_users (name) VALUES ('Cy')")?
+    tx.exec("INSERT INTO ff_users (name) VALUES ('Cy')")
     print("inside:", tx.in_transaction())
-    return Ok(true)
-}).unwrap()
-Result<bool, string> rb = pg.transaction(tx -> {
-    tx.exec("INSERT INTO ff_users (name) VALUES ('Dee')")?
-    return Err("changed my mind")
+    return
 })
+Result<bool, string> rb = attempt(() -> pg.transaction(tx -> {
+    tx.exec("INSERT INTO ff_users (name) VALUES ('Dee')")
+    throw DbError("changed my mind")
+}))
 print(rb)
-Result<bool, string> rp = pg.transaction(tx -> {
-    tx.exec("INSERT INTO ff_users (name) VALUES ('Eve')")?
+Result<bool, string> rp = attempt(() -> pg.transaction(tx -> {
+    tx.exec("INSERT INTO ff_users (name) VALUES ('Eve')")
     List<int> xs = []
     print(xs[3])
-    return Ok(true)
-})
+    return
+}))
 print(rp.is_err())
-print(pg.query("SELECT string_agg(name, ',' ORDER BY id) AS names FROM ff_users").unwrap()[0].get_str("names"))
+print(pg.query("SELECT string_agg(name, ',' ORDER BY id) AS names FROM ff_users")[0].get_string("names"))
 // the pool from many threads at once
-pg.exec("CREATE TEMP TABLE IF NOT EXISTS t (x INT)").unwrap()
+pg.exec("CREATE TEMP TABLE IF NOT EXISTS t (x INT)")
 List<Thread<int>> ts = []
 for i in 0..16 {
     ts.push(spawn(() -> {
         int sum = 0
-        for j in 0..20 { sum += pg.query_one("SELECT ?::int * 2 AS v", [i * 100 + j]).unwrap().unwrap().get_int("v") }
+        for j in 0..20 { sum += pg.query_one("SELECT ?::int * 2 AS v", [i * 100 + j]).unwrap().get_int("v") }
         return sum
     }))
 }
 int total = 0
 for t in ts { total += t.join() }
 print("parallel total", total, "pool", pg.pool_stats()[0] <= 4)
+// exact numbers, times, dates and a missing value as parameters; encrypted unless `disable`
+DateTime at = DateTime.parse("2026-12-23T10:20:30.125Z")
+int? none = null
+Row v = pg.query_one("SELECT ?::timestamptz AS t, ?::numeric + 0.1 AS d, ?::date AS day, ?::int IS NULL AS n", [at, Decimal("12345678901234567890.0123456789"), Date(2026, 1, 2), none]).unwrap()
+print(v.get_time("t") == at, v.get_decimal("d"), v.get_date("day"), v.get_bool("n"))
+// 500 light tasks share the connections
+List<LightTask<int>> lts = []
+for i in 0..500 { lts.push(spawn_light(() -> pg.query_one("SELECT ?::int AS v, pg_sleep(0.001)", [i]).unwrap().get_int("v"))) }
+int got = 0
+for t in lts { got += t.join() }
+print("light tasks", got, pg.pool_stats()[0] <= 4)
+try { pg.transaction(tx -> { tx.exec("SELECT 1/0") }) } catch (DbError e) { print(e.code, e.message) }
+try { pg.exec("INSERT INTO ff_users (id, name) VALUES (1, 'again')") } catch (DbError e) { print(e.kind, e.code) }
+print(pg.migrate(["CREATE TABLE ff_m (x INT)", "INSERT INTO ff_m VALUES (1); INSERT INTO ff_m VALUES (2)"]))
+print(pg.migrate(["CREATE TABLE ff_m (x INT)", "INSERT INTO ff_m VALUES (1); INSERT INTO ff_m VALUES (2)", "DELETE FROM ff_m WHERE x = 1"]), pg.query("SELECT * FROM ff_m").len())
+pg.exec_script("DROP TABLE ff_m; DROP TABLE firefly_migrations")
 // a bad password
-match Pg.connect(env("FIREFLY_PG_URL").replace("ffpass", "wrong")) {
+match attempt(() -> Db.open(env("FIREFLY_PG_URL").replace("ffpass", "wrong"))) {
     Ok(_) => print("?"),
     Err(e) => print("bad login:", e.contains("password authentication failed"))
 }
-pg.exec("DROP TABLE ff_users").unwrap()
+pg.exec("DROP TABLE ff_users")
 pg.close()

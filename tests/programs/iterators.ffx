@@ -1,0 +1,129 @@
+Iterator<int> evens(int from) {
+    int n = from
+    while true { yield n; n += 2 }
+}
+Iterator<int> fibs() {
+    int a = 0
+    int b = 1
+    while true {
+        yield a
+        int t = a + b
+        a = b
+        b = t
+    }
+}
+Iterator<string> words(string text) {
+    for w in text.split(" ") {
+        if w.len() == 0 { continue }
+        if w == "stop" { return }
+        yield w.to_upper()
+    }
+    yield "END"
+}
+print(evens(10).take(3).to_list())
+print(fibs().filter(x -> x % 2 == 0).map(x -> x * 10).take(6).to_list())
+for i, w in words("hello big  world") { print("{i} {w}") }
+print(words("a b stop c").to_list())
+class Tree {
+    int value
+    Tree? left
+    Tree? right
+    Tree(int v) { value = v; left = null; right = null }
+    Iterator<int> iterator() {
+        if left != null { for x in left!! { yield x } }
+        yield value
+        if right != null { for x in right!! { yield x } }
+    }
+}
+Tree t = Tree(5)
+t.left = Tree(3)
+t.right = Tree(8)
+for x in t { print(x) }
+class Countdown implements Iterator<int> {
+    int n
+    Countdown(int n) { this.n = n }
+    bool has_next() { return n > 0 }
+    int next() { n -= 1; return n + 1 }
+}
+for x in Countdown(3) { print(x) }
+print(Countdown(4).map(x -> x * x).to_list())
+Map<string, int> m = {"a": 1, "b": 2}
+print(m)
+var m2 = {1: "x", 2: "y"}
+print(m2)
+print({1, 2, 2, 3})
+Json j = {"name": "Ann", "tags": ["a", 1, true, null], "in": {"x": 1.5}}
+print(j)
+Map<string, List<int>> ml = {"a": [], "b": [1, 2]}
+print(ml)
+void f() {
+    defer print("bye")
+    defer { print("one"); print("two") }
+    print("in f")
+}
+f()
+class Res { string n; Res(string n) { this.n = n; print("open {n}") } void close() { print("close {n}") } }
+int g(bool b) {
+    using Res a = Res("a")
+    using c = Res("c")
+    if b { return 1 }
+    throw Exception("oops")
+}
+print(g(true))
+try { g(false) } catch (Exception e) { print("caught {e.message}") }
+using Res top = Res("top")
+defer print("end of program")
+print("last line")
+// values stored inline, matches, labelled loops, captured and changed variables
+value class P { float x, float y }
+enum Shape { Dot, Box(int, int), Name(string) }
+Iterator<P> path(int n) {
+    P p = P(0.0, 0.0)
+    for i in 0..n {
+        p = P(p.x + 1.0, p.y + 0.5)
+        yield p
+    }
+    for i in 5..=3 step -1 { yield P(float(i), 0.0) }
+}
+float sum = 0.0
+for p in path(3) { sum += p.x * 10.0 + p.y }
+print(sum)
+Iterator<string> describe(List<Shape> shapes) {
+    outer: for s in shapes {
+        match s {
+            Dot => { yield "dot" }
+            Box(w, h) if w == h => { yield "square {w}"; yield "again {w}" }
+            Box(w, h) => {
+                for i in 0..10 {
+                    if i == w { continue outer }
+                    if i == h { break }
+                    yield "{i} of {w}x{h}"
+                }
+            }
+            Name(n) => { if n == "" { return } else { yield n } }
+        }
+        yield "-"
+    }
+}
+print(describe([Dot, Box(2, 2), Box(2, 5), Box(9, 1), Name("n"), Name(""), Dot]).to_list())
+Iterator<int> counted(int n) {
+    int calls = 0
+    fn() -> void bump = () -> { calls += 1; n -= 1 }
+    while n > 0 { bump(); yield calls * 100 + n }
+}
+print(counted(3).to_list())
+Iterator<T> chain<T>(List<Iterator<T>> its) { for it in its { for x in it { yield x } } }
+print(chain([evens(0).take(2), fibs().skip(5).take(2), Countdown(2)]).to_list())
+print(evens(0).take_while(x -> x < 9).fold(0, (a, b) -> a + b), evens(1).any(x -> x > 50), evens(0).take(5).count())
+Iterator<int> nothing() { if false { yield 1 } }
+print(nothing().has_next(), nothing().to_list())
+Map<string, Map<string, int>> nested = {"a": {"x": 1}, "b": {}}
+print(nested, nested["a"]["x"])
+fn(int) -> Map<string, int> mk = n -> {"n": n}
+print(mk(4))
+Map<string, float> fl = {"one": 1, "half": 0.5}
+print(fl)
+int total(Map<string, int> m) { int t = 0; for k, v in m { t += v }; return t }
+print(total({"a": 40, "b": 2}))
+Iterator<int> down(int n) { while n > 0 { yield n; n -= 1 } }
+print(down(3).to_list())

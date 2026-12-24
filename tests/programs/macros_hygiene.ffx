@@ -51,7 +51,7 @@ print(count_args(3, 9, 4), count_args(1))
 
 // more binders: typed declarations, if-let, catch variables, two-parameter lambdas
 macro safe_parse(s, out) {
-    try { out = parse_int_or_throw(s) } catch (ParseError e) { out = -1 }
+    try { out = s.to_int() } catch (ParseError e) { out = -1 }
 }
 string e = "caller's e"
 int got = 0

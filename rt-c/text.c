@@ -463,16 +463,26 @@ static size_t find_sub(const u8 *h, size_t hn, const u8 *nd, size_t nn, size_t f
 
 /* ------------------------------------------------------------ runtime API */
 
-i64 firefly_str_concat(i64 a, i64 b) {
+static i64 joined(const i64 *parts, int k) {
     ff_gc_poll();
-    size_t x, y;
-    const u8 *pa = ff_bytes(a, &x), *pb = ff_bytes(b, &y);
-    char *p = ff_alloc(8 + x + y, 0);
-    *(i64 *)p = (i64)(x + y);
-    memcpy(p + 8, pa, x);
-    memcpy(p + 8 + x, pb, y);
+    size_t n = 0, x;
+    for (int i = 0; i < k; i++) {
+        ff_bytes(parts[i], &x);
+        n += x;
+    }
+    char *p = ff_alloc(8 + n, 0);
+    *(i64 *)p = (i64)n;
+    char *to = p + 8;
+    for (int i = 0; i < k; i++) {
+        const u8 *b = ff_bytes(parts[i], &x);
+        memcpy(to, b, x);
+        to += x;
+    }
     return W(p);
 }
+i64 firefly_str_concat(i64 a, i64 b) { return joined((i64[]){a, b}, 2); }
+i64 firefly_str_concat3(i64 a, i64 b, i64 c) { return joined((i64[]){a, b, c}, 3); }
+i64 firefly_str_concat4(i64 a, i64 b, i64 c, i64 d) { return joined((i64[]){a, b, c, d}, 4); }
 i64 firefly_str_eq(i64 a, i64 b) {
     size_t x, y;
     const u8 *pa = ff_bytes(a, &x), *pb = ff_bytes(b, &y);
@@ -533,6 +543,14 @@ i64 firefly_str_substr(i64 s, i64 a, i64 b, i64 line) {
     ff_gc_poll();
     size_t n;
     return ff_mk_str(ff_bytes(s, &n) + x, y - x);
+}
+i64 firefly_str_byte_find(i64 s, i64 sub, i64 from) {
+    size_t n, m;
+    const u8 *a = ff_bytes(s, &n), *b = ff_bytes(sub, &m);
+    size_t i = from < 0 ? 0 : (size_t)from;
+    for (; i + m <= n; i++)
+        if (memcmp(a + i, b, m) == 0) return (i64)i;
+    return -1;
 }
 i64 firefly_str_find(i64 s, i64 sub, i64 from) {
     size_t hn, nn, at;
@@ -686,6 +704,72 @@ i64 firefly_str_from_float(double v) {
 i64 firefly_str_from_bool(i64 v) {
     ff_gc_poll();
     return mk_cstr(v & 1 ? "true" : "false");
+}
+i64 firefly_str_fmt_exp(double v, i64 digits) {
+    char t[160];
+    int d = digits < 0 ? 0 : digits > 100 ? 100 : (int)digits;
+    snprintf(t, sizeof t, "%.*e", d, v);
+    /* e+03 becomes e3 */
+    char *e = strchr(t, 'e');
+    if (e) {
+        char *from = e + 1, *to = e + 1;
+        if (*from == '-') *to++ = *from++;
+        else if (*from == '+') from++;
+        while (*from == '0' && from[1]) from++;
+        memmove(to, from, strlen(from) + 1);
+    }
+    return ff_mk_str(t, strlen(t));
+}
+i64 firefly_str_radix(i64 v, i64 base) {
+    char t[72];
+    int i = 72;
+    u64 u = v < 0 ? 0 - (u64)v : (u64)v, b = (u64)(base < 0 ? -base : base);
+    const char *digits = base < 0 ? "0123456789ABCDEF" : "0123456789abcdef";
+    do {
+        t[--i] = digits[u % b];
+        u /= b;
+    } while (u);
+    if (v < 0) t[--i] = '-';
+    return ff_mk_str(t + i, (size_t)(72 - i));
+}
+static void buf_fill(Buf *b, i64 n, u32 c) {
+    char t[8];
+    int k = ff_utf8_put(c, t);
+    while (n-- > 0) buf_put(b, t, (size_t)k);
+}
+/* see `Format::flags` in the compiler's ast.rs */
+i64 firefly_str_format(i64 s, i64 width, i64 flags) {
+    ff_gc_poll();
+    size_t n, i;
+    const char *p = (const char *)ff_bytes(s, &n);
+    const char *sign = "";
+    if (n && *p == '-' && (flags & 28)) {
+        sign = "-";
+        p++;
+        n--;
+    } else if (flags & 8) sign = "+";
+    Buf body = {0};
+    size_t whole = 0;
+    if (flags & 16)
+        while (whole < n && p[whole] >= '0' && p[whole] <= '9') whole++;
+    for (i = 0; i < n; i++) {
+        if (i > 0 && i < whole && (whole - i) % 3 == 0) buf_put(&body, ",", 1);
+        buf_put(&body, p + i, 1);
+    }
+    i64 chars = (i64)strlen(sign);
+    i64 text = mk_buf(&body);
+    p = (const char *)ff_bytes(text, &n);
+    for (i = 0; i < n; i++) chars += ((u8)p[i] & 0xC0) != 0x80;
+    i64 missing = width > chars ? width - chars : 0;
+    u32 fill = (u32)(flags >> 8);
+    int how = (int)(flags & 7);
+    Buf b = {0};
+    if (how < 4) buf_fill(&b, how == 1 ? 0 : how == 3 ? missing / 2 : missing, fill);
+    buf_put(&b, sign, strlen(sign));
+    if (how >= 4) buf_fill(&b, missing, '0');
+    buf_put(&b, p, n);
+    if (how < 4) buf_fill(&b, how == 1 ? missing : how == 3 ? missing - missing / 2 : 0, fill);
+    return mk_buf(&b);
 }
 i64 firefly_str_fmt_float(double v, i64 digits) {
     ff_gc_poll();

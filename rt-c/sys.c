@@ -56,6 +56,8 @@ NORETURN static void die(int code) {
 static char *fault_msg;
 static size_t fault_len;
 static i64 fault_line;
+static i64 thrown; /* the exception on its way to a catch, 0 for other runtime errors */
+static int raising; /* an exception object: `thrown` */
 
 #ifdef __wasm__
 IMPORT("firefly", "catch") int32_t ffjs_catch(int32_t closure);
@@ -107,11 +109,27 @@ static void unwind(const char *msg, size_t n, i64 line) {
     fault_msg = m;
     fault_len = n;
     fault_line = line;
+    if (!raising) thrown = 0;
+    raising = 0;
 #ifdef __wasm__
     ffjs_fault();
 #else
     longjmp(catching->env, 1);
 #endif
+}
+void firefly_keep_exception(i64 e) {
+    static int known;
+    if (!known) {
+        known = 1;
+        firefly_gc_add_root((i64)(uintptr_t)&thrown);
+    }
+    thrown = e;
+}
+i64 firefly_take_exception(i64 type) {
+    (void)type;
+    i64 e = thrown;
+    thrown = 0;
+    return e;
 }
 i64 firefly_fault_message(void) { return ff_mk_str(fault_msg ? fault_msg : "", fault_len); }
 i64 firefly_fault_line(void) { return (fault_line >> 20) == 1 ? 0 : fault_line; }
@@ -219,7 +237,10 @@ void firefly_panic(i64 msg, i64 line) {
     die(1);
 }
 /* stack traces are not recorded on the wasm target: an uncaught exception prints its message */
-void firefly_panic_uncaught(i64 msg, i64 line) { firefly_panic(msg, line); }
+void firefly_panic_uncaught(i64 msg, i64 line) {
+    raising = 1;
+    firefly_panic(msg, line);
+}
 void firefly_trace_throw(void) {}
 void firefly_panic_bounds(i64 idx, i64 len, i64 line) {
     char b[128];
@@ -227,18 +248,49 @@ void firefly_panic_bounds(i64 idx, i64 len, i64 line) {
     ff_rt_error(line, b);
 }
 void firefly_panic_div(i64 line) { ff_rt_error(line, "integer division by zero"); }
+/* `code`: the operator (+ - * / **), the bits of the type (0: int) from bit 4, unsigned at bit 12 */
+void firefly_panic_overflow(i64 a, i64 b, i64 code, i64 line) {
+    static const char *const ops[] = {"+", "-", "*", "/", "**"};
+    int op = (int)(code & 15), bits = (int)(code >> 4 & 255), u = (int)(code >> 12 & 1);
+    const char *o = ops[op > 4 ? 4 : op];
+    char sa[32], sb[32], m[200];
+    if (u) {
+        snprintf(sa, sizeof sa, "%llu", (unsigned long long)a);
+        snprintf(sb, sizeof sb, "%llu", (unsigned long long)b);
+    } else {
+        snprintf(sa, sizeof sa, "%lld", (long long)a);
+        snprintf(sb, sizeof sb, b < 0 ? "(%lld)" : "%lld", (long long)b);
+    }
+    int n = op == 1 && a == 0 ? snprintf(m, sizeof m, "integer overflow: -%s does not fit in ", sb)
+                              : snprintf(m, sizeof m, "integer overflow: %s %s %s does not fit in ", sa, o, sb);
+    n += bits ? snprintf(m + n, sizeof m - (size_t)n, "%c%d", u ? 'u' : 'i', bits) : snprintf(m + n, sizeof m - (size_t)n, "int");
+    if (op < 3) snprintf(m + n, sizeof m - (size_t)n, " (`%s%%` wraps around instead)", o);
+    ff_rt_error(line, m);
+}
 void firefly_panic_noreturn(i64 line) { ff_rt_error(line, "function ended without returning a value"); }
 void firefly_panic_match(i64 line) { ff_rt_error(line, "no match arm matched the value"); }
-void firefly_exit(i64 code) { die((int)code); }
+/* the closure to call when the program ends (`at_exit`) */
+static i64 exit_hook = 0;
+void firefly_set_exit_hook(i64 f) { exit_hook = f; }
+void ff_run_exit_hook(void) {
+    i64 f = exit_hook;
+    exit_hook = 0;
+    if (f) ((void (*)(i64))(uintptr_t)(*(i64 *)P(f)))(f);
+}
+void firefly_exit(i64 code) {
+    ff_run_exit_hook();
+    die((int)code);
+}
 i64 firefly_ipow(i64 base, i64 exp, i64 line) {
     if (exp < 0) ff_rt_error(line, "negative exponent in integer power (use float operands)");
-    u64 b = (u64)base, e = (u64)exp, r = 1;
+    i64 b = base, r = 1;
+    u64 e = (u64)exp;
     while (e > 0) {
-        if (e & 1) r *= b;
-        b *= b;
+        if (e & 1 && __builtin_mul_overflow(r, b, &r)) firefly_panic_overflow(base, exp, 4, line);
         e >>= 1;
+        if (e > 0 && __builtin_mul_overflow(b, b, &b)) firefly_panic_overflow(base, exp, 4, line);
     }
-    return (i64)r;
+    return r;
 }
 double firefly_sin(double x) { return ff_m_sin(x); }
 double firefly_cos(double x) { return ff_m_cos(x); }
@@ -293,6 +345,7 @@ i64 firefly_unix_time_ms(void) {
     return (i64)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 i64 firefly_cpu_count(void) { return 1; }
+i64 firefly_stop_requested(void) { return 0; }
 
 #ifdef __wasm__ /* native targets: rt-c/native.c */
 /* ------------------------------------------------------------ args / env */
@@ -418,6 +471,7 @@ i64 firefly_write_file(i64 path, i64 content, i64 append) {
     grab_error();
     return 0;
 }
+i64 firefly_os_name(void) { return ff_mk_str("web", 3); }
 i64 firefly_file_exists(i64 path) {
     size_t pn;
     const u8 *pp = ff_bytes(path, &pn);
@@ -453,6 +507,7 @@ extern void firefly_user_main(void);
 EXPORT("firefly_main") int32_t firefly_main(void) {
     if (start_ns < 0) start_ns = mono_ns();
     firefly_user_main();
+    ff_run_exit_hook();
     ff_flush();
     ff_gc_report();
     return 0;

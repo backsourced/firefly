@@ -1,17 +1,18 @@
 # The Firefly language
 
-This is the definition of Firefly 0.7: what programs mean, and what the compiler must accept or
+This is the definition of Firefly 1.0: what programs mean, and what the compiler must accept or
 reject. When the compiler and this document disagree, that is a bug in one of them; please report
 it. Every example here is compiled and run by the test suite (`cargo test`), and the lines after
 `// prints:` are its exact output.
 
-For a tour, see the [README](../README.md). For what may change between versions, see
+For an introduction, see [First steps](start.md). For what may change between versions, see
 [compatibility.md](compatibility.md).
 
 ## 1. Programs and files
 
 A program is one main file plus the files it imports. Source is UTF-8 text in `.ffx` files.
-Statements at the top level of the main file run from first to last; there is no `main` function.
+Statements at the top level of the main file run from first to last; there is no `main` function
+(a file with only a `main` that nothing calls is an error).
 A program ends when the main file's statements have run, also when other threads are still busy.
 Its exit code is 0, 1 after an uncaught error, or the argument of `exit(code)`.
 
@@ -80,6 +81,11 @@ print(x)
 
 Your own types are declared with `class`, `data class`, `value class`, `interface` and `enum`
 (section 8).
+
+**Literals.** `[1, 2]` is a list, `{1, 2}` a set and `{"a": 1}` a map; where a `Json` is expected,
+`{"name": "Ada", "tags": [1, true, null]}` is a JSON value. `1_000_000`, `0xFF` and `0b1010` are whole
+numbers and `'a'` is a character. In text, `\n` is a new line, `\{` a brace and `\u{e9}` an é;
+`r"..."` and `r#"..."#` are taken as written, over several lines too.
 
 **Sharing.** Numbers, `bool`, `char` and value classes are copied when assigned, passed and
 returned. A `string` cannot change, so it makes no difference whether it is shared. Everything
@@ -156,8 +162,8 @@ From strongest to weakest binding:
 | `**` | power; groups to the right: `2 ** 3 ** 2` is 512 |
 | `-x` `!x` `~x` `await x` | `-2 ** 2` is -4 |
 | `x as T` | |
-| `*` `/` `%` | |
-| `+` `-` | |
+| `*` `/` `%` `*%` | |
+| `+` `-` `+%` `-%` | |
 | `<<` `>>` | |
 | `&` | |
 | `^` | |
@@ -169,7 +175,12 @@ From strongest to weakest binding:
 | `??` | |
 | `a..b` `a..=b` | only in `for`, patterns and slices |
 
-**Whole numbers.** `+ - * **` wrap around when the result does not fit. `/` drops the fraction
+**Whole numbers.** A result that does not fit its type stops the program with an error you can
+catch (`RuntimeError`): `int most = int.MAX  print(most + 1)` says `integer overflow:
+9223372036854775807 + 1 does not fit in int`. This holds for `+ - * **`, `-x`, `sum` and
+arrays, in every whole-number type (`u8` stops at 255). Where wrapping around is wanted, as in a
+hash or a random number generator, write `+%`, `-%` or `*%` (also `+%=`, `-%=`, `*%=`);
+`as` cuts a number down to a smaller type. `/` drops the fraction
 (`-7 / 2` is -3), and `%` has the sign of its left operand. Dividing by zero is a runtime error,
 and so is a negative exponent. The count of a shift is taken modulo 64; `>>` keeps the sign.
 
@@ -178,7 +189,7 @@ and so is a negative exponent. The count of a shift is taken modulo 64; `>>` kee
 
 ```firefly
 int big = 9223372036854775807
-print(big + 1, -7 / 2, -7 % 2, 1 << 65, -16 >> 2)
+print(big +% 1, -7 / 2, -7 % 2, 1 << 65, -16 >> 2)
 print(7 / 2.0, 1.0 / 0.0, 0.1 + 0.2)
 // prints:
 // -9223372036854775808 -3 -1 2 -4
@@ -264,6 +275,28 @@ print(n)
   with an `IndexError`.
 * A label before a loop can be named by `break` and `continue`.
 
+**Cleaning up.** `defer` runs a statement or block when the block it stands in is left, in whatever
+way; the last one runs first. `using` declares a variable whose `close()` is called then.
+
+```firefly
+class Door {
+    string name
+    Door(string name) { this.name = name; print("open", name) }
+    void close() { print("close", name) }
+}
+void visit() {
+    using Door d = Door("front")
+    defer print("goodbye")
+    print("inside")
+}
+visit()
+// prints:
+// open front
+// inside
+// goodbye
+// close front
+```
+
 ## 8. Declaring types
 
 ### Classes
@@ -323,7 +356,9 @@ print(Rect(1.0, 1.0) == Rect.square(1.0))
 // true
 ```
 
-* The constructor takes the fields in order. `==`, printing and JSON work on the fields.
+* The constructor takes the fields in order, or by name. A field may have a default value:
+  `data class Server { string host, int port = 8080 }`. `s.with(port: 9)` is a copy with that field
+  changed. `==`, printing and JSON work on the fields.
 * A data class is shared like a class; a value class is copied. A method of a value class works on
   a copy and cannot change the fields.
 * Both can implement interfaces and cannot extend a class or be extended. A value class held in an
@@ -343,6 +378,32 @@ string show(Event e) {
 print(show(Move(3, 4)), show(Quit), Key('a'))
 // prints:
 // move 3,4 quit Key(a)
+```
+
+`Event.Quit` and `Event.Move(3, 4)` work too, in a `match` as well. Write the name of the enum
+in front when two enums share a value name. `e is Event.Key` tests for one value without looking
+inside it.
+
+After its values an enum can have methods, static methods and `implements`, like a class:
+
+```firefly
+interface HasArea { float area() }
+enum Shape implements HasArea {
+    Circle(float), Rect(float, float)
+
+    static Shape square(float side) { return Rect(side, side) }
+    float area() {
+        return match this {
+            Circle(r) => PI * r ** 2,
+            Rect(w, h) => w * h
+        }
+    }
+}
+Shape s = Shape.square(3.0)
+List<HasArea> all = [s, Circle(1.0)]
+print(s.area(), s is Shape.Rect, all[1].area())
+// prints:
+// 9.0 true 3.141592653589793
 ```
 
 ### Operators on your own types
@@ -390,7 +451,30 @@ print(count)
   the call. `T extends A & B` limits them to types that fit all of the bounds.
 * A lambda can use the variables around it. It shares variables declared with a type or `var`;
   parameters, loop variables and names from patterns are copied when the lambda is made.
-* `async T f(...)` starts a thread and returns a `Task<T>`; `await` waits for its value.
+* `async T f(...)` starts a thread and returns a `Thread<T>`; `await` waits for its value.
+
+**Iterators.** A function that returns `Iterator<T>` and contains `yield` runs up to each `yield`
+only when the next value is asked for, so it can go on forever and needs no memory for its values.
+
+```firefly
+Iterator<int> evens(int from) {
+    int n = from
+    while true { yield n; n += 2 }
+}
+for n in evens(10) {
+    if n > 14 { break }
+    print(n)
+}
+print(evens(0).map(n -> n * n).filter(n -> n > 10).take(3).to_list())
+// prints:
+// 10
+// 12
+// 14
+// [16, 36, 64]
+```
+
+`for` also takes any object that has a method `iterator()` or that implements `Iterator<T>` (`bool
+has_next()` and `T next()`).
 
 ## 10. Null
 
@@ -462,7 +546,7 @@ try {
 // integer division by zero
 ```
 
-* The first `catch` that fits runs. `catch e` and `catch (Exception e)` take everything.
+* The first `catch` that fits runs. `catch (ValueError | IOError e)` takes either; `catch e` and `catch (Exception e)` take everything.
 * `finally` always runs: after the block, after a `catch`, and before a `return`, `break` or error
   leaves the statement.
 * **Runtime errors** are the errors of the language itself: an index outside a list, a missing map
@@ -473,12 +557,68 @@ try {
   and an invalid memory access in `unsafe` code.
 * An uncaught error prints its message, its line and the calls that led to it, and the program ends
   with exit code 1.
+* `try f() ?? other` gives `other` when `f` throws, and `try f()` as a statement goes on without
+  a word. `attempt(() -> f())` gives a `Result` with the value or the error.
+* `throw` can stand where a value is expected: `find(id) ?? throw KeyError("no user {id}")`.
 * For errors that are part of normal work, `Result<T, E>` and `Option<T>` are values. `x?` in a
   function that returns one of them gives the value, or returns the error at once.
 
+```firefly
+int size(string s) throws {
+    if s == "" { throw ValueError("empty") }
+    return s.len()
+}
+print(try size("") ?? -1, try size("abc") ?? -1)
+match attempt(() -> size("")) {
+    Ok(n) => print(n),
+    Err(e) => print("failed:", e)
+}
+Map<string, int> ages = {"Ada": 36}
+int age(string name) throws { return ages.find(name) ?? throw KeyError("nobody called {name}") }
+try { age("Bob") } catch (KeyError e) { print(e.message) }
+// prints:
+// -1 3
+// failed: empty
+// nobody called Bob
+```
+
 ## 12. Threads
 
-`go f(...)`, `async` functions, `parallel_for` and `parallel_map` run on several processor cores.
+`go(() -> ...)` starts a thread and `spawn(() -> value)` one with a result, which `join()` waits for.
+`async` functions, `parallel_for` and `parallel_map` run on several processor cores too.
+
+A **light task**, `go_light` or `spawn_light`, is like a thread but costs a few KB, so there can be
+100,000 of them. Use them for work that mostly waits: connections, timers, other programs.
+Calls of the library that wait let the other light tasks run. A `Channel<T>` passes values between
+threads and tasks, and `select` takes whatever is ready first:
+
+```firefly
+Channel<int> numbers = Channel<int>()
+Channel<string> names = Channel<string>.bounded(8)
+go_light(() -> {
+    numbers.send(6 * 7)
+    names.send("Ada")
+    names.close()
+    numbers.close()
+})
+Set<string> seen = Set<string>()
+while seen.len() < 2 {
+    select {
+        int n from numbers => seen.add("number {n}")
+        name from names => seen.add("name {name}")
+        after 5000 => throw StateError("nothing came")
+    }
+}
+print(seen.has("number 42"), seen.has("name Ada"))
+List<LightTask<int>> tasks = []
+for i in 0..1000 { tasks.push(spawn_light(() -> { sleep_ms(5); return i })) }
+print(tasks.map(t -> t.join()).sum())
+// prints:
+// true true
+// 499500
+```
+
+`else =>` in a `select` runs when nothing is ready, and `closed =>` when every channel is closed.
 
 * Reading data from several threads at once is safe as long as none of them changes it.
 * A `List`, `Map` or `Set` that is changed by several threads needs a `Mutex`. Firefly notices most

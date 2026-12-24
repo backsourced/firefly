@@ -79,6 +79,24 @@ pub fn rt_error(line: i64, msg: &str) -> ! {
     raise(line, msg, false)
 }
 
+/// The closure to call when the program ends (`at_exit`); std keeps it alive. 0: none.
+static EXIT_HOOK: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+
+/// Run what the program registered with `at_exit`, once.
+pub(crate) fn run_exit_hook() {
+    let c = EXIT_HOOK.swap(0, std::sync::atomic::Ordering::SeqCst);
+    if c != 0 {
+        // SAFETY: a closure is [fnptr, captures...]; fnptr takes the closure as first argument
+        let f: extern "C" fn(i64) = unsafe { std::mem::transmute(*(c as *const usize)) };
+        f(c);
+        flush();
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    crate::sampler::finish();
+    #[cfg(not(target_arch = "wasm32"))]
+    crate::files::flush_all();
+}
+
 /// `rt_error`; `again`: it was caught before, so show where it first happened.
 pub(crate) fn raise(line: i64, msg: &str, again: bool) -> ! {
     crate::recover::unwind(msg, line);
@@ -94,7 +112,37 @@ pub(crate) fn raise(line: i64, msg: &str, again: bool) -> ! {
     } else {
         crate::trace::print_current();
     }
+    run_exit_hook();
     std::process::exit(1);
+}
+
+/// Windows says "permission denied" when a folder is opened as a file.
+pub fn describe_at(path: &str, e: &std::io::Error) -> String {
+    if cfg!(windows) && e.kind() == std::io::ErrorKind::PermissionDenied && std::path::Path::new(path).is_dir() {
+        return describe(&std::io::ErrorKind::IsADirectory.into());
+    }
+    describe(e)
+}
+
+/// What went wrong, without the number the system uses for it.
+pub(crate) fn describe(e: &std::io::Error) -> String {
+    match e.kind() {
+        std::io::ErrorKind::NotFound => "no such file or folder".into(),
+        std::io::ErrorKind::PermissionDenied => "permission denied".into(),
+        std::io::ErrorKind::AlreadyExists => "it already exists".into(),
+        std::io::ErrorKind::DirectoryNotEmpty => "the folder is not empty".into(),
+        std::io::ErrorKind::IsADirectory => "it is a folder".into(),
+        std::io::ErrorKind::NotADirectory => "it is not a folder".into(),
+        std::io::ErrorKind::StorageFull => "the disk is full".into(),
+        std::io::ErrorKind::ReadOnlyFilesystem => "the disk is read-only".into(),
+        _ => {
+            let s = e.to_string();
+            match s.find(" (os error") {
+                Some(i) => s[..i].to_string(),
+                None => s,
+            }
+        }
+    }
 }
 
 pub(crate) fn set_err(s: String) {
@@ -115,6 +163,20 @@ fn class_has_id(obj: i64, id: i64) -> bool {
         let n = *ids;
         (0..n).any(|k| *ids.add(1 + k as usize) == id)
     }
+}
+
+/// `code`: the operator (+ - * / **), the bits of the type (0: int) from bit 4, unsigned at bit 12.
+pub fn overflow_text(a: i64, b: i64, code: i64) -> String {
+    let (op, bits, unsigned) = ((code & 15) as usize, code >> 4 & 255, code >> 12 & 1 == 1);
+    let show = |v: i64| if unsigned { (v as u64).to_string() } else if v < 0 { format!("({v})") } else { v.to_string() };
+    let ty = match (bits, unsigned) {
+        (0, _) => "int".to_string(),
+        (b, true) => format!("u{b}"),
+        (b, false) => format!("i{b}"),
+    };
+    let sum = if op == 1 && a == 0 { format!("-{}", show(b)) } else { format!("{} {} {}", show(a).trim_matches(|c| c == '(' || c == ')'), ["+", "-", "*", "/", "**"][op.min(4)], show(b)) };
+    let hint = if op < 3 { format!(" (`{}%` wraps around instead)", ["+", "-", "*"][op]) } else { String::new() };
+    format!("integer overflow: {sum} does not fit in {ty}{hint}")
 }
 
 crate::rt_functions! { table_sys;
@@ -174,6 +236,7 @@ crate::rt_functions! { table_sys;
         flush();
         eprintln!("panic (line {}): {}", line & 0xFFFFF, text(msg));
         crate::trace::print_current();
+        run_exit_hook();
         std::process::exit(1);
     }
     fn firefly_panic_bounds(idx: i64, len: i64, line: i64) {
@@ -182,28 +245,39 @@ crate::rt_functions! { table_sys;
     fn firefly_panic_div(line: i64) {
         rt_error(line, "integer division by zero");
     }
+    fn firefly_panic_overflow(a: i64, b: i64, code: i64, line: i64) {
+        rt_error(line, &overflow_text(a, b, code));
+    }
     fn firefly_panic_noreturn(line: i64) {
         rt_error(line, "function ended without returning a value");
     }
     fn firefly_panic_match(line: i64) {
         rt_error(line, "no match arm matched the value");
     }
+    fn firefly_set_exit_hook(f: i64) {
+        EXIT_HOOK.store(f, std::sync::atomic::Ordering::SeqCst);
+    }
     fn firefly_exit(code: i64) {
+        run_exit_hook();
         flush();
         crate::prof::report();
+        crate::sampler::finish();
         std::process::exit(code as i32);
     }
     fn firefly_ipow(base: i64, exp: i64, line: i64) -> i64 {
         if exp < 0 {
             rt_error(line, "negative exponent in integer power (use float operands)");
         }
+        let too_big = || -> i64 { rt_error(line, &overflow_text(base, exp, 4)) };
         let (mut b, mut e, mut r) = (base, exp as u64, 1i64);
         while e > 0 {
             if e & 1 == 1 {
-                r = r.wrapping_mul(b);
+                r = r.checked_mul(b).unwrap_or_else(|| too_big());
             }
-            b = b.wrapping_mul(b);
             e >>= 1;
+            if e > 0 {
+                b = b.checked_mul(b).unwrap_or_else(|| too_big());
+            }
         }
         r
     }
@@ -267,6 +341,12 @@ crate::rt_functions! { table_sys;
         use std::time::{SystemTime, UNIX_EPOCH};
         SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
     }
+    // Has the program been asked to end (Ctrl-C, SIGTERM)? From the first call on, such a request
+    // no longer ends it at once; a second one does.
+    fn firefly_stop_requested() -> i64 {
+        stop::watch();
+        stop::ASKED.load(std::sync::atomic::Ordering::SeqCst) as i64
+    }
     fn firefly_cpu_count() -> i64 {
         std::thread::available_parallelism().map(|n| n.get() as i64).unwrap_or(1)
     }
@@ -310,7 +390,7 @@ crate::rt_functions! { table_sys;
         match std::fs::read(&*text(path)) {
             Ok(b) => mk_str(&b),
             Err(e) => {
-                set_err(e.to_string());
+                set_err(describe_at(&text(path), &e));
                 0
             }
         }
@@ -328,7 +408,7 @@ crate::rt_functions! { table_sys;
         match res {
             Ok(()) => 1,
             Err(e) => {
-                set_err(e.to_string());
+                set_err(describe_at(&text(path), &e));
                 0
             }
         }
@@ -336,7 +416,68 @@ crate::rt_functions! { table_sys;
     fn firefly_file_exists(path: i64) -> i64 {
         std::path::Path::new(&*text(path)).exists() as i64
     }
+    fn firefly_os_name() -> i64 {
+        mk_string(std::env::consts::OS)
+    }
     fn firefly_last_error() -> i64 {
         LAST_ERR.with(|e| mk_string(&e.borrow()))
+    }
+}
+
+/// Requests to end the program, for `stop_requested()`.
+mod stop {
+    use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+    use std::sync::Once;
+
+    pub static ASKED: AtomicBool = AtomicBool::new(false);
+    static WATCHING: Once = Once::new();
+
+    #[cfg(unix)]
+    extern "C" fn asked(sig: i32) {
+        if ASKED.swap(true, SeqCst) {
+            // the second time: as if nobody had been watching
+            unsafe {
+                libc::signal(sig, libc::SIG_DFL);
+                libc::raise(sig);
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    pub fn watch() {
+        WATCHING.call_once(|| unsafe {
+            for sig in [libc::SIGINT, libc::SIGTERM] {
+                // (a shell starts background programs with SIGINT ignored: leave that alone)
+                let mut old: libc::sigaction = std::mem::zeroed();
+                libc::sigaction(sig, std::ptr::null(), &mut old);
+                if old.sa_sigaction == libc::SIG_IGN {
+                    continue;
+                }
+                let mut new: libc::sigaction = std::mem::zeroed();
+                new.sa_sigaction = asked as extern "C" fn(i32) as usize;
+                new.sa_flags = libc::SA_RESTART;
+                libc::sigemptyset(&mut new.sa_mask);
+                libc::sigaction(sig, &new, std::ptr::null_mut());
+            }
+        });
+    }
+
+    #[cfg(windows)]
+    pub fn watch() {
+        extern "system" fn asked(_kind: u32) -> i32 {
+            // 0: go on to the usual handler, which ends the program
+            !ASKED.swap(true, SeqCst) as i32
+        }
+        extern "system" {
+            fn SetConsoleCtrlHandler(handler: extern "system" fn(u32) -> i32, add: i32) -> i32;
+        }
+        WATCHING.call_once(|| unsafe {
+            SetConsoleCtrlHandler(asked, 1);
+        });
+    }
+
+    #[cfg(not(any(unix, windows)))]
+    pub fn watch() {
+        WATCHING.call_once(|| {});
     }
 }

@@ -1,13 +1,13 @@
 // JSON: parsing, accessors, builders, escaping, pretty printing, errors.
 string src = "\{\"name\": \"Ada\", \"age\": 36, \"score\": 9.75, \"admin\": false, \"tags\": [\"x\", \"y\"], \"boss\": null, \"addr\": \{\"city\": \"London\", \"zip\": \"N1\"\}\}"
-Json doc = json_parse(src).unwrap()
+Json doc = parse_json(src)
 print(doc)
-print(doc["name"].as_str(), doc["age"].as_int(), doc["score"].as_float(), doc["admin"].as_bool())
-print(doc["tags"][1].as_str(), doc["tags"].len(), doc["boss"].is_null(), doc["missing"].is_null(), doc["tags"][9].is_null())
+print(doc["name"].as_string(), doc["age"].as_int(), doc["score"].as_float(), doc["admin"].as_bool())
+print(doc["tags"][1].as_string(), doc["tags"].len(), doc["boss"].is_null(), doc["missing"].is_null(), doc["tags"][9].is_null())
 print(doc["addr"]["city"], doc.keys(), doc.has("age"), doc.has("nope"))
 print(doc["age"].kind(), doc["score"].kind(), doc["tags"].kind(), doc["addr"].kind(), doc["boss"].kind())
-print(doc["name"].int_or(-1), doc["missing"].str_or("default"), doc.get("age"), doc.get("zzz").is_none())
-for t in doc["tags"].items() { print("tag", t.as_str()) }
+print(doc["name"].int_or(-1), doc["missing"].string_or("default"), doc.get("age"), doc.get("zzz").is_none())
+for t in doc["tags"].items() { print("tag", t.as_string()) }
 match doc["age"] {
     JInt(n) => print("age is an int:", n),
     _ => print("age is something else")
@@ -24,23 +24,23 @@ user.set("id", 8)
 print(user.remove("ratio"), user.remove("ratio"), user["id"], user.len())
 
 // escaping and unicode
-Json s = Json.from_str("quote \" backslash \\ newline \n tab \t bell " + chr(7) + " é 😀 " + chr(8232))
+Json s = Json.from_string("quote \" backslash \\ newline \n tab \t bell " + chr(7) + " é 😀 " + chr(8232))
 print(s)
-Json back = json_parse(s.to_string()).unwrap()
-print(back.as_str() == s.as_str())
-print(json_parse("\"\\u00e9\\ud83d\\ude00\\n\\/\"").unwrap().as_str())
-print(json_parse("[1e3, -0.5, 12345678901234567890, -9223372036854775808, 1.0E-2]").unwrap())
+Json back = parse_json(s.to_string())
+print(back.as_string() == s.as_string())
+print(parse_json("\"\\u00e9\\ud83d\\ude00\\n\\/\"").as_string())
+print(parse_json("[1e3, -0.5, 12345678901234567890, -9223372036854775808, 1.0E-2]"))
 
 // round trip
-string again = json_parse(user.to_string()).unwrap().to_string()
+string again = parse_json(user.to_string()).to_string()
 print(again == user.to_string())
 
 // errors carry line and column
-print(json_parse("\{\n  \"a\": [1, 2,]\n\}"))
-print(json_parse("\{\"a\" 1\}"))
-print(json_parse("[1, 2"))
-print(json_parse("\"abc"))
-print(json_parse("tru"))
-print(json_parse("[1] extra"))
-print(json_parse(""))
-print(json_parse("  \{\}  ").unwrap(), json_parse("[]").unwrap().len())
+print(attempt(() -> parse_json("\{\n  \"a\": [1, 2,]\n\}")))
+print(attempt(() -> parse_json("\{\"a\" 1\}")))
+print(attempt(() -> parse_json("[1, 2")))
+print(attempt(() -> parse_json("\"abc")))
+print(attempt(() -> parse_json("tru")))
+print(attempt(() -> parse_json("[1] extra")))
+print(attempt(() -> parse_json("")))
+print(parse_json("  \{\}  "), parse_json("[]").len())

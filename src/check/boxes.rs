@@ -1,7 +1,7 @@
-//! Data classes and value classes that implement interfaces.
+//! Data classes, value classes and enums that implement interfaces.
 //!
 //! Their values are plain structs without a class pointer, so an interface variable cannot hold
-//! one directly. For every `data class P implements I` the checker adds a hidden class `P$obj`
+//! one directly. For every `data class P implements I` (or `enum P`) the checker adds a hidden class `P$obj`
 //! with one field `v` of type `P`, which implements the same interfaces by calling the methods of
 //! `v`. A `P` converted to `I` is wrapped in a `P$obj` (like boxing in C#); `x is P` and `x as P`
 //! look for the wrapper, and `==`, printing and reflection see through it. Calls on a value whose
@@ -24,13 +24,14 @@ fn void(t: &TypeExpr) -> bool {
 /// The hidden wrapper classes for the data classes of a program.
 pub fn object_classes(items: &Items) -> Vec<ClassItem> {
     let mut out = Vec::new();
-    for s in items.structs.iter().filter(|s| !s.interfaces.is_empty()) {
-        let (line, col) = (s.line, s.col);
+    let data = items.structs.iter().map(|s| (&s.name, &s.generics, &s.interfaces, (s.line, s.col)));
+    let enums = items.enums.iter().map(|s| (&s.name, &s.generics, &s.interfaces, (s.line, s.col)));
+    for (name, generics, interfaces, (line, col)) in data.chain(enums).filter(|s| !s.2.is_empty()) {
         let te = |kind| TypeExpr { kind, line, col };
-        let args = s.generics.iter().map(|g| te(TyKind::Named(g.name.clone(), vec![]))).collect();
-        let this = te(TyKind::Named(s.name.clone(), args));
+        let args = generics.iter().map(|g| te(TyKind::Named(g.name.clone(), vec![]))).collect();
+        let this = te(TyKind::Named(name.clone(), args));
         let par = |name: &str, ty: Option<TypeExpr>| ParamItem { name: name.into(), ty, default: None, variadic: false, line, col };
-        let methods = items.impls.iter().filter(|i| i.trait_name.is_none() && matches!(&i.self_ty.kind, TyKind::Named(n, _) if *n == s.name)).flat_map(|i| &i.methods);
+        let methods = items.impls.iter().filter(|i| matches!(&i.self_ty.kind, TyKind::Named(n, _) if n == name)).flat_map(|i| &i.methods);
         let mut fwd = Vec::new();
         for m in methods {
             if m.mods.is_static || m.mods.vis == Vis::Private || !m.generics.is_empty() || m.params.iter().any(|p| p.variadic) || m.body.is_none() {
@@ -60,13 +61,13 @@ pub fn object_classes(items: &Items) -> Vec<ClassItem> {
             col,
         };
         out.push(ClassItem {
-            name: format!("{}{SUFFIX}", s.name),
-            generics: s.generics.clone(),
+            name: format!("{name}{SUFFIX}"),
+            generics: generics.clone(),
             parent: None,
-            interfaces: s.interfaces.clone(),
+            interfaces: interfaces.clone(),
             is_abstract: false,
             is_final: true,
-            fields: vec![FieldItem { is_static: false, name: "v".into(), ty: this, vis: Vis::Public, init: None, line, col }],
+            fields: vec![FieldItem { is_static: false, name: "v".into(), ty: this, vis: Vis::Public, init: None, json: None, line, col }],
             methods: fwd,
             ctors: vec![init],
             line,

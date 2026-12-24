@@ -56,6 +56,7 @@ pub enum Tok {
     Semi,
     Colon,
     ColonColon,
+    At,
     Dot,
     DotDot,
     DotDotEq,
@@ -70,6 +71,12 @@ pub enum Tok {
     Percent,
     StarStar,
     Assign,
+    PlusWrap,
+    MinusWrap,
+    StarWrap,
+    PlusWrapEq,
+    MinusWrapEq,
+    StarWrapEq,
     PlusEq,
     MinusEq,
     StarEq,
@@ -103,6 +110,17 @@ pub struct Token {
     pub col: u32,
     /// True if a newline separates this token from the previous one.
     pub nl_before: bool,
+}
+
+/// The rest of `\u{1f600}` after the `u`: the character, and how many characters to skip.
+fn code_escape(rest: &[char]) -> std::result::Result<(char, usize), String> {
+    let end = rest.iter().take(8).position(|&c| c == '}').filter(|_| rest.first() == Some(&'{'));
+    let digits: Option<String> = end.map(|e| rest[1..e].iter().collect());
+    let c = digits.as_ref().and_then(|d| u32::from_str_radix(d, 16).ok()).and_then(char::from_u32);
+    match (c, end) {
+        (Some(c), Some(e)) => Ok((c, e + 1)),
+        _ => Err("write a character by its number as `\\u{e9}` (hexadecimal, up to 10ffff)".into()),
+    }
 }
 
 pub fn lex(src: &str, file: u32) -> Result<Vec<Token>> {
@@ -245,7 +263,9 @@ pub fn lex_at(src: &str, file: u32, line0: u32, col0: u32) -> Result<Vec<Token>>
                 let v: f64 = s.parse().map_err(|_| FireflyError::new(tline, tc, format!("bad float literal '{s}'")))?;
                 push(&mut out, Tok::Float(v), &mut nl);
             } else {
-                let v: i64 = s.parse().map_err(|_| {
+                // the least int has no positive counterpart
+                let least = s == "9223372036854775808" && matches!(out.last().map(|t: &Token| &t.tok), Some(Tok::Minus));
+                let v: i64 = if least { Ok(i64::MIN) } else { s.parse::<i64>() }.map_err(|_| {
                     FireflyError::new(tline, tc, format!("integer literal '{s}' is too large for int (64-bit)"))
                 })?;
                 push(&mut out, Tok::Int(v), &mut nl);
@@ -350,11 +370,18 @@ pub fn lex_at(src: &str, file: u32, line0: u32, col0: u32) -> Result<Vec<Token>>
                     '\'' => '\'',
                     '"' => '"',
                     '0' => '\0',
+                    'u' => {
+                        let (c, n) = code_escape(&chars[i..]).map_err(|m| FireflyError::new(fbits | el, ec, m))?;
+                        for _ in 0..n {
+                            adv!();
+                        }
+                        c
+                    }
                     other => return Err(FireflyError::new(fbits | el, ec, format!("unknown escape '\\{other}'"))),
                 };
             }
             if i >= chars.len() || chars[i] != '\'' {
-                return Err(FireflyError::new(fbits | el, ec, "a char literal holds exactly one character, like 'a'"));
+                return Err(FireflyError::new(fbits | el, ec, "a char literal holds exactly one character, like 'a'; text stands in double quotes"));
             }
             adv!();
             push(&mut out, Tok::Char(ch as i64), &mut nl);
@@ -393,6 +420,13 @@ pub fn lex_at(src: &str, file: u32, line0: u32, col0: u32) -> Result<Vec<Token>>
                         '0' => cur.push('\0'),
                         '{' => cur.push('{'),
                         '}' => cur.push('}'),
+                        'u' => {
+                            let (c, n) = code_escape(&chars[i..]).map_err(|m| FireflyError::new(fbits | el, ec - 1, m))?;
+                            for _ in 0..n {
+                                adv!();
+                            }
+                            cur.push(c);
+                        }
                         other => {
                             return Err(FireflyError::new(fbits | el, ec - 1, format!("unknown escape '\\{other}'")));
                         }
@@ -472,6 +506,12 @@ pub fn lex_at(src: &str, file: u32, line0: u32, col0: u32) -> Result<Vec<Token>>
             ('.', '.', '=') => (Tok::DotDotEq, 3),
             ('.', '.', _) => (Tok::DotDot, 2),
             ('*', '*', _) => (Tok::StarStar, 2),
+            ('+', '%', '=') => (Tok::PlusWrapEq, 3),
+            ('-', '%', '=') => (Tok::MinusWrapEq, 3),
+            ('*', '%', '=') => (Tok::StarWrapEq, 3),
+            ('+', '%', _) => (Tok::PlusWrap, 2),
+            ('-', '%', _) => (Tok::MinusWrap, 2),
+            ('*', '%', _) => (Tok::StarWrap, 2),
             ('+', '=', _) => (Tok::PlusEq, 2),
             ('-', '=', _) => (Tok::MinusEq, 2),
             ('-', '>', _) => (Tok::Arrow, 2),
@@ -515,6 +555,7 @@ pub fn lex_at(src: &str, file: u32, line0: u32, col0: u32) -> Result<Vec<Token>>
             ('|', _, _) => (Tok::Pipe, 1),
             ('^', _, _) => (Tok::Caret, 1),
             ('~', _, _) => (Tok::Tilde, 1),
+            ('@', _, _) => (Tok::At, 1),
             _ => {
                 return Err(FireflyError::new(tline, tc, format!("unexpected character '{c}'")));
             }

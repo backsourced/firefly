@@ -242,7 +242,10 @@ impl Checker {
         if safe {
             self.null_scalar_ok = true;
         }
-        let x = self.check_maybe_null(a);
+        let x = match &a.kind {
+            ExprKind::Call { callee, args } if matches!(&callee.kind, ExprKind::Ident(n) if n == "__try") => self.check_try_expr(&args[0].value, a, hint),
+            _ => self.check_maybe_null(a),
+        };
         self.null_scalar_ok = false;
         let x = x?;
         // `p?.score ?? 0`: the safe-navigation node's null branch becomes the default
@@ -393,7 +396,7 @@ impl Checker {
     /// Statement-level narrowing: after `if x == null { <exits> }` (no else), `x` is non-null.
     pub fn narrow_after_if(&mut self, s: &Stmt) {
         if let StmtKind::Expr(Expr { kind: ExprKind::If { cond, then_b, else_b: None }, .. }) = &s.kind {
-            if super::exc::ast_exits(then_b) {
+            if super::exc::ast_leaves(then_b) {
                 let (_, f) = self.null_facts(cond);
                 self.narrow(&f);
             }

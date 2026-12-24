@@ -1,0 +1,10 @@
+Map<string, int> counts = Map<string, int>()
+int x = 12345
+for i in 0..3000000 {
+    x = (x * 1103515245 + 12345) & 0x7fffffff
+    string word = "word{(x >> 8) % 50000}"
+    counts[word] = counts.get_or(word, 0) + 1
+}
+int best = 0
+for word, n in counts { if n > best { best = n } }
+print(counts.len(), best)

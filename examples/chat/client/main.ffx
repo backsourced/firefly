@@ -12,7 +12,7 @@ class ChatClient extends WebSocketHandler {
     ChatClient() { super() }
     override void on_open(WebSocket ws) { status = "" }
     override void on_message(WebSocket ws, string msg) {
-        Result<Event, string> r = from_json(msg)
+        Result<Event, string> r = attempt(() -> from_json(msg))
         match r {
             Ok(e) => {
                 online = e.online

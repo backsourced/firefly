@@ -1,0 +1,84 @@
+// TCP and UDP, from threads and from light tasks.
+TcpServer server = TcpServer.listen(0, host: "127.0.0.1")
+int port = server.port()
+Thread<void> serving = spawn(() -> server.serve(c -> {
+    for line in c.lines() {
+        if line == "fail" { throw StateError("asked to") }
+        c.write_line(line.to_upper())
+    }
+}))
+
+TcpConnection c = TcpConnection.connect("127.0.0.1", port)
+c.write("hello\r\nwor")
+print(c.read_line())
+c.write("ld\n")
+print(c.read_line(), c.peer.ends_with(":{port}"))
+c.write("abc\ndef\n")
+print(c.read_exact(4).trim(), c.read_line())
+c.finish()
+print(c.read_line() == null, c.read() == "")
+c.close()
+try { c.write("x") } catch (IOError e) { print(e.message.ends_with("the connection is closed")) }
+
+// 200 light tasks with a connection each, all open at the same time
+WaitGroup wg = WaitGroup()
+Atomic open = Atomic(0)
+Atomic right = Atomic(0)
+wg.add(200)
+for i in 0..200 {
+    go_light(() -> {
+        TcpConnection k = TcpConnection.connect("127.0.0.1", port)
+        open.add(1)
+        while open.get() < 200 { sleep_ms(1) }
+        for n in 0..5 {
+            k.write_line("task {i} {n}")
+            if k.read_line() == "TASK {i} {n}" { right.add(1) }
+        }
+        k.close()
+        wg.done()
+    })
+}
+wg.wait()
+print(right.get())
+
+// a large message in both directions
+string big = "x".repeat(1000000)
+c = TcpConnection.connect("127.0.0.1", port)
+Thread<void> writer = spawn(() -> c.write_line(big))
+string? back = c.read_line()
+print(back!!.byte_len())
+writer.join()
+c.close()
+
+// time limits, in a thread and in a light task
+int limited() throws {
+    using TcpConnection k = TcpConnection.connect("127.0.0.1", port)
+    k.set_timeout(50)
+    int t = now_ms()
+    try { k.read() } catch (IOError e) { print(e.message.ends_with("timed out")) }
+    return now_ms() - t
+}
+print(limited() < 2000)
+print(spawn_light(() -> limited()).join() < 2000)
+
+server.close()
+serving.join()
+try { TcpConnection.connect("127.0.0.1", port, timeout_ms: 2000) } catch (IOError e) { print("cannot connect any more") }
+try { TcpServer.listen(70000) } catch (IOError e) { print(e.message) }
+print(lookup_host("localhost").len() > 0)
+
+// UDP
+UdpSocket a = UdpSocket.bind(0, host: "127.0.0.1")
+UdpSocket b = UdpSocket.bind(0, host: "127.0.0.1")
+a.send("ping", "127.0.0.1", b.port())
+Packet p = b.receive()!!
+print(p.data, p.host, p.port == a.port())
+b.send("pong", p.host, p.port)
+print(a.receive(1000)!!.data, a.receive(30) == null)
+Thread<void> waiting = spawn(() -> {
+    try { b.receive() } catch (IOError e) { print(e.message) }
+})
+sleep_ms(20)
+b.close()
+waiting.join()
+a.close()

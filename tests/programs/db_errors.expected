@@ -1,0 +1,7 @@
+unique 2067 UNIQUE constraint failed: a.n
+not_null 1299 NOT NULL constraint failed: a.n
+check 275 CHECK constraint failed: n <> 'bad'
+foreign_key 787 FOREIGN KEY constraint failed
+sql 1 near "SELEC": syntax error
+3 1.10 sqlite
+step 1 was changed after it ran: add a new step instead

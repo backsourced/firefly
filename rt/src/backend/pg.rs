@@ -1,112 +1,14 @@
-//! PostgreSQL client for `Pg` (std/db.ffx): the frontend/backend wire protocol v3 over TCP,
-//! written directly (no async runtime), with a connection pool shared by all threads.
+//! The PostgreSQL side of `Db` (std/db.ffx): the frontend/backend wire protocol v3, written
+//! directly; sql.rs has the pool and the functions for programs.
 //!
 //! * Authentication: trust, cleartext, MD5 and SCRAM-SHA-256 (the default since PostgreSQL 14).
 //! * Queries use the extended protocol (Parse/Bind/Execute/Sync) with every parameter sent as
 //!   text and typed by the server, so values are never spliced into SQL. `?` placeholders are
 //!   rewritten to `$1, $2, ...` (outside quotes) so SQLite-style SQL works unchanged.
-//! * Results come back in text format and are converted by column type (int, float, bool,
-//!   NULL, else text) into the same tape the SQLite binding uses (see db.rs), plus kind 4 = bool.
-//! * A handle > 0 is a pool (each call borrows a connection); a handle < 0 is one connection
-//!   checked out of a pool (for transactions).
-//! No TLS to the database (sslmode=require is refused); use a local socket or a private network.
+//! * Results come back in text format and are converted by column type.
 
-use crate::coll::{firefly_list_new, firefly_list_push};
-use crate::text::{bytes, mk_str, mk_string, text};
-use crate::thread::blocking;
-use std::collections::HashMap;
-use std::io::{Read, Write};
-use std::net::TcpStream;
-use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
-
-thread_local! {
-    static PG_ERR: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
-    static PG_CHANGES: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
-}
-
-fn set_err(s: impl Into<String>) {
-    PG_ERR.with(|e| *e.borrow_mut() = s.into());
-}
-
-#[derive(Clone)]
-struct Params {
-    host: String,
-    port: u16,
-    user: String,
-    password: String,
-    database: String,
-    connect_timeout: Duration,
-}
-
-fn pct_decode(s: &str) -> String {
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'%' && i + 2 < b.len() {
-            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
-                out.push(v);
-                i += 3;
-                continue;
-            }
-        }
-        out.push(b[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
-/// postgres://user:password@host:port/database?connect_timeout=10
-fn parse_url(u: &str) -> Result<Params, String> {
-    let rest = u.strip_prefix("postgres://").or_else(|| u.strip_prefix("postgresql://")).ok_or_else(|| format!("unsupported database URL '{u}' (expected postgres://user:password@host:port/database)"))?;
-    let (main, query) = rest.split_once('?').unwrap_or((rest, ""));
-    let (auth_host, db) = main.split_once('/').unwrap_or((main, ""));
-    let (auth, hostport) = match auth_host.rsplit_once('@') {
-        Some((a, h)) => (a, h),
-        None => ("", auth_host),
-    };
-    let (user, password) = match auth.split_once(':') {
-        Some((u, p)) => (pct_decode(u), pct_decode(p)),
-        None => (pct_decode(auth), String::new()),
-    };
-    let (host, port) = if let Some(r) = hostport.strip_prefix('[') {
-        let close = r.find(']').ok_or("bad IPv6 address in the database URL")?;
-        (r[..close].to_string(), r[close + 1..].strip_prefix(':').map(|s| s.to_string()))
-    } else {
-        match hostport.rsplit_once(':') {
-            Some((h, p)) => (h.to_string(), Some(p.to_string())),
-            None => (hostport.to_string(), None),
-        }
-    };
-    let port = match port {
-        Some(p) if !p.is_empty() => p.parse::<u16>().map_err(|_| format!("bad port in the database URL '{u}'"))?,
-        _ => 5432,
-    };
-    let mut p = Params {
-        host: if host.is_empty() { "localhost".into() } else { pct_decode(&host) },
-        port,
-        user: if user.is_empty() { std::env::var("USER").unwrap_or_else(|_| "postgres".into()) } else { user },
-        password,
-        database: String::new(),
-        connect_timeout: Duration::from_secs(10),
-    };
-    p.database = if db.is_empty() { p.user.clone() } else { pct_decode(db) };
-    for kv in query.split('&').filter(|s| !s.is_empty()) {
-        let (k, v) = kv.split_once('=').unwrap_or((kv, ""));
-        match k {
-            "connect_timeout" => p.connect_timeout = Duration::from_secs(v.parse().unwrap_or(10)),
-            "sslmode" if v != "disable" && v != "prefer" && v != "allow" => {
-                return Err(format!("sslmode={v} is not supported (no TLS to PostgreSQL yet); use sslmode=disable on a trusted network"))
-            }
-            "password" => p.password = pct_decode(v),
-            "user" => p.user = pct_decode(v),
-            _ => {}
-        }
-    }
-    Ok(p)
-}
+use super::sql::{Answer, Cell, Fail, Params, Res, Tls, Wire};
+use std::sync::Arc;
 
 // ---------------------------------------------------------------- md5 (for MD5 auth only)
 
@@ -150,23 +52,6 @@ fn md5(input: &[u8]) -> [u8; 16] {
     out
 }
 
-// ---------------------------------------------------------------- connection
-
-struct Conn {
-    s: TcpStream,
-    buf: Vec<u8>,
-    broken: bool,
-    /// transaction status from the last ReadyForQuery: b'I' idle, b'T' in a transaction, b'E' failed
-    tx: u8,
-}
-
-/// A decoded result: column names and types, cells (None = NULL), command tag.
-struct QueryResult {
-    cols: Vec<(String, u32)>,
-    rows: Vec<Vec<Option<Vec<u8>>>>,
-    tag: String,
-}
-
 fn cstr(b: &mut Vec<u8>, s: &str) {
     b.extend_from_slice(s.as_bytes());
     b.push(0);
@@ -180,8 +65,7 @@ fn msg(kind: u8, body: &[u8]) -> Vec<u8> {
     m
 }
 
-fn server_error(body: &[u8]) -> String {
-    let mut sev = String::new();
+fn server_error(body: &[u8]) -> Fail {
     let mut code = String::new();
     let mut text = String::new();
     let mut detail = String::new();
@@ -191,64 +75,70 @@ fn server_error(body: &[u8]) -> String {
         }
         let v = String::from_utf8_lossy(&f[1..]).into_owned();
         match f[0] {
-            b'S' => sev = v,
             b'C' => code = v,
             b'M' => text = v,
             b'D' => detail = v,
             _ => {}
         }
     }
-    let mut s = format!("{sev} {code}: {text}");
     if !detail.is_empty() {
-        s.push_str(&format!(" ({detail})"));
+        text.push_str(&format!(" ({detail})"));
     }
-    s
+    let kind = match code.as_str() {
+        "23505" => "unique",
+        "23503" => "foreign_key",
+        "23502" => "not_null",
+        "23514" => "check",
+        "40001" | "40P01" | "55P03" => "retry",
+        "28P01" | "28000" => "login",
+        c if c.starts_with("08") || c.starts_with("57P") => "connection",
+        c if c.starts_with("42") => "sql",
+        _ => "",
+    };
+    Fail { kind, code, text }
+}
+
+pub(crate) struct Conn {
+    s: Arc<crate::sock::Conn>,
+    broken: bool,
+    /// transaction status from the last ReadyForQuery: b'I' idle, b'T' in a transaction, b'E' failed
+    tx: u8,
 }
 
 impl Conn {
-    fn send(&mut self, data: &[u8]) -> Result<(), String> {
-        self.s.write_all(data).map_err(|e| {
-            self.broken = true;
-            format!("database connection lost: {e}")
-        })
+    fn lost(&mut self, e: std::io::Error) -> Fail {
+        self.broken = true;
+        Fail::lost(&e)
+    }
+    fn send(&mut self, data: &[u8]) -> Res<()> {
+        self.s.write(data).map_err(|e| self.lost(e))
     }
 
     /// Next backend message (type, body).
-    fn recv(&mut self) -> Result<(u8, Vec<u8>), String> {
-        loop {
-            if self.buf.len() >= 5 {
-                let len = i32::from_be_bytes([self.buf[1], self.buf[2], self.buf[3], self.buf[4]]) as usize;
-                if len < 4 {
-                    self.broken = true;
-                    return Err("protocol error from the database server".into());
-                }
-                if self.buf.len() >= len + 1 {
-                    let kind = self.buf[0];
-                    let body = self.buf[5..len + 1].to_vec();
-                    self.buf.drain(..len + 1);
-                    return Ok((kind, body));
-                }
-            }
-            let mut tmp = [0u8; 65536];
-            match self.s.read(&mut tmp) {
-                Ok(0) => {
-                    self.broken = true;
-                    return Err("the database server closed the connection".into());
-                }
-                Ok(n) => self.buf.extend_from_slice(&tmp[..n]),
-                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-                Err(e) => {
-                    self.broken = true;
-                    return Err(format!("database connection lost: {e}"));
-                }
-            }
+    fn recv(&mut self) -> Res<(u8, Vec<u8>)> {
+        let h = self.s.read_exact(5).map_err(|e| self.lost(e))?;
+        let len = i32::from_be_bytes([h[1], h[2], h[3], h[4]]) as usize;
+        if !(4..1 << 30).contains(&len) {
+            self.broken = true;
+            return Err("protocol error from the database server".into());
         }
+        let body = self.s.read_exact(len - 4).map_err(|e| self.lost(e))?;
+        Ok((h[0], body))
     }
 
-    fn connect(p: &Params) -> Result<Conn, String> {
-        let s = crate::net::connect_pub(&p.host, p.port, Some(p.connect_timeout)).map_err(|e| format!("cannot connect to PostgreSQL: {e}"))?;
-        let _ = s.set_nodelay(true);
-        let mut c = Conn { s, buf: Vec::new(), broken: false, tx: b'I' };
+    pub(crate) fn connect(p: &Params) -> Res<Conn> {
+        let s = p.dial("PostgreSQL")?;
+        let mut c = Conn { s, broken: false, tx: b'I' };
+        if p.tls != Tls::Off {
+            let mut ask = 8i32.to_be_bytes().to_vec();
+            ask.extend_from_slice(&80877103i32.to_be_bytes());
+            c.send(&ask)?;
+            match c.s.read_exact(1).map_err(|e| c.lost(e))?[0] {
+                b'S' => p.start_tls(&c.s)?,
+                _ if p.tls == Tls::Try => {}
+                _ => return Err("the PostgreSQL server does not offer encryption (sslmode=disable connects without it)".into()),
+            }
+        }
         let mut body = Vec::new();
         body.extend_from_slice(&196608i32.to_be_bytes());
         for (k, v) in [("user", p.user.as_str()), ("database", p.database.as_str()), ("client_encoding", "UTF8"), ("application_name", "firefly")] {
@@ -284,7 +174,7 @@ impl Conn {
                         10 => {
                             let mechs: Vec<String> = b[4..].split(|&x| x == 0).filter(|s| !s.is_empty()).map(|s| String::from_utf8_lossy(s).into_owned()).collect();
                             if !mechs.iter().any(|m| m == "SCRAM-SHA-256") {
-                                return Err(format!("unsupported SASL mechanisms: {}", mechs.join(", ")));
+                                return Err(format!("the server wants a login this Firefly does not know: {}", mechs.join(", ")).into());
                             }
                             let nonce = crate::backend::crypto::b64_encode(&crate::backend::crypto::random(18), false);
                             let bare = format!("n=,r={nonce}");
@@ -338,7 +228,7 @@ impl Conn {
                                 return Err("the database server's SCRAM signature does not match".into());
                             }
                         }
-                        other => return Err(format!("unsupported PostgreSQL authentication method ({other})")),
+                        other => return Err(format!("the server wants a login this Firefly does not know ({other})").into()),
                     }
                 }
                 b'E' => return Err(server_error(&b)),
@@ -351,43 +241,41 @@ impl Conn {
         }
     }
 
-    /// Read until ReadyForQuery, collecting the (first) result and error.
-    fn collect(&mut self) -> Result<QueryResult, String> {
-        let mut res = QueryResult { cols: Vec::new(), rows: Vec::new(), tag: String::new() };
-        let mut err: Option<String> = None;
+    /// Read until ReadyForQuery, collecting the (last) result and the first error.
+    fn collect(&mut self) -> Res<Answer> {
+        let mut res = Answer::default();
+        let mut types: Vec<u32> = Vec::new();
+        let mut err: Option<Fail> = None;
         loop {
             let (k, b) = self.recv()?;
             match k {
                 b'T' => {
                     let n = u16::from_be_bytes([b[0], b[1]]) as usize;
                     let mut at = 2;
-                    res.cols.clear();
+                    res = Answer::default();
+                    types.clear();
                     for _ in 0..n {
                         let end = at + b[at..].iter().position(|&x| x == 0).unwrap_or(0);
-                        let name = String::from_utf8_lossy(&b[at..end]).into_owned();
+                        res.cols.push(String::from_utf8_lossy(&b[at..end]).into_owned());
                         at = end + 1;
-                        let oid = u32::from_be_bytes([b[at + 6], b[at + 7], b[at + 8], b[at + 9]]);
+                        types.push(u32::from_be_bytes([b[at + 6], b[at + 7], b[at + 8], b[at + 9]]));
                         at += 18;
-                        res.cols.push((name, oid));
                     }
                 }
                 b'D' => {
-                    let n = u16::from_be_bytes([b[0], b[1]]) as usize;
                     let mut at = 2;
-                    let mut row = Vec::with_capacity(n);
-                    for _ in 0..n {
+                    for &t in &types {
                         let len = i32::from_be_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]);
                         at += 4;
                         if len < 0 {
-                            row.push(None);
+                            res.cells.push(Cell::Null);
                         } else {
-                            row.push(Some(b[at..at + len as usize].to_vec()));
+                            res.cells.push(cell(t, &b[at..at + len as usize]));
                             at += len as usize;
                         }
                     }
-                    res.rows.push(row);
                 }
-                b'C' => res.tag = String::from_utf8_lossy(b.split(|&x| x == 0).next().unwrap_or(b"")).into_owned(),
+                b'C' => res.changes = changes_of(&String::from_utf8_lossy(b.split(|&x| x == 0).next().unwrap_or(b""))),
                 b'E' => {
                     if err.is_none() {
                         err = Some(server_error(&b));
@@ -400,12 +288,34 @@ impl Conn {
                         None => Ok(res),
                     };
                 }
+                // COPY FROM STDIN: there is nothing to copy
+                b'G' => self.send(&msg(b'f', b"COPY FROM STDIN is not supported\0"))?,
                 _ => {} // ParseComplete, BindComplete, NoData, notices, ...
             }
         }
     }
+}
 
-    fn query(&mut self, sql: &str, params: &[Option<Vec<u8>>]) -> Result<QueryResult, String> {
+/// A value in text format as its type says.
+fn cell(oid: u32, d: &[u8]) -> Cell {
+    let t = std::str::from_utf8(d).unwrap_or("");
+    let v = match oid {
+        16 => Some(Cell::Bool(t == "t")),
+        20 | 21 | 23 | 26 | 28 => t.parse().ok().map(Cell::Int),
+        700 | 701 => t.parse().ok().map(Cell::Float),
+        // numeric: exact as a float up to 15 digits, else text
+        1700 if t.len() <= 15 => t.parse().ok().map(Cell::Float),
+        _ => None,
+    };
+    v.unwrap_or_else(|| Cell::Text(d.to_vec()))
+}
+
+impl Wire for Conn {
+    fn query(&mut self, sql: &str, params: &[Cell]) -> Res<Answer> {
+        let sql = &rewrite_placeholders(sql);
+        if params.len() > 65535 {
+            return Err(format!("PostgreSQL takes at most 65535 values in one statement, not {}", params.len()).into());
+        }
         let mut out = Vec::new();
         let mut p = Vec::new();
         cstr(&mut p, "");
@@ -416,15 +326,22 @@ impl Conn {
         cstr(&mut b, "");
         cstr(&mut b, "");
         b.extend_from_slice(&0i16.to_be_bytes()); // all parameters in text format
-        b.extend_from_slice(&(params.len() as i16).to_be_bytes());
+        b.extend_from_slice(&(params.len() as u16).to_be_bytes());
         for v in params {
-            match v {
-                None => b.extend_from_slice(&(-1i32).to_be_bytes()),
-                Some(d) => {
-                    b.extend_from_slice(&(d.len() as i32).to_be_bytes());
-                    b.extend_from_slice(d);
+            let d = match v {
+                Cell::Null => {
+                    b.extend_from_slice(&(-1i32).to_be_bytes());
+                    continue;
                 }
-            }
+                Cell::Int(i) => i.to_string().into_bytes(),
+                Cell::Bool(x) => if *x { b"t".to_vec() } else { b"f".to_vec() },
+                Cell::Float(f) if f.is_nan() => b"NaN".to_vec(),
+                Cell::Float(f) if f.is_infinite() => if *f > 0.0 { b"Infinity".to_vec() } else { b"-Infinity".to_vec() },
+                Cell::Float(f) => format!("{f:?}").into_bytes(),
+                Cell::Text(t) => t.clone(),
+            };
+            b.extend_from_slice(&(d.len() as i32).to_be_bytes());
+            b.extend_from_slice(&d);
         }
         b.extend_from_slice(&1i16.to_be_bytes());
         b.extend_from_slice(&0i16.to_be_bytes()); // results in text format
@@ -436,11 +353,27 @@ impl Conn {
         self.collect()
     }
 
-    fn simple(&mut self, sql: &str) -> Result<QueryResult, String> {
+    fn script(&mut self, sql: &str) -> Res<()> {
         let mut q = Vec::new();
         cstr(&mut q, sql);
         self.send(&msg(b'Q', &q))?;
-        self.collect()
+        self.collect().map(|_| ())
+    }
+    fn tx(&self) -> u8 {
+        match self.tx {
+            b'T' => 1,
+            b'E' => 2,
+            _ => 0,
+        }
+    }
+    fn broken(&self) -> bool {
+        self.broken
+    }
+    fn socket(&self) -> &Arc<crate::sock::Conn> {
+        &self.s
+    }
+    fn quit(&mut self) {
+        let _ = self.send(&msg(b'X', &[]));
     }
 }
 
@@ -496,281 +429,6 @@ fn changes_of(tag: &str) -> i64 {
     tag.rsplit(' ').next().and_then(|n| n.parse().ok()).unwrap_or(0)
 }
 
-// ---------------------------------------------------------------- pool
-
-struct Pool {
-    params: Params,
-    max: usize,
-    state: Mutex<(Vec<Conn>, usize)>, // (idle connections, total open)
-    cv: Condvar,
-}
-
-impl Pool {
-    fn acquire(&self) -> Result<Conn, String> {
-        let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        loop {
-            if let Some(c) = g.0.pop() {
-                return Ok(c);
-            }
-            if g.1 < self.max {
-                g.1 += 1;
-                drop(g);
-                return Conn::connect(&self.params).inspect_err(|_| {
-                    self.state.lock().unwrap_or_else(|e| e.into_inner()).1 -= 1;
-                    self.cv.notify_one();
-                });
-            }
-            g = self.cv.wait(g).unwrap_or_else(|e| e.into_inner());
-        }
-    }
-    fn release(&self, mut c: Conn) {
-        if !c.broken && c.tx != b'I' {
-            // a transaction left open (e.g. a panic): roll it back before reuse
-            if c.simple("ROLLBACK").is_err() {
-                c.broken = true;
-            }
-        }
-        let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        if c.broken {
-            g.1 -= 1;
-        } else {
-            g.0.push(c);
-        }
-        drop(g);
-        self.cv.notify_one();
-    }
-}
-
-struct Checked {
-    pool: Arc<Pool>,
-    conn: Mutex<Option<Conn>>,
-}
-
-static NEXT: AtomicI64 = AtomicI64::new(1);
-static POOLS: Mutex<Option<HashMap<i64, Arc<Pool>>>> = Mutex::new(None);
-static CHECKED: Mutex<Option<HashMap<i64, Arc<Checked>>>> = Mutex::new(None);
-
-fn pool(h: i64) -> Option<Arc<Pool>> {
-    POOLS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(&h).cloned())
-}
-
-fn checked(h: i64) -> Option<Arc<Checked>> {
-    CHECKED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(&h).cloned())
-}
-
-/// Run `f` on a connection: a pooled one (h > 0) or a checked-out one (h < 0).
-fn with_conn<R>(h: i64, f: impl FnOnce(&mut Conn) -> Result<R, String>) -> Result<R, String> {
-    if h > 0 {
-        let p = pool(h).ok_or("the database pool is closed")?;
-        let mut c = p.acquire()?;
-        let r = f(&mut c);
-        p.release(c);
-        r
-    } else {
-        let ck = checked(-h).ok_or("the database connection was released")?;
-        let mut g = ck.conn.lock().unwrap_or_else(|e| e.into_inner());
-        let c = g.as_mut().ok_or("the database connection was released")?;
-        f(c)
-    }
-}
-
-unsafe fn list_raw(l: i64) -> Vec<i64> {
-    if l == 0 {
-        return Vec::new();
-    }
-    let n = *(l as *const i64);
-    let data = *((l + 16) as *const i64) as *const i64;
-    (0..n as usize).map(|i| *data.add(i)).collect()
-}
-
-fn params(kinds: i64, vals: i64, strs: i64) -> Vec<Option<Vec<u8>>> {
-    let (k, v, s) = unsafe { (list_raw(kinds), list_raw(vals), list_raw(strs)) };
-    k.iter()
-        .zip(v.iter())
-        .map(|(&k, &v)| match k {
-            1 => Some(v.to_string().into_bytes()),
-            2 => {
-                let f = f64::from_bits(v as u64);
-                Some(if f.is_nan() { "NaN".into() } else if f.is_infinite() { if f > 0.0 { "Infinity".into() } else { "-Infinity".into() } } else { format!("{f:?}") }.into_bytes())
-            }
-            3 => Some(s.get(v as usize).map(|&p| bytes(p).to_vec()).unwrap_or_default()),
-            _ => None,
-        })
-        .collect()
-}
-
-/// The tape (see db.rs) and string list for a result.
-fn to_tape(r: &QueryResult, strs: i64) -> i64 {
-    let tape = firefly_list_new(1);
-    firefly_list_push(tape, r.cols.len() as i64);
-    firefly_list_push(tape, r.rows.len() as i64);
-    let mut ns = 0i64;
-    for (name, _) in &r.cols {
-        let s = mk_string(name);
-        firefly_list_push(strs, s);
-        ns += 1;
-    }
-    for row in &r.rows {
-        for (i, cell) in row.iter().enumerate() {
-            let oid = r.cols.get(i).map_or(25, |c| c.1);
-            let (k, x) = match cell {
-                None => (0, 0),
-                Some(d) => {
-                    let t = std::str::from_utf8(d).unwrap_or("");
-                    match oid {
-                        16 => (4, (t == "t") as i64),
-                        20 | 21 | 23 | 26 | 28 => match t.parse::<i64>() {
-                            Ok(v) => (1, v),
-                            Err(_) => (5, 0),
-                        },
-                        700 | 701 | 1700 => match t.parse::<f64>() {
-                            Ok(v) if oid != 1700 || t.len() <= 15 => (2, v.to_bits() as i64),
-                            _ => (5, 0),
-                        },
-                        _ => (5, 0),
-                    }
-                }
-            };
-            if k == 5 {
-                let s = mk_str(cell.as_deref().unwrap_or(b""));
-                firefly_list_push(strs, s);
-                firefly_list_push(tape, 3);
-                firefly_list_push(tape, ns);
-                ns += 1;
-            } else {
-                firefly_list_push(tape, k);
-                firefly_list_push(tape, x);
-            }
-        }
-    }
-    tape
-}
-
-crate::rt_functions! { table_pg;
-    fn firefly_db_pg_error() -> i64 {
-        PG_ERR.with(|e| mk_string(&e.borrow()))
-    }
-    // Open a pool of up to `size` connections; one is made at once to check the settings.
-    fn firefly_db_pg_connect(url: i64, size: i64) -> i64 {
-        let u = text(url).into_owned();
-        let r = blocking(|| -> Result<Pool, String> {
-            let p = parse_url(&u)?;
-            let c = Conn::connect(&p)?;
-            Ok(Pool { params: p, max: size.clamp(1, 1000) as usize, state: Mutex::new((vec![c], 1)), cv: Condvar::new() })
-        });
-        match r {
-            Ok(p) => {
-                let id = NEXT.fetch_add(1, Ordering::SeqCst);
-                POOLS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(id, Arc::new(p));
-                id
-            }
-            Err(e) => {
-                set_err(e);
-                -1
-            }
-        }
-    }
-    fn firefly_db_pg_close(h: i64) {
-        let p = POOLS.lock().unwrap_or_else(|e| e.into_inner()).as_mut().and_then(|m| m.remove(&h));
-        if let Some(p) = p {
-            let idle = std::mem::take(&mut p.state.lock().unwrap_or_else(|e| e.into_inner()).0);
-            blocking(move || {
-                for mut c in idle {
-                    let _ = c.send(&msg(b'X', &[]));
-                }
-            });
-        }
-    }
-    // Rows changed, or -1 on error.
-    fn firefly_db_pg_exec(h: i64, sql: i64, kinds: i64, vals: i64, strs: i64) -> i64 {
-        let q = rewrite_placeholders(&text(sql));
-        let ps = params(kinds, vals, strs);
-        match blocking(|| with_conn(h, |c| c.query(&q, &ps))) {
-            Ok(r) => {
-                let n = changes_of(&r.tag);
-                PG_CHANGES.with(|c| c.set(n));
-                n
-            }
-            Err(e) => {
-                set_err(e);
-                -1
-            }
-        }
-    }
-    // Several statements without parameters (simple query protocol).
-    fn firefly_db_pg_script(h: i64, sql: i64) -> i64 {
-        let q = text(sql).into_owned();
-        match blocking(|| with_conn(h, |c| c.simple(&q))) {
-            Ok(_) => 1,
-            Err(e) => {
-                set_err(e);
-                0
-            }
-        }
-    }
-    // Tape (see db.rs; kind 4 = bool) and strings, or [] on error.
-    fn firefly_db_pg_query(h: i64, sql: i64, kinds: i64, vals: i64, strs: i64, out: i64) -> i64 {
-        let q = rewrite_placeholders(&text(sql));
-        let ps = params(kinds, vals, strs);
-        match blocking(|| with_conn(h, |c| c.query(&q, &ps))) {
-            Ok(r) => {
-                PG_CHANGES.with(|c| c.set(changes_of(&r.tag)));
-                to_tape(&r, out)
-            }
-            Err(e) => {
-                set_err(e);
-                firefly_list_new(1)
-            }
-        }
-    }
-    fn firefly_db_pg_changes() -> i64 {
-        PG_CHANGES.with(|c| c.get())
-    }
-    // Take a connection out of the pool (for a transaction): a handle < 0, or 0 on error.
-    fn firefly_db_pg_acquire(h: i64) -> i64 {
-        let Some(p) = pool(h) else {
-            set_err("the database pool is closed");
-            return 0;
-        };
-        match blocking(|| p.acquire()) {
-            Ok(c) => {
-                let id = NEXT.fetch_add(1, Ordering::SeqCst);
-                CHECKED.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(id, Arc::new(Checked { pool: p, conn: Mutex::new(Some(c)) }));
-                -id
-            }
-            Err(e) => {
-                set_err(e);
-                0
-            }
-        }
-    }
-    fn firefly_db_pg_release(h: i64) {
-        let ck = CHECKED.lock().unwrap_or_else(|e| e.into_inner()).as_mut().and_then(|m| m.remove(&-h));
-        if let Some(ck) = ck {
-            let c = ck.conn.lock().unwrap_or_else(|e| e.into_inner()).take();
-            if let Some(c) = c {
-                blocking(|| ck.pool.release(c));
-            }
-        }
-    }
-    // Transaction status of a checked-out connection: 0 idle, 1 in a transaction, 2 failed.
-    fn firefly_db_pg_tx_status(h: i64) -> i64 {
-        checked(-h).and_then(|ck| ck.conn.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|c| match c.tx { b'T' => 1, b'E' => 2, _ => 0 })).unwrap_or(0)
-    }
-    // [connections open, idle]
-    fn firefly_db_pg_stats(h: i64) -> i64 {
-        let l = firefly_list_new(1);
-        if let Some(p) = pool(h) {
-            let g = p.state.lock().unwrap_or_else(|e| e.into_inner());
-            let (open, idle) = (g.1 as i64, g.0.len() as i64);
-            drop(g);
-            firefly_list_push(l, open);
-            firefly_list_push(l, idle);
-        }
-        l
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -780,9 +438,6 @@ mod tests {
         assert_eq!(crate::backend::crypto::hex(&md5(b"")), "d41d8cd98f00b204e9800998ecf8427e");
         assert_eq!(rewrite_placeholders("SELECT * FROM t WHERE a = ? AND b = '?' AND c = ? -- ?\n"), "SELECT * FROM t WHERE a = $1 AND b = '?' AND c = $2 -- ?\n");
         assert_eq!(rewrite_placeholders("SELECT $1, ?"), "SELECT $1, ?");
-        let p = parse_url("postgres://ada:p%40ss@db.local:6543/app?connect_timeout=3").unwrap();
-        assert_eq!((p.user.as_str(), p.password.as_str(), p.host.as_str(), p.port, p.database.as_str()), ("ada", "p@ss", "db.local", 6543, "app"));
-        assert!(parse_url("postgres://x@h/db?sslmode=require").is_err());
         assert_eq!(changes_of("INSERT 0 3"), 3);
         assert_eq!(changes_of("CREATE TABLE"), 0);
     }

@@ -46,6 +46,7 @@ static TABLES: RwLock<Tables> = RwLock::new(Tables { code: Vec::new(), files: Ve
 #[derive(Clone)]
 pub struct Frame {
     pub name: String,
+    /// as the compiler knows it: usually the whole path
     pub file: String,
     pub line: u32,
 }
@@ -93,7 +94,7 @@ fn base_name(p: &str) -> String {
 
 fn file_name(t: &Tables, line: u32) -> String {
     match t.files.get((line >> 20) as usize) {
-        Some(f) => base_name(f),
+        Some(f) => f.clone(),
         None => "?".into(),
     }
 }
@@ -150,6 +151,9 @@ fn chain(ip: usize, mut fp: usize, is_code: &dyn Fn(usize) -> bool, stack_hi: us
     }
     (out, last)
 }
+
+#[cfg(all(windows, target_arch = "x86_64"))]
+pub(crate) use walk::Context;
 
 #[cfg(all(unix, any(target_arch = "x86_64", target_arch = "aarch64")))]
 #[cfg_attr(target_os = "macos", allow(dead_code))] // the system unwinder there
@@ -298,17 +302,23 @@ mod walk {
     pub struct Context([u64; 154]);
 
     impl Context {
+        /// Asks for the integer and control registers.
+        pub fn new() -> Self {
+            let mut c = Context([0; 154]);
+            c.0[0x30 / 8] = 0x10_0003;
+            c
+        }
         const RSP: usize = 0x98 / 8;
         const RBP: usize = 0xA0 / 8;
         const RIP: usize = 0xF8 / 8;
-        fn pc(&self) -> usize {
+        pub fn pc(&self) -> usize {
             self.0[Self::RIP] as usize
         }
         fn fp(&self) -> usize {
             self.0[Self::RBP] as usize
         }
         /// Go to the calling frame; false at the end of the stack.
-        unsafe fn up(&mut self) -> bool {
+        pub unsafe fn up(&mut self) -> bool {
             let mut base = 0u64;
             let pc = self.0[Self::RIP];
             let entry = RtlLookupFunctionEntry(pc, &mut base, std::ptr::null_mut());
@@ -460,7 +470,7 @@ fn frames_in(text: &str) -> Vec<Frame> {
             if std_lib {
                 out.push(Frame { name: shown, file: "std".into(), line: 0 });
             } else {
-                out.push(Frame { name: shown, file: base_name(&path), line: line.parse().unwrap_or(0) });
+                out.push(Frame { name: shown, file: path, line: line.parse().unwrap_or(0) });
             }
         } else if !s.is_empty() {
             let s = match s.split_once(": ") {
@@ -490,9 +500,9 @@ pub fn current() -> Vec<Frame> {
 fn print_frames(fs: &[Frame], cut: bool) {
     let show = |f: &Frame| {
         if f.line > 0 {
-            eprintln!("  at {} ({}:{})", f.name, f.file, f.line);
+            eprintln!("  at {} ({}:{})", f.name, base_name(&f.file), f.line);
         } else {
-            eprintln!("  at {} ({})", f.name, f.file);
+            eprintln!("  at {} ({})", f.name, base_name(&f.file));
         }
     };
     // runs of the same frame (recursion) are folded
@@ -621,6 +631,39 @@ pub fn print_uncaught() {
     }
 }
 
+/// The frames of the error caught last, for the test runner.
+pub(crate) fn take_text() -> String {
+    let Some(c) = LAST_THROW.with(|t| t.borrow_mut().take()) else { return String::new() };
+    frames_of(&c).iter().map(|f| format!("{} ({}:{})\n", f.name, f.file, f.line)).collect()
+}
+
+/// The functions at an address of the program's code, innermost (inlined) first, each as
+/// `name|file|line`. The runtime's own have no file.
+pub(crate) fn names_at(ip: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    let t = TABLES.read().unwrap_or_else(|e| e.into_inner());
+    backtrace::resolve(ip as *mut std::ffi::c_void, |s| {
+        let Some(name) = s.name().map(|n| format!("{n:#}")) else { return };
+        #[cfg(target_os = "macos")]
+        let name = name.strip_prefix('_').map(String::from).unwrap_or(name);
+        let file = s.filename().map(|f| f.display().to_string()).unwrap_or_default();
+        let own = file.ends_with(".ffx") || file.ends_with("<std>");
+        let shown = match t.cnames.as_ref().and_then(|m| m.get(&name)) {
+            Some(x) => x.clone(),
+            None if name == "firefly_user_main" => "main".into(),
+            None if own => name.strip_prefix("fn_").unwrap_or(&name).to_string(),
+            None => name,
+        };
+        let clean = |s: &str| s.replace(['|', '\t', '\n'], " ");
+        let file = if own { clean(&file) } else { String::new() };
+        out.push(format!("{}|{file}|{}", clean(&shown), if own { s.lineno().unwrap_or(0) } else { 0 }));
+    });
+    if out.is_empty() {
+        out.push("?||0".into());
+    }
+    out
+}
+
 /// Remember the current stack as the place an error came from.
 pub(crate) fn remember() {
     if enabled() {
@@ -637,10 +680,11 @@ crate::rt_functions! { table_trace;
     // Print `uncaught Type: message` with the trace of its throw point, and exit (status 1).
     fn firefly_panic_uncaught(msg: i64, line: i64) {
         let text = crate::text::text(msg);
-        crate::recover::unwind(&text, line);
+        crate::recover::unwind_exception(&text, line);
         crate::sys::flush();
         eprintln!("panic (line {}): {}", line & 0xFFFFF, text);
         print_uncaught();
+        crate::sys::run_exit_hook();
         std::process::exit(1);
     }
     // Cranelift executables: register the trace table emitted by the compiler (see codegen.rs).

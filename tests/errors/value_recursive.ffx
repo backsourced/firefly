@@ -1,3 +1,3 @@
 // expect: contains itself
-value struct Node { int v, Node next }
+value class Node { int v, Node next }
 int f(Node n) { return n.v }

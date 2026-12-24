@@ -25,6 +25,10 @@ pub enum BinOp {
     Add,
     Sub,
     Mul,
+    /// `+%`, `-%`, `*%`: whole numbers that wrap around instead of stopping the program
+    AddW,
+    SubW,
+    MulW,
     Div,
     Rem,
     Pow,
@@ -66,13 +70,87 @@ pub struct Arg {
 #[derive(Clone, Debug)]
 pub enum InterpPart {
     Lit(String),
-    /// expression plus optional `:.N` float precision
-    Expr(Expr, Option<i64>),
+    /// expression plus optional `:format`
+    Expr(Expr, Option<Format>),
+}
+
+/// How a value is shown: `[[fill]align][+][0][width][,][.digits][kind]`, as in `"{x:>10.2}"`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Format {
+    pub fill: Option<char>,
+    /// `<`, `>` or `^`
+    pub align: Option<char>,
+    pub plus: bool,
+    pub zero: bool,
+    pub width: i64,
+    /// groups of three digits: 1,234,567
+    pub comma: bool,
+    pub digits: Option<i64>,
+    /// `x X b o` for int, `e %` for float
+    pub kind: Option<char>,
+}
+
+impl Format {
+    pub fn parse(s: &str) -> Option<Format> {
+        let mut f = Format::default();
+        let cs: Vec<char> = s.chars().collect();
+        let mut i = 0;
+        let is_align = |c: Option<&char>| matches!(c, Some('<' | '>' | '^'));
+        if is_align(cs.get(1)) {
+            f.fill = Some(cs[0]);
+            i = 1;
+        }
+        if is_align(cs.get(i)) {
+            f.align = Some(cs[i]);
+            i += 1;
+        }
+        let has = |c: char, i: &mut usize| {
+            let y = cs.get(*i) == Some(&c);
+            *i += y as usize;
+            y
+        };
+        f.plus = has('+', &mut i);
+        f.zero = has('0', &mut i);
+        let number = |i: &mut usize| {
+            let from = *i;
+            while cs.get(*i).is_some_and(|c| c.is_ascii_digit()) {
+                *i += 1;
+            }
+            cs[from..*i].iter().collect::<String>()
+        };
+        let w = number(&mut i);
+        f.width = if w.is_empty() { 0 } else { w.parse().ok().filter(|&w| w <= 10_000)? };
+        f.comma = has(',', &mut i);
+        if has('.', &mut i) {
+            f.digits = Some(number(&mut i).parse().ok().filter(|&d| d <= 100)?);
+        }
+        if let Some(&c) = cs.get(i) {
+            if matches!(c, 'x' | 'X' | 'b' | 'o' | 'e' | '%') {
+                f.kind = Some(c);
+                i += 1;
+            }
+        }
+        (i == cs.len() && !s.is_empty()).then_some(f)
+    }
+
+    /// For `firefly_str_format`: 1 left, 2 right, 3 middle, 4 zeros, 8 plus, 16 groups; the
+    /// fill character is in the bits from 8 on.
+    pub fn flags(&self) -> i64 {
+        let align = match self.align {
+            Some('<') => 1,
+            Some('>') => 2,
+            Some('^') => 3,
+            _ => 0,
+        };
+        align | (self.zero as i64) << 2 | (self.plus as i64) << 3 | (self.comma as i64) << 4 | (self.fill.unwrap_or(' ') as i64) << 8
+    }
 }
 
 #[derive(Clone, Debug)]
 pub struct LParam {
     pub name: String,
+    pub line: u32,
+    pub col: u32,
     pub ty: Option<TypeExpr>,
 }
 
@@ -204,6 +282,8 @@ pub struct CatchClause {
 #[derive(Clone, Debug)]
 pub struct GenericParam {
     pub name: String,
+    pub line: u32,
+    pub col: u32,
     /// head name of each bound (`Comparable` for `Comparable<T>`)
     pub bounds: Vec<String>,
     /// the bounds as written: `T extends Number & Comparable<T>` or `T: Shape + Named`
@@ -248,7 +328,7 @@ pub struct FnItem {
     pub generics: Vec<GenericParam>,
     pub params: Vec<ParamItem>,
     pub ret: TypeExpr,
-    /// None for trait method signatures without a default body
+    /// None for interface methods without a default body
     pub body: Option<Vec<Stmt>>,
     pub line: u32,
     pub col: u32,
@@ -259,6 +339,8 @@ pub struct StructItem {
     pub name: String,
     pub generics: Vec<GenericParam>,
     pub fields: Vec<(String, TypeExpr)>,
+    /// for each field: its default value and its name in JSON
+    pub notes: Vec<FieldNote>,
     /// `data class X implements ...` (see check/boxes.rs)
     pub interfaces: Vec<TypeExpr>,
     /// `value struct`: copied on assignment, stored inline
@@ -267,9 +349,19 @@ pub struct StructItem {
     pub col: u32,
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct FieldNote {
+    pub default: Option<Expr>,
+    /// `@json("name")`; empty for `@json(skip)`
+    pub json: Option<String>,
+}
+
 #[derive(Clone, Debug)]
 pub struct VariantItem {
     pub name: String,
+    pub line: u32,
+    pub col: u32,
+    pub json: Option<String>,
     pub fields: Vec<TypeExpr>,
 }
 
@@ -280,6 +372,8 @@ pub struct FieldItem {
     pub ty: TypeExpr,
     pub vis: Vis,
     pub init: Option<Expr>,
+    /// `@json("name")`; empty for `@json(skip)`
+    pub json: Option<String>,
     pub line: u32,
     pub col: u32,
 }
@@ -315,14 +409,8 @@ pub struct EnumItem {
     pub name: String,
     pub generics: Vec<GenericParam>,
     pub variants: Vec<VariantItem>,
-    pub line: u32,
-    pub col: u32,
-}
-
-#[derive(Clone, Debug)]
-pub struct TraitItem {
-    pub name: String,
-    pub methods: Vec<FnItem>,
+    /// `enum X implements ...` (see check/boxes.rs)
+    pub interfaces: Vec<TypeExpr>,
     pub line: u32,
     pub col: u32,
 }
@@ -331,7 +419,6 @@ pub struct TraitItem {
 pub struct ImplItem {
     pub generics: Vec<GenericParam>,
     pub self_ty: TypeExpr,
-    pub trait_name: Option<(String, u32, u32)>,
     pub methods: Vec<FnItem>,
     pub line: u32,
     pub col: u32,
@@ -380,12 +467,30 @@ pub struct Items {
     pub classes: Vec<ClassItem>,
     pub interfaces: Vec<InterfaceItem>,
     pub enums: Vec<EnumItem>,
-    pub traits: Vec<TraitItem>,
     pub impls: Vec<ImplItem>,
     pub consts: Vec<ConstItem>,
     pub imports: Vec<ImportItem>,
     /// top-level items marked `private`: visible only inside their own file (module)
     pub private: Vec<String>,
+    /// `test "name" { }` and its relatives. Only `firefly test`, `bench` and `check` use them.
+    pub tests: Vec<TestItem>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TestKind {
+    Test,
+    /// `before { }` / `after { }`: around every test of the file
+    Before,
+    After,
+    Bench,
+}
+
+#[derive(Clone, Debug)]
+pub struct TestItem {
+    pub kind: TestKind,
+    pub name: String,
+    /// the block as a function
+    pub func: FnItem,
 }
 
 impl Items {
@@ -395,7 +500,6 @@ impl Items {
         self.classes.extend(o.classes);
         self.interfaces.extend(o.interfaces);
         self.enums.extend(o.enums);
-        self.traits.extend(o.traits);
         self.impls.extend(o.impls);
         self.consts.extend(o.consts);
         self.units.extend(o.units);

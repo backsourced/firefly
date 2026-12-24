@@ -1,0 +1,46 @@
+// whole numbers that do not fit stop the program (or are caught); `+%` `-%` `*%` wrap around
+void show(string what, fn() -> void f) {
+    try { f() } catch (RuntimeError e) { print(what, "|", e.message) }
+}
+int most = int.MAX
+int least = int.MIN
+int minus = -1
+show("add", () -> print(most + 1))
+show("subtract", () -> print(least - 1))
+show("multiply", () -> print(4000000000 * most))
+show("negate", () -> print(-least))
+show("divide", () -> print(least / minus))
+show("power", () -> print(10 ** 19))
+show("sum", () -> print(sum([most, 1])))
+int[] big = [most, 1]
+show("dot", () -> print(dot(big, big)))
+show("array", () -> print(big + 1))
+int[] over_and_back = [most, 1, -1, -5]
+print(least % minus, 10 ** 18, sum(over_and_back))
+print(most +% 1, least -% 1, most *% 2)
+
+u8 small = 250
+i8 low = -128
+u64 huge = 0xFFFFFFFFFFFFFFFF
+i32 middle = 2147483647
+show("u8", () -> print(small + 6))
+show("u8 below 0", () -> print(small - 251))
+show("i8", () -> print(-low))
+show("u64", () -> print(huge + 1))
+show("u64 below 0", () -> print(u64.MIN - 1))
+show("u64 multiply", () -> print(huge * 2))
+show("i32", () -> { middle += 1 print(middle) })
+small +%= 6
+middle +%= 1
+print(small, middle, small -% 1, low -% 1, huge *% 2)
+
+// in loops, fields and elements
+class Count { u16 n = 65535 }
+Count c = Count()
+show("field", () -> { c.n += 1 })
+int[] xs = [1, most]
+show("element", () -> { for i in 0..2 { xs[i] += 1 } })
+print(c.n, xs[0], -9223372036854775808 == least)
+int h = 0
+for b in [104, 97, 115, 104] { h = h *% 1099511628211 ^ b }
+print(h)

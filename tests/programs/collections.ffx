@@ -1,42 +1,81 @@
-List<int> xs = List<int>()
-for i in 0..10 { xs.push(i * i % 7) }
-print(xs)
-xs.sort()
-print(xs, xs.sum(), xs.contains(4), xs.index_of(4), xs.first(), xs.last())
-print(xs.map(x -> x + 1).filter(x -> x % 2 == 0))
-print(xs.fold(0, (a, b) -> a + b), xs.any(x -> x > 5), xs.all(x -> x >= 0))
-xs.reverse()
-print(xs, xs.slice(1, 4), xs.get(100), xs.get(0))
-print(xs.pop(), xs.remove(0), xs.len())
-xs.insert(1, 99)
-xs.clear()
-print(xs.is_empty())
+// More list and map methods, Deque, PriorityQueue, SortedMap.
+data class Sale { string city, int amount, float price }
+List<Sale> sales = [Sale("Oslo", 3, 1.5), Sale("Rome", 1, 2.0), Sale("Oslo", 2, 0.5), Sale("Bern", 9, 4.0)]
+Map<string, List<Sale>> by_city = sales.group_by(s -> s.city)
+print(by_city.keys(), by_city["Oslo"].len())
+print(sales.count_by(s -> s.city), sales.count(s -> s.amount > 1))
+print(sales.sum_by(s -> s.price), sales.min_by(s -> s.amount).unwrap().city, sales.max_by(s -> s.price).unwrap().city)
+sales.sort_by_key(s -> s.city)
+print(sales.join_by(" ", s -> "{s.city}{s.amount}"))
+print(sales.index_by(s -> s.city)["Oslo"].amount, sales.index_where(s -> s.amount == 1), sales.index_where(s -> s.amount == 7))
+print([1, 2].concat([3]), [3, 1, 3, 2, 1].distinct(), [1, 2, 3].take(2), [1, 2, 3].skip(2), [1].take(5), [1].skip(5))
+print([1, 2, 3].flat_map(x -> [x, x * 10]), [1, 2, 3, 4, 5].chunks(2))
+List<int> n = [1, 2, 3, 4, 5, 6]
+var (even, odd) = n.partition(x -> x % 2 == 0)
+print(even, odd, n.remove_where(x -> x > 4), n)
+List<int> none = []
+print(none.min_by(x -> x).is_none(), none.chunks(3).len())
 
-Map<string, List<int>> groups = Map<string, List<int>>()
-for i in 1..8 {
-    string key = if i % 2 == 0 { "even" } else { "odd" }
-    if !groups.has(key) { groups[key] = List<int>() }
-    groups[key].push(i)
+Map<string, int> m = {"a": 1, "b": 2}
+m.update("a", 0, v -> v + 10)
+m.update("c", 0, v -> v + 1)
+print(m, m.map_values(v -> v * 2), m.filter((k, v) -> v > 1))
+m.merge({"b": 7, "z": 0})
+print(m, m.get_or_put("y", () -> 5), m["y"])
+
+Deque<int> d = Deque()
+for i in 0..5 { d.push(i) }
+for i in 1..4 { d.push_front(-i) }
+print(d, d.len(), d.first(), d.last(), d.get(3))
+print(d.pop(), d.pop_front(), d)
+// against a list
+Deque<int> e = Deque([1, 2, 3])
+List<int> model = [1, 2, 3]
+random_seed(5)
+bool same = true
+for i in 0..20000 {
+    int what = random_int(0, 5)
+    if what <= 1 { e.push(i); model.push(i) }
+    if what == 2 { e.push_front(i); model.insert(0, i) }
+    if what == 3 && model.len() > 0 { same = same && e.pop() == model.pop() }
+    if what >= 4 && model.len() > 0 { same = same && e.pop_front() == model.remove(0) }
+    same = same && e.len() == model.len()
 }
-print(groups, groups.len())
-for k, v in groups { print(k, v.sum()) }
-print(groups.find("none"), groups.find("odd"), groups.keys().sorted())
-groups.remove("odd")
-print(groups.has("odd"), groups.get_or("odd", []))
+print(same, e.to_list() == model)
+int sum = 0
+for x in Deque([1, 2, 3]) { sum += x }
+print(sum)
 
-int[] arr = [5, 2, 8, 1]
-arr.sort()
-print(arr, arr.map(x -> x * 10), arr.to_list(), arr.contains(8), len(arr))
-float[][] m = matrix(2, 3)
-m[1][2] = 7.5
-print(m, m[1].len())
-List<(string, int)> pairs = [("b", 2), ("a", 1), ("c", 3)]
-pairs.sort_by((p, q) -> p.1 - q.1)
-print(pairs)
-var (name, num) = pairs[0]
-print(name, num)
-for i, p in pairs { print(i, p.0) }
-List<string> words = ["pear", "fig", "apple"]
-words.sort()
-print(words, words.join(", "))
-print([1, 2, 3] == [1, 2, 3], [1, 2] == [1, 3], range(0, 4))
+PriorityQueue<int> q = PriorityQueue([5, 1, 4, 1, 3])
+print(q, q.peek(), q.pop(), q.pop(), q.len())
+PriorityQueue<Sale> big = PriorityQueue.ordered((a, b) -> a.amount > b.amount)
+for s in sales { big.push(s) }
+print(big.pop().amount, big.pop().amount, big.pop().amount)
+List<int> random = []
+for i in 0..3000 { random.push(random_int(0, 1000)) }
+print(PriorityQueue(random).to_list() == random.sorted())
+
+SortedMap<string, int> s = SortedMap()
+for w in ["pear", "apple", "fig", "date", "apple"] { s.set(w, s.get_or(w, 0) + 1) }
+print(s, s.keys(), s.values(), s.has("fig"), s.has("kiwi"))
+print(s.first(), s.last(), s.at_or_below("e"), s.at_or_above("e"), s.at_or_above("z"), s.at_or_below("a"))
+print(s.range("b", "g"), s.remove("fig"), s.remove("fig"), s.len())
+try { s.get("fig") } catch (KeyError e) { print(e.message) }
+SortedMap<int, int> t = SortedMap()
+Map<int, int> plain = {}
+for i in 0..30000 {
+    int k = random_int(0, 5000)
+    if random_int(0, 2) == 0 {
+        if t.remove(k) != plain.remove(k) { print("remove differs") }
+    } else {
+        t.set(k, i)
+        plain[k] = i
+    }
+}
+print(t.len() == plain.len(), t.keys() == plain.keys().sorted(), t.keys().all(k -> t.get(k) == plain[k]))
+print(t.range(100, 200).len() == plain.keys().filter(k -> k >= 100 && k < 200).len())
+for i in 0..1000 { t.set(10000 + i, i) }
+print(t.last(), SortedMap.from({3: "c", 1: "a"}))
+List<int> cards = [1, 2, 3, 4, 5, 6, 7, 8]
+cards.shuffle()
+print(cards != [1, 2, 3, 4, 5, 6, 7, 8], cards.sorted(), cards.random().is_some(), none.random())

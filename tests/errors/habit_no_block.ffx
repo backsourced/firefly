@@ -1,0 +1,2 @@
+// expect: a block always stands in curly brackets
+if (1 < 2) print("x")

@@ -1,0 +1,7 @@
+Map<int, int> m = Map<int, int>()
+for i in 0..2000000 { m[(i * 7919) & 0xfffff] = i }
+int sum = 0
+for round in 0..5 {
+    for i in 0..2000000 { sum += m.get_or(i, 0) }
+}
+print(m.len(), sum)

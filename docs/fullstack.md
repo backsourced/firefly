@@ -8,7 +8,7 @@ firefly new --web todo      # scaffold a project
 cd todo
 firefly dev                 # build the client, run the server on :8080, rebuild on changes
 firefly build               # deployable dist/: native server executable + public/
-firefly test                # tests/*.ffx (e.g. JSON round trips of the shared model)
+firefly test                # the tests (e.g. JSON round trips of the shared model)
 ```
 
 ## Project layout
@@ -38,20 +38,31 @@ port = 8080                      # given to the server as the PORT environment v
 Both sides `import shared.model.*` (module `shared.model`, see [modules.md](modules.md)): the project root is on the import path. A `[web]` section is
 what makes `dev` and argument-less `build` treat the project as a web project.
 
-* **`firefly dev [--port N] [--once]`** builds the client into `public/` (the first build
+* **`firefly dev [file] [--port N] [--once]`** builds the client into `public/` (the first build
   compiles the wasm runtime, about 30 s; later builds take well under a second), starts the
-  server with the JIT (`firefly run server/main.ffx`, working directory = project root,
-  `PORT` and `FIREFLY_DEV=1` set) and prints the URL. It polls the project's `.ffx` files
-  and `firefly.toml`; on a change it rebuilds the client and restarts the server — reload the
-  page. A client that fails to compile prints the error and keeps the previous build. `--once`
-  builds and serves without watching.
+  server (`firefly run server/main.ffx`, working directory = project root, `PORT` and
+  `FIREFLY_DEV=1` set) and prints the URL. When you save a file, it does what that file needs:
+  * code of the client: the client is rebuilt and the page reloads; the server keeps running;
+  * code of the server: the server restarts and the page reloads;
+  * a style sheet: it is swapped without a reload, so forms and scroll position stay;
+  * another file in `public/` (or an `.html`, `.js`, `.svg` or `.md` file elsewhere): the page
+    reloads;
+  * code with a mistake: the error shows in the terminal and on top of the page, and the last
+    working version keeps running.
+
+  For this, the server adds a small script to HTML pages. Only `firefly dev` turns that on; a
+  built program never does it. A strict `Content-Security-Policy` blocks the script; the page
+  then has to be reloaded by hand. `--once` builds and serves without watching.
+
+  The client is optional, and so is `firefly.toml`: `firefly dev server.ffx` does the same for a
+  server that writes its own HTML. The server has to listen on the port in `PORT`.
 * **`firefly build [-o dir]`** (no file argument) writes `dist/` (or `dir`): the server as a
   native executable (`dist/<name>`, C backend) and a copy of `public/` with the freshly built
   client. Deploy the folder and run the executable from inside it (`PORT=80 ./todo`).
 
 ## Shared types: derived JSON
 
-Every struct, class, enum, tuple, `List`, array, `Map` and `Option` type converts to and from
+Every class, enum, tuple, `List`, array, `Map` and `Option` type converts to and from
 JSON without hand-written code; the converters are generated at compile time for the types
 actually used.
 
@@ -60,8 +71,9 @@ data class Todo { int id, string title, bool done }
 
 Json j = to_json(Todo(1, "milk", false))           // or todo.to_json()
 string text = j.to_string()                          // {"id":1,"title":"milk","done":false}
-Result<Todo, string> t = Todo::from_json(text)       // from a JSON string or a Json value
-Result<List<Todo>, string> all = from_json(body)     // any type, given by the expected type
+Todo t = Todo.from_json(text)                        // from JSON text or a Json value; throws a ParseError
+List<Todo> all = from_json(body)                     // any type, given by the expected type
+Todo? maybe = try Todo.from_json(text)               // null when it doesn't fit
 ```
 
 | Firefly | JSON |
@@ -70,7 +82,7 @@ Result<List<Todo>, string> all = from_json(body)     // any type, given by the e
 | `float`, `f32`, `float<unit>` | number |
 | `bool`, `string` | boolean, string |
 | `char` | one-character string |
-| struct / class | object, one member per field (function-valued fields are skipped) |
+| class | object, one member per field (function-valued fields are skipped) |
 | null class reference | `null` (and `null` decodes to a null reference) |
 | enum | variant name for payload-less variants: `"Empty"`; otherwise `{"tag": "Rect", "values": [2.0, 3.5]}` |
 | `Option<T>` | the value, or `null`; a missing member decodes to `None` |
@@ -79,12 +91,12 @@ Result<List<Todo>, string> all = from_json(body)     // any type, given by the e
 | `Json` | itself |
 
 Decoding never panics. The first problem is reported with its JSON path:
-`Err("$.todos[1].title: expected a string, found null")`, `Err("$[2]: 'Hexagon' is not a
-variant of Shape")`, `Err("invalid JSON: ...")`. Unknown members are ignored. Classes are
+`$.todos[1].title: expected a string, found null`, `$[2]: 'Hexagon' is not a variant of Shape`,
+`invalid JSON: ...`. Unknown members are ignored. Classes are
 created without running a constructor (every field is set from the JSON); interfaces and
 abstract classes cannot be decoded (compile-time error), and a class value is encoded with the
 fields of its static type. Recursive types work. A generic type is converted at its concrete
-instance (`Page<Todo>`); `List<T>::from_json` is not valid syntax, use the expected-type form.
+instance (`Page<Todo>`); `List<T>.from_json` is not valid syntax, use the expected-type form.
 
 ## Non-blocking HTTP: `fetch`
 
@@ -92,8 +104,7 @@ The same API in the browser and natively (std/web.ffx):
 
 ```firefly
 fetch_json("/api/todos", resp -> {                  // GET, Accept: application/json
-    Result<List<Todo>, string> r = from_json(resp.body)
-    if let Ok(xs) = r { todos = xs }
+    todos = try from_json(resp.body) ?? []
 })
 post_json("/api/todos", to_json(NewTodo("milk")), resp -> reload())
 put_json(url, json, cb)     send_json("PATCH", url, json, cb)     fetch_delete(url, cb)
@@ -141,10 +152,9 @@ what you need) or closures:
 class Room extends WebSocketHandler {
     override void on_open(WebSocket ws) { ws.join("lobby") }
     override void on_message(WebSocket ws, string msg) {
-        match Say::from_json(msg) {                       // shared/model.ffx types
-            Ok(s) => app.broadcast("lobby", to_json(Line(s.name, s.text)).to_string()),
-            Err(e) => ws.close(4000, "bad message: " + e)
-        }
+        Say? s = try Say.from_json(msg)                  // shared/model.ffx types
+        if s == null { ws.close(4000, "bad message"); return }
+        app.broadcast("lobby", to_json(Line(s.name, s.text)).to_string())
     }
     override void on_close(WebSocket ws, int code, string reason) { ... }
 }
@@ -184,8 +194,8 @@ app.use_csrf()                                 // POST/PUT/PATCH/DELETE need the
 app.use_rate_limit(100, 60000)                 // per client IP; 429 + Retry-After
 app.use_cors(["https://app.example.com"])      // preflight + headers; ["*"] for any origin
 app.post("/login", req -> {
-    Row u = db.query_one("SELECT * FROM users WHERE name = ?", [name])?...
-    if !verify_password(password, u.get_str("hash")) { return Response.error(401, "no") }
+    Row? u = db.query_one("SELECT * FROM users WHERE name = ?", [name])
+    if u == null || !verify_password(password, u.get_string("hash")) { throw HttpError(401, "wrong name or password") }
     req.session.set("user", name)              // req.session.get/has/remove/clear
     return Response.redirect("/")
 })
@@ -194,8 +204,8 @@ app.post("/login", req -> {
 
 The session lives in the cookie itself (base64url JSON + expiry, signed), so it needs no
 server storage and works across server processes; keep it small (about 4 KB). Cookies are
-`HttpOnly; SameSite=Lax`, plus `Secure` over HTTPS or with `app.cookie_secure = true` (behind
-a TLS proxy). Store only password hashes from `hash_password` (argon2id).
+`HttpOnly; SameSite=Lax`, plus `Secure` over HTTPS. Behind a proxy that does the HTTPS, call
+`app.behind_proxy()`. Store only password hashes from `hash_password` (argon2id).
 
 ## Testing
 
@@ -212,12 +222,12 @@ PostgreSQL (with `FIREFLY_PG_URL`).
 
 ## Limitations
 
-* No streaming bodies, no request cancellation or timeouts in the browser (native requests
+* `fetch` hands over whole bodies, and can't cancel a request or limit its time in the browser (native requests
   time out after 60 s). WebSockets: no subprotocols or extensions (no permessage-deflate);
   browsers cannot set handshake headers (use cookies or a token in the URL).
-* `firefly dev` restarts the server on any change (state in server memory is lost; the
-  example keeps its data in SQLite) and does not reload the browser for you.
+* `firefly dev` restarts the server when its code changes, so what it holds in memory is lost
+  (the example keeps its data in SQLite).
 * Derived JSON uses the static type of class values (subclass fields are not included) and
-  ignores custom `to_json` methods of nested types.
+  uses the fields of nested types, not their own `to_json`.
 * The client must be a program that works on the wasm target (no threads, sockets or SQLite
   in the browser — those belong on the server).

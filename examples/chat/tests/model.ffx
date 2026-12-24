@@ -1,9 +1,11 @@
 import "../shared/model"
 
-void test_messages_roundtrip() {
+test "an event survives JSON" {
     Event e = Event("line", [Line(1, "ada", "hi")], 2)
-    Result<Event, string> back = from_json(to_json(e).to_string())
-    assert(back.is_ok(), "Event survives JSON")
-    assert(back.unwrap().lines[0].text == "hi", "lines survive JSON")
-    assert(Say::from_json("\{\"name\": 1\}").is_err(), "bad input is rejected")
+    Event back = from_json(to_json(e).to_string())
+    assert(back.lines[0].text == "hi")
+}
+
+test "bad input is rejected" {
+    assert_throws(() -> Say.from_json("\{\"name\": 1\}"))
 }

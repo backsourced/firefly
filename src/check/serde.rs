@@ -5,7 +5,7 @@
 //! recursive types work). Containers call the generic helpers in `std/serde.ffx` with a
 //! closure over the element's encoder/decoder. Decoders never fail early: the first error is
 //! recorded (with its JSON path) in the `__JsonDec` state and a zero value is produced;
-//! `__jd_finish` turns the state into `Result<T, string>`.
+//! `__jd_finish` returns the value or throws a ParseError.
 
 use super::expr::{bx, concat, mk};
 use super::*;
@@ -22,7 +22,7 @@ fn s(x: &str, line: u32) -> TExpr {
 
 impl Checker {
     /// A call of a prelude function by name (generic arguments inferred from `args`).
-    fn serde_call(&mut self, name: &str, args: Vec<TExpr>, line: u32) -> Result<TExpr> {
+    pub fn serde_call(&mut self, name: &str, args: Vec<TExpr>, line: u32) -> Result<TExpr> {
         let Some(&decl) = self.free_fns.get(name) else {
             return err(line, 1, format!("internal: prelude function {name} is missing"));
         };
@@ -160,6 +160,10 @@ impl Checker {
                 let f = elem_fn(self, &args[0])?;
                 self.serde_call("__tj_opt", vec![v, f], line)
             }
+            Ty::Adt(..) if self.own_to_json(&t).is_some() => {
+                let target = self.own_to_json(&t).unwrap();
+                Ok(self.build_class_call(target, vec![v], json_ty(), line))
+            }
             Ty::Adt(n, _) if self.is_iface(n) => self.serde_unsupported(&t, line, "convert to"),
             Ty::Adt(n, _) if self.is_struct_like(n) => {
                 let AdtInfo::Struct { fields, .. } = self.adt_info(&t)? else { unreachable!() };
@@ -176,9 +180,10 @@ impl Checker {
                     if matches!(self.nullable_inner(&fty).unwrap_or(fty.clone()), Ty::Fn(..)) {
                         continue; // function-valued fields are not data
                     }
+                    let Some(key) = self.json_name(n, fname) else { continue };
                     let fv = mk(TK::Field(bx(mk(TK::Var(tmp), t.clone(), line)), i), fty, line);
                     let j = self.encode(fv, line)?;
-                    let put = self.serde_call("__tj_put", vec![mk(TK::Var(o), json_ty(), line), s(fname, line), j], line)?;
+                    let put = self.serde_call("__tj_put", vec![mk(TK::Var(o), json_ty(), line), s(&key, line), j], line)?;
                     stmts.push(TStmt::Expr(put));
                 }
                 let body = mk(TK::Block(stmts, bx(mk(TK::Var(o), json_ty(), line))), json_ty(), line);
@@ -192,10 +197,11 @@ impl Checker {
                 };
                 Ok(mk(TK::Block(vec![TStmt::Let(tmp, Some(v))], bx(body)), json_ty(), line))
             }
-            Ty::Adt(..) => {
+            Ty::Adt(en, _) => {
                 let AdtInfo::Enum { variants, .. } = self.adt_info(&t)? else { unreachable!() };
                 let mut arms = Vec::new();
                 for (vi, (vname, ftys)) in variants.iter().enumerate() {
+                    let vname = &self.json_name(en, vname).unwrap_or(vname.clone());
                     let mut pats = Vec::new();
                     let mut vals = Vec::new();
                     for ft in ftys {
@@ -222,6 +228,48 @@ impl Checker {
                 Ok(mk(TK::Match { scrut: bx(v), arms }, json_ty(), line))
             }
             _ => self.serde_unsupported(&t, line, "convert to"),
+        }
+    }
+
+    /// `Json to_json()` written in the class itself.
+    pub fn own_to_json(&mut self, t: &Ty) -> Option<(usize, Vec<Ty>)> {
+        self.class_method_target(t, "to_json", json_ty())
+    }
+
+    /// `static T from_json(Json j) throws` written in the class itself.
+    pub fn own_from_json(&mut self, t: &Ty) -> Option<(usize, Vec<Ty>)> {
+        let (decl, vars) = self.find_method(t, "from_json")?;
+        let ps = &self.fns[decl].item.params;
+        if ps.len() != 1 || ps[0].name == "self" {
+            return None;
+        }
+        let (targs, ptys, ret) = self.decl_sig(decl, vars).ok()?;
+        let made = self.is_throws_ty(&ret)?;
+        if self.deep(&ptys[0]) != json_ty() || !self.try_unify(&made, t) {
+            return None;
+        }
+        Some((decl, targs))
+    }
+
+    /// How the field or variant `name` of `ty` is called in JSON; None: it is left out.
+    fn json_name(&self, ty: &str, name: &str) -> Option<String> {
+        match self.field_note(ty, name).and_then(|n| n.json.clone()) {
+            Some(n) if n.is_empty() => None,
+            Some(n) => Some(n),
+            None => Some(name.to_string()),
+        }
+    }
+
+    fn field_note(&self, ty: &str, name: &str) -> Option<&FieldNote> {
+        let mut ty = ty.to_string();
+        loop {
+            if let Some(n) = self.notes.get(&(ty.clone(), name.to_string())) {
+                return Some(n);
+            }
+            match self.adts.get(&ty).map(|d| &d.kind) {
+                Some(AdtKind::Class(ClassDecl { parent: Some(TypeExpr { kind: TyKind::Named(p, _), .. }), .. })) => ty = p.clone(),
+                _ => return None,
+            }
         }
     }
 
@@ -326,6 +374,12 @@ impl Checker {
                 }
                 Ok(mk(TK::TupleNew(vals), t.clone(), line))
             }
+            Ty::Adt(..) if self.own_from_json(t).is_some() => {
+                let (decl, targs) = self.own_from_json(t).unwrap();
+                let (_, _, ret) = self.decl_sig(decl, targs.clone())?;
+                let r = mk(TK::Call(FnRef::Pending(decl, targs), vec![j]), ret, line);
+                self.serde_call("__jd_own", vec![d, p, r], line)
+            }
             Ty::Adt(n, _) if self.is_iface(n) => self.serde_unsupported(t, line, "read from"),
             Ty::Adt(n, _) if self.is_struct_like(n) => {
                 let is_class = self.is_class(n);
@@ -348,9 +402,27 @@ impl Checker {
                         vals.push(None);
                         continue;
                     }
+                    let default = self.field_note(n, fname).and_then(|x| x.default.clone());
+                    let default = match default {
+                        Some(e) => Some(self.check_to(&e, &fty)?),
+                        None => None,
+                    };
+                    let Some(key) = self.json_name(n, fname) else {
+                        let z = self.zero(&fty, line);
+                        vals.push(Some(default.unwrap_or(z)));
+                        continue;
+                    };
+                    let fname = &key;
                     let path = concat(var(2, Ty::Str), s(&format!(".{fname}"), line), line);
                     let fj = self.serde_call("__jd_field", vec![var(0, dec_ty()), var(1, json_ty()), s(fname, line), var(2, Ty::Str)], line)?;
-                    vals.push(Some(self.decode(&fty, var(0, dec_ty()), fj, path, line)?));
+                    let read = self.decode(&fty, var(0, dec_ty()), fj, path, line)?;
+                    vals.push(Some(match default {
+                        Some(z) => {
+                            let has = self.serde_call("__jd_has", vec![var(1, json_ty()), s(fname, line)], line)?;
+                            mk(TK::If(bx(has), bx(read), bx(z)), fty.clone(), line)
+                        }
+                        None => read,
+                    }));
                 }
                 if is_class {
                     let o = self.new_var(t.clone());
@@ -388,6 +460,7 @@ impl Checker {
                 let zero = self.zero(t, line);
                 let mut acc = mk(TK::Block(vec![TStmt::Expr(bad)], bx(zero)), t.clone(), line);
                 for (vi, (vname, ftys)) in variants.iter().enumerate().rev() {
+                    let vname = &self.json_name(&n, vname).unwrap_or(vname.clone());
                     let mut fields = Vec::new();
                     for (k, ft) in ftys.iter().enumerate() {
                         let ft = self.deep(ft);
@@ -417,12 +490,12 @@ impl Checker {
         self.encode(v, line).map_err(|e| if e.line == line { FireflyError::new(line, col, e.msg.clone()) } else { e })
     }
 
-    /// `T::from_json(x)` / `from_json(x)` with a known `Result<T, string>`: `x` is a `Json` or a
+    /// `T::from_json(x)` / `from_json(x)` with a known `T`: `x` is a `Json` or a
     /// JSON text (`string`).
     pub fn serde_from_json(&mut self, target: &Ty, arg: TExpr, line: u32, col: u32) -> Result<TExpr> {
         let t = self.deep(target);
         if super::zonk::has_var(&t) {
-            return err(line, col, "from_json needs a known result type: write `T::from_json(j)` or `Result<T, string> r = from_json(j)`");
+            return err(line, col, "from_json needs a known result type: write `T.from_json(j)` or `T x = from_json(j)`");
         }
         let dv = self.new_var(dec_ty());
         let jv = self.new_var(json_ty());
@@ -439,6 +512,7 @@ impl Checker {
             .decode(&t, mk(TK::Var(dv), dec_ty(), line), mk(TK::Var(jv), json_ty(), line), s("$", line), line)
             .map_err(|e| if e.line == line { FireflyError::new(line, col, e.msg.clone()) } else { e })?;
         let fin = self.serde_call("__jd_finish", vec![mk(TK::Var(dv), dec_ty(), line), val], line)?;
+        let fin = self.after_std_call(fin, line, col)?;
         let ty = fin.ty.clone();
         Ok(mk(TK::Block(stmts, bx(fin)), ty, line))
     }
@@ -451,13 +525,17 @@ impl Checker {
         if args.len() != 1 {
             return err(line, col, format!("'{name}' expects 1 argument, but {} were given", args.len()));
         }
+        let outer = self.json_hint.take();
         let v = self.check_expr(&args[0].value, None)?;
         if name == "to_json" {
             return self.serde_to_json(v, line, col).map(Some);
         }
-        let target = match hint.map(|h| self.deep(h)) {
-            Some(Ty::Adt(n, a)) if n == "Result" && a.len() == 2 && a[1] == Ty::Str && !super::zonk::has_var(&a[0]) => a[0].clone(),
-            _ => return err(line, col, "from_json needs a known result type: write `T::from_json(j)` or `Result<T, string> r = from_json(j)`"),
+        let target = match hint.filter(|h| !matches!(self.shallow(h), Ty::Var(_))).or(outer.as_ref()).map(|h| self.deep(h)) {
+            // (before 1.0 it returned a Result)
+            Some(Ty::Adt(n, a)) if n == "Result" && diag::converting() => a[0].clone(),
+            Some(Ty::Adt(n, _)) if n == "Result" => return err(line, col, "from_json returns the value itself and throws when the text does not fit: write `T x = from_json(j)`, or `attempt(() -> from_json(j))` for a Result"),
+            Some(t) if !super::zonk::has_var(&t) => t,
+            _ => return err(line, col, "from_json needs a known result type: write `T.from_json(j)` or `T x = from_json(j)`"),
         };
         self.serde_from_json(&target, v, line, col).map(Some)
     }

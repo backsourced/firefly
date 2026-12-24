@@ -3,6 +3,100 @@
 All notable changes to Firefly. Versions follow the rules in
 [docs/compatibility.md](docs/compatibility.md).
 
+## 1.0.0 (2026-12-24): One language for any project
+
+The largest release so far, and the first with the
+[compatibility promise](docs/compatibility.md): programs written for 1.0 keep working in every 1.x.
+Because of that promise, everything that should have a better name or a clearer rule changed now.
+
+### Upgrading
+
+1. `firefly upgrade` installs 1.0.
+2. `firefly upgrade <your project folder>` converts your code. `--check` only reports what it would change.
+3. Compile. What cannot be converted is a compile error that says what to write.
+
+These need your attention, because the compiler cannot see what you meant:
+
+* **Whole numbers that grow too large stop the program** with an error you can catch, instead of turning
+  negative. Where wrapping around is wanted, as in a hash, write `+%`, `-%` or `*%`.
+* **Library functions throw exceptions** instead of returning a `Result`: `read_file(p)` gives the text. An error you do
+  not catch ends the program. `try read_file(p) ?? ""` gives a value instead.
+* **`"a\nb\n".lines()`** has two lines, not a third empty one.
+* **`DateTime`s are equal** when they are the same moment, also in different time zones.
+* **SQLite checks foreign keys.** `Db` replaces `Pg`.
+* **The HTTP client follows redirects,** at most 10. `redirects: 0` gives you the redirect itself.
+* **Web requests without a `Host` header, or with two lengths, are refused** with status 400.
+* **A line that starts with an operator** such as `+` or `&&` continues the line before.
+
+Converted for you: `trait` to `interface`, `Color::Red` to `Color.Red`, `json_parse` to `parse_json` (the same for CSV), `upper()` to `to_upper()`, `rand()` to `random_float()`, `as_str` to `as_string`, and calls that used
+`unwrap` on a library result.
+
+### The language
+
+* **Exceptions** are the one way to report an error, in the library too: `try`, `catch (ValueError | IOError e)`, `throws`.
+  `using` closes a file or connection at the end of the block, `defer` runs a line at the end.
+* **Light tasks:** `spawn_light` starts one, 100,000 at a time are no problem, and `select` waits for several
+  channels.
+* **Iterators** with `yield`; ranges and iterators have `map`, `filter` and the rest, and only do the work that is asked for.
+* **Enums** with fixed values and methods. Tuples compare in order.
+* **Operators on your own types,** also for several types on the right; your own `[...] =`; map keys of any type.
+* **Formats in text:** `"{price:>10.2}"`. Map, set and JSON literals.
+* **Static methods** can be called by their bare name inside their class.
+
+### The library
+
+* **Files and folders, other programs,** TCP, UDP and TLS sockets.
+* **`Decimal`** for money and **`BigInt`,** dates, durations and time zones.
+* **TOML, YAML, XML,** JSON with other names and default values, records as CSV.
+* **`encrypt` and `decrypt`,** compression, regular expressions without inputs that take forever.
+* **Command-line programs** with commands and options like `git`, and their own `--help`.
+* **Lists, maps and text** have many more functions, among them `sorted_by_key`, `windows`, `counts.add(word)`, `split_once` and
+  `equals_ignore_case`.
+
+### Services
+
+* **HTTP/2,** bodies and answers in pieces, forms with files, events for the browser, compression, `Range` requests.
+* **One `Db` class for SQLite, PostgreSQL and MySQL,** with encrypted connections, a pool, transactions and migrations.
+* **Servers end cleanly** on Ctrl+C or `systemctl stop`: open requests finish first. `behind_proxy()` gives the visitor's
+  real address behind nginx or Caddy.
+* **A new HTTP client** that keeps connections and cookies.
+
+### Tools
+
+* **`firefly test`** with names, setup, files in parallel, coverage, and reports for CI. **`firefly bench`** compares runs.
+* **Packages** with version requirements (`^1.2`), a public list, `firefly publish`, `firefly audit` for known security holes, and
+  a bill of materials.
+* **`firefly profile`** no longer slows the program down and draws a flame graph.
+* **`firefly dev`** reloads the page when you save, and shows compile errors on it.
+* **Rename and find references** in editors go by meaning, not by text.
+* **`firefly fmt`** never changes what a program does; a test checks this on every program here.
+* **`firefly run -e 'code'`.** A small program builds in under half a second.
+* **Clear answers to habits** from Java, C#, Python, Go and Rust: `i++`, `switch`, `let`, `def`, `elif`, a `main` that
+  nothing calls, and many library names.
+
+### Faster
+
+Compared with 0.9.0: sorting 3.4 times, `map` and `filter` 2.9 times, counting words 2.1 times, maps with number keys 1.9 times,
+small objects 1.5 times. JSON and long texts took over 30 seconds because of a fault that 0.9.1 fixed, and now take less
+than one. The web server answers about as many requests per second as one written in Go.
+
+Not faster: plain loops and arrays, which already ran like Rust. **Slower:** code that does little but add whole
+numbers, up to 1.5 times, because each addition is now checked. `+%` is not checked.
+
+Five goals were not reached: `map` and `filter` over lists take 1.9 times as long as in Rust, building text 1.7, vector
+arithmetic 1.6, small objects 1.55 and matrices 1.3. [Speed](docs/performance.md) has every number.
+
+### Safer
+
+Random and damaged input for the data formats, the web server, the HTTP client and the compiler is now part of the
+tests. It found a short YAML text that used endless memory, a wrong exception for damaged XML, and requests that could hide a second one
+behind a proxy. All are fixed. [SECURITY.md](SECURITY.md) says how to report a problem.
+
+### Not in this version
+
+Phone apps, HTTP/3, calculations on the graphics card, and signed downloads. The full list is in
+[docs/limits.md](docs/limits.md).
+
 ## 0.9.1 (2026-12-23): Fast joining and printing of big lists
 
 Fixes only. Nothing to convert.

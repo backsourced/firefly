@@ -1,5 +1,5 @@
 // Shared by the browser client and the server: one definition, one JSON format.
-// `to_json(x)` and `Todo::from_json(text_or_json)` are derived by the compiler.
+// `to_json(x)` and `Todo.from_json(text_or_json)` are derived by the compiler.
 
 data class Todo { int id, string title, bool done }
 

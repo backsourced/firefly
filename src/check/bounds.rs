@@ -3,7 +3,6 @@
 //!   * a built-in: `Number` (int, float, sized ints, f32, quantities with units, and number-like
 //!     types such as `Dual` / `Var` that numbers convert to), `Integer` (int and sized ints),
 //!     `Ordered` (numbers, char, string, and types with a `cmp(self, T) -> int` method);
-//!   * a `trait` (the type needs an `impl Trait for Type`);
 //!   * an interface or class (the type must implement / extend it; generic arguments may mention
 //!     the type parameters, as in `Comparable<T>`).
 //! Generics are monomorphized, so inside the body the bound's methods (and operators, for
@@ -39,7 +38,7 @@ impl Checker {
     /// Why `t` does not satisfy bound `bte` (None: it does).
     fn violates(&mut self, t: &Ty, bte: &TypeExpr, env: &HashMap<String, Ty>) -> Result<Option<String>> {
         let TyKind::Named(name, args) = &bte.kind else {
-            return err(bte.line, bte.col, "a bound must be a trait, an interface, a class or Number / Integer / Ordered");
+            return err(bte.line, bte.col, "a bound must be an interface, a class or Number / Integer / Ordered");
         };
         let t = self.deep(t);
         let t = match t {
@@ -58,16 +57,13 @@ impl Checker {
                 _ => "it is not a number type (int, float, sized integers, f32, quantities, Dual, Var)".to_string(),
             }));
         }
-        if args.is_empty() && self.traits.contains_key(name) {
-            return Ok((!self.implements(&t, name)).then(|| format!("it does not implement trait '{name}' (no `impl {name} for {}`)", self.show(&t))));
-        }
         if self.adts.contains_key(name) {
             let bt = self.with_env(env.clone(), |s| s.resolve_ty(bte))?;
             let ok = self.try_unify(&t, &bt) || self.is_subtype(&t, &bt) || self.boxes_to(&t, &bt);
             let rel = if self.is_iface(name) { "implement" } else { "extend" };
             return Ok((!ok).then(|| format!("it does not {rel} {}", self.show(&bt))));
         }
-        err(bte.line, bte.col, format!("unknown bound '{name}': expected a trait, an interface, a class, Number, Integer or Ordered"))
+        err(bte.line, bte.col, format!("unknown bound '{name}': expected an interface, a class, Number, Integer or Ordered"))
     }
 
     /// Numbers and types numbers convert to (`__lift_<Type>` in the standard library).
@@ -101,8 +97,8 @@ impl Checker {
         for g in generics {
             for b in &g.bound_types {
                 if let TyKind::Named(n, _) = &b.kind {
-                    if !(BUILTIN_BOUNDS.contains(&n.as_str()) || self.traits.contains_key(n) || self.adts.contains_key(n)) {
-                        return err(b.line, b.col, format!("unknown bound '{n}': expected a trait, an interface, a class, Number, Integer or Ordered"));
+                    if !(BUILTIN_BOUNDS.contains(&n.as_str()) || self.adts.contains_key(n)) {
+                        return err(b.line, b.col, format!("unknown bound '{n}': expected an interface, a class, Number, Integer or Ordered"));
                     }
                 }
             }

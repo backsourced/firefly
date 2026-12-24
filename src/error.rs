@@ -18,6 +18,10 @@ impl FireflyError {
         if msg.contains("$obj") {
             msg = msg.replace("$obj", "");
         }
+        // a type of the program that is named like a library one (modules.rs)
+        if msg.contains(crate::hir::MAIN_PREFIX) {
+            msg = msg.replace(crate::hir::MAIN_PREFIX, "");
+        }
         FireflyError { line, col, msg }
     }
 }

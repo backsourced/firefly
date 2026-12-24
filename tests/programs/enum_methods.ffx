@@ -1,0 +1,32 @@
+// enums with methods, static methods and interfaces; `is` tests for one value
+interface HasArea {
+    float area()
+    string describe() { return "area {area():.2}" }
+}
+enum Shape implements HasArea {
+    Circle(float), Rect(float, float)
+    Unit
+
+    static Shape square(float a) { return Shape.Rect(a, a) }
+    float area() {
+        return match this {
+            Circle(r) => PI * r ** 2
+            Rect(w, h) => w * h
+            Unit => 1.0
+        }
+    }
+    bool is_round() { return this is Shape.Circle }
+}
+data class Room implements HasArea { float side  float area() { return side * side } }
+enum Level { Low, High; Level flip() { return if this == Low { High } else { Low } } }
+enum Tree<T> { Leaf, Node(T, Tree<T>)  int size() { return match this { Leaf => 0, Node(_, t) => 1 + t.size() } } }
+Shape s = Shape.square(3.0)
+print(s.area(), s.describe(), Shape.Unit.area())
+List<HasArea> all = [s, Shape.Circle(1.0), Room(2.0), Shape.Unit]
+for a in all { print(a.describe(), a is Shape, a) }
+float total<T extends HasArea>(List<T> xs) { float t = 0.0  for x in xs { t += x.area() }  return t }
+print(total([s, Shape.Unit]), total(all))
+print(Level.Low.flip(), Tree.Node(1, Tree.Node(2, Tree.Leaf)).size())
+HasArea h = Shape.Unit
+print(h == Shape.Unit, h == all[3], h as Shape)
+if s is Shape.Rect && !(s is Shape.Circle) { print("a rectangle", s.is_round(), Shape.Circle(2.0).is_round()) }

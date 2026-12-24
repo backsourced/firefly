@@ -9,6 +9,7 @@ crate-type = ["rlib", "staticlib"]
 
 # == gui: desktop window backend (pure Rust; X11/Wayland libraries are loaded at run time) ==
 [dependencies]
+memchr = "2"
 fontdue = { version = "0.9", default-features = false, features = ["std"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
@@ -21,8 +22,9 @@ softbuffer = { version = "0.4", default-features = false, features = ["x11", "x1
 rusqlite = { version = "0.32", features = ["bundled"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 webpki-roots = "0.26"
+rustls-native-certs = "0.8"
 # == backend: event-driven server core, password hashing (ring comes with rustls) ==
-mio = { version = "1", features = ["net", "os-poll"] }
+mio = { version = "1", features = ["net", "os-poll", "os-ext"] }
 argon2 = { version = "0.5", default-features = false, features = ["alloc", "password-hash"] }
 ring = "0.17"
 # == gfx: GPU engine for games (wgpu loads Vulkan/Metal/DX12 at run time; image decodes PNG/JPEG) ==
@@ -43,8 +45,8 @@ cpal = "0.15"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
-# == trace: names for addresses found in a signal handler (macOS and ARM64 Linux cannot unwind out of one) ==
-[target.'cfg(any(target_os = "macos", all(target_os = "linux", target_arch = "aarch64")))'.dependencies]
+# == trace: names for addresses, in the profiler and after memory faults ==
+[target.'cfg(any(unix, windows))'.dependencies]
 backtrace = "0.3"
 
 [features]

@@ -1,4 +1,4 @@
 // expect: cannot assign to a field of a temporary
-value struct V { float x }
+value class V { float x }
 List<V> xs = [V(1.0)]
 xs[0].x = 2.0

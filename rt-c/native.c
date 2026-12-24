@@ -223,6 +223,15 @@ i64 firefly_write_file(i64 path, i64 content, i64 append) {
 #endif
 }
 
+i64 firefly_os_name(void) {
+#if defined(_WIN32)
+    return ff_mk_str("windows", 7);
+#elif defined(__APPLE__)
+    return ff_mk_str("macos", 5);
+#else
+    return ff_mk_str("linux", 5);
+#endif
+}
 i64 firefly_file_exists(i64 path) {
     size_t pn;
     const u8 *pp = ff_bytes(path, &pn);
@@ -248,12 +257,14 @@ i64 firefly_last_error(void) {
 /* ------------------------------------------------------------------ entry */
 
 extern void firefly_user_main(void);
+extern void ff_run_exit_hook(void);
 extern i64 firefly_now_ms(void);
 
 static void program_thread_body(void) {
     volatile char top = 0;
     ff_stack_base = (char *)&top + 64;
     firefly_user_main();
+    ff_run_exit_hook();
     ff_flush();
     ff_gc_report();
 }

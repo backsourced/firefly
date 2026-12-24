@@ -72,7 +72,7 @@ for k in 0..3 {
 }
 
 // exceptions and runtime errors in one try
-int parse(string s) throws { return parse_int_or_throw(s) }
+int parse(string s) throws { return s.to_int() }
 for s in ["12", "x", ""] {
     try { print(100 / (parse(s) - 12)) }
     catch (ParseError e) { print("parse", e.message) }

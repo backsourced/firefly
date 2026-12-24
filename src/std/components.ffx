@@ -62,7 +62,7 @@ View icon_button(string icon_name, fn() -> void on_click) {
     Theme t = theme()
     List<View> content = [icon(icon_name)]
     View v = button(content, on_click)
-    v.st.padding(6).css("min-height", "30px").background("transparent").border_color(Color::transparent())
+    v.st.padding(6).css("min-height", "30px").background("transparent").border_color(Color.transparent())
         .hover(s -> s.background(t.hover))
     return v.attr("aria-label", icon_name)
 }
@@ -295,7 +295,7 @@ View tabs(State<int> value, List<string> titles, fn(int) -> View content) {
         int idx = i
         View h = text(title).padding(8, 14).pointer().attr("role", "tab").attr("tabindex", "0")
         h.attr("aria-selected", if idx == sel { "true" } else { "false" })
-        if idx == sel { h.color(t.accent).border_bottom(2, t.accent).bold() } else { h.color(t.muted).border_bottom(2, Color::transparent()).hover(s -> s.color(t.text)) }
+        if idx == sel { h.color(t.accent).border_bottom(2, t.accent).bold() } else { h.color(t.muted).border_bottom(2, Color.transparent()).hover(s -> s.color(t.text)) }
         h.on("click", e -> value.set(idx))
         h.on("key", e -> { if e.key == "Enter" || e.key == " " { value.set(idx) } })
         heads.push(h.key(title))

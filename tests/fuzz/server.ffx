@@ -1,0 +1,21 @@
+// The server that tests/fuzz/server.py sends damaged requests to.
+Server app = Server()
+app.header_timeout_ms = 500
+app.body_timeout_ms = 500
+app.max_body = 200000
+app.use_sessions("0123456789abcdef0123456789abcdef")
+app.use_compression()
+app.get("/", req -> Response.text("ok"))
+app.get("/q/:name", req -> Response.json("\{\"name\": {to_json(req.param("name"))}, \"q\": {to_json(req.query)}}"))
+app.post("/form", req -> Response.text(str(req.form())))
+app.post("/json", req -> {
+    try { return Response.json(parse_json(req.body).to_string()) } catch (ParseError e) { return Response.error(400, e.message) }
+})
+app.upload("/parts", req -> {
+    int n = 0
+    for p in req.parts() { n += p.text().byte_len() }
+    return Response.text(str(n))
+})
+app.static_dir("/static", "tests/fuzz")
+app.ws("/ws", ws -> { ws.on_message(m -> ws.send(m)) })
+app.listen(env("PORT").to_int())

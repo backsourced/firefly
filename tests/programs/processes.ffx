@@ -1,0 +1,47 @@
+// posix-only: it starts tools of Unix
+// Other programs.
+ProcessResult r = run_program("echo", ["hello  there", "\"quoted\"", "$HOME;ls"])
+print(r.code, r.ok(), r.output.trim(), r.errors == "")
+r = run_program("sh", ["-c", "echo out; echo err >&2; exit 3"])
+print(r.code, r.output.trim(), r.errors.trim())
+try { r.or_throw() } catch (ProcessError e) { print(e.code, e.message) }
+print(Command("cat").input("from me").run().output)
+print(Command("sh").arg("-c", "echo $A $(pwd)").env("A", "value").dir("/").run().output.trim())
+
+// more output than a pipe holds, on both sides
+string big = "0123456789abcdef".repeat(40000)
+r = Command("sh", ["-c", "cat; cat /dev/zero | head -c 500000 >&2"]).input(big).run()
+print(r.output == big, r.errors.byte_len())
+
+try { run_program("no-such-program-here") } catch (IOError e) { print(e.message) }
+try { Command("ls").dir("/no/such").run() } catch (IOError e) { print(e.message) }
+int t = now_ms()
+try { Command("sleep", ["5"]).timeout_ms(100).run() } catch (ProcessError e) { print(e.message, now_ms() - t < 2000) }
+
+print("before")
+print(Command("sh", ["-c", "echo shown; exit 2"]).show())
+
+// talking to a program while it runs
+Process p = Command("cat").start()
+print(p.running(), p.id() > 0)
+p.write_line("one")
+print(p.read_line())
+p.write("two\nthree\n")
+print(p.read_line(), p.read_line())
+p.write("rest\nof it")
+p.close_input()
+print(p.lines().to_list())
+print(p.read_line() == null, p.wait(), p.running())
+p.close()
+
+using Process s = Command("sleep", ["10"]).start()
+print(s.wait_for(50) == null)
+s.stop()
+print(s.wait())
+
+// many at the same time, from light tasks
+List<LightTask<int>> all = []
+t = now_ms()
+for i in 0..20 { all.push(spawn_light(() -> run_program("sh", ["-c", "sleep 0.2; exit {i}"]).code)) }
+print(all.map(a -> a.join()))
+print(now_ms() - t < 2500)

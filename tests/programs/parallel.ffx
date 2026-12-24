@@ -46,7 +46,7 @@ print("try_lock", m.try_lock(), m.try_lock())
 m.unlock()
 
 // bounded channel, 3 producers and 3 consumers
-Channel<int> ch = Channel::bounded(4)
+Channel<int> ch = Channel.bounded(4)
 Atomic received = Atomic(0)
 Atomic rsum = Atomic(0)
 List<Thread<bool>> producers = List<Thread<bool>>()

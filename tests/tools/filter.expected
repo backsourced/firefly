@@ -1,0 +1,7 @@
+tests/cart.ffx
+  ok    near
+src/main.ffx
+  ok    twice
+
+2 passed, 0 failed in
+exit 0

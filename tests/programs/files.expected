@@ -1,0 +1,40 @@
+true true 0
+[".hidden", "b", "one.txt"]
+two.txt 2 true false false
+true true
+1 false
+["a2/.hidden", "a2/b", "a2/b/c", "a2/b/c/three.md", "a2/b/two.txt", "a2/one.txt"]
+true
+new ["a", "a2", "moved.txt"]
+["a/b/two.txt", "a/one.txt"]
+["a/one.txt"] ["a/.hidden"]
+["a/b/c/three.md", "a2/b/c/three.md"] ["a/one.txt", "a2/one.txt"] ["a/b/two.txt"] []
+["a/b/c/three.md", "a/b/two.txt", "a/one.txt"]
+19 19
+hello 5
+world
+second true
+sec 4 true
+hello
+true
+hello!
+true
+200000 2088890
+true
+["a", "b", "", "last"]
+line 3
+cannot list 'D/none': no such file or folder
+cannot look at 'D/none': no such file or folder
+cannot delete 'D/none': no such file or folder
+cannot delete the folder 'D/a': the folder is not empty
+cannot open 'D/none': no such file or folder
+cannot open 'D/a': it is a folder
+cannot move 'D/none' to 'D/x': no such file or folder
+cannot read 'D/none': no such file or folder
+false false
+true true
+true true
+a/b/c.txt a/b /b x
+b.tar.gz b.tar gz a
+y / . true .bashrc
+true false

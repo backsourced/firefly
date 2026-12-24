@@ -74,8 +74,10 @@ st.add(2.0)
 print(st.total())
 
 // the older trait form still works
-trait Speaker { string speak(self) }
-data class Dog { string n }
-impl Speaker for Dog { string speak(self) { return self.n + " says woof" } }
+interface Speaker { string speak() }
+data class Dog implements Speaker {
+    string n
+    string speak() { return self.n + " says woof" }
+}
 void talk<A: Speaker>(A a) { print(a.speak()) }
 talk(Dog("Rex"))

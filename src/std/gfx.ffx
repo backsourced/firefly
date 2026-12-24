@@ -7,9 +7,9 @@
 //       Vec2 pos = Vec2(100.0, 100.0)
 //       void update(float dt) { pos.x += keys.axis("Left", "Right") * 200.0 * dt }
 //       void draw(Renderer r) {
-//           r.clear(Color::hex(0x202830))
-//           r.rect(pos, Vec2(40.0, 40.0), Color::hex(0xFFCC00))
-//           r.text("Hello, games", Vec2(20.0, 20.0), 24.0, Color::white())
+//           r.clear(Color.hex(0x202830))
+//           r.rect(pos, Vec2(40.0, 40.0), Color.hex(0xFFCC00))
+//           r.text("Hello, games", Vec2(20.0, 20.0), 24.0, Color.white())
 //       }
 //   }
 //   run_game(new Hello())
@@ -284,7 +284,7 @@ class Material {
 }
 
 // Position, rotation and scale (a value: builder methods return a changed copy).
-//   Transform::at(Vec3(0.0, 1.0, 0.0)).scaled(2.0).rotated_y(0.5)
+//   Transform.at(Vec3(0.0, 1.0, 0.0)).scaled(2.0).rotated_y(0.5)
 value class Transform {
     Vec3 position, Quat rotation, Vec3 scale
     static Transform identity() { return Transform(Vec3(0.0, 0.0, 0.0), Quat(0.0, 0.0, 0.0, 1.0), Vec3(1.0, 1.0, 1.0)) }
@@ -296,13 +296,13 @@ value class Transform {
     Transform scaled3(Vec3 s) { return Transform(self.position, self.rotation, s) }
     // Rotate further by `angle` radians about a world axis.
     Transform rotated(Vec3 axis, float angle) {
-        return Transform(self.position, (Quat::from_axis_angle(axis, angle) * self.rotation).normalize(), self.scale)
+        return Transform(self.position, (Quat.from_axis_angle(axis, angle) * self.rotation).normalize(), self.scale)
     }
     Transform rotated_x(float a) { return self.rotated(Vec3(1.0, 0.0, 0.0), a) }
     Transform rotated_y(float a) { return self.rotated(Vec3(0.0, 1.0, 0.0), a) }
     Transform rotated_z(float a) { return self.rotated(Vec3(0.0, 0.0, 1.0), a) }
     // translation * rotation * scale (column-major, column vectors)
-    Mat4 matrix() { return Mat4::translation(self.position) * self.rotation.to_mat4() * Mat4::scaling(self.scale) }
+    Mat4 matrix() { return Mat4.translation(self.position) * self.rotation.to_mat4() * Mat4.scaling(self.scale) }
 }
 
 // Scene graph node: a transform relative to its parent, optionally a mesh to draw, and children.
@@ -327,14 +327,14 @@ class SceneNode {
         return child
     }
     // Rotate further by `angle` radians about an axis (in the parent's space).
-    void rotate(Vec3 axis, float angle) { rotation = (Quat::from_axis_angle(axis, angle) * rotation).normalize() }
+    void rotate(Vec3 axis, float angle) { rotation = (Quat.from_axis_angle(axis, angle) * rotation).normalize() }
     Transform transform() { return Transform(position, rotation, scale) }
     void set_transform(Transform t) {
         position = t.position
         rotation = t.rotation
         scale = t.scale
     }
-    Mat4 local() { return Mat4::translation(position) * rotation.to_mat4() * Mat4::scaling(scale) }
+    Mat4 local() { return Mat4.translation(position) * rotation.to_mat4() * Mat4.scaling(scale) }
     // World matrix of this node under `parent`.
     Mat4 world(Mat4 parent) { return parent * local() }
     int count() {
@@ -578,8 +578,8 @@ class Renderer {
     Mat4 model_root = Mat4(Vec4(1.0, 0.0, 0.0, 0.0), Vec4(0.0, 1.0, 0.0, 0.0), Vec4(0.0, 0.0, 1.0, 0.0), Vec4(0.0, 0.0, 0.0, 1.0))
     // Draw a node and all its descendants.
     void node(SceneNode n) {
-        model_root = Mat4::identity()
-        draw_node(n, Mat4::identity())
+        model_root = Mat4.identity()
+        draw_node(n, Mat4.identity())
     }
     void node(SceneNode n, Transform t) {
         model_root = t.matrix()

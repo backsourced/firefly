@@ -1,6 +1,6 @@
 caught IndexError: index 10 is out of bounds for length 3 at line 3
 integer division by zero
-key: key not found in map
+key: key not found in map: "bob"
 RuntimeError on purpose
 called unwrap() on a None value
 5 a0ba1ba2!a3ba4b 6.0 2.0 true 255

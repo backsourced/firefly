@@ -5,7 +5,8 @@
 //! * Every call of a throwing function is unwrapped at the call site: on `__Exc(e)` the
 //!   exception is *propagated*: to the innermost enclosing `try` of the same function, or out of
 //!   a `throws` function, or (top-level code) to the uncaught-exception handler. Anywhere else a
-//!   throwing call is a compile error.
+//!   throwing call is a compile error, except in a lambda: there the exception leaves as a fault
+//!   (`__uncaught`), passes through the functions between, and a `try` further out catches it.
 //! * `try` blocks are one-shot loops (`while true { body; break }`) so a throw can `break` out
 //!   of them; the exception lives in a local variable and a flag. Catch clauses are an `is`
 //!   chain. With `finally`, `return`/`break`/`continue` leaving the try or catch blocks record
@@ -22,8 +23,13 @@ use super::*;
 /// label used in `FnCtx::labels` for the pseudo-loops of try blocks
 pub const TRY_LABEL: &str = "\u{0}try";
 
-/// exception classes that runtime errors turn into (see `__caught_fault` in std/exceptions.ffx)
-const FAULT_CLASSES: &[&str] = &["RuntimeError", "IndexError", "KeyError"];
+/// Library functions that returned a `Result` before 1.0 (for `firefly upgrade`).
+#[rustfmt::skip]
+const RETURNED_RESULT: &[&str] = &[
+    "read_file", "write_file", "append_file", "gunzip", "inflate", "parse_json", "parse", "json", "json_body",
+    "http_request", "http_get", "http_post", "http_post_json", "bind", "bind_host", "use_tls",
+    "open", "connect", "exec", "exec_script", "query", "query_one", "begin", "commit", "rollback", "transaction",
+];
 
 pub struct Fin {
     /// int: 0 = fall through, 1 = return, 2+k = jump k
@@ -70,8 +76,19 @@ pub fn ast_exits(stmts: &[Stmt]) -> bool {
             finally.as_deref().map_or(false, ast_exits) || (ast_exits(body) && catches.iter().all(|c| ast_exits(&c.body)))
         }
         StmtKind::Unsafe(b) => ast_exits(b),
+        StmtKind::Expr(e) => ends_program(e),
         _ => false,
     })
+}
+
+/// `panic(..)` and `exit(..)`
+fn ends_program(e: &Expr) -> bool {
+    matches!(&e.kind, ExprKind::Call { callee, .. } if matches!(&callee.kind, ExprKind::Ident(n) if n == "panic" || n == "exit"))
+}
+
+/// Does nothing after these statements in the same block run? (`break` and `continue` count.)
+pub fn ast_leaves(stmts: &[Stmt]) -> bool {
+    ast_exits(stmts) || stmts.iter().any(|s| matches!(s.kind, StmtKind::Break | StmtKind::Continue | StmtKind::BreakTo(_) | StmtKind::ContinueTo(_)))
 }
 
 impl Checker {
@@ -160,7 +177,7 @@ impl Checker {
     /// Can a throw here go anywhere (enclosing try, `throws` function or top-level code)?
     pub fn can_throw_here(&mut self) -> bool {
         let c = self.ctx();
-        !c.tries.is_empty() || c.throws_inner.is_some() || c.is_main
+        !c.tries.is_empty() || c.throws_inner.is_some() || c.is_main || c.is_lambda
     }
 
     fn no_throw_err<T>(&self, what: &str, line: u32, col: u32) -> Result<T> {
@@ -195,6 +212,12 @@ impl Checker {
             let (targs, _, _) = self.decl_sig(decl, vec![])?;
             out.push(TStmt::Expr(mk(TK::Call(FnRef::Pending(decl, targs), vec![e, int(line as i64, line)]), Ty::Void, line)));
             out.push(TStmt::Return(None));
+            return Ok(out);
+        }
+        if self.ctx().is_lambda {
+            // it goes on to whoever called the lambda, like a runtime error (see `faults.rs`)
+            out.push(TStmt::Expr(self.uncaught_panic(e, line)?));
+            out.push(TStmt::Expr(mk(TK::Intr(Intr::Rt("firefly_panic_noreturn", true), vec![]), Ty::Never, line)));
             return Ok(out);
         }
         self.no_throw_err(what, line, col)
@@ -243,15 +266,16 @@ impl Checker {
     }
 
     /// Unwrap the outcome of a call to a throwing function, propagating its exception.
-    /// `lenient`: when no exception can propagate here, return the outcome unchanged
-    /// (calls of function values inside generic library code).
+    /// `lenient`: generic library code that calls a function value gets the outcome unchanged
+    /// (`spawn(f)` passes it on to `join()`).
     pub fn after_call_mode(&mut self, call: TExpr, lenient: bool) -> Result<TExpr> {
         let Some(inner) = self.is_throws_ty(&call.ty) else { return Ok(call) };
         let line = call.line;
+        let c = self.ctx();
+        if lenient && (line >> 20) == 1 && c.tries.is_empty() && c.throws_inner.is_none() && !c.is_main {
+            return Ok(call);
+        }
         if !self.can_throw_here() {
-            if lenient {
-                return Ok(call);
-            }
             return self.no_throw_err("a call of a throwing function", line, 0);
         }
         let ct = call.ty.clone();
@@ -277,6 +301,31 @@ impl Checker {
         Ok(mk(TK::Match { scrut: bx(call), arms: vec![a1, a2] }, inner, line))
     }
 
+    /// `after_call` for a call `e` of function `decl`. While old code is converted (upgrade.rs),
+    /// a library function that throws today still returns a `Result`, and the call is noted.
+    pub fn after_decl(&mut self, decl: usize, call: TExpr, e: &Expr) -> Result<TExpr> {
+        if diag::converting() && self.fns[decl].is_prelude && RETURNED_RESULT.contains(&self.fns[decl].item.name.as_str()) {
+            return self.after_std_call(call, e.line, e.col);
+        }
+        self.after_call(call)
+    }
+
+    pub fn after_std_call(&mut self, call: TExpr, line: u32, col: u32) -> Result<TExpr> {
+        let throws = self.is_throws_ty(&call.ty).is_some() && (line >> 20) != 1 && diag::converting();
+        let c = self.ctx();
+        let how = if !c.tries.is_empty() || c.throws_inner.is_some() || c.is_main {
+            diag::Old::Throws
+        } else if c.is_lambda {
+            diag::Old::Leaves
+        } else {
+            diag::Old::Stuck
+        };
+        if throws && diag::note_old_call(diag::OldCall { line, col, how }) {
+            return self.serde_call("__as_result", vec![call], line);
+        }
+        self.after_call(call)
+    }
+
     pub fn after_call(&mut self, call: TExpr) -> Result<TExpr> {
         self.after_call_mode(call, false)
     }
@@ -287,6 +336,10 @@ impl Checker {
         let ret = self.ctx().ret.clone();
         let v = match e {
             None => {
+                let bare = self.ctx().is_lambda && self.shallow(&inner) == Ty::Bool;
+                if bare {
+                    return Ok(self.wrap_val(mk(TK::Bool(true), Ty::Bool, s.line), &ret, s.line));
+                }
                 let is_void = self.ctx().throws_void || (matches!(self.shallow(&inner), Ty::Var(_)) && self.try_unify(&inner, &Ty::Bool));
                 if !is_void {
                     return err(s.line, s.col, format!("this function must return a {} value", self.show(&inner)));
@@ -328,12 +381,10 @@ impl Checker {
                 }
             }
         }
-        // does a clause (or `finally`) have to see runtime errors?
-        let faults = finally.is_some()
-            || catches.iter().zip(&ctys).any(|(c, t)| match (t, &c.ty) {
-                (None, _) => true,
-                (Some((t, _)), _) => matches!(t, Ty::Adt(n, _) if FAULT_CLASSES.contains(&n.as_str())),
-            });
+        // Runtime errors, and exceptions that left a lambda or came through a function without
+        // `throws`, arrive as faults: the body needs a catch frame. Only a body without calls
+        // that names other classes cannot meet any.
+        let faults = true;
         let flag = self.new_var(Ty::Int);
         let exc = self.new_var(et.clone());
         out.push(TStmt::Let(flag, Some(int(0, line))));
@@ -505,6 +556,25 @@ impl Checker {
         Ok(mk(TK::Block(vec![TStmt::Let(tmp, Some(s))], bx(TExpr { ty: et.clone(), ..obj })), et, line))
     }
 
+    /// `try f()`: `__try_value(() -> f())` or its variants for a nullable result and for none.
+    pub fn check_try_expr(&mut self, lambda: &Expr, e: &Expr, hint: Option<&Ty>) -> Result<TExpr> {
+        if is_from_json(lambda) {
+            self.json_hint = hint.map(|h| self.nullable_inner(h).unwrap_or_else(|| h.clone()));
+        }
+        let f = self.check_expr(lambda, None);
+        self.json_hint = None;
+        let f = f?;
+        let void = self.lambda_void;
+        let Ty::Fn(_, r) = self.deep(&f.ty) else { return err(e.line, e.col, "`try` needs an expression") };
+        let inner = self.is_throws_ty(&r).unwrap_or(Ty::Void);
+        let name = match self.shallow(&inner) {
+            _ if void => "__try_void",
+            Ty::Nullable(_) => "__try_null",
+            _ => "__try_value",
+        };
+        self.serde_call(name, vec![f], e.line)
+    }
+
     /// A lambda that may throw: its body may `throw` and call throwing functions; it returns
     /// `__Throws<T>`.
     pub fn check_throwing_lambda(&mut self, params: &[LParam], body: &LambdaBody, hint: Option<&Ty>, line: u32, col: u32) -> Result<TExpr> {
@@ -544,6 +614,7 @@ impl Checker {
         self.st.ctxs.push(ctx);
         let env = self.new_var(Ty::Int);
         let mut pids = vec![env];
+        let mut void = false;
         let result = (|| -> Result<Vec<TStmt>> {
             for (p, t) in params.iter().zip(&ptys) {
                 pids.push(self.declare(&p.name, t.clone(), line, col)?);
@@ -556,6 +627,7 @@ impl Checker {
                             return err(b.line, b.col, format!("this lambda must return {}, but its body has no value", self.show(&inner)));
                         }
                         let v = self.wrap_val(mk(TK::Bool(true), Ty::Bool, line), &ret, line);
+                        void = true;
                         Ok(vec![TStmt::Expr(te), TStmt::Return(Some(v))])
                     } else {
                         let te = self.coerce(te, &inner, b.line, b.col)?;
@@ -576,6 +648,7 @@ impl Checker {
                 }
             }
         })();
+        self.lambda_void = void;
         let ctx = self.st.ctxs.pop().unwrap();
         let body_stmts = result?;
         let mut stmts = Vec::new();
@@ -592,4 +665,11 @@ impl Checker {
         let captures: Vec<TExpr> = ctx.captures.iter().map(|c| mk(TK::Var(c.outer_id), c.ty.clone(), line)).collect();
         Ok(mk(TK::MakeClosure { func: fidx, captures }, Ty::Fn(ptys, Box::new(ret)), line))
     }
+}
+
+/// Is this the lambda of `try from_json(x)`?
+fn is_from_json(lambda: &Expr) -> bool {
+    let ExprKind::Call { args, .. } = &lambda.kind else { return false };
+    let Some(ExprKind::Lambda { body: LambdaBody::Expr(b), .. }) = args.first().map(|a| &a.value.kind) else { return false };
+    matches!(&b.kind, ExprKind::Call { callee, .. } if matches!(&callee.kind, ExprKind::Ident(n) if n == "from_json"))
 }

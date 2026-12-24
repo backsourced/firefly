@@ -1,6 +1,6 @@
 // numeric semantics
 int big = 9223372036854775807
-print("wraps:", big + 1)
+print("wraps:", big +% 1)
 print(7 / -2, -7 % 3, 7 % -3)
 print(int(3.99), int(-3.99), float(3) / 2)
 print(abs(-4), abs(-4.5), min(3, 8), max(2.5, 1), min(2, 1.5))
@@ -12,7 +12,7 @@ print(atan2(1, 1) * 4 == PI, exp(0), ln(E), log10(1000))
 print(pow(2, 10), 2 ** -1.0)
 float x = 3
 print(x / 2)
-seed(42)
-float r1 = rand()
-seed(42)
-print(r1 == rand(), r1 >= 0.0 && r1 < 1.0)
+random_seed(42)
+float r1 = random_float()
+random_seed(42)
+print(r1 == random_float(), r1 >= 0.0 && r1 < 1.0)

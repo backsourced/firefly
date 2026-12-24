@@ -28,7 +28,7 @@ Response req(string method, string path, string body, string token) {
     if jar != "" { h["Cookie"] = jar }
     if body != "" { h["Content-Type"] = "application/x-www-form-urlencoded" }
     if token != "" { h["X-CSRF-Token"] = token }
-    Response r = http_request(method, base + path, h, body).unwrap()
+    Response r = attempt(() -> http_request(method, base + path, h, body)).unwrap()
     remember(r)
     return r
 }
@@ -61,9 +61,9 @@ api.use_cors(["https://app.example"])
 api.get("/data", req -> Response.json(Json.object().set("ok", true)))
 int p2 = api.start(0)
 List<int> codes = []
-for i in 0..5 { codes.push(http_get("http://127.0.0.1:{p2}/data").unwrap().status) }
+for i in 0..5 { codes.push(http_get("http://127.0.0.1:{p2}/data").status) }
 print(codes)
-Response limited = http_get("http://127.0.0.1:{p2}/data").unwrap()
+Response limited = http_get("http://127.0.0.1:{p2}/data")
 print(limited.status, limited.header("retry-after") != "")
 api.stop()
 
@@ -75,12 +75,12 @@ Map<string, string> pre = Map<string, string>()
 pre["Origin"] = "https://app.example"
 pre["Access-Control-Request-Method"] = "POST"
 pre["Access-Control-Request-Headers"] = "content-type"
-Response pf = http_request("OPTIONS", "http://127.0.0.1:{p3}/data", pre, "").unwrap()
+Response pf = http_request("OPTIONS", "http://127.0.0.1:{p3}/data", pre, "")
 print(pf.status, pf.header("access-control-allow-origin"), pf.header("access-control-allow-headers"), pf.header("access-control-allow-credentials"))
 Map<string, string> o = Map<string, string>()
 o["Origin"] = "https://evil.example"
-Response bad = http_request("GET", "http://127.0.0.1:{p3}/data", o, "").unwrap()
+Response bad = http_request("GET", "http://127.0.0.1:{p3}/data", o, "")
 print(bad.status, bad.header("access-control-allow-origin") == "")
 o["Origin"] = "https://app.example"
-print(http_request("GET", "http://127.0.0.1:{p3}/data", o, "").unwrap().header("access-control-allow-origin"))
+print(http_request("GET", "http://127.0.0.1:{p3}/data", o, "").header("access-control-allow-origin"))
 api2.stop()

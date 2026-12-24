@@ -93,6 +93,17 @@ impl Checker {
                 let (targs, _, r) = self.decl_sig(decl, vec![])?;
                 return Ok(mk(TK::Call(FnRef::Pending(decl, targs), vec![e]), r, line));
             }
+            // a class that says itself what it is in JSON (Decimal, DateTime, Set...)
+            if matches!(&from, Ty::Adt(..)) && !super::zonk::has_var(&self.deep(&from)) && self.own_to_json(&from).is_some() {
+                return self.serde_to_json(e, line, col);
+            }
+            // null, or a value that converts
+            if let Some(inner) = self.nullable_inner(&from) {
+                let own = matches!(&inner, Ty::Adt(..)) && !super::zonk::has_var(&self.deep(&inner)) && self.own_to_json(&inner).is_some();
+                if own || matches!(inner, Ty::Int | Ty::Float | Ty::Str | Ty::Bool) {
+                    return self.serde_to_json(e, line, col);
+                }
+            }
         }
         // lossless widening
         let widen = match (&from, &t) {
@@ -194,7 +205,7 @@ impl Checker {
         match (&inner.kind, to) {
             (TK::Int(v), Ty::Sized(k)) if inner.ty == Ty::Int => {
                 let v = if neg { v.wrapping_neg() } else { *v };
-                let ok = if k.bits() == 64 { v >= 0 || !neg } else { v >= k.min() && v <= k.max() };
+                let ok = if k.bits() == 64 { !neg || k.signed() || v == 0 } else { v >= k.min() && v <= k.max() };
                 if !ok {
                     return err(line, col, format!("the literal {v} does not fit in {}", k.name()));
                 }
@@ -270,9 +281,13 @@ impl Checker {
             ExprKind::Path(p) => self.check_path(p, e, hint),
             ExprKind::Unary(op, x) => self.check_unary(*op, x, e, hint),
             ExprKind::Binary(op, a, b) => self.check_binary(*op, a, b, e),
-            ExprKind::Call { callee, args } => self.check_call(callee, args, e, hint),
+            ExprKind::Call { callee, args } => {
+                self.call_hint = hint.map(|h| (e as *const Expr as usize, h.clone()));
+                self.check_call(callee, args, e, hint)
+            }
             ExprKind::MethodCall { recv, name, args } => {
                 self.null_discard = matches!(want, Want::Discard) && matches!(recv.kind, ExprKind::Try(_));
+                self.call_hint = hint.map(|h| (e as *const Expr as usize, h.clone()));
                 self.check_method_call(recv, name, args, e)
             }
             ExprKind::Field(o, n) => self.check_field(o, n, e),
@@ -365,6 +380,24 @@ impl Checker {
     fn check_is(&mut self, x: &Expr, te: &TypeExpr, e: &Expr) -> Result<TExpr> {
         let v = self.check_expr(x, None)?;
         let vt = self.shallow(&v.ty);
+        // `shape is Shape.Circle`
+        if let TyKind::Named(n, _) = &te.kind {
+            let en = n.rsplit_once('.').filter(|(p, _)| matches!(self.adts.get(*p).map(|d| &d.kind), Some(AdtKind::Enum(_))));
+            if let Some((en, name)) = en {
+                let Some(idx) = self.variant_index(en, name) else {
+                    return err(te.line, te.col, format!("enum '{en}' has no value '{name}'"));
+                };
+                crate::index::member_after((te.line, te.col), en, name);
+                if !matches!(&vt, Ty::Adt(a, _) if a == en) {
+                    return err(x.line, x.col, format!("`is {en}.{name}` needs a value of type {en}, found {}", self.show(&vt)));
+                }
+                let AdtInfo::Enum { variants, .. } = self.adt_info(&vt)? else { unreachable!() };
+                let fields = variants[idx].1.iter().map(|t| TPatN { pat: TPat::Wild, ty: t.clone() }).collect();
+                let arm = |pat, yes| TArm { pat: TPatN { pat, ty: vt.clone() }, guard: None, body: mk(TK::Bool(yes), Ty::Bool, e.line) };
+                let arms = vec![arm(TPat::Variant { idx, fields }, true), arm(TPat::Wild, false)];
+                return Ok(mk(TK::Match { scrut: bx(v), arms }, Ty::Bool, e.line));
+            }
+        }
         let target = self.resolve_ty(te)?;
         if !self.is_class_ty(&vt) {
             return err(x.line, x.col, format!("`is` needs a class or interface value, found {}", self.show(&vt)));
@@ -420,26 +453,7 @@ impl Checker {
         for p in parts {
             let piece = match p {
                 InterpPart::Lit(s) => mk(TK::Str(s.clone()), Ty::Str, line),
-                InterpPart::Expr(x, Some(d)) => {
-                    let probe = self.check_expr(x, Some(&Ty::Float))?;
-                    let (v, label) = match self.shallow(&probe.ty) {
-                        Ty::Unit(dims) => {
-                            let mut p = probe;
-                            p.ty = Ty::Float;
-                            (p, Some(unit_label(&dims)))
-                        }
-                        _ => (self.coerce(probe, &Ty::Float, x.line, x.col)?, None),
-                    };
-                    let s = mk(
-                        TK::Intr(Intr::Rt("firefly_str_fmt_float", false), vec![v, mk(TK::Int(*d), Ty::Int, line)]),
-                        Ty::Str,
-                        line,
-                    );
-                    match label {
-                        Some(l) => concat(s, mk(TK::Str(format!(" {l}")), Ty::Str, line), line),
-                        None => s,
-                    }
-                }
+                InterpPart::Expr(x, Some(f)) => self.check_format(x, f, line)?,
                 InterpPart::Expr(x, None) => {
                     let v = self.check_expr(x, None)?;
                     if matches!(self.shallow(&v.ty), Ty::Void) {
@@ -454,6 +468,82 @@ impl Checker {
             });
         }
         Ok(acc.unwrap_or_else(|| mk(TK::Str(String::new()), Ty::Str, line)))
+    }
+
+    /// `{x:format}` in a text.
+    fn check_format(&mut self, x: &Expr, f: &Format, line: u32) -> Result<TExpr> {
+        let probe = self.check_expr(x, None)?;
+        let int = |v: i64| mk(TK::Int(v), Ty::Int, line);
+        let rt = |name: &'static str, args: Vec<TExpr>| mk(TK::Intr(Intr::Rt(name, false), args), Ty::Str, line);
+        let mut label = None;
+        let mut number = true;
+        let t = self.shallow(&probe.ty);
+        let bad = |what: &str, on: &str| err(x.line, x.col, format!("the format `{what}` is for {on}"));
+        let text = match t {
+            Ty::Int | Ty::Sized(_) if matches!(f.kind, Some('x' | 'X' | 'b' | 'o')) => {
+                if f.digits.is_some() || f.comma {
+                    return bad(".", "numbers in the usual form");
+                }
+                let v = self.coerce(probe, &Ty::Int, x.line, x.col)?;
+                let base = match f.kind {
+                    Some('b') => 2,
+                    Some('o') => 8,
+                    Some('X') => -16,
+                    _ => 16,
+                };
+                rt("firefly_str_radix", vec![v, int(base)])
+            }
+            Ty::Int | Ty::Sized(_) if f.digits.is_none() && f.kind.is_none() => mk(TK::Intr(Intr::ToStr(false), vec![probe]), Ty::Str, line),
+            Ty::Int | Ty::Sized(_) | Ty::Float | Ty::F32 | Ty::Unit(_) => {
+                let v = match &t {
+                    Ty::Unit(dims) => {
+                        label = Some(unit_label(dims));
+                        TExpr { ty: Ty::Float, ..probe }
+                    }
+                    _ => self.coerce(probe, &Ty::Float, x.line, x.col)?,
+                };
+                match f.kind {
+                    Some('%') => {
+                        let v = mk(TK::Bin(BinOp::Mul, bx(v), bx(mk(TK::Float(100.0), Ty::Float, line))), Ty::Float, line);
+                        concat(rt("firefly_str_fmt_float", vec![v, int(f.digits.unwrap_or(0))]), mk(TK::Str("%".into()), Ty::Str, line), line)
+                    }
+                    Some('e') => rt("firefly_str_fmt_exp", vec![v, int(f.digits.unwrap_or(6))]),
+                    Some(k) => return bad(&k.to_string(), "int"),
+                    None => match f.digits {
+                        Some(d) => rt("firefly_str_fmt_float", vec![v, int(d)]),
+                        None => mk(TK::Intr(Intr::ToStr(false), vec![v]), Ty::Str, line),
+                    },
+                }
+            }
+            Ty::Var(_) => return err(x.line, x.col, "the type of this value is not known yet; add a type annotation"),
+            Ty::Adt(n, _) if n == "Decimal" && f.kind.is_none() => {
+                let v = match f.digits {
+                    Some(d) => self.serde_call("__decimal_round", vec![probe, int(d)], line)?,
+                    None => probe,
+                };
+                mk(TK::Intr(Intr::ToStr(false), vec![v]), Ty::Str, line)
+            }
+            t => {
+                number = matches!(&t, Ty::Adt(n, _) if n == "BigInt");
+                if f.digits.is_some() || f.kind.is_some() || (!number && (f.zero || f.comma || f.plus)) {
+                    return err(x.line, x.col, format!("this format is for numbers, not for {}", self.show(&t)));
+                }
+                mk(TK::Intr(Intr::ToStr(false), vec![probe]), Ty::Str, line)
+            }
+        };
+        let text = if f.width == 0 && !f.plus && !f.comma {
+            text
+        } else {
+            let mut flags = f.flags();
+            if flags & 3 == 0 {
+                flags |= if number { 2 } else { 1 };
+            }
+            rt("firefly_str_format", vec![text, int(f.width), int(flags)])
+        };
+        Ok(match label {
+            Some(l) => concat(text, mk(TK::Str(format!(" {l}")), Ty::Str, line), line),
+            None => text,
+        })
     }
 
     // -------------------------------------------------------- identifiers
@@ -472,6 +562,9 @@ impl Checker {
             return self.check_expr(&fe, hint);
         }
         if let Some(m) = self.static_in_scope(name) {
+            if let Some(c) = self.current_class() {
+                crate::index::member((e.line, e.col), &c, name);
+            }
             return self.check_ident(&m, e, hint);
         }
         if self.gstatics.contains_key(name) {
@@ -559,7 +652,7 @@ impl Checker {
 
     fn check_path(&mut self, p: &[String], e: &Expr, hint: Option<&Ty>) -> Result<TExpr> {
         if p.len() != 2 {
-            return err(e.line, e.col, "paths have the form Type::name");
+            return err(e.line, e.col, "a type is followed by one name: `Color.Red`");
         }
         let ty = self.resolve_head(&p[0], e.line, e.col)?;
         let konst = match (&ty, p[1].as_str()) {
@@ -597,15 +690,21 @@ impl Checker {
             let cands = self.method_cands(&ty, &p[1]);
             if cands.len() > 1 {
                 let (decl, vars) = self.pick_fn_value(cands, hint, &p[1], e.line, e.col)?;
+                crate::index::call(e, &p[1], self.decl_at(decl));
                 let (targs, ps, r) = self.decl_sig(decl, vars)?;
                 return Ok(mk(TK::FuncValue(FnRef::Pending(decl, targs)), Ty::Fn(ps, Box::new(r)), e.line));
             }
         }
         if let Some((decl, vars)) = self.find_method(&ty, &p[1]) {
+            crate::index::call(e, &p[1], self.decl_at(decl));
             let (targs, ps, r) = self.decl_sig(decl, vars)?;
             return Ok(mk(TK::FuncValue(FnRef::Pending(decl, targs)), Ty::Fn(ps, Box::new(r)), e.line));
         }
-        err(e.line, e.col, format!("type '{}' has no function or variant '{}'", self.show(&ty), p[1]))
+        if let Some(AdtKind::Enum(vs)) = self.adts.get(&p[0]).map(|d| &d.kind) {
+            let known = vs.iter().map(|v| v.name.clone()).collect::<Vec<_>>().join(", ");
+            return err(e.line, e.col, format!("enum '{}' has no value '{}'; it has {known}", p[0], p[1]));
+        }
+        err(e.line, e.col, format!("type '{}' has no static field or method '{}'", self.show(&ty), p[1]))
     }
 
     pub fn make_variant(
@@ -623,6 +722,7 @@ impl Checker {
         }
         let AdtInfo::Enum { variants, .. } = self.adt_info(&ty)? else { unreachable!() };
         let (vname, ftys) = variants[vi].clone();
+        crate::index::member_after((line, col), en, &vname);
         let given = args.map(|a| a.len()).unwrap_or(0);
         if given != ftys.len() {
             return match args {
@@ -646,12 +746,72 @@ impl Checker {
         }
         let AdtInfo::Struct { fields, .. } = self.adt_info(&ty)? else { unreachable!() };
         let names: Vec<String> = fields.iter().map(|f| f.0.clone()).collect();
-        let ordered = self.order_args(&names, args, line, col, &format!("'{name}'"))?;
+        // fields that are left out get their default value
+        let defaults: Vec<(String, Expr)> =
+            names.iter().filter_map(|n| self.notes.get(&(name.to_string(), n.clone())).and_then(|x| x.default.clone()).map(|e| (n.clone(), e))).collect();
+        let mut full;
+        let mut given = args;
+        if !defaults.is_empty() && args.len() < names.len() {
+            let positional = args.iter().take_while(|a| a.name.is_none()).count();
+            full = args.to_vec();
+            for (i, n) in names.iter().enumerate().skip(positional) {
+                if args.iter().any(|a| a.name.as_ref() == Some(n)) {
+                    continue;
+                }
+                let Some((_, e)) = defaults.iter().find(|d| d.0 == *n) else {
+                    return err(line, col, format!("'{name}' needs a value for '{n}' (value {} of {})", i + 1, names.len()));
+                };
+                full.push(Arg { name: Some(n.clone()), value: e.clone() });
+            }
+            given = &full[..];
+        }
+        for a in args {
+            if let Some(n) = &a.name {
+                crate::index::named_field(&a.value, name, n);
+            }
+        }
+        let ordered = self.order_args(&names, given, line, col, &format!("'{name}'"))?;
         let mut vals = Vec::new();
         for (x, (_, t)) in ordered.iter().zip(&fields) {
             vals.push(self.check_to(x, t)?);
         }
         Ok(mk(TK::StructNew(vals), ty, line))
+    }
+
+    /// `point.with(x: 3)`: a copy of a data class value with some fields changed.
+    fn struct_with(&mut self, r: TExpr, args: &[Arg], line: u32, col: u32) -> Result<TExpr> {
+        let ty = r.ty.clone();
+        let AdtInfo::Struct { fields, .. } = self.adt_info(&ty)? else { unreachable!() };
+        let old = self.new_var(ty.clone());
+        let mut stmts = vec![TStmt::Let(old, Some(r))];
+        let mut vals: Vec<Option<TExpr>> = fields.iter().map(|_| None).collect();
+        for a in args {
+            let i = a.name.as_ref().and_then(|n| fields.iter().position(|f| f.0 == *n));
+            let Some(i) = i else {
+                let names = fields.iter().map(|f| f.0.as_str()).collect::<Vec<_>>().join(", ");
+                return err(a.value.line, a.value.col, match &a.name {
+                    Some(n) => format!("{} has no field '{n}'; its fields are {names}", self.show(&ty)),
+                    None => format!("name the fields to change, for example `with({}: ...)`", fields.first().map_or("name", |f| f.0.as_str())),
+                });
+            };
+            if vals[i].is_some() {
+                return err(a.value.line, a.value.col, format!("'{}' is given twice", fields[i].0));
+            }
+            if let (Some(n), Ty::Adt(owner, _)) = (&a.name, self.shallow(&ty)) {
+                crate::index::named_field(&a.value, &owner, n);
+            }
+            let t = fields[i].1.clone();
+            let v = self.check_to(&a.value, &t)?;
+            let tmp = self.new_var(t.clone());
+            stmts.push(TStmt::Let(tmp, Some(v)));
+            vals[i] = Some(mk(TK::Var(tmp), t, line));
+        }
+        if args.is_empty() {
+            return err(line, col, "say what to change, for example `with(name: \"x\")`");
+        }
+        let vals = vals.into_iter().enumerate().map(|(i, v)| v.unwrap_or_else(|| mk(TK::Field(bx(mk(TK::Var(old), ty.clone(), line)), i), fields[i].1.clone(), line))).collect();
+        let new = mk(TK::StructNew(vals), ty.clone(), line);
+        Ok(mk(TK::Block(stmts, bx(new)), ty, line))
     }
 
     pub fn order_args<'a>(
@@ -715,7 +875,21 @@ impl Checker {
                 _ => err(e.line, e.col, "`throws` marks a lambda"),
             },
             ExprKind::Ident(n) if n == "__to_exception" && self.lookup_var(n).is_none() => self.check_to_exception(args, e.line, e.col),
+            // the expected `Result<T, ...>` says what the lambda is to return
+            ExprKind::Ident(n) if n == "attempt" && args.len() == 1 && matches!(hint.map(|h| self.shallow(h)), Some(Ty::Adt(r, _)) if r == "Result") && self.lookup_var(n).is_none() => {
+                let Some(Ty::Adt(_, a)) = hint.map(|h| self.shallow(h)) else { unreachable!() };
+                let want = Ty::Fn(vec![], Box::new(Ty::Adt("__Throws".into(), vec![a[0].clone()])));
+                let f = self.check_expr(&args[0].value, Some(&want))?;
+                self.serde_call("attempt", vec![f], e.line)
+            }
+            ExprKind::Ident(n) if n == "__try" => self.check_try_expr(&args[0].value, e, hint),
+            ExprKind::Ident(n) if n == "__yield" => self.check_yield(&args[0].value, e),
+            ExprKind::Ident(n) if n == "__map_lit" => self.check_map_lit(args, e, hint),
             ExprKind::Ident(n) if n == "__not_null" && args.len() == 1 => self.check_not_null(args, e),
+            ExprKind::Ident(n) if n == "assert" && args.len() == 1 && args[0].name.is_none() && self.lookup_var(n).is_none() && !self.globals.contains_key(n) => {
+                let block = assert_block(&args[0].value, e.line, e.col);
+                self.check_expr(&block, Some(&Ty::Void))
+            }
             ExprKind::Ident(n) if n == "__coalesce" && args.len() == 2 => self.check_coalesce(args, e, hint),
             ExprKind::Ident(name) => {
                 if let Some((id, ty)) = self.lookup_var(name) {
@@ -743,11 +917,11 @@ impl Checker {
                     let cands = ds.into_iter().map(|d| (d, vec![])).collect();
                     let (decl, vars) = self.resolve_overload(cands, 0, args, name, e.line, e.col)?;
                     let c = self.call_decl(decl, vars, None, args, e, name)?;
-                    return self.after_call(c);
+                    return self.after_decl(decl, c, e);
                 }
                 if let Some(&decl) = self.free_fns.get(name) {
                     let c = self.call_decl(decl, vec![], None, args, e, name)?;
-                    return self.after_call(c);
+                    return self.after_decl(decl, c, e);
                 }
                 if let Some(d) = self.adts.get(name).cloned() {
                     return match d.kind {
@@ -770,7 +944,7 @@ impl Checker {
                         }
                         AdtKind::Class(_) => self.make_class(name, args, hint, e.line, e.col),
                         AdtKind::Interface(_) => err(callee.line, callee.col, format!("'{name}' is an interface and cannot be instantiated")),
-                        AdtKind::Enum(_) => err(callee.line, callee.col, format!("'{name}' is an enum; construct it with {name}::Variant(...)")),
+                        AdtKind::Enum(_) => err(callee.line, callee.col, format!("'{name}' is an enum; write one of its values, `{name}.Value(...)`")),
                     };
                 }
                 if let Some((en, vi)) = self.global_variants.get(name).cloned() {
@@ -788,6 +962,13 @@ impl Checker {
                 if let Some(r) = self.check_builtin_call(name, args, e.line, e.col, hint)? {
                     return Ok(r);
                 }
+                if let Some(new) = crate::explain::renamed(name) {
+                    if diag::note_old_call(diag::OldCall { line: callee.line, col: callee.col, how: diag::Old::Renamed(new) }) {
+                        let callee = Expr { kind: ExprKind::Ident(new.into()), line: callee.line, col: callee.col };
+                        return self.check_call(&callee, args, e, hint);
+                    }
+                    return err(callee.line, callee.col, format!("undefined function '{name}'; since 1.0 it is called '{new}' (`firefly upgrade` converts old code)"));
+                }
                 err(callee.line, callee.col, format!("undefined function '{name}'{}", self.hint_called(name)))
             }
             ExprKind::Super => self.call_super(None, args, e),
@@ -798,6 +979,11 @@ impl Checker {
                         return self.make_variant(&n.clone(), vi, Some(args), hint, e.line, e.col);
                     }
                 }
+                if p[1] == "from_json" && args.len() == 1 && self.own_from_json(&ty).is_some() {
+                    // the class reads a Json; text is parsed first
+                    let v = self.check_expr(&args[0].value, None)?;
+                    return self.serde_from_json(&ty, v, e.line, e.col);
+                }
                 let found = match self.pick_static(&ty, &p[1], args, e.line, e.col)? {
                     Some(x) => Some(x),
                     None => self.find_method(&ty, &p[1]),
@@ -805,12 +991,18 @@ impl Checker {
                 if let Some((decl, vars)) = found {
                     self.check_decl_access(decl, &p[1], e.line, e.col)?;
                     let c = self.call_decl(decl, vars, None, args, e, &p[1])?;
-                    return self.after_call(c);
+                    return self.after_decl(decl, c, e);
                 }
                 if p[1] == "from_json" && args.len() == 1 {
                     // derived: `T::from_json(json_or_text) -> Result<T, string>`
                     let v = self.check_expr(&args[0].value, None)?;
                     return self.serde_from_json(&ty, v, e.line, e.col);
+                }
+                if let Some(new) = crate::explain::renamed_method(&self.show(&ty), &p[1]) {
+                    if diag::note_old_call(diag::OldCall { line: e.line, col: e.col, how: diag::Old::Renamed(new) }) {
+                        let callee = Expr { kind: ExprKind::Path(vec![p[0].clone(), new.into()]), line: callee.line, col: callee.col };
+                        return self.check_call(&callee, args, e, hint);
+                    }
                 }
                 err(callee.line, callee.col, format!("type '{}' has no function or variant '{}'", self.show(&ty), p[1]))
             }
@@ -894,6 +1086,24 @@ impl Checker {
         name: &str,
     ) -> Result<TExpr> {
         let (targs, ptys, ret) = self.decl_sig(decl, impl_vars)?;
+        crate::index::call(e, name, self.decl_at(decl));
+        for a in args {
+            if let Some(n) = &a.name {
+                if let Some(p) = self.fns[decl].item.params.iter().find(|p| p.name == *n) {
+                    crate::index::named_arg(&a.value, n, (p.line, p.col));
+                }
+            }
+        }
+        // the expected type can say what the arguments (lambdas, above all) are about:
+        // `Queue<Job> q = Queue.ordered((a, b) -> a.urgent)`
+        if let Some((_, want)) = self.call_hint.take().filter(|(at, _)| *at == e as *const Expr as usize) {
+            let got = self.is_throws_ty(&ret).unwrap_or_else(|| ret.clone());
+            if let (Ty::Adt(a, _), Ty::Adt(b, _)) = (self.shallow(&got), self.shallow(&want)) {
+                if a == b && super::zonk::has_var(&got) {
+                    self.try_unify(&got, &want);
+                }
+            }
+        }
         let pnames: Vec<String> = self.fns[decl].item.params.iter().map(|p| p.name.clone()).collect();
         let skip = recv.is_some() as usize;
         let mut xs = Vec::new();
@@ -908,6 +1118,11 @@ impl Checker {
             xs.push(self.check_to(x, p)?);
         }
         Ok(mk(TK::Call(FnRef::Pending(decl, targs), xs), ret, e.line))
+    }
+
+    /// Where a function or method is declared.
+    pub fn decl_at(&self, decl: usize) -> crate::index::Pos {
+        (self.fns[decl].item.line, self.fns[decl].item.col)
     }
 
     /// Inside a class method, a bare field name means `self.name`.
@@ -942,16 +1157,18 @@ impl Checker {
 
     fn implicit_method(&mut self, name: &str, callee: &Expr, args: &[Arg], e: &Expr) -> Option<Result<TExpr>> {
         let cur = self.st.env.get("Self").cloned()?;
-        if self.current_class().is_none() && self.struct_self().is_none() {
-            return None;
-        }
+        let Ty::Adt(own, _) = self.shallow(&cur) else { return None };
         let (decl, _) = self.find_method(&cur, name)?;
-        if self.fns[decl].item.params.first().map(|p| p.name.as_str()) != Some("self") {
+        let is_static = self.fns[decl].item.params.first().map(|p| p.name.as_str()) != Some("self");
+        if !is_static && self.current_class().is_none() && self.struct_self().is_none() {
             return None;
         }
         // a method that cannot take these arguments does not hide a free function of the
         // same name (`wrap(v)` inside a class that inherits a `wrap()` method)
         let free = self.fn_overloads.contains_key(name) || self.free_fns.contains_key(name) || self.is_builtin_name(name);
+        if is_static && (free || matches!(name, "from_json" | "to_json")) {
+            return None;
+        }
         if free {
             let n = args.len() + 1;
             let mut decls: Vec<usize> = if self.method_variants.contains_key(name) {
@@ -969,8 +1186,11 @@ impl Checker {
                 return None;
             }
         }
-        self.lookup_var("self")?;
-        let selfe = Expr { kind: ExprKind::Ident("self".into()), line: callee.line, col: callee.col };
+        if !is_static {
+            self.lookup_var("self")?;
+        }
+        let of = if is_static { own } else { "self".into() };
+        let selfe = Expr { kind: ExprKind::Ident(of), line: callee.line, col: callee.col };
         Some(self.check_method_call(&selfe, name, args, e))
     }
 
@@ -1038,7 +1258,7 @@ impl Checker {
         }
         // `ClassName.method(args)` calls a static method
         if let ExprKind::Ident(c) = &recv.kind {
-            if self.lookup_var(c).is_none() && (self.is_class(c) || self.adts.contains_key(c)) && self.implicit_field(c, recv).is_none() {
+            if self.names_type(c, recv) {
                 let callee = Expr { kind: ExprKind::Path(vec![c.clone(), name.to_string()]), line: recv.line, col: recv.col };
                 return self.check_call(&callee, args, e, None);
             }
@@ -1105,13 +1325,13 @@ impl Checker {
                 return err(
                     e.line,
                     e.col,
-                    format!("'{name}' has no `self` parameter; call it as {}::{name}(...)", self.show(&rt)),
+                    format!("'{name}' is static; call it as `{}.{name}(...)`", self.show(&rt)),
                 );
             }
             self.check_decl_access(decl, name, e.line, e.col)?;
             let call = self.call_decl(decl, vars, Some(r), args, e, name)?;
             let call = self.maybe_virtual(decl, call);
-            return self.after_call(call);
+            return self.after_decl(decl, call, e);
         }
         // a default method of an interface the data class implements
         if let Some(b) = self.box_ty(&rt) {
@@ -1145,11 +1365,26 @@ impl Checker {
         if name == "to_map" && args.is_empty() {
             return self.reflect_to_map(r, e.line, e.col);
         }
+        if name == "with" && matches!(&rt, Ty::Adt(n, _) if self.is_struct_like(n) && !self.is_class(n)) {
+            return self.struct_with(r, args, e.line, e.col);
+        }
         if name == "to_json" && args.is_empty() {
             return self.serde_to_json(r, e.line, e.col);
         }
         {
             let h = self.hint_method(&rt, name);
+            // before 1.0: `xs.at(i)` and `map.get_or_throw(k)`
+            if diag::converting() && args.len() == 1 && ["at", "get_or_throw"].contains(&name) && matches!(rt, Ty::List(_) | Ty::Array(_) | Ty::Map(..)) {
+                diag::note_old_call(diag::OldCall { line: e.line, col: e.col, how: diag::Old::Index });
+                let index = Expr { kind: ExprKind::Index(Box::new(recv.clone()), Box::new(args[0].value.clone())), line: e.line, col: e.col };
+                return self.check_expr(&index, None);
+            }
+            if let Some(new) = crate::explain::renamed_method(&self.show(&rt), name) {
+                if diag::note_old_call(diag::OldCall { line: e.line, col: e.col, how: diag::Old::Renamed(new) }) {
+                    return self.method_on(r, recv, new, args, e);
+                }
+                return err(e.line, e.col, format!("type '{}' has no method '{name}'; since 1.0 it is called '{new}' (`firefly upgrade` converts old code)", self.show(&rt)));
+            }
             err(e.line, e.col, format!("type '{}' has no method '{name}'{h}", self.show(&rt)))
         }
     }
@@ -1157,6 +1392,7 @@ impl Checker {
     // ------------------------------------------------------ fields, index
 
     fn check_field(&mut self, obj: &Expr, name: &str, e: &Expr) -> Result<TExpr> {
+        self.note_static(obj, name, e);
         if let ExprKind::TypeName(te) = &obj.kind {
             return match self.static_via_type(te, name, e.line, e.col)? {
                 Some((g, t)) => Ok(mk(TK::Global(g), t, e.line)),
@@ -1166,6 +1402,12 @@ impl Checker {
         if let Some(m) = self.static_via_class(obj, name) {
             let id = Expr { kind: ExprKind::Ident(m), line: e.line, col: e.col };
             return self.check_expr(&id, None);
+        }
+        // `Color.Red`, `int.MAX`, `Shape.area` (a method as a value)
+        if let ExprKind::Ident(c) = &obj.kind {
+            if self.names_type(c, obj) {
+                return self.check_path(&[c.clone(), name.to_string()], e, None);
+            }
         }
         if let ExprKind::Try(inner) = &obj.kind {
             let scalar_ok = std::mem::take(&mut self.null_scalar_ok);
@@ -1181,12 +1423,31 @@ impl Checker {
         self.field_on(o, obj, name, e)
     }
 
+    /// Is this name, in front of a dot, a type (and not a variable or field)?
+    fn names_type(&mut self, c: &str, at: &Expr) -> bool {
+        let known = self.adts.contains_key(c) || self.is_class(c) || self.st.env.contains_key(c) && c != "self" || Sk::from_name(c).is_some() || matches!(c, "int" | "float" | "string" | "bool" | "char" | "f32" | "f64" | "i64");
+        known && self.lookup_var(c).is_none() && self.implicit_field(c, at).is_none()
+    }
+
+    /// For the editor: `Class.name` is a static field.
+    pub fn note_static(&mut self, obj: &Expr, name: &str, e: &Expr) {
+        let c = match &obj.kind {
+            ExprKind::Ident(c) if self.is_class(c) && self.lookup_var(c).is_none() => c.clone(),
+            ExprKind::TypeName(crate::ast::TypeExpr { kind: TyKind::Named(c, _), .. }) => c.clone(),
+            _ => return,
+        };
+        if self.static_mangled(&c, name).is_some() {
+            crate::index::member((e.line, e.col), &c, name);
+        }
+    }
+
     /// `o.name` on an already-checked object.
     fn field_on(&mut self, o: TExpr, obj: &Expr, name: &str, e: &Expr) -> Result<TExpr> {
         let t = self.shallow(&o.ty);
         match &t {
             Ty::Nullable(_) => self.null_use_err(&t, &format!("cannot read field '{name}'"), obj.line, obj.col),
             Ty::Adt(n, _) if self.is_struct_like(n) => {
+                crate::index::member((e.line, e.col), n, name);
                 let AdtInfo::Struct { fields, .. } = self.adt_info(&t)? else { unreachable!() };
                 if name == "__vt" {
                     return err(e.line, e.col, format!("type '{n}' has no field '{name}'{}", self.hint_field(&t, name)));
@@ -1274,9 +1535,103 @@ impl Checker {
         }
     }
 
+    fn check_yield(&mut self, x: &Expr, e: &Expr) -> Result<TExpr> {
+        if !self.ctx().is_generator {
+            return err(e.line, e.col, "`yield` can only be used in a function that returns an `Iterator<T>`");
+        }
+        if !self.ctx().tries.is_empty() {
+            return err(e.line, e.col, "`yield` can't be used inside `try`, or after `using` or `defer`: get the value there, and yield it outside");
+        }
+        let (g, gt) = self.lookup_var("__g").expect("a generator's own variable");
+        let Ty::Adt(_, targs) = self.shallow(&gt) else { unreachable!() };
+        let v = self.check_to(x, &targs[0])?;
+        Ok(mk(TK::Intr(Intr::Yield, vec![mk(TK::Var(g), gt, e.line), v]), Ty::Void, e.line))
+    }
+
+    /// `{"a": 1, "b": 2}`: a Map, or a Json object where Json is expected.
+    fn check_map_lit(&mut self, args: &[Arg], e: &Expr, hint: Option<&Ty>) -> Result<TExpr> {
+        let line = e.line;
+        let hs = hint.map(|h| self.shallow(h));
+        if matches!(&hs, Some(Ty::Adt(n, _)) if n == "Json") {
+            let pairs: Vec<Vec<Arg>> = args.chunks(2).map(|c| c.to_vec()).collect();
+            return self.json_lit("object", "set", pairs, e);
+        }
+        let (kh, vh) = match hs {
+            Some(Ty::Map(k, v)) => (Some(*k), Some(*v)),
+            _ => (None, None),
+        };
+        if args.is_empty() && kh.is_none() {
+            return err(e.line, e.col, "the type of an empty map is not known here: write it, for example `Map<string, int> m = {}`");
+        }
+        let side = |cx: &mut Self, first: usize, h: Option<Ty>| -> Result<(Ty, Vec<TExpr>)> {
+            let xs: Vec<&Expr> = args.iter().skip(first).step_by(2).map(|a| &a.value).collect();
+            let mut items = Vec::new();
+            // values without an expected type take after the first one (`{"a": [], "b": [1]}`)
+            let mut h = h.filter(|h| !matches!(cx.shallow(h), Ty::Var(_)));
+            let given = h.is_some();
+            for x in &xs {
+                let it = cx.check_expr(x, h.as_ref())?;
+                if !given && h.is_none() && !matches!(cx.shallow(&it.ty), Ty::Int | Ty::Never) {
+                    h = Some(it.ty.clone());
+                }
+                items.push(it);
+            }
+            let t = match h {
+                Some(h) => h,
+                None => items.first().map(|i| i.ty.clone()).unwrap_or_else(|| cx.fresh()),
+            };
+            for (it, x) in items.iter_mut().zip(xs) {
+                let found = cx.shallow(&it.ty);
+                if cx.coerce_in_place(it, &t, x.line, x.col).is_err() {
+                    let what = if first == 0 { "keys" } else { "values" };
+                    return err(x.line, x.col, format!("the {what} of this map have different types ({} and {}); for mixed values use `Json j = {{...}}`", cx.show(&t), cx.show(&found)));
+                }
+            }
+            Ok((t, items))
+        };
+        let (kt, keys) = side(self, 0, kh)?;
+        let (vt, vals) = side(self, 1, vh)?;
+        let mt = Ty::Map(Box::new(kt), Box::new(vt));
+        let tmp = self.new_var(mt.clone());
+        let mut stmts = vec![TStmt::Let(tmp, Some(mk(TK::Intr(Intr::MapNew, vec![]), mt.clone(), line)))];
+        for (k, v) in keys.into_iter().zip(vals) {
+            let l = k.line;
+            stmts.push(TStmt::Expr(mk(TK::Intr(Intr::Rt("firefly_map_set", false), vec![mk(TK::Var(tmp), mt.clone(), l), k, v]), Ty::Void, l)));
+        }
+        Ok(mk(TK::Block(stmts, bx(mk(TK::Var(tmp), mt.clone(), line))), mt, line))
+    }
+
+    /// `Json.object()` / `Json.array()` with `set(k, v)` / `push(v)` called for every part.
+    fn json_lit(&mut self, new: &str, add: &str, parts: Vec<Vec<Arg>>, e: &Expr) -> Result<TExpr> {
+        let mke = |kind| Expr { kind, line: e.line, col: e.col };
+        let class = mke(ExprKind::Ident("Json".into()));
+        let made = self.check_expr(&mke(ExprKind::MethodCall { recv: Box::new(class), name: new.into(), args: vec![] }), None)?;
+        let ty = made.ty.clone();
+        self.push_scope();
+        let r = (|| -> Result<TExpr> {
+            let id = self.declare("__json", ty.clone(), e.line, e.col)?;
+            let mut stmts = vec![TStmt::Let(id, Some(made))];
+            for mut args in parts {
+                if let Some(a) = args.last_mut().filter(|a| matches!(&a.value.kind, ExprKind::Ident(n) if n == "null")) {
+                    a.value.kind = ExprKind::Path(vec!["Json".into(), "JNull".into()]);
+                }
+                let at = args[0].value.clone();
+                let recv = Expr { kind: ExprKind::Ident("__json".into()), line: at.line, col: at.col };
+                let call = Expr { kind: ExprKind::MethodCall { recv: Box::new(recv), name: add.into(), args }, line: at.line, col: at.col };
+                stmts.push(TStmt::Expr(self.check_expr_w(&call, &Want::Discard)?));
+            }
+            Ok(mk(TK::Block(stmts, bx(mk(TK::Var(id), ty.clone(), e.line))), ty.clone(), e.line))
+        })();
+        self.pop_scope();
+        r
+    }
+
     fn check_array_lit(&mut self, xs: &[Expr], e: &Expr, hint: Option<&Ty>) -> Result<TExpr> {
         let line = e.line;
         let hs = hint.map(|h| self.shallow(h));
+        if matches!(&hs, Some(Ty::Adt(n, _)) if n == "Json") {
+            return self.json_lit("array", "push", xs.iter().map(|x| vec![Arg { name: None, value: x.clone() }]).collect(), e);
+        }
         // `[1, 2, 3]` with no expected type is a List (the one everyday sequence type); an
         // array (`int[]`, fixed size, compact) is made when the context asks for one
         let (is_list, elem_hint) = match hs {
@@ -1339,6 +1694,11 @@ impl Checker {
                 Ok(mk(TK::Bin(BinOp::BitXor, bx(v), bx(mk(TK::Int(-1), t.clone(), e.line))), t, e.line))
             }
             UnOp::Neg => {
+                // a literal takes its type with its sign: `i8 least = -128`
+                if let ExprKind::Int(v) = x.kind {
+                    let n = mk(TK::Int(v), Ty::Int, e.line);
+                    return Ok(if v == i64::MIN { n } else { mk(TK::Neg(bx(n)), Ty::Int, e.line) });
+                }
                 let nh = hint.filter(|h| self.shallow(h).is_numeric());
                 let v = self.check_expr(x, nh)?;
                 let t = self.shallow(&v.ty);
@@ -1378,9 +1738,13 @@ impl Checker {
         }
     }
 
-    fn operator_method(&mut self, name: &str, l: TExpr, r: Option<TExpr>, line: u32, col: u32) -> Result<TExpr> {
+    pub fn operator_method(&mut self, name: &str, l: TExpr, r: Option<TExpr>, line: u32, col: u32) -> Result<TExpr> {
         let lt = self.shallow(&l.ty);
-        let Some((decl, vars)) = self.find_method(&lt, name) else {
+        let found = match &r {
+            Some(r) => self.pick_operator(&lt, name, &r.ty)?,
+            None => self.find_method(&lt, name),
+        };
+        let Some((decl, vars)) = found else {
             return err(line, col, format!("type '{}' does not support this operator (it has no '{name}' method)", self.show(&lt)));
         };
         let (targs, ptys, ret) = self.decl_sig(decl, vars)?;
@@ -1421,9 +1785,23 @@ impl Checker {
                     return s.null_use_err(t, "this operator needs a value", line, col);
                 }
             }
-            err(line, col, format!("operator cannot be applied to {} and {}", s.show(&blt), s.show(&brt)))
+            err(line, col, format!("`{}` does not work on {} and {}", symbol(op), s.show(&blt), s.show(&brt)))
         };
 
+        if matches!(op, AddW | SubW | MulW) {
+            let whole = |t: &Ty| matches!(t, Ty::Int | Ty::Sized(_));
+            if !whole(&lt) || !whole(&rt) {
+                let sign = ["+", "-", "*"][op as usize - AddW as usize];
+                return err(line, col, format!("`{sign}%` wraps whole numbers around; for {} and {} write `{sign}`", self.show(&lt), self.show(&rt)));
+            }
+        }
+
+        // `[1, 2] + more`: a new list
+        if let (Add, Ty::List(a), Ty::List(b)) = (op, &lt, &rt) {
+            if self.try_unify(a, b) {
+                return self.operator_method("concat", l, Some(r), line, col);
+            }
+        }
         // arrays: element-wise arithmetic
         if !is_cmp && (matches!(lt, Ty::Array(_)) || matches!(rt, Ty::Array(_))) {
             if !matches!(op, Add | Sub | Mul | Div) {
@@ -1557,6 +1935,11 @@ impl Checker {
                 Ok(mk(TK::Bin(op, bx(c), bx(mk(TK::Int(0), Ty::Int, line))), Ty::Bool, line))
             }
             (Ty::Bool, Ty::Bool) if matches!(op, Eq | Ne) => Ok(mk(TK::Bin(op, bx(l), bx(r)), Ty::Bool, line)),
+            // `big == 5` with a `cmp(int)` method
+            (Ty::Adt(..), Ty::Int | Ty::Float) if matches!(op, Eq | Ne) && self.operator_takes(&lt, "cmp", &rt)? => {
+                let c = self.operator_method("cmp", l, Some(r), line, col)?;
+                Ok(mk(TK::Bin(op, bx(c), bx(mk(TK::Int(0), Ty::Int, line))), Ty::Bool, line))
+            }
             _ if matches!(op, Eq | Ne) => {
                 // `maybe == 3`; a class value and a value of its base class or interface
                 let (mut l, mut r) = (l, r);
@@ -1574,6 +1957,20 @@ impl Checker {
                     return err(line, col, format!("cannot compare {} with {}", self.show(&lt), self.show(&rt)));
                 }
                 Ok(mk(TK::Intr(Intr::EqOp(op == Ne), vec![l, r]), Ty::Bool, line))
+            }
+            // by the first elements; where these are the same, by the next ones
+            (Ty::Tuple(a), Ty::Tuple(b)) if is_cmp && a.len() == b.len() && !a.is_empty() => {
+                let (x, y) = (self.new_var(lt.clone()), self.new_var(rt.clone()));
+                let part = |v: usize, t: &Ty, ts: &[Ty], i: usize| mk(TK::Field(bx(mk(TK::Var(v), t.clone(), line)), i), ts[i].clone(), line);
+                let last = a.len() - 1;
+                let mut all = self.bin_typed(op, part(x, &lt, a, last), part(y, &rt, b, last), line, col)?;
+                let strict = if matches!(op, Lt | Le) { Lt } else { Gt };
+                for i in (0..last).rev() {
+                    let same = self.bin_typed(Eq, part(x, &lt, a, i), part(y, &rt, b, i), line, col)?;
+                    let before = self.bin_typed(strict, part(x, &lt, a, i), part(y, &rt, b, i), line, col)?;
+                    all = mk(TK::Or(bx(before), bx(mk(TK::And(bx(same), bx(all)), Ty::Bool, line))), Ty::Bool, line);
+                }
+                Ok(mk(TK::Block(vec![TStmt::Let(x, Some(l)), TStmt::Let(y, Some(r))], bx(all)), Ty::Bool, line))
             }
             (Ty::Adt(..), _) if is_cmp => {
                 let c = self.operator_method("cmp", l, Some(r), line, col)?;
@@ -1629,10 +2026,18 @@ impl Checker {
         let env = self.new_var(Ty::Int);
         let mut pids = vec![env];
         let mut result = (|| -> Result<Vec<TStmt>> {
+            self.ctx().is_generator = params.first().is_some_and(|p| p.name == "__g");
             for (p, t) in params.iter().zip(&ptys) {
                 pids.push(self.declare(&p.name, t.clone(), line, col)?);
             }
             match body {
+                // `go_light(() -> hits.add(1))`: nobody wants the value, as in a statement
+                LambdaBody::Expr(b)
+                    if self.shallow(&ret) == Ty::Void
+                        && !matches!(b.kind, ExprKind::Ident(_) | ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Char(_) | ExprKind::Interp(_) | ExprKind::Binary(..) | ExprKind::Field(..)) =>
+                {
+                    self.check_stmts(&[Stmt { kind: StmtKind::Expr((**b).clone()), line: b.line, col: b.col }])
+                }
                 LambdaBody::Expr(b) => {
                     let te = self.check_expr(b, Some(&ret))?;
                     if self.shallow(&te.ty) == Ty::Void {
@@ -1780,5 +2185,86 @@ trait TakeOk<T> {
 impl<T: Default> TakeOk<T> for Result<T> {
     fn take_ok(&mut self) -> Result<T> {
         std::mem::replace(self, Ok(T::default()))
+    }
+}
+
+/// `assert(a == b)`: a block that works out both sides once and shows them when it fails.
+fn assert_block(cond: &Expr, line: u32, col: u32) -> Expr {
+    let ex = |kind| Expr { kind, line, col };
+    let st = |kind| Stmt { kind, line, col };
+    let id = |n: &str| ex(ExprKind::Ident(n.into()));
+    let call = |f: &str, args: Vec<Expr>| ex(ExprKind::Call { callee: Box::new(id(f)), args: args.into_iter().map(|value| Arg { name: None, value }).collect() });
+    let mut stmts = Vec::new();
+    let mut parts = vec![InterpPart::Lit("assertion failed".into())];
+    let mut test = cond.clone();
+    // a literal has no type of its own yet (the 3 of `byte == 3`), and says what it is anyway
+    fn literal(e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Char(_) => true,
+            ExprKind::ArrayLit(v) | ExprKind::TupleLit(v) => v.iter().all(literal),
+            ExprKind::Ident(n) => n == "null" || n == "None",
+            ExprKind::Unary(_, x) => literal(x),
+            _ => false,
+        }
+    }
+    let compares = matches!(&cond.kind, ExprKind::Binary(BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge, ..));
+    if let (true, ExprKind::Binary(op, a, b)) = (compares, &cond.kind) {
+        let mut side = |e: &Expr, name: &str, label: &str| -> Expr {
+            let shown = if literal(e) {
+                e.clone()
+            } else {
+                let ty = TypeExpr { kind: TyKind::Infer, line, col };
+                stmts.push(st(StmtKind::Decl { ty, name: name.into(), init: Some(e.clone()) }));
+                id(name)
+            };
+            // these take their type from the other side, so there is nothing to print them by
+            let text = match &e.kind {
+                ExprKind::Ident(n) if literal(e) => Some(n.as_str()),
+                ExprKind::ArrayLit(v) if v.is_empty() => Some("[]"),
+                _ => None,
+            };
+            parts.push(InterpPart::Lit(format!("{label} = {}", text.unwrap_or_default())));
+            if text.is_none() {
+                parts.push(InterpPart::Expr(call("repr", vec![shown.clone()]), None));
+            }
+            shown
+        };
+        let l = side(a, "__left", ": left");
+        let r = side(b, "__right", ", right");
+        test = ex(ExprKind::Binary(*op, Box::new(l), Box::new(r)));
+    }
+    let fail = st(StmtKind::Expr(call("panic", vec![ex(ExprKind::Interp(parts))])));
+    let not = ex(ExprKind::Unary(UnOp::Not, Box::new(test)));
+    stmts.push(st(StmtKind::Expr(ex(ExprKind::If { cond: Box::new(not), then_b: vec![fail], else_b: None }))));
+    let yes = ex(ExprKind::Bool(true));
+    ex(ExprKind::If { cond: Box::new(yes), then_b: stmts, else_b: None })
+}
+
+/// How an operator is written.
+pub fn symbol(op: BinOp) -> &'static str {
+    use BinOp::*;
+    match op {
+        Add => "+",
+        Sub => "-",
+        Mul => "*",
+        Div => "/",
+        Rem => "%",
+        Pow => "**",
+        AddW => "+%",
+        SubW => "-%",
+        MulW => "*%",
+        Lt => "<",
+        Le => "<=",
+        Gt => ">",
+        Ge => ">=",
+        Eq => "==",
+        Ne => "!=",
+        And => "&&",
+        Or => "||",
+        BitAnd => "&",
+        BitOr => "|",
+        BitXor => "^",
+        Shl => "<<",
+        Shr => ">>",
     }
 }

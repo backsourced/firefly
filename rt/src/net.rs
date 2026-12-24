@@ -1,309 +1,192 @@
-//! TCP sockets, HTTP/1.1 message framing and an HTTP(S) client, for `std/http.ffx`.
-//!
-//! Sockets are integer handles into a runtime-side table. Every operation that can block
-//! (accept, connect, DNS, read, write) runs inside `crate::thread::blocking`, so other Firefly
-//! threads keep running; results are copied onto the Firefly heap only afterwards.
-//! Not available on wasm32 (no sockets there).
+//! The HTTP(S) client of `std/http.ffx`: HTTP/1.1, with connections that are used again,
+//! redirects, gzip and proxies. It waits like `sock::Conn` does, so other threads and light
+//! tasks keep running; results are copied onto the Firefly heap only afterwards. Not
+//! available on wasm32 (no sockets there).
 
 use crate::coll::{firefly_list_new, firefly_list_push};
 use crate::text::{bytes, mk_str, mk_string, text};
-use crate::thread::blocking;
-use std::cell::RefCell;
-use std::collections::BTreeMap as HashMap;
 use std::io::{Read, Write};
-use std::net::{Shutdown, TcpListener, TcpStream, ToSocketAddrs};
+use std::net::TcpStream;
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-thread_local! {
-    static NET_ERR: RefCell<String> = const { RefCell::new(String::new()) };
-}
-
-fn set_err(s: impl Into<String>) {
-    NET_ERR.with(|e| *e.borrow_mut() = s.into());
-}
-
-struct Conn {
-    stream: TcpStream,
-    /// bytes read from the socket but not consumed yet (keep-alive / pipelining)
-    buf: Mutex<Vec<u8>>,
-}
-
-#[derive(Clone)]
-enum Sock {
-    Listener(Arc<TcpListener>),
-    Stream(Arc<Conn>),
-}
-
-struct Table {
-    next: i64,
-    socks: HashMap<i64, Sock>,
-}
-
-static TABLE: Mutex<Table> = Mutex::new(Table { next: 1, socks: HashMap::new() });
-
-fn table() -> std::sync::MutexGuard<'static, Table> {
-    TABLE.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-fn insert(s: Sock) -> i64 {
-    let mut t = table();
-    let id = t.next;
-    t.next += 1;
-    t.socks.insert(id, s);
-    id
-}
-
-fn get(h: i64) -> Option<Sock> {
-    table().socks.get(&h).cloned()
-}
-
-fn conn(h: i64) -> Option<Arc<Conn>> {
-    match get(h) {
-        Some(Sock::Stream(c)) => Some(c),
-        _ => {
-            set_err("not an open connection");
-            None
-        }
-    }
-}
-
-fn new_conn(s: TcpStream) -> i64 {
-    let _ = s.set_nodelay(true);
-    insert(Sock::Stream(Arc::new(Conn { stream: s, buf: Mutex::new(Vec::new()) })))
-}
-
-/// A duplicate of a listening socket (for the event-driven server core, server.rs).
-pub(crate) fn take_listener(h: i64) -> Option<TcpListener> {
-    match get(h) {
-        Some(Sock::Listener(l)) => l.try_clone().ok(),
-        _ => None,
-    }
-}
+use crate::sock::{set_err, Conn};
 
 fn find(h: &[u8], n: &[u8]) -> Option<usize> {
-    h.windows(n.len()).position(|w| w == n)
-}
-
-fn ms(t: i64) -> Option<Duration> {
-    if t > 0 {
-        Some(Duration::from_millis(t as u64))
-    } else {
-        None
-    }
+    memchr::memmem::find(h, n)
 }
 
 // ------------------------------------------------------------------ HTTP framing
 
 const MAX_HEAD: usize = 64 * 1024;
 
-struct Message {
-    /// request: [method, target, version]; response: [version, status, reason]
-    start: [Vec<u8>; 3],
-    headers: Vec<(Vec<u8>, Vec<u8>)>,
-    body: Vec<u8>,
+type Headers = Vec<(Vec<u8>, Vec<u8>)>;
+
+/// An answer without its body.
+struct Head {
+    version: Vec<u8>,
+    status: i64,
+    headers: Headers,
 }
 
 enum ReadErr {
-    /// connection closed (or idle timeout) before a message started
+    /// the connection was closed before the answer started
     Eof,
-    /// (status for a server reply, message)
-    Bad(u16, String),
+    Bad(String),
+}
+
+/// How the end of a body is found, and how much is left.
+enum Body {
+    Length(u64),
+    Chunk(u64),
+    /// it ends with the connection
+    ToEnd,
+    Done,
 }
 
 fn fill<S: Read>(io: &mut S, buf: &mut Vec<u8>) -> std::io::Result<usize> {
-    let mut tmp = [0u8; 16384];
-    let n = io.read(&mut tmp)?;
-    buf.extend_from_slice(&tmp[..n]);
-    Ok(n)
-}
-
-fn io_bad(e: std::io::Error) -> ReadErr {
-    ReadErr::Bad(400, e.to_string())
+    let at = buf.len();
+    buf.resize(at + 65536, 0);
+    let r = loop {
+        match io.read(&mut buf[at..]) {
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            r => break r,
+        }
+    };
+    buf.truncate(at + *r.as_ref().unwrap_or(&0));
+    r
 }
 
 fn header<'a>(h: &'a [(Vec<u8>, Vec<u8>)], name: &str) -> Option<&'a [u8]> {
     h.iter().find(|(k, _)| k.eq_ignore_ascii_case(name.as_bytes())).map(|(_, v)| v.as_slice())
 }
 
-/// Read one HTTP message from `io` (`buf` holds bytes already read). `response` selects the
-/// start-line format; `no_body` is for responses to HEAD (and 1xx/204/304 are bodiless anyway).
-fn read_message<S: Read + Write>(
-    io: &mut S,
-    buf: &mut Vec<u8>,
-    response: bool,
-    no_body: bool,
-    max_body: usize,
-) -> Result<Message, ReadErr> {
-    // head
-    let end = loop {
-        // skip blank lines between pipelined messages
-        while buf.starts_with(b"\r\n") {
-            buf.drain(..2);
+/// Read the head of an answer from `io` (`buf` holds bytes already read), and how its body ends.
+fn read_head<S: Read>(io: &mut S, buf: &mut Vec<u8>, no_body: bool) -> Result<(Head, Body), ReadErr> {
+    let bad = |m: &str| Err(ReadErr::Bad(m.to_string()));
+    loop {
+        let end = loop {
+            if let Some(p) = find(buf, b"\r\n\r\n") {
+                break p;
+            }
+            if buf.len() > MAX_HEAD {
+                return bad("its header is too large");
+            }
+            match fill(io, buf) {
+                Ok(0) if buf.is_empty() => return Err(ReadErr::Eof),
+                Ok(0) => return bad("the connection was closed in the middle of the header"),
+                Ok(_) => {}
+                Err(e) if buf.is_empty() && matches!(e.kind(), std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::BrokenPipe) => return Err(ReadErr::Eof),
+                Err(e) => return Err(ReadErr::Bad(crate::sock::describe(&e))),
+            }
+        };
+        let head: Vec<u8> = buf.drain(..end + 4).collect();
+        let mut lines = head[..end].split(|&b| b == b'\n').map(|l| l.strip_suffix(b"\r").unwrap_or(l));
+        let first = lines.next().unwrap_or(b"");
+        let mut parts = first.splitn(3, |&b| b == b' ');
+        let version = parts.next().unwrap_or(b"").to_vec();
+        let code = parts.next().unwrap_or(b"");
+        let status = std::str::from_utf8(code).ok().filter(|c| c.len() == 3).and_then(|c| c.parse::<i64>().ok());
+        let Some(status) = status.filter(|_| version.starts_with(b"HTTP/")) else {
+            return Err(ReadErr::Bad(format!("malformed status line: {}", String::from_utf8_lossy(first))));
+        };
+        let mut headers = Vec::new();
+        for l in lines.filter(|l| !l.is_empty()) {
+            let Some(colon) = memchr::memchr(b':', l) else { return bad("malformed header line") };
+            headers.push((l[..colon].trim_ascii().to_vec(), l[colon + 1..].trim_ascii().to_vec()));
         }
-        if let Some(p) = find(buf, b"\r\n\r\n") {
-            break p;
+        if status < 200 && status != 101 {
+            continue; // "100 Continue" and other notes before the answer
+        }
+        let chunked = header(&headers, "transfer-encoding").is_some_and(|v| v.to_ascii_lowercase().ends_with(b"chunked"));
+        let body = if no_body || matches!(status, 101 | 204 | 304) {
+            Body::Done
+        } else if chunked {
+            Body::Chunk(0)
+        } else if let Some(v) = header(&headers, "content-length") {
+            match crate::backend::server::decimal(v).map(|n| n as u64) {
+                Some(0) => Body::Done,
+                Some(n) => Body::Length(n),
+                None => return bad("bad Content-Length"),
+            }
+        } else {
+            Body::ToEnd
+        };
+        return Ok((Head { version, status, headers }, body));
+    }
+}
+
+/// The next bytes of a body, empty at its end.
+fn read_body<S: Read>(io: &mut S, buf: &mut Vec<u8>, body: &mut Body) -> Result<Vec<u8>, String> {
+    let mut more = |buf: &mut Vec<u8>| match fill(io, buf) {
+        Ok(0) => Err("the connection was closed before the whole answer arrived".to_string()),
+        Ok(_) => Ok(()),
+        Err(e) => Err(crate::sock::describe(&e)),
+    };
+    let take = |buf: &mut Vec<u8>, n: u64| {
+        if buf.len() as u64 <= n { std::mem::take(buf) } else { buf.drain(..n as usize).collect::<Vec<u8>>() }
+    };
+    match body {
+        Body::Done => Ok(Vec::new()),
+        Body::Length(left) => {
+            if buf.is_empty() {
+                more(buf)?;
+            }
+            let b = take(buf, *left);
+            *left -= b.len() as u64;
+            if *left == 0 {
+                *body = Body::Done;
+            }
+            Ok(b)
+        }
+        Body::Chunk(left) => {
+            if *left == 0 {
+                let line = read_line(buf, &mut more)?;
+                *left = crate::backend::server::chunk_size(line.as_bytes()).ok_or_else(|| format!("bad chunk size '{}'", line.chars().take(40).collect::<String>()))?;
+                if *left == 0 {
+                    // trailers until an empty line
+                    while !read_line(buf, &mut more)?.is_empty() {}
+                    *body = Body::Done;
+                    return Ok(Vec::new());
+                }
+            }
+            if buf.is_empty() {
+                more(buf)?;
+            }
+            let b = take(buf, *left);
+            *left -= b.len() as u64;
+            if *left == 0 && !read_line(buf, &mut more)?.is_empty() {
+                return Err("bad chunk".into());
+            }
+            Ok(b)
+        }
+        Body::ToEnd => {
+            if buf.is_empty() {
+                match fill(io, buf) {
+                    // (many servers close TLS connections without saying so first)
+                    Ok(0) => *body = Body::Done,
+                    Ok(_) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => *body = Body::Done,
+                    Err(e) => return Err(crate::sock::describe(&e)),
+                }
+            }
+            Ok(std::mem::take(buf))
+        }
+    }
+}
+
+fn read_line(buf: &mut Vec<u8>, more: &mut impl FnMut(&mut Vec<u8>) -> Result<(), String>) -> Result<String, String> {
+    loop {
+        if let Some(p) = find(buf, b"\r\n") {
+            let l: Vec<u8> = buf.drain(..p + 2).collect();
+            return Ok(String::from_utf8_lossy(&l[..p]).into_owned());
         }
         if buf.len() > MAX_HEAD {
-            return Err(ReadErr::Bad(431, "request header too large".into()));
+            return Err("a line of the answer is too long".into());
         }
-        match fill(io, buf) {
-            Ok(0) => {
-                return if buf.is_empty() { Err(ReadErr::Eof) } else { Err(ReadErr::Bad(400, "connection closed in the middle of a message".into())) }
-            }
-            Ok(_) => {}
-            Err(e) if buf.is_empty() && matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut | std::io::ErrorKind::ConnectionReset) => {
-                return Err(ReadErr::Eof)
-            }
-            Err(e) => return Err(io_bad(e)),
-        }
-    };
-    let head: Vec<u8> = buf.drain(..end + 4).collect();
-    let head = &head[..end];
-    let mut lines = head.split(|&b| b == b'\n').map(|l| l.strip_suffix(b"\r").unwrap_or(l));
-    let first = lines.next().unwrap_or(b"");
-    let mut parts = first.splitn(3, |&b| b == b' ');
-    let a = parts.next().unwrap_or(b"").to_vec();
-    let b = parts.next().unwrap_or(b"").to_vec();
-    let c = parts.next().unwrap_or(b"").to_vec();
-    if response {
-        if !a.starts_with(b"HTTP/") || b.len() != 3 || !b.iter().all(|d| d.is_ascii_digit()) {
-            return Err(ReadErr::Bad(502, format!("malformed status line: {}", String::from_utf8_lossy(first))));
-        }
-    } else if a.is_empty() || b.is_empty() || !c.starts_with(b"HTTP/1.") {
-        return Err(ReadErr::Bad(400, format!("malformed request line: {}", String::from_utf8_lossy(first))));
+        more(buf)?;
     }
-    let mut headers = Vec::new();
-    for l in lines {
-        if l.is_empty() {
-            continue;
-        }
-        let Some(colon) = l.iter().position(|&x| x == b':') else {
-            return Err(ReadErr::Bad(400, "malformed header line".into()));
-        };
-        let k = l[..colon].trim_ascii().to_vec();
-        let v = l[colon + 1..].trim_ascii().to_vec();
-        headers.push((k, v));
-    }
-    // body
-    let status_bodiless = response && (b.starts_with(b"1") || b == b"204" || b == b"304");
-    let mut body = Vec::new();
-    if !(no_body || status_bodiless) {
-        let chunked = header(&headers, "transfer-encoding").is_some_and(|v| v.to_ascii_lowercase().windows(7).any(|w| w == b"chunked"));
-        let length = header(&headers, "content-length").map(|v| String::from_utf8_lossy(v).trim().parse::<usize>());
-        if !response && header(&headers, "expect").is_some_and(|v| v.eq_ignore_ascii_case(b"100-continue")) {
-            let _ = io.write_all(b"HTTP/1.1 100 Continue\r\n\r\n");
-        }
-        if chunked {
-            loop {
-                let line_end = loop {
-                    if let Some(p) = find(buf, b"\r\n") {
-                        break p;
-                    }
-                    if buf.len() > MAX_HEAD {
-                        return Err(ReadErr::Bad(400, "bad chunk header".into()));
-                    }
-                    match fill(io, buf) {
-                        Ok(0) => return Err(ReadErr::Bad(400, "connection closed inside a chunked body".into())),
-                        Ok(_) => {}
-                        Err(e) => return Err(io_bad(e)),
-                    }
-                };
-                let line: Vec<u8> = buf.drain(..line_end + 2).collect();
-                let size_txt = String::from_utf8_lossy(&line[..line_end]);
-                let size_txt = size_txt.split(';').next().unwrap_or("").trim();
-                let Ok(size) = usize::from_str_radix(size_txt, 16) else {
-                    return Err(ReadErr::Bad(400, format!("bad chunk size '{size_txt}'")));
-                };
-                if size == 0 {
-                    // trailers until an empty line
-                    loop {
-                        if let Some(p) = find(buf, b"\r\n") {
-                            let l: Vec<u8> = buf.drain(..p + 2).collect();
-                            if p == 0 || l.is_empty() {
-                                break;
-                            }
-                            continue;
-                        }
-                        match fill(io, buf) {
-                            Ok(0) => break,
-                            Ok(_) => {}
-                            Err(e) => return Err(io_bad(e)),
-                        }
-                    }
-                    break;
-                }
-                if body.len() + size > max_body {
-                    return Err(ReadErr::Bad(413, "body too large".into()));
-                }
-                while buf.len() < size + 2 {
-                    match fill(io, buf) {
-                        Ok(0) => return Err(ReadErr::Bad(400, "connection closed inside a chunk".into())),
-                        Ok(_) => {}
-                        Err(e) => return Err(io_bad(e)),
-                    }
-                }
-                body.extend_from_slice(&buf[..size]);
-                buf.drain(..size + 2);
-            }
-        } else if let Some(len) = length {
-            let Ok(len) = len else {
-                return Err(ReadErr::Bad(400, "bad Content-Length".into()));
-            };
-            if len > max_body {
-                return Err(ReadErr::Bad(413, "body too large".into()));
-            }
-            while buf.len() < len {
-                match fill(io, buf) {
-                    Ok(0) => return Err(ReadErr::Bad(400, "connection closed before the whole body arrived".into())),
-                    Ok(_) => {}
-                    Err(e) => return Err(io_bad(e)),
-                }
-            }
-            body = buf.drain(..len).collect();
-        } else if response {
-            // body runs until the connection closes
-            loop {
-                if buf.len() > max_body {
-                    return Err(ReadErr::Bad(413, "body too large".into()));
-                }
-                match fill(io, buf) {
-                    Ok(0) => break,
-                    Ok(_) => {}
-                    Err(e) => return Err(io_bad(e)),
-                }
-            }
-            body = std::mem::take(buf);
-        }
-    }
-    Ok(Message { start: [a, b, c], headers, body })
-}
-
-/// Build a Firefly `List<string>`: start line parts, header names and values, body.
-fn message_list(m: &Message) -> i64 {
-    let l = firefly_list_new(1);
-    for p in &m.start {
-        let s = mk_str(p);
-        firefly_list_push(l, s);
-    }
-    for (k, v) in &m.headers {
-        let s = mk_str(k);
-        firefly_list_push(l, s);
-        let s = mk_str(v);
-        firefly_list_push(l, s);
-    }
-    let s = mk_str(&m.body);
-    firefly_list_push(l, s);
-    l
-}
-
-fn str_list(items: &[&str]) -> i64 {
-    let l = firefly_list_new(1);
-    for it in items {
-        let s = mk_string(it);
-        firefly_list_push(l, s);
-    }
-    l
 }
 
 fn list_strings(l: i64) -> Vec<Vec<u8>> {
@@ -319,35 +202,480 @@ fn list_strings(l: i64) -> Vec<Vec<u8>> {
 
 // ------------------------------------------------------------------ client
 
-/// A complete client request for the non-blocking `fetch` API (rt/src/fetch.rs):
-/// (status, headers, body) or an error message.
-#[allow(clippy::type_complexity)]
-pub(crate) fn client_fetch(method: &str, url: &str, headers: &[Vec<u8>], body: &[u8], timeout: Option<Duration>) -> Result<(i64, Vec<(Vec<u8>, Vec<u8>)>, Vec<u8>), String> {
-    let m = fetch(method, url, headers, body, timeout)?;
-    let status = std::str::from_utf8(&m.start[1]).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
-    Ok((status, m.headers, m.body))
+/// A connection of the client. Threads and light tasks of the program use `Conn`; the
+/// compiler and the threads behind `fetch` have no Firefly thread and use plain sockets.
+enum Io {
+    Task(Arc<Conn>),
+    Tcp(TcpStream),
+    Tls(Box<rustls::StreamOwned<rustls::ClientConnection, TcpStream>>),
 }
 
-/// GET a file for `firefly upgrade`: follows redirects, and goes through the proxy named by
-/// `HTTPS_PROXY` / `ALL_PROXY` if there is one. Returns (status, body).
-pub fn download(url: &str) -> Result<(i64, Vec<u8>), String> {
-    let mut url = url.to_string();
-    for _ in 0..10 {
-        let m = fetch_via(true, "GET", &url, &[], &[], Some(Duration::from_secs(60)))?;
-        let status = std::str::from_utf8(&m.start[1]).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
-        if !matches!(status, 301 | 302 | 303 | 307 | 308) {
-            return Ok((status, m.body));
+impl Read for Io {
+    fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
+        match self {
+            Io::Task(c) => c.read(b.len()).map(|v| {
+                b[..v.len()].copy_from_slice(&v);
+                v.len()
+            }),
+            Io::Tcp(s) => s.read(b),
+            Io::Tls(s) => s.read(b),
         }
-        let to = header(&m.headers, "location").ok_or("a redirect without an address")?;
-        let to = String::from_utf8_lossy(to).into_owned();
-        let from = parse_url(&url)?;
-        let next = if to.starts_with('/') { format!("{}://{}:{}{to}", if from.tls { "https" } else { "http" }, from.host, from.port) } else { to };
-        if from.tls && !next.starts_with("https://") {
-            return Err(format!("{url} redirects to an address that is not secure"));
+    }
+}
+
+impl Write for Io {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        match self {
+            Io::Task(c) => c.write(b).map(|_| b.len()),
+            Io::Tcp(s) => s.write(b),
+            Io::Tls(s) => s.write(b),
+        }
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        match self {
+            Io::Tls(s) => s.flush(),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// Connections that wait for the next request to the same place.
+static IDLE: Mutex<BTreeMap<String, Vec<(Arc<Conn>, Instant)>>> = Mutex::new(BTreeMap::new());
+const IDLE_PER_HOST: usize = 64;
+const IDLE_TIME: Duration = Duration::from_secs(60);
+
+fn idle_take(key: &str) -> Option<Arc<Conn>> {
+    loop {
+        let (c, since) = {
+            let mut m = IDLE.lock().unwrap_or_else(|e| e.into_inner());
+            let list = m.get_mut(key)?;
+            let got = list.pop();
+            if list.is_empty() {
+                m.remove(key);
+            }
+            got?
+        };
+        if since.elapsed() < IDLE_TIME && c.still_open() {
+            return Some(c);
+        }
+        c.close();
+    }
+}
+
+fn idle_put(key: String, c: Arc<Conn>) {
+    let old: Vec<_> = {
+        let mut m = IDLE.lock().unwrap_or_else(|e| e.into_inner());
+        let list = m.entry(key).or_default();
+        list.push((c, Instant::now()));
+        let surplus = list.len().saturating_sub(IDLE_PER_HOST);
+        let mut old: Vec<_> = list.drain(..surplus).collect();
+        m.retain(|_, l| {
+            let n = l.iter().take_while(|x| x.1.elapsed() > IDLE_TIME).count();
+            old.extend(l.drain(..n));
+            !l.is_empty()
+        });
+        old
+    };
+    for (c, _) in old {
+        c.close();
+    }
+}
+
+/// What to ask for.
+struct Ask<'a> {
+    method: &'a str,
+    /// names and values in turn
+    headers: &'a [Vec<u8>],
+    timeout: Option<Duration>,
+    /// for a Firefly thread or light task
+    task: bool,
+}
+
+/// A request that is on its way, or its answer.
+struct Call {
+    io: Io,
+    buf: Vec<u8>,
+    body: Body,
+    key: String,
+    /// this connection served a request before
+    used: bool,
+    head_only: bool,
+    /// the request body goes out in chunks
+    chunked: bool,
+    keep: bool,
+    unzip: Option<flate2::write::MultiGzDecoder<Vec<u8>>>,
+    url: String,
+}
+
+/// The proxy for a URL that the environment names, as other programs understand it.
+fn proxy_for(u: &Url) -> Option<String> {
+    let env = |n: &str| std::env::var(n).or_else(|_| std::env::var(n.to_ascii_lowercase())).ok().filter(|v| !v.is_empty());
+    let host = u.host.to_ascii_lowercase();
+    if host == "localhost" || host == "::1" || host.starts_with("127.") {
+        return None;
+    }
+    // (HTTP_PROXY in capitals could come from a request header in a CGI program)
+    let p = if u.tls { env("HTTPS_PROXY") } else { std::env::var("http_proxy").ok().filter(|v| !v.is_empty()) }.or_else(|| env("ALL_PROXY"))?;
+    let off = env("NO_PROXY").unwrap_or_default();
+    let skip = off.split(',').map(|s| s.trim().trim_start_matches("*.").trim_start_matches('.').to_ascii_lowercase()).any(|s| s == "*" || (!s.is_empty() && (host == s || host.ends_with(&format!(".{s}")))));
+    (!skip && !p.starts_with("socks")).then_some(p)
+}
+
+fn connect_url(u: &Url, a: &Ask, proxy: Option<&str>) -> Result<Io, String> {
+    let wait = a.timeout.or(Some(Duration::from_secs(30)));
+    let dial = {
+        let (host, port, tls, proxy) = (u.host.clone(), u.port, u.tls, proxy.map(str::to_string));
+        move || match proxy {
+            Some(p) if tls => connect_through(&p, &host, port, wait),
+            Some(p) => {
+                let at = parse_url(&format!("http://{}", p.split("://").last().unwrap_or(&p).trim_end_matches('/'))).map_err(|e| format!("bad proxy address: {e}"))?;
+                connect(&at.host, at.port, wait)
+            }
+            None => connect(&host, port, wait),
+        }
+    };
+    let tls = || {
+        let name = rustls::pki_types::ServerName::try_from(u.host.clone()).map_err(|e| format!("bad TLS server name: {e}"))?;
+        rustls::ClientConnection::new(tls_config(false)?, name).map_err(|e| format!("TLS error: {e}"))
+    };
+    if a.task {
+        let c = Conn::new(crate::wait::offload(dial)?);
+        c.set_timeout(a.timeout.map_or(0, |t| t.as_millis() as i64));
+        if u.tls {
+            c.start_tls(tls()?.into()).map_err(|e| format!("no secure connection to {}: {}", u.host, crate::sock::describe(&e)))?;
+        }
+        return Ok(Io::Task(c));
+    }
+    let tcp = dial()?;
+    let _ = tcp.set_read_timeout(a.timeout);
+    let _ = tcp.set_write_timeout(a.timeout);
+    let _ = tcp.set_nodelay(true);
+    Ok(if u.tls { Io::Tls(Box::new(rustls::StreamOwned::new(tls()?, tcp))) } else { Io::Tcp(tcp) })
+}
+
+/// Send the head of a request. `length`: of the body; -1: not known.
+fn open(a: &Ask, url: &str, length: i64, fresh: bool) -> Result<Call, String> {
+    let u = parse_url(url)?;
+    let proxy = proxy_for(&u);
+    let through = proxy.as_deref().filter(|_| !u.tls);
+    let mut req = Vec::new();
+    let has = |n: &str| a.headers.chunks(2).any(|p| p[0].eq_ignore_ascii_case(n.as_bytes()));
+    let shown = if u.host.contains(':') { format!("[{}]", u.host) } else { u.host.clone() };
+    let place = if u.port == if u.tls { 443 } else { 80 } { shown } else { format!("{shown}:{}", u.port) };
+    let whole = through.map_or(String::new(), |_| format!("http://{place}"));
+    req.extend_from_slice(format!("{} {whole}{} HTTP/1.1\r\n", a.method, u.path).as_bytes());
+    if !has("host") {
+        req.extend_from_slice(format!("Host: {place}\r\n").as_bytes());
+    }
+    if !has("user-agent") {
+        req.extend_from_slice(b"User-Agent: firefly-http\r\n");
+    }
+    if !has("accept") {
+        req.extend_from_slice(b"Accept: */*\r\n");
+    }
+    let zip = !has("accept-encoding") && !has("range");
+    if zip {
+        req.extend_from_slice(b"Accept-Encoding: gzip\r\n");
+    }
+    for p in a.headers.chunks(2) {
+        if p.len() == 2 && !["connection", "content-length", "transfer-encoding"].iter().any(|n| p[0].eq_ignore_ascii_case(n.as_bytes())) {
+            if p[0].iter().chain(&p[1]).any(|b| matches!(b, b'\r' | b'\n' | 0)) {
+                return Err(format!("the header '{}' contains a line end", String::from_utf8_lossy(&p[0]).trim()));
+            }
+            req.extend_from_slice(&p[0]);
+            req.extend_from_slice(b": ");
+            req.extend_from_slice(&p[1]);
+            req.extend_from_slice(b"\r\n");
+        }
+    }
+    if let Some((login, _)) = through.and_then(|p| p.split("://").last()).and_then(|p| p.rsplit_once('@')) {
+        req.extend_from_slice(format!("Proxy-Authorization: Basic {}\r\n", crate::backend::crypto::b64_encode(login.as_bytes(), false)).as_bytes());
+    }
+    if !a.task {
+        req.extend_from_slice(b"Connection: close\r\n");
+    }
+    if length < 0 {
+        req.extend_from_slice(b"Transfer-Encoding: chunked\r\n");
+    } else if length > 0 || matches!(a.method, "POST" | "PUT" | "PATCH") {
+        req.extend_from_slice(format!("Content-Length: {length}\r\n").as_bytes());
+    }
+    req.extend_from_slice(b"\r\n");
+    let key = format!("{} {place} {}", u.tls, proxy.as_deref().unwrap_or(""));
+    let old = if a.task && !fresh { idle_take(&key) } else { None };
+    let used = old.is_some();
+    let io = match old {
+        Some(c) => {
+            c.set_timeout(a.timeout.map_or(0, |t| t.as_millis() as i64));
+            Io::Task(c)
+        }
+        None => connect_url(&u, a, proxy.as_deref())?,
+    };
+    let mut call = Call {
+        io,
+        buf: Vec::new(),
+        body: Body::Done,
+        key,
+        used,
+        head_only: a.method == "HEAD",
+        chunked: length < 0,
+        keep: false,
+        unzip: zip.then(|| flate2::write::MultiGzDecoder::new(Vec::new())),
+        url: url.to_string(),
+    };
+    // (if a kept connection breaks here, reading the answer shows it)
+    let r = call.send_raw(&req);
+    if !used {
+        r?;
+    }
+    Ok(call)
+}
+
+impl Call {
+    fn send_raw(&mut self, b: &[u8]) -> Result<(), String> {
+        self.io.write_all(b).and_then(|_| self.io.flush()).map_err(|e| format!("cannot send the request: {}", crate::sock::describe(&e)))
+    }
+
+    /// A piece of the request body.
+    fn send(&mut self, b: &[u8]) -> Result<(), String> {
+        if !self.chunked {
+            return self.send_raw(b);
+        }
+        if b.is_empty() {
+            return Ok(());
+        }
+        let mut c = format!("{:x}\r\n", b.len()).into_bytes();
+        c.extend_from_slice(b);
+        c.extend_from_slice(b"\r\n");
+        self.send_raw(&c)
+    }
+
+    /// The request is complete: wait for the head of the answer.
+    fn answer(&mut self) -> Result<Head, ReadErr> {
+        if std::mem::take(&mut self.chunked) {
+            // (the server may have answered already and not want the rest)
+            let _ = self.send_raw(b"0\r\n\r\n");
+        }
+        let (mut head, body) = read_head(&mut self.io, &mut self.buf, self.head_only)?;
+        self.body = body;
+        let says = |w: &[u8]| header(&head.headers, "connection").is_some_and(|v| v.eq_ignore_ascii_case(w));
+        self.keep = (head.version == b"HTTP/1.1" && !says(b"close") || says(b"keep-alive")) && !matches!(self.body, Body::ToEnd) && head.status != 101;
+        if header(&head.headers, "content-encoding").is_none_or(|v| !v.eq_ignore_ascii_case(b"gzip")) || matches!(self.body, Body::Done) {
+            self.unzip = None;
+        }
+        if self.unzip.is_some() {
+            head.headers.retain(|(k, _)| !k.eq_ignore_ascii_case(b"content-encoding") && !k.eq_ignore_ascii_case(b"content-length"));
+        }
+        Ok(head)
+    }
+
+    /// The next piece of the answer's body, empty at its end.
+    fn read(&mut self) -> Result<Vec<u8>, String> {
+        loop {
+            let b = read_body(&mut self.io, &mut self.buf, &mut self.body)?;
+            let Some(z) = &mut self.unzip else {
+                if b.is_empty() && !matches!(self.body, Body::Done) {
+                    continue;
+                }
+                return Ok(b);
+            };
+            let bad = |e: std::io::Error| format!("the answer is damaged (gzip): {e}");
+            z.write_all(&b).map_err(bad)?;
+            let ended = b.is_empty() && matches!(self.body, Body::Done);
+            if ended {
+                z.try_finish().map_err(bad)?;
+            }
+            let out = std::mem::take(z.get_mut());
+            if ended {
+                self.unzip = None;
+            }
+            if !out.is_empty() || ended {
+                return Ok(out);
+            }
+        }
+    }
+
+    /// Done with it: the connection can serve again if the answer was read to its end.
+    fn finish(self) {
+        if let Io::Task(c) = self.io {
+            if self.keep && matches!(self.body, Body::Done) && self.buf.is_empty() {
+                idle_put(self.key, c);
+            } else {
+                c.close();
+            }
+        }
+    }
+}
+
+/// A request whose body is at hand, until the head of the answer; follows up to `redirects`.
+fn whole(a: &Ask, url: &str, body: &[u8], mut redirects: i64) -> Result<(Head, Call), String> {
+    let mut url = url.to_string();
+    let mut method = a.method.to_string();
+    let mut headers = a.headers.to_vec();
+    let mut body = body;
+    loop {
+        let ask = Ask { method: &method, headers: &headers, timeout: a.timeout, task: a.task };
+        let mut fresh = false;
+        let (head, call) = loop {
+            let mut call = open(&ask, &url, body.len() as i64, fresh)?;
+            let sent = call.send_raw(body);
+            match call.answer() {
+                Ok(h) => break (h, call),
+                // a connection kept from an earlier request, which the server closed just now
+                Err(ReadErr::Eof) if call.used => fresh = true,
+                Err(ReadErr::Eof) => return Err(sent.err().unwrap_or("the server closed the connection without an answer".into())),
+                Err(ReadErr::Bad(m)) if m == "timed out" => return Err("no answer in time".into()),
+                Err(ReadErr::Bad(m)) => return Err(format!("bad answer: {m}")),
+            }
+        };
+        let to = header(&head.headers, "location").map(|v| String::from_utf8_lossy(v).into_owned());
+        let Some(to) = to.filter(|_| redirects != 0 && matches!(head.status, 301 | 302 | 303 | 307 | 308)) else {
+            return Ok((head, call));
+        };
+        if redirects == 1 {
+            return Err(format!("too many redirects at {url}"));
+        }
+        redirects -= 1;
+        let mut call = call;
+        // (a short text usually: reading it keeps the connection)
+        while matches!(call.body, Body::Length(n) if n < 65536) && call.read()?.len() > 0 {}
+        call.finish();
+        let next = join_url(&url, &to)?;
+        let (from, new) = (parse_url(&url)?, parse_url(&next)?);
+        if from.tls && !new.tls {
+            return Err(format!("{url} redirects to an address that is not secure: {next}"));
+        }
+        if (&from.host, from.port) != (&new.host, new.port) {
+            // what is meant for one server is not told to another
+            headers = headers.chunks(2).filter(|p| !["authorization", "cookie", "host"].iter().any(|n| p[0].eq_ignore_ascii_case(n.as_bytes()))).flatten().cloned().collect();
+        }
+        if head.status == 303 || (matches!(head.status, 301 | 302) && method == "POST") {
+            if method != "HEAD" {
+                method = "GET".into();
+            }
+            body = &[];
+            headers = headers.chunks(2).filter(|p| !p[0].to_ascii_lowercase().starts_with(b"content-")).flatten().cloned().collect();
         }
         url = next;
     }
-    Err(format!("too many redirects at {url}"))
+}
+
+/// The address `to` in a page at `base`.
+fn join_url(base: &str, to: &str) -> Result<String, String> {
+    let to = to.split('#').next().unwrap_or("");
+    if to.starts_with("http://") || to.starts_with("https://") {
+        return Ok(to.to_string());
+    }
+    let scheme = base.find("://").map_or(0, |i| i + 3);
+    if let Some(rest) = to.strip_prefix("//") {
+        return Ok(format!("{}{rest}", &base[..scheme]));
+    }
+    if to.contains("://") {
+        return Err(format!("a redirect to '{to}' is not possible"));
+    }
+    let root = base[scheme..].find(['/', '?']).map_or(base.len(), |i| scheme + i);
+    if to.starts_with('/') {
+        return Ok(format!("{}{to}", &base[..root]));
+    }
+    let path = base[root..].split('?').next().unwrap_or("");
+    let folder = if to.starts_with('?') { path } else { &path[..path.rfind('/').map_or(0, |i| i + 1)] };
+    // `..` and `.`
+    let mut parts: Vec<&str> = Vec::new();
+    let (p, q) = to.split_once('?').map_or((to, None), |(p, q)| (p, Some(q)));
+    let all = format!("{}{p}", if folder.is_empty() { "/" } else { folder });
+    for s in all[1..].split('/') {
+        match s {
+            ".." => drop(parts.pop()),
+            "." => {}
+            s => parts.push(s),
+        }
+    }
+    if all.ends_with("/..") || all.ends_with("/.") {
+        parts.push("");
+    }
+    Ok(format!("{}/{}{}", &base[..root], parts.join("/"), q.map_or(String::new(), |q| format!("?{q}"))))
+}
+
+/// A whole request; the body of the answer may have up to `max` bytes.
+fn fetch(a: &Ask, url: &str, body: &[u8], redirects: i64) -> Result<(Head, Vec<u8>, String), String> {
+    let (head, mut call) = whole(a, url, body, redirects)?;
+    let mut all = Vec::new();
+    loop {
+        let b = call.read().map_err(|m| if m == "timed out" { "no answer in time".to_string() } else { format!("bad answer: {m}") })?;
+        if b.is_empty() {
+            break;
+        }
+        if all.len() + b.len() > MAX_WHOLE {
+            return Err("the answer is larger than 1 GB: use HttpClient.stream or download".into());
+        }
+        if all.is_empty() { all = b } else { all.extend_from_slice(&b) }
+    }
+    let url = std::mem::take(&mut call.url);
+    call.finish();
+    Ok((head, all, url))
+}
+
+const MAX_WHOLE: usize = 1 << 30;
+
+/// A complete client request for the non-blocking `fetch` API (rt/src/fetch.rs):
+/// (status, headers, body) or an error message.
+#[allow(clippy::type_complexity)]
+pub(crate) fn client_fetch(method: &str, url: &str, headers: &[Vec<u8>], body: &[u8], timeout: Option<Duration>) -> Result<(i64, Headers, Vec<u8>), String> {
+    let (h, b, _) = fetch(&Ask { method, headers, timeout, task: false }, url, body, 11)?;
+    Ok((h.status, h.headers, b))
+}
+
+/// GET a file for `firefly upgrade`: follows redirects, and goes through the proxy the
+/// environment names. Returns (status, body).
+pub fn download(url: &str) -> Result<(i64, Vec<u8>), String> {
+    let (h, b, _) = fetch(&Ask { method: "GET", headers: &[], timeout: Some(Duration::from_secs(60)), task: false }, url, &[], 11)?;
+    Ok((h.status, b))
+}
+
+/// Requests whose body, or whose answer, goes in pieces. A call in use is out of the table.
+static CALLS: Mutex<(i64, BTreeMap<i64, Option<Call>>)> = Mutex::new((1, BTreeMap::new()));
+
+fn calls() -> std::sync::MutexGuard<'static, (i64, BTreeMap<i64, Option<Call>>)> {
+    CALLS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn with_call<R>(h: i64, f: impl FnOnce(&mut Call) -> Result<R, String>) -> Result<R, String> {
+    let taken = calls().1.get_mut(&h).map(|c| c.take());
+    let mut c = match taken {
+        None => return Err("the request was closed".into()),
+        Some(None) => return Err("the request is in use by another thread".into()),
+        Some(Some(c)) => c,
+    };
+    let r = f(&mut c);
+    if let Some(slot) = calls().1.get_mut(&h) {
+        *slot = Some(c);
+    }
+    r
+}
+
+fn keep_call(c: Call) -> i64 {
+    let mut t = calls();
+    let id = t.0;
+    t.0 += 1;
+    t.1.insert(id, Some(c));
+    id
+}
+
+/// [version, status, address, name, value, ..., body]
+fn answer_list(h: &Head, url: &str, body: &[u8]) -> i64 {
+    let l = firefly_list_new(1);
+    let push = |b: &[u8]| {
+        let s = mk_str(b);
+        firefly_list_push(l, s);
+    };
+    push(&h.version);
+    push(h.status.to_string().as_bytes());
+    push(url.as_bytes());
+    for (k, v) in &h.headers {
+        push(k);
+        push(v);
+    }
+    push(body);
+    l
 }
 
 /// Open a tunnel to `host:port` through the HTTP proxy at `proxy`.
@@ -427,121 +755,73 @@ fn parse_url(u: &str) -> Result<Url, String> {
     Ok(Url { tls, host, port, path })
 }
 
-fn connect(host: &str, port: u16, timeout: Option<Duration>) -> Result<TcpStream, String> {
-    let addrs: Vec<_> = (host, port).to_socket_addrs().map_err(|e| format!("cannot resolve '{host}': {e}"))?.collect();
-    let mut last = format!("cannot resolve '{host}'");
-    for a in addrs {
-        let r = match timeout {
-            Some(t) => TcpStream::connect_timeout(&a, t),
-            None => TcpStream::connect(a),
-        };
-        match r {
-            Ok(s) => return Ok(s),
-            Err(e) => last = format!("cannot connect to {host}:{port}: {e}"),
-        }
+use crate::sock::dial as connect;
+
+/// Accepts any certificate: for connections that are only to be encrypted, not checked.
+#[derive(Debug)]
+struct AnyCert(Arc<rustls::crypto::CryptoProvider>);
+
+impl rustls::client::danger::ServerCertVerifier for AnyCert {
+    fn verify_server_cert(
+        &self,
+        _: &rustls::pki_types::CertificateDer<'_>,
+        _: &[rustls::pki_types::CertificateDer<'_>],
+        _: &rustls::pki_types::ServerName<'_>,
+        _: &[u8],
+        _: rustls::pki_types::UnixTime,
+    ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
+        Ok(rustls::client::danger::ServerCertVerified::assertion())
     }
-    Err(last)
+    fn verify_tls12_signature(
+        &self,
+        m: &[u8],
+        c: &rustls::pki_types::CertificateDer<'_>,
+        d: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls12_signature(m, c, d, &self.0.signature_verification_algorithms)
+    }
+    fn verify_tls13_signature(
+        &self,
+        m: &[u8],
+        c: &rustls::pki_types::CertificateDer<'_>,
+        d: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls13_signature(m, c, d, &self.0.signature_verification_algorithms)
+    }
+    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+        self.0.signature_verification_algorithms.supported_schemes()
+    }
 }
 
-fn tls_config() -> Result<Arc<rustls::ClientConfig>, String> {
-    static CFG: OnceLock<Result<Arc<rustls::ClientConfig>, String>> = OnceLock::new();
-    CFG.get_or_init(|| {
-        let mut roots = rustls::RootCertStore::empty();
-        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-        // extra trusted certificates (PEM), e.g. a private CA or a self-signed test server
-        for var in ["FIREFLY_CA_FILE", "SSL_CERT_FILE"] {
-            if let Ok(path) = std::env::var(var) {
+/// TLS settings for clients. Trusted are the certificate authorities of Mozilla's list, those
+/// of the operating system (so a company's own work) and those in the PEM file FIREFLY_CA_FILE.
+/// `any`: accept every certificate.
+pub(crate) fn tls_config(any: bool) -> Result<Arc<rustls::ClientConfig>, String> {
+    static CFG: [OnceLock<Result<Arc<rustls::ClientConfig>, String>>; 2] = [const { OnceLock::new() }; 2];
+    CFG[any as usize]
+        .get_or_init(|| {
+            #[allow(deprecated)]
+            let provider = Arc::new(rustls::crypto::ring::default_provider());
+            let b = rustls::ClientConfig::builder_with_provider(provider.clone()).with_safe_default_protocol_versions().map_err(|e| e.to_string())?;
+            if any {
+                return Ok(Arc::new(b.dangerous().with_custom_certificate_verifier(Arc::new(AnyCert(provider))).with_no_client_auth()));
+            }
+            let mut roots = rustls::RootCertStore::empty();
+            roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+            // (it reads SSL_CERT_FILE too)
+            for c in rustls_native_certs::load_native_certs().certs {
+                let _ = roots.add(c);
+            }
+            if let Ok(path) = std::env::var("FIREFLY_CA_FILE") {
                 use rustls::pki_types::pem::PemObject;
-                use rustls::pki_types::CertificateDer;
-                let it = CertificateDer::pem_file_iter(&path).map_err(|e| format!("cannot read {var}={path}: {e}"))?;
+                let it = rustls::pki_types::CertificateDer::pem_file_iter(&path).map_err(|e| format!("cannot read FIREFLY_CA_FILE={path}: {e}"))?;
                 for c in it.flatten() {
                     let _ = roots.add(c);
                 }
             }
-        }
-        #[allow(deprecated)]
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
-        let cfg = rustls::ClientConfig::builder_with_provider(provider)
-            .with_safe_default_protocol_versions()
-            .map_err(|e| e.to_string())?
-            .with_root_certificates(roots)
-            .with_no_client_auth();
-        Ok(Arc::new(cfg))
-    })
-    .clone()
-}
-
-fn exchange<S: Read + Write>(io: &mut S, req: &[u8], head_only: bool, max_body: usize) -> Result<Message, String> {
-    io.write_all(req).map_err(|e| format!("cannot send request: {e}"))?;
-    io.flush().map_err(|e| format!("cannot send request: {e}"))?;
-    let mut buf = Vec::new();
-    match read_message(io, &mut buf, true, head_only, max_body) {
-        Ok(m) => Ok(m),
-        Err(ReadErr::Eof) => Err("connection closed without a response".into()),
-        Err(ReadErr::Bad(_, m)) => Err(format!("bad response: {m}")),
-    }
-}
-
-fn fetch(method: &str, url: &str, headers: &[Vec<u8>], body: &[u8], timeout: Option<Duration>) -> Result<Message, String> {
-    fetch_via(false, method, url, headers, body, timeout)
-}
-
-fn fetch_via(proxies: bool, method: &str, url: &str, headers: &[Vec<u8>], body: &[u8], timeout: Option<Duration>) -> Result<Message, String> {
-    let u = parse_url(url)?;
-    let mut req = Vec::new();
-    req.extend_from_slice(format!("{method} {} HTTP/1.1\r\n", u.path).as_bytes());
-    let has = |n: &str| headers.chunks(2).any(|p| p[0].eq_ignore_ascii_case(n.as_bytes()));
-    if !has("host") {
-        let default_port = if u.tls { 443 } else { 80 };
-        let h = if u.host.contains(':') { format!("[{}]", u.host) } else { u.host.clone() };
-        if u.port == default_port {
-            req.extend_from_slice(format!("Host: {h}\r\n").as_bytes());
-        } else {
-            req.extend_from_slice(format!("Host: {h}:{}\r\n", u.port).as_bytes());
-        }
-    }
-    if !has("user-agent") {
-        req.extend_from_slice(b"User-Agent: firefly-http/0.3\r\n");
-    }
-    if !has("accept") {
-        req.extend_from_slice(b"Accept: */*\r\n");
-    }
-    for p in headers.chunks(2) {
-        if p.len() == 2 && !p[0].eq_ignore_ascii_case(b"connection") && !p[0].eq_ignore_ascii_case(b"content-length") {
-            req.extend_from_slice(&p[0]);
-            req.extend_from_slice(b": ");
-            req.extend_from_slice(&p[1]);
-            req.extend_from_slice(b"\r\n");
-        }
-    }
-    req.extend_from_slice(b"Connection: close\r\n");
-    if !body.is_empty() || matches!(method, "POST" | "PUT" | "PATCH") {
-        req.extend_from_slice(format!("Content-Length: {}\r\n", body.len()).as_bytes());
-    }
-    req.extend_from_slice(b"\r\n");
-    req.extend_from_slice(body);
-    let wait = timeout.or(Some(Duration::from_secs(30)));
-    let env = |n: &str| std::env::var(n).ok().filter(|v| !v.is_empty());
-    let proxy = if proxies && u.tls { ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"].iter().find_map(|n| env(n)) } else { None };
-    let tcp = match proxy {
-        Some(p) => connect_through(&p, &u.host, u.port, wait)?,
-        None => connect(&u.host, u.port, wait)?,
-    };
-    let _ = tcp.set_read_timeout(timeout);
-    let _ = tcp.set_write_timeout(timeout);
-    let _ = tcp.set_nodelay(true);
-    let head_only = method == "HEAD";
-    let max = 1 << 30;
-    if u.tls {
-        let cfg = tls_config()?;
-        let name = rustls::pki_types::ServerName::try_from(u.host.clone()).map_err(|e| format!("bad TLS server name: {e}"))?;
-        let c = rustls::ClientConnection::new(cfg, name).map_err(|e| format!("TLS error: {e}"))?;
-        let mut s = rustls::StreamOwned::new(c, tcp);
-        exchange(&mut s, &req, head_only, max)
-    } else {
-        let mut s = tcp;
-        exchange(&mut s, &req, head_only, max)
-    }
+            Ok(Arc::new(b.with_root_certificates(roots).with_no_client_auth()))
+        })
+        .clone()
 }
 
 /// (host, port, path) of an http(s) URL, for the WebSocket client.
@@ -552,7 +832,7 @@ pub(crate) fn connect_pub(host: &str, port: u16, timeout: Option<Duration>) -> R
     connect(host, port, timeout)
 }
 pub(crate) fn tls_config_pub() -> Result<Arc<rustls::ClientConfig>, String> {
-    tls_config()
+    tls_config(false)
 }
 pub(crate) fn list_strings_pub(l: i64) -> Vec<Vec<u8>> {
     list_strings(l)
@@ -581,165 +861,109 @@ pub fn http_date(secs: i64) -> String {
     format!("{wd}, {d:02} {mn} {y} {h:02}:{m:02}:{s:02} GMT")
 }
 
+fn millis(ms: i64) -> Option<Duration> {
+    (ms > 0).then(|| Duration::from_millis(ms as u64))
+}
+
 crate::rt_functions! { table_net;
-    fn firefly_net_error() -> i64 {
-        NET_ERR.with(|e| mk_string(&e.borrow()))
-    }
-    // Listen on host:port (port 0 = any free port). Returns a handle, or -1.
-    fn firefly_net_listen(host: i64, port: i64) -> i64 {
-        let h = text(host).into_owned();
-        let r = blocking(|| TcpListener::bind((h.as_str(), port as u16)));
-        match r {
-            Ok(l) => insert(Sock::Listener(Arc::new(l))),
-            Err(e) => {
-                set_err(format!("cannot listen on {}:{port}: {e}", text(host)));
-                -1
-            }
-        }
-    }
-    fn firefly_net_local_port(h: i64) -> i64 {
-        let r = match get(h) {
-            Some(Sock::Listener(l)) => l.local_addr().map(|a| a.port() as i64).ok(),
-            Some(Sock::Stream(c)) => c.stream.local_addr().map(|a| a.port() as i64).ok(),
-            None => None,
-        };
-        r.unwrap_or(-1)
-    }
-    // Wait for a connection. Returns a connection handle, or -1.
-    fn firefly_net_accept(h: i64) -> i64 {
-        let Some(Sock::Listener(l)) = get(h) else {
-            set_err("not a listening socket");
-            return -1;
-        };
-        match blocking(|| l.accept()) {
-            Ok((s, _)) => new_conn(s),
-            Err(e) => {
-                set_err(e.to_string());
-                -1
-            }
-        }
-    }
-    fn firefly_net_connect(host: i64, port: i64, timeout_ms: i64) -> i64 {
-        let h = text(host).into_owned();
-        match blocking(|| connect(&h, port as u16, ms(timeout_ms))) {
-            Ok(s) => new_conn(s),
-            Err(e) => {
-                set_err(e);
-                -1
-            }
-        }
-    }
-    fn firefly_net_set_timeout(h: i64, timeout_ms: i64) {
-        if let Some(c) = conn(h) {
-            let _ = c.stream.set_read_timeout(ms(timeout_ms));
-            let _ = c.stream.set_write_timeout(ms(timeout_ms));
-        }
-    }
-    fn firefly_net_peer(h: i64) -> i64 {
-        let s = conn(h).and_then(|c| c.stream.peer_addr().ok()).map(|a| a.to_string()).unwrap_or_default();
-        mk_string(&s)
-    }
-    // Read up to `max` bytes. "" means the peer closed the connection; null means an error.
-    fn firefly_net_read(h: i64, max: i64) -> i64 {
-        let Some(c) = conn(h) else { return 0 };
-        let max = max.clamp(1, 1 << 24) as usize;
-        let r: std::io::Result<Vec<u8>> = blocking(|| {
-            let mut b = c.buf.lock().unwrap_or_else(|e| e.into_inner());
-            if !b.is_empty() {
-                let n = b.len().min(max);
-                return Ok(b.drain(..n).collect::<Vec<u8>>());
-            }
-            let mut tmp = vec![0u8; max.min(65536)];
-            let n = (&c.stream).read(&mut tmp)?;
-            tmp.truncate(n);
-            Ok(tmp)
-        });
-        match r {
-            Ok(v) => mk_str(&v),
-            Err(e) => {
-                set_err(e.to_string());
-                0
-            }
-        }
-    }
-    // Read one line (without the line ending). Null at end of stream or on error.
-    fn firefly_net_read_line(h: i64) -> i64 {
-        let Some(c) = conn(h) else { return 0 };
-        let r: std::io::Result<Option<Vec<u8>>> = blocking(|| {
-            let mut b = c.buf.lock().unwrap_or_else(|e| e.into_inner());
-            loop {
-                if let Some(p) = b.iter().position(|&x| x == b'\n') {
-                    let mut line: Vec<u8> = b.drain(..p + 1).collect();
-                    line.pop();
-                    if line.last() == Some(&b'\r') {
-                        line.pop();
-                    }
-                    return Ok(Some(line));
-                }
-                let mut s = &c.stream;
-                if fill(&mut s, &mut b)? == 0 {
-                    if b.is_empty() {
-                        return Ok(None);
-                    }
-                    return Ok(Some(std::mem::take(&mut *b)));
-                }
-            }
-        });
-        match r {
-            Ok(Some(v)) => mk_str(&v),
-            Ok(None) => 0,
-            Err(e) => {
-                set_err(e.to_string());
-                0
-            }
-        }
-    }
-    fn firefly_net_write(h: i64, data: i64) -> i64 {
-        let Some(c) = conn(h) else { return 0 };
-        let d = bytes(data).to_vec();
-        match blocking(|| (&c.stream).write_all(&d)) {
-            Ok(()) => 1,
-            Err(e) => {
-                set_err(e.to_string());
-                0
-            }
-        }
-    }
-    fn firefly_net_close(h: i64) {
-        let s = table().socks.remove(&h);
-        if let Some(Sock::Stream(c)) = s {
-            let _ = c.stream.shutdown(Shutdown::Both);
-        }
-    }
-    // Read one HTTP request from a connection: [method, target, version, name, value, ..., body];
-    // [] when the connection closed; ["!", status, message] for a malformed request.
-    fn firefly_http_read_request(h: i64, max_body: i64) -> i64 {
-        let Some(c) = conn(h) else { return firefly_list_new(1) };
-        let r = blocking(|| {
-            let mut b = c.buf.lock().unwrap_or_else(|e| e.into_inner());
-            let mut s = &c.stream;
-            read_message(&mut s, &mut b, false, false, max_body.max(0) as usize)
-        });
-        match r {
-            Ok(m) => message_list(&m),
-            Err(ReadErr::Eof) => firefly_list_new(1),
-            Err(ReadErr::Bad(code, msg)) => str_list(&["!", &code.to_string(), &msg]),
-        }
-    }
-    // Perform an HTTP(S) request: [version, status, reason, name, value, ..., body] or [] on
+    // Perform an HTTP(S) request: [version, status, address, name, value, ..., body] or [] on
     // failure (message in `__net_error()`).
-    fn firefly_http_fetch(method: i64, url: i64, headers: i64, body: i64, timeout_ms: i64) -> i64 {
+    fn firefly_http_fetch(method: i64, url: i64, headers: i64, body: i64, timeout_ms: i64, redirects: i64) -> i64 {
         let m = text(method).to_ascii_uppercase();
-        let u = text(url).into_owned();
         let hs = list_strings(headers);
-        let b = bytes(body).to_vec();
-        match blocking(|| fetch(&m, &u, &hs, &b, ms(timeout_ms))) {
-            Ok(msg) => message_list(&msg),
+        let a = Ask { method: &m, headers: &hs, timeout: millis(timeout_ms), task: true };
+        match fetch(&a, &text(url).into_owned(), &bytes(body).to_vec(), if redirects > 0 { redirects + 1 } else { 0 }) {
+            Ok((h, b, url)) => answer_list(&h, &url, &b),
             Err(e) => {
                 set_err(e);
                 firefly_list_new(1)
             }
         }
+    }
+    // Send the head of a request whose body comes with firefly_http_send (`length` bytes, -1:
+    // not known). Returns a handle, 0 on failure.
+    fn firefly_http_open(method: i64, url: i64, headers: i64, length: i64, timeout_ms: i64) -> i64 {
+        let m = text(method).to_ascii_uppercase();
+        let hs = list_strings(headers);
+        let a = Ask { method: &m, headers: &hs, timeout: millis(timeout_ms), task: true };
+        match open(&a, &text(url).into_owned(), length, false) {
+            Ok(c) => keep_call(c),
+            Err(e) => {
+                set_err(e);
+                0
+            }
+        }
+    }
+    fn firefly_http_send(h: i64, data: i64) -> i64 {
+        let data = bytes(data).to_vec();
+        match with_call(h, |c| c.send(&data)) {
+            Ok(()) => 1,
+            Err(e) => {
+                set_err(e);
+                0
+            }
+        }
+    }
+    // The head of the answer, as from firefly_http_fetch; [] on failure.
+    fn firefly_http_answer(h: i64) -> i64 {
+        let r = with_call(h, |c| match c.answer() {
+            Ok(h) => Ok((h, c.url.clone())),
+            Err(ReadErr::Eof) => Err("the server closed the connection without an answer".into()),
+            Err(ReadErr::Bad(m)) if m == "timed out" => Err("no answer in time".into()),
+            Err(ReadErr::Bad(m)) => Err(format!("bad answer: {m}")),
+        });
+        match r {
+            Ok((h, url)) => answer_list(&h, &url, b""),
+            Err(e) => {
+                set_err(e);
+                firefly_list_new(1)
+            }
+        }
+    }
+    // A request with its whole body; the answer's body is read in pieces. The list of
+    // firefly_http_fetch with the handle as the body, or [].
+    fn firefly_http_stream(method: i64, url: i64, headers: i64, body: i64, timeout_ms: i64, redirects: i64) -> i64 {
+        let m = text(method).to_ascii_uppercase();
+        let hs = list_strings(headers);
+        let a = Ask { method: &m, headers: &hs, timeout: millis(timeout_ms), task: true };
+        match whole(&a, &text(url).into_owned(), &bytes(body).to_vec(), if redirects > 0 { redirects + 1 } else { 0 }) {
+            Ok((h, c)) => {
+                let url = c.url.clone();
+                let id = keep_call(c);
+                answer_list(&h, &url, id.to_string().as_bytes())
+            }
+            Err(e) => {
+                set_err(e);
+                firefly_list_new(1)
+            }
+        }
+    }
+    // The next piece of an answer's body: [] at its end, ["", message] on failure.
+    fn firefly_http_read(h: i64) -> i64 {
+        let r = with_call(h, |c| c.read());
+        let l = firefly_list_new(1);
+        let push = |b: &[u8]| {
+            let s = mk_str(b);
+            firefly_list_push(l, s);
+        };
+        match r {
+            Ok(b) if b.is_empty() => {}
+            Ok(b) => push(&b),
+            Err(e) => {
+                push(b"");
+                push(e.as_bytes());
+            }
+        }
+        l
+    }
+    fn firefly_http_close(h: i64) {
+        let c = calls().1.remove(&h);
+        if let Some(Some(c)) = c {
+            c.finish();
+        }
+    }
+    fn firefly_join_url(base: i64, to: i64) -> i64 {
+        mk_string(&join_url(&text(base), &text(to)).unwrap_or_default())
     }
     fn firefly_http_date() -> i64 {
         let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
@@ -766,32 +990,39 @@ mod tests {
         assert!(parse_url("ftp://x").is_err());
     }
     #[test]
+    fn relative_addresses() {
+        let j = |to: &str| join_url("https://h.org:81/a/b?q=1", to).unwrap();
+        assert_eq!(j("/x?y"), "https://h.org:81/x?y");
+        assert_eq!(j("c"), "https://h.org:81/a/c");
+        assert_eq!(j("../c#p"), "https://h.org:81/c");
+        assert_eq!(j("?z"), "https://h.org:81/a/b?z");
+        assert_eq!(j("//o.net/k"), "https://o.net/k");
+        assert_eq!(j("http://o.net"), "http://o.net");
+        assert!(join_url("http://h", "ftp://x").is_err());
+        assert_eq!(join_url("http://h", "k").unwrap(), "http://h/k");
+    }
+    #[test]
     fn framing() {
-        struct Fake(std::io::Cursor<Vec<u8>>, Vec<u8>);
-        impl Read for Fake {
+        // a few bytes at a time, to exercise buffering
+        struct Slow(std::io::Cursor<Vec<u8>>);
+        impl Read for Slow {
             fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
-                // trickle a few bytes at a time to exercise buffering
                 let n = b.len().min(7);
                 self.0.read(&mut b[..n])
             }
         }
-        impl Write for Fake {
-            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
-                self.1.extend_from_slice(b);
-                Ok(b.len())
-            }
-            fn flush(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-        }
-        let raw = b"POST /x?a=1 HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nWiki\r\n5;ext\r\npedia\r\n0\r\n\r\nGET / HTTP/1.1\r\nContent-Length: 2\r\n\r\nhi";
-        let mut f = Fake(std::io::Cursor::new(raw.to_vec()), Vec::new());
+        let raw = b"HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nWiki\r\n5;ext\r\npedia\r\n0\r\nT: x\r\n\r\nHTTP/1.1 404 Not Found\r\nContent-Length: 2\r\n\r\nhiHTTP/1.0 200 OK\r\n\r\nthe rest";
+        let mut io = Slow(std::io::Cursor::new(raw.to_vec()));
         let mut buf = Vec::new();
-        let m = read_message(&mut f, &mut buf, false, false, 1000).ok().unwrap();
-        assert_eq!(m.start[1], b"/x?a=1");
-        assert_eq!(m.body, b"Wikipedia");
-        let m = read_message(&mut f, &mut buf, false, false, 1000).ok().unwrap();
-        assert_eq!(m.body, b"hi");
-        assert!(matches!(read_message(&mut f, &mut buf, false, false, 1000), Err(ReadErr::Eof)));
+        for (status, text) in [(200, "Wikipedia"), (404, "hi"), (200, "the rest")] {
+            let (h, mut body) = read_head(&mut io, &mut buf, false).ok().unwrap();
+            assert_eq!(h.status, status);
+            let mut all = Vec::new();
+            while !matches!(body, Body::Done) {
+                all.extend(read_body(&mut io, &mut buf, &mut body).unwrap());
+            }
+            assert_eq!(all, text.as_bytes());
+        }
+        assert!(matches!(read_head(&mut io, &mut buf, false), Err(ReadErr::Eof)));
     }
 }

@@ -1,0 +1,2 @@
+// expect: a function starts with the type it returns, not with `def`
+def add(a, b) { return a + b }

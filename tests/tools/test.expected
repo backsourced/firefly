@@ -1,0 +1,59 @@
+tests/asserts.ffx
+  ok    ok
+  ok    void
+  FAIL  none
+        assertion failed: nothing was thrown
+        at tests/asserts.ffx:23
+          23 | test "none" { assert_throws(() -> 1 + 1) }
+  FAIL  fail1
+        assertion failed: left = D { a: 1, b: "x" }, right = D { a: 2, b: "x" }
+        at tests/asserts.ffx:24
+          24 | test "fail1" { D d = D(1, "x") assert(d == D(2, "x")) }
+  FAIL  fail2
+        assertion failed: left = 5, right = null
+        at tests/asserts.ffx:25
+          25 | test "fail2" { int? n = 5 assert(n == null) }
+  FAIL  fail3
+        assertion failed
+        at tests/asserts.ffx:26
+          26 | test "fail3" { assert(1 < 2 && 3 > 4) }
+tests/cart.ffx
+  ok    adds up
+  ok    starts empty
+  ok    refuses negative prices
+  FAIL  fails: compare
+        assertion failed: left = 2, right = 7
+        at tests/cart.ffx:20
+          20 | assert(cart.total() + 1 == 7)
+        it printed:
+          some output
+  FAIL  fails: throws
+        ValueError: a price can't be negative
+        at cart.Cart.add(int) (src/cart.ffx:5)
+          5 | throw ValueError("a price can't be negative")
+        at tests/cart.ffx:22
+          22 | test "fails: throws" { cart.add(-5) }
+  FAIL  fails: exits
+        the program ended in the middle of the test (exit code 3)
+        it printed:
+          bye
+  FAIL  fails: too slow
+        took longer than 2 seconds (`--timeout` changes this limit)
+  skip  later: needs a "network"
+  ok    near
+  ok    test_old_style
+tests/whole.ffx
+  FAIL  whole
+        the output differs from tests/whole.expected in line 2
+          expected: c
+          printed:  b
+src/main.ffx
+  ok    twice
+
+coverage
+  src/cart.ffx    61%  not run: 16, 20-33
+  src/main.ffx   100%
+  14 of 21 lines ran (66%)
+
+8 passed, 9 failed, 1 skipped in
+exit 1

@@ -176,6 +176,35 @@ pub fn mk_str(b: &[u8]) -> i64 {
     p as i64
 }
 
+/// The texts in `parts`, one after the other, as one text.
+pub fn mk_joined(parts: &[i64]) -> i64 {
+    let mut n = 0;
+    let mut flags = ASCII;
+    for &s in parts {
+        if s != 0 {
+            // SAFETY: a string's first word
+            let h = unsafe { (*(s as *const AtomicI64)).load(Relaxed) };
+            n += (h & LEN) as usize;
+            if h & ASCII == 0 {
+                // not ASCII, or not looked at yet; two halves of a character can meet here, so
+                // the flag of the whole is only certain when all parts are ASCII
+                flags = 0;
+            }
+        }
+    }
+    let p = alloc(8 + n, false) as *mut u8;
+    unsafe {
+        *(p as *mut i64) = n as i64 | flags;
+        let mut to = p.add(8);
+        for &s in parts {
+            let b = bytes(s);
+            std::ptr::copy_nonoverlapping(b.as_ptr(), to, b.len());
+            to = to.add(b.len());
+        }
+    }
+    p as i64
+}
+
 pub fn mk_string(s: &str) -> i64 {
     mk_str(s.as_bytes())
 }
@@ -202,16 +231,32 @@ fn find_sub(h: &[u8], n: &[u8], from: usize) -> Option<usize> {
     if h.len() < n.len() || from > h.len() - n.len() {
         return None;
     }
-    (from..=h.len() - n.len()).find(|&i| &h[i..i + n.len()] == n)
+    let h = &h[from..];
+    let i = if n.len() == 1 { memchr::memchr(n[0], h) } else if h.len() < 64 { h.windows(n.len()).position(|w| w == n) } else { memchr::memmem::find(h, n) };
+    i.map(|i| from + i)
+}
+
+fn mk_ascii_case(s: i64, f: fn(&u8) -> u8) -> i64 {
+    let b = bytes(s);
+    let p = alloc(8 + b.len(), false) as *mut u8;
+    unsafe {
+        *(p as *mut i64) = b.len() as i64 | ASCII;
+        for (i, x) in b.iter().enumerate() {
+            *p.add(8 + i) = f(x);
+        }
+    }
+    p as i64
 }
 
 crate::rt_functions! { table_text;
     fn firefly_str_concat(a: i64, b: i64) -> i64 {
-        let (x, y) = (bytes(a), bytes(b));
-        let mut v = Vec::with_capacity(x.len() + y.len());
-        v.extend_from_slice(x);
-        v.extend_from_slice(y);
-        mk_str(&v)
+        mk_joined(&[a, b])
+    }
+    fn firefly_str_concat3(a: i64, b: i64, c: i64) -> i64 {
+        mk_joined(&[a, b, c])
+    }
+    fn firefly_str_concat4(a: i64, b: i64, c: i64, d: i64) -> i64 {
+        mk_joined(&[a, b, c, d])
     }
     fn firefly_str_eq(a: i64, b: i64) -> i64 {
         (bytes(a) == bytes(b)) as i64
@@ -257,6 +302,14 @@ crate::rt_functions! { table_text;
         }
         rt_error(line, &format!("substring range {a}..{b} is out of bounds for a string of length {}", char_len(s)))
     }
+    // the place of `sub` in bytes, from the byte `from` on
+    fn firefly_str_byte_find(s: i64, sub: i64, from: i64) -> i64 {
+        let from = from.max(0) as usize;
+        if from > bytes(s).len() {
+            return -1;
+        }
+        find_sub(bytes(s), bytes(sub), from).map_or(-1, |i| i as i64)
+    }
     fn firefly_str_find(s: i64, sub: i64, from: i64) -> i64 {
         let Some(from) = byte_offset(s, from.max(0) as usize) else { return -1 };
         match find_sub(bytes(s), bytes(sub), from) {
@@ -265,13 +318,24 @@ crate::rt_functions! { table_text;
         }
     }
     fn firefly_str_upper(s: i64) -> i64 {
+        if is_ascii(s) {
+            return mk_ascii_case(s, u8::to_ascii_uppercase);
+        }
         mk_string(&text(s).to_uppercase())
     }
     fn firefly_str_lower(s: i64) -> i64 {
+        if is_ascii(s) {
+            return mk_ascii_case(s, u8::to_ascii_lowercase);
+        }
         mk_string(&text(s).to_lowercase())
     }
     fn firefly_str_trim(s: i64) -> i64 {
-        mk_string(text(s).trim())
+        let t = text(s);
+        let r = t.trim();
+        if r.len() == bytes(s).len() {
+            return s;
+        }
+        mk_string(r)
     }
     fn firefly_str_replace(s: i64, from: i64, to: i64) -> i64 {
         let (h, f, t) = (bytes(s), bytes(from), bytes(to));
@@ -300,18 +364,33 @@ crate::rt_functions! { table_text;
             }
             return list;
         }
+        // `s` stays alive: the caller's frame may not hold it any more, this one does
         let mut i = 0;
-        while let Some(j) = find_sub(h, p, i) {
-            let piece = mk_str(&bytes(s)[i..j]);
-            crate::coll::firefly_list_push(list, piece);
-            i = j + p.len();
+        let piece = |to: usize, from: &mut usize, next: usize| {
+            crate::coll::firefly_list_push(list, mk_str(&h[*from..to]));
+            *from = next;
+        };
+        if p.len() == 1 {
+            for j in memchr::memchr_iter(p[0], h) {
+                piece(j, &mut i, j + 1);
+            }
+        } else if h.len() < 64 {
+            while let Some(j) = find_sub(h, p, i) {
+                piece(j, &mut i, j + p.len());
+            }
+        } else {
+            for j in memchr::memmem::find_iter(h, p) {
+                piece(j, &mut i, j + p.len());
+            }
         }
-        let piece = mk_str(&bytes(s)[i..]);
-        crate::coll::firefly_list_push(list, piece);
+        piece(h.len(), &mut i, 0);
+        std::hint::black_box(s);
         list
     }
     fn firefly_str_from_int(v: i64) -> i64 {
-        mk_string(&v.to_string())
+        let mut b = Vec::with_capacity(20);
+        crate::json::push_int(&mut b, v);
+        mk_str(&b)
     }
     fn firefly_str_from_uint(v: i64) -> i64 {
         mk_string(&(v as u64).to_string())
@@ -348,6 +427,46 @@ crate::rt_functions! { table_text;
     }
     fn firefly_str_from_bool(v: i64) -> i64 {
         mk_string(if v & 1 != 0 { "true" } else { "false" })
+    }
+    // 1.5e3 with `digits` digits after the point
+    fn firefly_str_fmt_exp(v: f64, digits: i64) -> i64 {
+        let d = digits.clamp(0, 100) as usize;
+        mk_string(&format!("{v:.d$e}"))
+    }
+    // `base`: 2, 8, 16, or -16 for capital letters
+    fn firefly_str_radix(v: i64, base: i64) -> i64 {
+        let u = v.unsigned_abs();
+        let s = match base {
+            2 => format!("{u:b}"),
+            8 => format!("{u:o}"),
+            16 => format!("{u:x}"),
+            _ => format!("{u:X}"),
+        };
+        mk_string(&if v < 0 { format!("-{s}") } else { s })
+    }
+    // see `Format::flags` in the compiler's ast.rs
+    fn firefly_str_format(s: i64, width: i64, flags: i64) -> i64 {
+        let s = text(s);
+        let (sign, body) = match s.strip_prefix('-') {
+            Some(r) if flags & 28 != 0 => ("-", r),
+            _ if flags & 8 != 0 => ("+", &*s),
+            _ => ("", &*s),
+        };
+        let mut body = body.to_string();
+        if flags & 16 != 0 {
+            let whole = body.bytes().take_while(|b| b.is_ascii_digit()).count();
+            for i in (1..whole).rev().filter(|i| (whole - i) % 3 == 0).collect::<Vec<_>>() {
+                body.insert(i, ',');
+            }
+        }
+        let missing = (width.max(0) as usize).saturating_sub(sign.len() + body.chars().count());
+        let fill = |n: usize| char::from_u32((flags >> 8) as u32).unwrap_or(' ').to_string().repeat(n);
+        mk_string(&match flags & 7 {
+            4..=7 => format!("{sign}{}{body}", "0".repeat(missing)),
+            1 => format!("{sign}{body}{}", fill(missing)),
+            3 => format!("{}{sign}{body}{}", fill(missing / 2), fill(missing - missing / 2)),
+            _ => format!("{}{sign}{body}", fill(missing)),
+        })
     }
     fn firefly_str_fmt_float(v: f64, digits: i64) -> i64 {
         let d = digits.clamp(0, 30) as usize;

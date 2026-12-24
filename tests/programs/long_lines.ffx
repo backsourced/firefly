@@ -1,0 +1,38 @@
+// A line that starts with an operator goes on with the line before
+int f(int a, int b) {
+    return a
+        + b
+}
+bool yes = f(1, 2) == 3
+    && f(2, 2)
+        == 4
+    || false
+print(yes)
+string? s = null
+string t = s
+    ?? "none"
+print(t)
+int n = 7
+    + 5
+    % 3
+print(n)
+if yes
+    && n > 3 { print("both") }
+
+// a class calls its own static methods by name
+class Money {
+    int cents
+    Money(int cents) { this.cents = cents }
+    static int whole(int cents) { return cents / 100 }
+    static Money of(int units) { return Money(scaled(units)) }
+    static int scaled(int units) { return units * 100 }
+    string text() { return "{whole(cents)}.{cents % 100:02}" }
+}
+print(Money.of(3).text(), Money(1205).text())
+enum Size {
+    Small, Large
+    static Size of(int n) { return if big(n) { Size.Large } else { Size.Small } }
+    static bool big(int n) { return n > 10 }
+    bool fits(int n) { return !big(n) || this == Size.Large }
+}
+print(Size.of(3), Size.of(30), Size.Small.fits(11))

@@ -112,6 +112,17 @@ fn flit(x: f64) -> String {
     }
 }
 
+/// What `firefly_panic_overflow` needs to know: the operator and the type.
+pub fn overflow_code(op: BinOp, k: crate::hir::Sk) -> i64 {
+    let op = match op {
+        BinOp::Add => 0,
+        BinOp::Sub => 1,
+        BinOp::Mul => 2,
+        _ => 3,
+    };
+    op | (k.bits() as i64) << 4 | (!k.signed() as i64) << 12
+}
+
 /// Wrap an `i64` C expression to the width / signedness of a sized integer type.
 fn wrap_expr(ty: &Ty, x: String) -> String {
     match ty {
@@ -173,6 +184,14 @@ struct FnGen<'s, 'a> {
     nt: usize,
     nl: usize,
     loops: Vec<LoopCtx>,
+    /// for each `for` loop around that counts up: its variable and the least value it has
+    few_known: Vec<Option<(usize, i64)>>,
+    /// variables that get one value for good, and the least it can be
+    few_lets: HashMap<usize, i64>,
+    /// variables that are assigned after their declaration
+    changing: std::collections::HashSet<usize>,
+    /// the most rounds (as far as known) that the loops around make together
+    few_total: i64,
     var_tys: Vec<Ty>,
     /// a call to a Firefly (or foreign) function has been emitted: returns from here on poll
     called: bool,
@@ -342,18 +361,63 @@ extern volatile i64 firefly_safepoint_flag;
 /* GC write barrier before overwriting a pointer slot (incremental marking, see rt/src/gc.rs) */
 extern volatile i64 firefly_gc_marking;
 #define FF_WB(slot) do { if (UNLIKELY(firefly_gc_marking)) firefly_gc_wb((i64)(slot)); } while (0)
+/* nonzero once a second thread has started: changing a list then takes the guarded way */
+extern volatile i64 firefly_multi;
 "#;
 /// `FIREFLY_NO_WB=1`: barriers compile to nothing (measuring their cost only: such a program
 /// must run with FIREFLY_GC_MODE=stw, incremental collection is unsafe without them).
 const NO_WB: &str = "#undef FF_WB\n#define FF_WB(slot) do { } while (0)\n";
 
 const HELPERS: &str = r#"
+/* measuring what the overflow checks cost: compile the C with -DFIREFLY_WRAP */
+#ifdef FIREFLY_WRAP
+#define FF_BAD(x) ((void)(x), 0)
+#else
+#define FF_BAD(x) UNLIKELY(x)
+#endif
 static inline double ff_r32(double x) { return (double)(float)x; }
 static inline double ff_f_of_bits(i64 x) { double d; memcpy(&d, &x, 8); return d; }
 static inline i64 ff_bits_of_f(double d) { i64 x; memcpy(&x, &d, 8); return x; }
+static inline i64 ff_add(i64 a, i64 b, i64 line) {
+    i64 r;
+    if (FF_BAD(__builtin_add_overflow(a, b, &r))) firefly_panic_overflow(a, b, 0, line);
+    return r;
+}
+static inline i64 ff_sub(i64 a, i64 b, i64 line) {
+    i64 r;
+    if (FF_BAD(__builtin_sub_overflow(a, b, &r))) firefly_panic_overflow(a, b, 1, line);
+    return r;
+}
+static inline i64 ff_mul(i64 a, i64 b, i64 line) {
+    i64 r;
+    if (FF_BAD(__builtin_mul_overflow(a, b, &r))) firefly_panic_overflow(a, b, 2, line);
+    return r;
+}
+static inline i64 ff_uadd(i64 a, i64 b, i64 line) {
+    u64 r;
+    if (UNLIKELY(__builtin_add_overflow((u64)a, (u64)b, &r))) firefly_panic_overflow(a, b, 5120, line);
+    return (i64)r;
+}
+static inline i64 ff_usub(i64 a, i64 b, i64 line) {
+    if (UNLIKELY((u64)a < (u64)b)) firefly_panic_overflow(a, b, 5121, line);
+    return (i64)((u64)a - (u64)b);
+}
+static inline i64 ff_umul(i64 a, i64 b, i64 line) {
+    u64 r;
+    if (UNLIKELY(__builtin_mul_overflow((u64)a, (u64)b, &r))) firefly_panic_overflow(a, b, 5122, line);
+    return (i64)r;
+}
+/* a result computed in 64 bits, for a type of fewer: `w` is it cut to that type */
+static inline i64 ff_fit(i64 r, i64 w, i64 a, i64 b, i64 code, i64 line) {
+    if (UNLIKELY(r != w)) firefly_panic_overflow(a, b, code, line);
+    return w;
+}
 static inline i64 ff_div(i64 a, i64 b, i64 line) {
     if (UNLIKELY(b == 0)) firefly_panic_div(line);
-    if (UNLIKELY(b == -1)) return (i64)(0 - (u64)a);
+    if (UNLIKELY(b == -1)) {
+        if (UNLIKELY(a == INT64_MIN)) firefly_panic_overflow(a, b, 3, line);
+        return -a;
+    }
     return a / b;
 }
 static inline i64 ff_rem(i64 a, i64 b, i64 line) {
@@ -376,6 +440,15 @@ static inline void ff_chk(i64 arr, i64 i, i64 line) {
 #else
     (void)arr; (void)i; (void)line;
 #endif
+}
+static inline void ff_push(i64 l, i64 v) {
+    i64 n = LDI(l, 0);
+    if (UNLIKELY(n >= LDI(l, 8) || firefly_multi)) {
+        firefly_list_push(l, v);
+        return;
+    }
+    STI(LDI(l, 16) + n * 8, 0, v);
+    STI(l, 0, n + 1);
 }
 static inline i64 ff_f2i(double x) {
     if (x != x) return 0;
@@ -427,7 +500,7 @@ pub fn compile_c_with(prog: &Program, opts: CgOpts) -> Result<String, String> {
         let ps = if ps.is_empty() { "void".to_string() } else { ps.join(", ") };
         let r = f.ret.map(rt_ctype).unwrap_or("void");
         let attr = match f.name {
-            "firefly_panic" | "firefly_panic_bounds" | "firefly_panic_div" | "firefly_panic_noreturn" | "firefly_panic_match" | "firefly_panic_uncaught"
+            "firefly_panic" | "firefly_panic_bounds" | "firefly_panic_div" | "firefly_panic_overflow" | "firefly_panic_noreturn" | "firefly_panic_match" | "firefly_panic_uncaught"
             | "firefly_exit" => " __attribute__((noreturn, cold))",
             "firefly_safepoint" | "firefly_gc_wb" => " __attribute__((cold))",
             _ => "",
@@ -504,7 +577,7 @@ pub fn compile_c_with(prog: &Program, opts: CgOpts) -> Result<String, String> {
     let mut bodies = String::new();
     let mut gen_outs: Vec<String> = Vec::with_capacity(prog.funcs.len());
     for (i, f) in prog.funcs.iter().enumerate() {
-        let mut g = FnGen { sh: &mut sh, out: String::new(), nt: 0, nl: 0, loops: Vec::new(), var_tys: f.var_tys.clone(), called: false, lines_on: opts.lines, cur_line: 0 };
+        let mut g = FnGen { sh: &mut sh, out: String::new(), nt: 0, nl: 0, loops: Vec::new(), few_known: Vec::new(), few_lets: HashMap::new(), changing: Default::default(), few_total: 1, var_tys: f.var_tys.clone(), called: false, lines_on: opts.lines, cur_line: 0 };
         if opts.lines && i == prog.main && opts.names {
             // stack traces: C symbol -> Firefly name (see rt/src/trace.rs)
             g.line(format!("firefly_trace_names((i64)ff_trace_names, {});", prog.funcs.len()));
@@ -580,7 +653,30 @@ pub fn compile_c_with(prog: &Program, opts: CgOpts) -> Result<String, String> {
     Ok(src)
 }
 
+/// Does this loop body assign the variable?
+fn sets_var(body: &[TStmt], v: usize) -> bool {
+    let mut found = false;
+    crate::gpromote::stmts(body, &mut |s| found |= matches!(s, TStmt::Set(x, _) if *x == v));
+    found
+}
+
+/// The most iterations of a loop between two safepoint polls.
+const CHUNK: i64 = 4096;
+
 impl<'s, 'a> FnGen<'s, 'a> {
+    /// The least value an integer expression can have, if that is easy to see.
+    fn least(&self, e: &TExpr) -> Option<i64> {
+        match &e.kind {
+            TK::Int(k) if *k > -CHUNK => Some(*k),
+            TK::Var(v) => self.few_known.iter().flatten().find(|(x, _)| x == v).map(|(_, a)| *a).or_else(|| self.few_lets.get(v).copied()),
+            TK::Bin(BinOp::Add, a, b) if e.ty == Ty::Int => match b.kind {
+                TK::Int(k) if (0..CHUNK).contains(&k) => self.least(a).map(|a| a + k),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     fn line(&mut self, s: impl AsRef<str>) {
         if self.lines_on && self.cur_line != 0 {
             // one directive per C line keeps every line attributed to its Firefly line
@@ -633,6 +729,12 @@ impl<'s, 'a> FnGen<'s, 'a> {
                 self.line(format!("firefly_gc_add_root((i64)&ffglobal_{k});"));
             }
         }
+        let changing = &mut self.changing;
+        crate::gpromote::stmts(&f.body, &mut |s| {
+            if let TStmt::Set(v, _) = s {
+                changing.insert(*v);
+            }
+        });
         self.stmts(&f.body);
         if !has_val(&f.ret) && self.called {
             self.poll();
@@ -730,11 +832,31 @@ impl<'s, 'a> FnGen<'s, 'a> {
         use BinOp::*;
         let l = line;
         match ty {
-            Ty::Char | Ty::Sized(_) if ty.is_unsigned() => {
-                let r = match op {
+            Ty::Sized(k) if matches!(op, Add | Sub | Mul) || (op == Div && k.signed()) => {
+                let wide = match op {
                     Add => format!("(i64)((u64){a} + (u64){b})"),
                     Sub => format!("(i64)((u64){a} - (u64){b})"),
                     Mul => format!("(i64)((u64){a} * (u64){b})"),
+                    _ => format!("ff_div({a}, {b}, {l})"),
+                };
+                match (k.bits(), k.signed()) {
+                    (64, signed) => {
+                        let name = match op {
+                            Add => "add",
+                            Sub => "sub",
+                            Mul => "mul",
+                            _ => return wide,
+                        };
+                        format!("ff_{}{name}({a}, {b}, {l})", if signed { "" } else { "u" })
+                    }
+                    _ => format!("ff_fit({wide}, {}, {a}, {b}, {}, {l})", wrap_expr(ty, wide.clone()), overflow_code(op, *k)),
+                }
+            }
+            Ty::Char | Ty::Sized(_) if ty.is_unsigned() => {
+                let r = match op {
+                    Add | AddW => format!("(i64)((u64){a} + (u64){b})"),
+                    Sub | SubW => format!("(i64)((u64){a} - (u64){b})"),
+                    Mul | MulW => format!("(i64)((u64){a} * (u64){b})"),
                     Div => format!("ff_udiv({a}, {b}, {l})"),
                     Rem => format!("ff_urem({a}, {b}, {l})"),
                     BitAnd => format!("({a} & {b})"),
@@ -772,9 +894,9 @@ impl<'s, 'a> FnGen<'s, 'a> {
             }
             Ty::Sized(_) => {
                 let r = match op {
-                    Add => format!("(i64)((u64){a} + (u64){b})"),
-                    Sub => format!("(i64)((u64){a} - (u64){b})"),
-                    Mul => format!("(i64)((u64){a} * (u64){b})"),
+                    Add | AddW => format!("(i64)((u64){a} + (u64){b})"),
+                    Sub | SubW => format!("(i64)((u64){a} - (u64){b})"),
+                    Mul | MulW => format!("(i64)((u64){a} * (u64){b})"),
                     Div => format!("ff_div({a}, {b}, {l})"),
                     Rem => format!("ff_rem({a}, {b}, {l})"),
                     BitAnd => format!("({a} & {b})"),
@@ -793,9 +915,12 @@ impl<'s, 'a> FnGen<'s, 'a> {
                 wrap_expr(ty, r)
             }
             Ty::Int => match op {
-                Add => format!("{a} + {b}"),
-                Sub => format!("{a} - {b}"),
-                Mul => format!("{a} * {b}"),
+                Add => format!("ff_add({a}, {b}, {l})"),
+                Sub => format!("ff_sub({a}, {b}, {l})"),
+                Mul => format!("ff_mul({a}, {b}, {l})"),
+                AddW => format!("(i64)((u64){a} + (u64){b})"),
+                SubW => format!("(i64)((u64){a} - (u64){b})"),
+                MulW => format!("(i64)((u64){a} * (u64){b})"),
                 Div => format!("ff_div({a}, {b}, {l})"),
                 Rem => format!("ff_rem({a}, {b}, {l})"),
                 BitAnd => format!("{a} & {b}"),
@@ -891,6 +1016,9 @@ impl<'s, 'a> FnGen<'s, 'a> {
         }
         match s {
             TStmt::Let(id, init) => {
+                if let Some(a) = init.as_ref().and_then(|e| self.least(e)).filter(|_| !self.changing.contains(id)) {
+                    self.few_lets.insert(*id, a);
+                }
                 let v = match init {
                     Some(e) => self.val(e),
                     None => dummy(&self.var_tys[*id].clone()),
@@ -966,6 +1094,16 @@ impl<'s, 'a> FnGen<'s, 'a> {
                 let ev = self.val(end);
                 let ev = self.snap(ev, &end.ty);
                 let id = self.label();
+                // A loop of a few rounds needs no poll and no chunks, so the C compiler can unroll it.
+                let least = self.least(start).filter(|_| *step > 0 && !sets_var(body, *var));
+                let most = match (least, &end.kind) {
+                    (Some(a), TK::Int(b)) => (b.saturating_sub(a).saturating_add(*inclusive as i64) / step).max(0) + 1,
+                    _ => CHUNK,
+                };
+                let around = self.few_total;
+                self.few_total = around.saturating_mul(most);
+                let few = most <= 64 && self.few_total <= 64 * CHUNK;
+                self.few_known.push(least.map(|a| (*var, a)));
                 self.loops.push(LoopCtx { id, cont: false, brk: false });
                 let cmp = match (*step > 0, *inclusive) {
                     (true, false) => "<",
@@ -977,10 +1115,12 @@ impl<'s, 'a> FnGen<'s, 'a> {
                 // the inner loop has no poll in it and the C compiler can vectorize it. Time to a
                 // safepoint stays bounded: a chunk's body is either call- and loop-free (at most
                 // CHUNK straight-line iterations) or reaches the polls of its own calls and loops.
-                const CHUNK: i64 = 4096;
                 let st = *step;
                 let span = if *inclusive { (CHUNK - 1) * st.abs() } else { CHUNK * st.abs() };
                 let (dl, dr) = if st > 0 { (ev.clone(), format!("v{var}")) } else { (format!("v{var}"), ev.clone()) };
+                if few {
+                    self.line(format!("{{ {{ const i64 ce_{id} = {ev};"));
+                } else {
                 self.line("for (;;) {");
                 self.poll();
                 self.line(format!("if (!(v{var} {cmp} {ev})) break;"));
@@ -988,9 +1128,12 @@ impl<'s, 'a> FnGen<'s, 'a> {
                     "{{ i64 d_{id}, ce_{id}; if (__builtin_sub_overflow({dl}, {dr}, &d_{id}) || d_{id} > {span}LL) ce_{id} = v{var} {} {span}LL; else ce_{id} = {ev};",
                     if st > 0 { "+" } else { "-" }
                 ));
+                }
                 self.line(format!("for (; v{var} {cmp} ce_{id}; v{var} = v{var} + {}) {{", lit(st)));
                 self.stmts(body);
                 let lp = self.loops.pop().unwrap();
+                self.few_known.pop();
+                self.few_total = around;
                 if lp.cont {
                     self.line(format!("cont_{id}: ;"));
                 }
@@ -1120,7 +1263,7 @@ impl<'s, 'a> FnGen<'s, 'a> {
             TK::Var(id) => Some(format!("v{id}")),
             TK::Neg(a) => {
                 let v = self.val(a);
-                let rhs = if a.ty.is_floatlike() { format!("-{v}") } else { wrap_expr(&a.ty, format!("(i64)(0 - (u64){v})")) };
+                let rhs = if a.ty.is_floatlike() { format!("-{v}") } else { self.binop(BinOp::Sub, &a.ty, "0", &v, line) };
                 Some(self.tmp(ctype(&a.ty), rhs))
             }
             TK::Not(a) => {
@@ -1353,7 +1496,8 @@ impl<'s, 'a> FnGen<'s, 'a> {
                 if *with_line {
                     cargs.push(lit(line as i64));
                 }
-                let call = format!("{name}({})", cargs.join(", "));
+                let cname = if *name == "firefly_list_push" { "ff_push" } else { name };
+                let call = format!("{cname}({})", cargs.join(", "));
                 match ret {
                     None => {
                         self.line(format!("{call};"));
@@ -1489,6 +1633,10 @@ impl<'s, 'a> FnGen<'s, 'a> {
                     Ty::Map(k, v) => ((**k).clone(), (**v).clone()),
                     t => unreachable!("MapNew of {t:?}"),
                 };
+                if !args.is_empty() {
+                    let (h, eq) = (self.val(&args[0]), self.val(&args[1]));
+                    return Some(self.tmp("i64", format!("firefly_map_new_by({h}, {eq}, {})", is_ptr(&v) as i64)));
+                }
                 Some(self.tmp(
                     "i64",
                     format!("firefly_map_new({}, {}, {})", self.sh.prog.vl.map_kind(&k), is_ptr(&k) as i64, is_ptr(&v) as i64),
@@ -1499,7 +1647,14 @@ impl<'s, 'a> FnGen<'s, 'a> {
                 let ld = self.load_slot(&e.ty, &env, 8 * (1 + *k as i64));
                 Some(self.tmp(ctype(&e.ty), ld))
             }
-            Intr::TryMark => unreachable!("removed by faults::outline"),
+            Intr::TryMark | Intr::Yield => unreachable!("removed by faults::outline and generators::lower"),
+            Intr::ListSort => {
+                let l = self.val(&args[0]);
+                Some(match crate::hir::sort_kind(&args[0].ty) {
+                    Some(k) => self.tmp("i64", format!("firefly_list_sort({l}, {k})")),
+                    None => "0".into(),
+                })
+            }
             Intr::IsNull => {
                 let v = self.val(&args[0]);
                 Some(self.tmp("i64", format!("(i64)({v} == 0)")))
@@ -1509,7 +1664,7 @@ impl<'s, 'a> FnGen<'s, 'a> {
                 self.line(format!("firefly_panic({m}, {line});"));
                 None
             }
-            Intr::ToStr(_) | Intr::EqOp(_) => unreachable!("lowered by the checker"),
+            Intr::ToStr(_) | Intr::EqOp(_) | Intr::HashOp => unreachable!("lowered by the checker"),
         }
     }
 }
@@ -1541,10 +1696,16 @@ fn c_flags(native: bool) -> Vec<String> {
     if native {
         v.push("-march=native".into());
     }
+    if crate::debuginfo::SAMPLE.load(std::sync::atomic::Ordering::Relaxed) {
+        v.push("-fno-omit-frame-pointer".into());
+        v.push("-mno-omit-leaf-frame-pointer".into());
+    }
     if crate::debuginfo::profile_on() {
         v.push("-finstrument-functions".into());
+        // (`cc` is clang on a Mac)
         let cc = crate::driver::find_cc().unwrap_or_default();
-        if !cc.contains("clang") {
+        let version = std::process::Command::new(&cc).arg("--version").output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+        if !version.contains("clang") {
             // the runtime's C helpers (ff_*) are not the program's functions
             v.push("-finstrument-functions-exclude-function-list=ff_,FF_".into());
         }
@@ -1640,12 +1801,25 @@ pub fn build_c(prog: &Program, out: &Path, native: bool, emit_c: Option<&Path>) 
     std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
     let c_path = tmp.join("program.c");
     std::fs::write(&c_path, src).map_err(|e| e.to_string())?;
-    let lib_path = crate::driver::write_rt_lib(&tmp)?;
+    let lib_path = crate::driver::rt_lib(&tmp, build_cache_dir().map(|d| d.with_file_name("runtime")), &cc)?;
     let mut cmd = Command::new(&cc);
     cmd.args(&flags);
-    cmd.arg(&c_path).arg(&lib_path).arg(format!("-L{}", tmp.display())).arg("-o").arg(out);
+    // next to the library may be others that it needs (Windows)
+    let lib_dir = lib_path.parent().unwrap_or(&tmp);
+    cmd.arg(&c_path).arg(&lib_path).arg(format!("-L{}", lib_dir.display())).arg("-o").arg(out);
     cmd.args(&links);
-    let status = cmd.status();
+    // a faster linker, if there is one; the usual one has the last word (and prints the errors)
+    let status = match crate::driver::fast_linker().filter(|_| !flags.iter().any(|f| f.starts_with("-fuse-ld"))) {
+        Some(ld) => {
+            let mut quick = Command::new(&cc);
+            quick.args(cmd.get_args()).arg(ld);
+            match quick.output() {
+                Ok(o) if o.status.success() => Ok(o.status),
+                _ => cmd.status(),
+            }
+        }
+        None => cmd.status(),
+    };
     let keep = std::env::var("FIREFLY_KEEP_C").is_ok();
     if !keep {
         let _ = std::fs::remove_dir_all(&tmp);

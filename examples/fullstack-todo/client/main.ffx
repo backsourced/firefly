@@ -8,14 +8,14 @@ string status = "loading..."
 
 void reload() {
     fetch_json(api_todos(), resp -> {
-        Result<List<Todo>, string> r = from_json(resp.body)
-        match r {
-            Ok(xs) => {
-                todos = xs
-                status = ""
-            },
-            Err(e) => { status = "could not load: " + (if resp.error != "" { resp.error } else { e }) }
+        if resp.error != "" {
+            status = "could not load: " + resp.error
+            return
         }
+        try {
+            todos = from_json(resp.body)
+            status = ""
+        } catch (ParseError e) { status = "could not load: " + e.message }
     })
 }
 

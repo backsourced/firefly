@@ -1,0 +1,7 @@
+null
+line 1: expected an element, found text
+line 2: a list or an object that is this large can't be a key
+{"{\"{\\\"k\\\":null}\":null}":1}
+ParseError line 1: too many levels
+ParseError document nested too deeply at line 1, column 2001
+ParseError line 1: too many levels

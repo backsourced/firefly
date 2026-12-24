@@ -19,13 +19,13 @@ class Garden extends Game {
     Mesh sphere = Mesh.sphere(32)
     Mesh ground = Mesh.plane(1)
     Mesh pillar = Mesh.cylinder(24)
-    Material grass = Material(Color::hex(0x6DAA45)).roughness(0.9)
-    Material stone = Material(Color::hex(0xB8B0A0)).roughness(0.7)
-    Material metal = Material(Color::hex(0xD8DCE6)).metallic(0.8).roughness(0.3)
-    Material paint = Material(Color::white()).roughness(0.4)
-    Material glow = Material(Color::hex(0xFFD27A)).emissive(Color::hex(0xFFB040)).unlit(true)
-    Material crystal = Material(Color::hex(0x7FD8FF)).roughness(0.15).metallic(0.3)
-    Material glass = Material(Color::hex(0x88CCFF)).alpha(0.45).roughness(0.05)
+    Material grass = Material(Color.hex(0x6DAA45)).roughness(0.9)
+    Material stone = Material(Color.hex(0xB8B0A0)).roughness(0.7)
+    Material metal = Material(Color.hex(0xD8DCE6)).metallic(0.8).roughness(0.3)
+    Material paint = Material(Color.white()).roughness(0.4)
+    Material glow = Material(Color.hex(0xFFD27A)).emissive(Color.hex(0xFFB040)).unlit(true)
+    Material crystal = Material(Color.hex(0x7FD8FF)).roughness(0.15).metallic(0.3)
+    Material glass = Material(Color.hex(0x88CCFF)).alpha(0.45).roughness(0.05)
     OrbitCamera orbit = OrbitCamera(14.0)
     FlyCamera fly = FlyCamera(Vec3(0.0, 3.0, 12.0))
     bool flying = false
@@ -53,23 +53,23 @@ class Garden extends Game {
         tower.scale = Vec3(1.0, 4.0, 1.0)
         rotor = windmill.add(SceneNode(sphere, metal))
         rotor.position = Vec3(0.0, 4.0, 0.6)
-        rotor.scale = Vec3::splat(0.5)
+        rotor.scale = Vec3.splat(0.5)
         for i in 0..4 {
             SceneNode arm = rotor.add(SceneNode())
-            arm.rotate(Vec3::unit_z(), float(i) * PI / 2.0)
+            arm.rotate(Vec3.unit_z(), float(i) * PI / 2.0)
             SceneNode blade = arm.add(SceneNode(cube, paint))
             blade.position = Vec3(0.0, 2.6, 0.0)
             blade.scale = Vec3(0.6, 4.0, 0.1)
-            blade.tint = Color::hex(0xFF6040).lerp(Color::white(), float(i) / 4.0)
+            blade.tint = Color.hex(0xFF6040).lerp(Color.white(), float(i) / 4.0)
         }
-        seed(3)
-        for i in 0..5 { balls.push(Ball(Vec3(rand() * 6.0 - 1.0, 3.0 + rand() * 4.0, rand() * 6.0 - 3.0), Color::rgb(int(rand() * 255.0), 120, 200))) }
+        random_seed(3)
+        for i in 0..5 { balls.push(Ball(Vec3(random_float() * 6.0 - 1.0, 3.0 + random_float() * 4.0, random_float() * 6.0 - 3.0), Color.rgb(int(random_float() * 255.0), 120, 200))) }
         // a ring of crystals drawn as one instanced draw call
         for i in 0..400 {
             float a = float(i) / 400.0 * 2.0 * PI
             float rad = 11.0 + 1.5 * sin(float(i) * 1.7)
             Vec3 p = Vec3(cos(a) * rad, 0.3 + 0.25 * sin(float(i) * 3.1), sin(a) * rad)
-            Quat q = Quat::from_euler(a, 0.3 * sin(float(i)), 0.2)
+            Quat q = Quat.from_euler(a, 0.3 * sin(float(i)), 0.2)
             Transform tr = Transform(p, q, Vec3(0.25, 0.6 + 0.4 * abs(sin(float(i) * 2.3)), 0.25))
             crystals[i] = tr.matrix()
         }
@@ -83,8 +83,8 @@ class Garden extends Game {
         }
         if keys.pressed("Escape") { quit() }
         if flying { fly.update(keys, mouse, dt) } else { orbit.update(keys, mouse, dt) }
-        if keys.pressed("Space") || mouse.pressed(1) { balls.push(Ball(Vec3(rand() * 4.0 - 2.0, 8.0, rand() * 4.0 - 2.0), Color::rgb(255, int(rand() * 200.0), 80))) }
-        rotor.rotate(Vec3::unit_z(), dt * 1.2)
+        if keys.pressed("Space") || mouse.pressed(1) { balls.push(Ball(Vec3(random_float() * 4.0 - 2.0, 8.0, random_float() * 4.0 - 2.0), Color.rgb(255, int(random_float() * 200.0), 80))) }
+        rotor.rotate(Vec3.unit_z(), dt * 1.2)
         for b in balls {
             b.vel.y -= 9.81 * dt
             b.pos = b.pos + b.vel * dt
@@ -99,38 +99,38 @@ class Garden extends Game {
     void draw(Renderer r) {
         Camera3D cam = orbit.camera
         if flying { cam = fly.camera }
-        r.clear(Color::black())
+        r.clear(Color.black())
         r.begin3d(cam)
-        r.sky(Color::hex(0x2F6DB5), Color::hex(0xBFD9F2), Color::hex(0x55606A))
-        r.ambient(Color::hex(0xC8D8FF), 0.35)
-        r.directional_light(Vec3(-0.5, -1.0, -0.35), Color::hex(0xFFF4E0), 1.5, true)
+        r.sky(Color.hex(0x2F6DB5), Color.hex(0xBFD9F2), Color.hex(0x55606A))
+        r.ambient(Color.hex(0xC8D8FF), 0.35)
+        r.directional_light(Vec3(-0.5, -1.0, -0.35), Color.hex(0xFFF4E0), 1.5, true)
         r.shadow_area(16.0)
         Vec3 lamp = Vec3(cos(t * 0.8) * 5.0, 1.5, sin(t * 0.8) * 5.0)
-        r.point_light(lamp, Color::hex(0xFFB040), 6.0, 9.0)
+        r.point_light(lamp, Color.hex(0xFFB040), 6.0, 9.0)
         r.mesh_at(sphere, glow, lamp, 0.25)
-        r.mesh(ground, grass, Transform::identity().scaled3(Vec3(30.0, 1.0, 30.0)))
+        r.mesh(ground, grass, Transform.identity().scaled3(Vec3(30.0, 1.0, 30.0)))
         // a stone arch and a metal sphere on a plinth
-        r.mesh(cube, stone, Transform::at(Vec3(2.0, 1.5, -1.0)).scaled3(Vec3(0.6, 3.0, 0.6)))
-        r.mesh(cube, stone, Transform::at(Vec3(5.0, 1.5, -1.0)).scaled3(Vec3(0.6, 3.0, 0.6)))
-        r.mesh(cube, stone, Transform::at(Vec3(3.5, 3.2, -1.0)).scaled3(Vec3(3.6, 0.5, 0.8)))
-        r.mesh(pillar, stone, Transform::at(Vec3(0.0, 0.5, 2.0)).scaled3(Vec3(1.4, 1.0, 1.4)))
-        r.mesh(sphere, metal, Transform::at(Vec3(0.0, 1.8 + 0.2 * sin(t * 2.0), 2.0)).scaled(1.6))
-        r.mesh(cube, paint, Transform::at(Vec3(-1.5, 1.0, -0.5)).scaled(1.2).rotated_y(t).rotated_x(t * 0.6), Color::hex(0xE0505A))
+        r.mesh(cube, stone, Transform.at(Vec3(2.0, 1.5, -1.0)).scaled3(Vec3(0.6, 3.0, 0.6)))
+        r.mesh(cube, stone, Transform.at(Vec3(5.0, 1.5, -1.0)).scaled3(Vec3(0.6, 3.0, 0.6)))
+        r.mesh(cube, stone, Transform.at(Vec3(3.5, 3.2, -1.0)).scaled3(Vec3(3.6, 0.5, 0.8)))
+        r.mesh(pillar, stone, Transform.at(Vec3(0.0, 0.5, 2.0)).scaled3(Vec3(1.4, 1.0, 1.4)))
+        r.mesh(sphere, metal, Transform.at(Vec3(0.0, 1.8 + 0.2 * sin(t * 2.0), 2.0)).scaled(1.6))
+        r.mesh(cube, paint, Transform.at(Vec3(-1.5, 1.0, -0.5)).scaled(1.2).rotated_y(t).rotated_x(t * 0.6), Color.hex(0xE0505A))
         r.node(windmill)
         for b in balls { r.mesh_at(sphere, paint, b.pos, 1.0, b.color) }
         r.instances(cube, crystal, crystals)
-        r.mesh(sphere, glass, Transform::at(Vec3(3.5, 1.2, -1.0)).scaled(1.4))
+        r.mesh(sphere, glass, Transform.at(Vec3(3.5, 1.2, -1.0)).scaled(1.4))
         r.axes(1.0)
         // HUD (2D on top of the 3D scene)
         r.screen()
-        r.rect(Vec2(10.0, 10.0), Vec2(300.0, 66.0), Color::rgba(0, 0, 0, 140))
-        r.text("Garden  ·  {fps():.0} fps", Vec2(20.0, 16.0), 18.0, Color::white())
+        r.rect(Vec2(10.0, 10.0), Vec2(300.0, 66.0), Color.rgba(0, 0, 0, 140))
+        r.text("Garden  ·  {fps():.0} fps", Vec2(20.0, 16.0), 18.0, Color.white())
         string mode = if flying { "fly: WASD + mouse (F: orbit)" } else { "orbit: drag / arrows / wheel" }
-        r.text(mode, Vec2(20.0, 40.0), 14.0, Color::hex(0xC8D8FF))
-        r.text("Space: drop a ball ({balls.len()})", Vec2(20.0, 56.0), 14.0, Color::hex(0xC8D8FF))
+        r.text(mode, Vec2(20.0, 40.0), 14.0, Color.hex(0xC8D8FF))
+        r.text("Space: drop a ball ({balls.len()})", Vec2(20.0, 56.0), 14.0, Color.hex(0xC8D8FF))
         // a label that follows the windmill
         Vec3 top = Vec3(-4.0, 6.5, -3.0)
-        if r.project_depth(top) > 0.0 { r.text("windmill", r.project(top) - Vec2(30.0, 0.0), 14.0, Color::white()) }
+        if r.project_depth(top) > 0.0 { r.text("windmill", r.project(top) - Vec2(30.0, 0.0), 14.0, Color.white()) }
     }
 }
 

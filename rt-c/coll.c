@@ -59,13 +59,20 @@ static double fop(int op, double x, double y) {
     }
 }
 static i64 iop(int op, i64 x, i64 y, i64 line) {
+    i64 r;
     switch (op) {
-    case 0: return (i64)((u64)x + (u64)y);
-    case 1: return (i64)((u64)x - (u64)y);
-    case 2: return (i64)((u64)x * (u64)y);
+    case 0:
+        if (__builtin_add_overflow(x, y, &r)) firefly_panic_overflow(x, y, 0, line);
+        return r;
+    case 1:
+        if (__builtin_sub_overflow(x, y, &r)) firefly_panic_overflow(x, y, 1, line);
+        return r;
+    case 2:
+        if (__builtin_mul_overflow(x, y, &r)) firefly_panic_overflow(x, y, 2, line);
+        return r;
     default:
         if (y == 0) ff_rt_error(line, "integer division by zero");
-        if (y == -1) return (i64)(0 - (u64)x);
+        if (y == -1 && x == INT64_MIN) firefly_panic_overflow(x, y, 3, line);
         return x / y;
     }
 }
@@ -123,10 +130,19 @@ double firefly_sum_f(i64 a) {
     for (i64 i = 0, n = RD(a, 0); i < n; i++) s += F(a, i);
     return s;
 }
-i64 firefly_sum_i(i64 a) {
-    u64 s = 0;
-    for (i64 i = 0, n = RD(a, 0); i < n; i++) s += (u64)RD(a, 1 + i);
-    return (i64)s;
+i64 firefly_sum_i(i64 a, i64 line) {
+    /* halves: no step overflows, only the end result can */
+    i64 hi = 0, r;
+    u64 lo = 0;
+    for (i64 i = 0, n = RD(a, 0); i < n; i++) {
+        i64 x = RD(a, 1 + i);
+        hi += x >> 32;
+        lo += (u64)x & 0xFFFFFFFFu;
+    }
+    hi += (i64)(lo >> 32);
+    if (hi < INT32_MIN || hi > INT32_MAX) ff_rt_error(line, "integer overflow: the sum does not fit in int");
+    r = (i64)((u64)hi << 32 | (lo & 0xFFFFFFFFu));
+    return r;
 }
 double firefly_dot_f(i64 a, i64 b, i64 line) {
     i64 n = RD(a, 0), k = RD(b, 0);
@@ -138,9 +154,13 @@ double firefly_dot_f(i64 a, i64 b, i64 line) {
 i64 firefly_dot_i(i64 a, i64 b, i64 line) {
     i64 n = RD(a, 0), k = RD(b, 0);
     if (n != k) mismatch(line, n, k);
-    u64 s = 0;
-    for (i64 i = 0; i < n; i++) s += (u64)RD(a, 1 + i) * (u64)RD(b, 1 + i);
-    return (i64)s;
+    i64 s = 0, p;
+    for (i64 i = 0; i < n; i++) {
+        if (__builtin_mul_overflow(RD(a, 1 + i), RD(b, 1 + i), &p) || __builtin_add_overflow(s, p, &s)) {
+            ff_rt_error(line, "integer overflow: the dot product does not fit in int");
+        }
+    }
+    return s;
 }
 
 /* ------------------------------------------------------------------ lists */
@@ -171,6 +191,44 @@ static void list_push(i64 l, i64 v, int poll) {
 }
 void ff_list_push(i64 l, i64 v) { list_push(l, v, 0); }
 void firefly_list_push(i64 l, i64 v) { list_push(l, v, 1); }
+void firefly_list_reserve(i64 l, i64 n) {
+    if (n <= RD(l, 1)) return;
+    ff_gc_poll();
+    i64 len = RD(l, 0);
+    i64 nd = W(ff_alloc((size_t)n * 8, RD(l, 3) & 1));
+    if (len > 0) memcpy(P(nd), P(RD(l, 2)), (size_t)len * 8);
+    ff_wb(&RD(l, 2));
+    RD(l, 2) = nd;
+    RD(l, 1) = n;
+}
+void firefly_list_extend(i64 l, i64 other) {
+    i64 len = RD(l, 0), more = RD(other, 0), cap = RD(l, 1);
+    if (more == 0) return;
+    if (len + more > cap) firefly_list_reserve(l, len + more > cap * 2 ? len + more : cap * 2);
+    memcpy((i64 *)P(RD(l, 2)) + len, P(RD(other, 2)), (size_t)more * 8);
+    RD(l, 0) = len + more;
+}
+void firefly_list_filled(i64 l, i64 n) { RD(l, 0) = n; }
+i64 firefly_list_copy(i64 l) {
+    ff_gc_poll();
+    i64 out = ff_list_new(RD(l, 3) & 1);
+    i64 n = RD(l, 0);
+    if (n > 0) {
+        i64 d = W(ff_alloc((size_t)n * 8, RD(l, 3) & 1));
+        memcpy(P(d), P(RD(l, 2)), (size_t)n * 8);
+        RD(out, 2) = d;
+        RD(out, 1) = n;
+        RD(out, 0) = n;
+    }
+    return out;
+}
+volatile i64 firefly_multi; /* one thread only: stays 0 */
+/* 0: the library's own merge sort does it, which keeps these builds small */
+i64 firefly_list_sort(i64 l, i64 kind) {
+    (void)l;
+    (void)kind;
+    return 0;
+}
 i64 firefly_list_pop(i64 l, i64 line) {
     i64 len = RD(l, 0);
     if (len == 0) ff_rt_error(line, "pop from an empty list");
@@ -228,7 +286,13 @@ static u64 splitmix(u64 x) {
     x = (x ^ (x >> 27)) * 0x94D049BB133111EBull;
     return x ^ (x >> 31);
 }
+typedef struct {
+    i64 (*hash)(i64, i64);
+    i64 (*eq)(i64, i64, i64);
+} KeyFns;
+#define KEY_FNS(kind) ((KeyFns *)P((kind) >> 8))
 static u64 hash_key(i64 kind, i64 k) {
+    if ((kind & 0xff) == 3) return splitmix((u64)KEY_FNS(kind)->hash(0, k));
     if ((kind & 0xff) == 2) { /* boxed value-type key of (kind >> 8) bytes, compared bytewise */
         u64 h = 0xcbf29ce484222325ull;
         const u8 *b = (const u8 *)P(k);
@@ -251,6 +315,7 @@ static u64 hash_key(i64 kind, i64 k) {
     return splitmix((u64)k);
 }
 static int keys_eq(i64 kind, i64 a, i64 b) {
+    if ((kind & 0xff) == 3) return a == b || KEY_FNS(kind)->eq(0, a, b) != 0;
     if ((kind & 0xff) == 2) return memcmp(P(a), P(b), (size_t)(kind >> 8)) == 0;
     if (kind == 1) {
         size_t x, y;
@@ -323,11 +388,41 @@ i64 firefly_map_new(i64 kind, i64 kptr, i64 vptr) {
     alloc_tables(mo, 8);
     return p;
 }
+i64 firefly_map_new_by(i64 hash, i64 eq, i64 vptr) {
+    static KeyFns known[1024];
+    static int n = 0;
+    KeyFns f;
+    f.hash = (i64 (*)(i64, i64))P(((i64 *)P(hash))[0]);
+    f.eq = (i64 (*)(i64, i64, i64))P(((i64 *)P(eq))[0]);
+    int i = 0;
+    while (i < n && known[i].hash != f.hash) i++;
+    if (i == n) {
+        if (n == 1024) ff_rt_error(0, "a program can have maps with at most 1024 types of keys");
+        known[n++] = f;
+    }
+    return firefly_map_new(3 | W(&known[i]) << 8, 1, vptr);
+}
+i64 firefly_hash_str(i64 s) { return (i64)hash_key(1, s); }
+i64 firefly_hash_float(double x) {
+    i64 v = 0;
+    if (x != 0.0) memcpy(&v, &x, 8);
+    return v;
+}
+i64 firefly_hash_mix(i64 h, i64 x) { return (i64)splitmix((u64)h ^ splitmix((u64)x)); }
 i64 firefly_map_len(i64 mp) { return M(mp)->len; }
 i64 firefly_map_has(i64 mp, i64 key) { return map_find(M(mp), key) >= 0; }
+i64 firefly_map_find(i64 mp, i64 key) { return map_find(M(mp), key); }
+i64 firefly_map_at(i64 mp, i64 e) { return ((i64 *)P(M(mp)->vals))[e]; }
 i64 firefly_map_get(i64 mp, i64 key, i64 line) {
     i64 e = map_find(M(mp), key);
-    if (e < 0) ff_rt_error(line, "key not found in map");
+    if (e < 0) {
+        if (M(mp)->kind != 1) ff_rt_error(line, "key not found in map");
+        size_t n;
+        const u8 *k = ff_bytes(key, &n);
+        char msg[200];
+        snprintf(msg, sizeof msg, "key not found in map: \"%.*s\"", (int)(n < 80 ? n : 80), (const char *)k);
+        ff_rt_error(line, msg);
+    }
     return ((i64 *)P(M(mp)->vals))[e];
 }
 void firefly_map_set(i64 mp, i64 key, i64 val) {

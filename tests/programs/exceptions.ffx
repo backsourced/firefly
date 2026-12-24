@@ -92,10 +92,10 @@ var r = try_result(() -> parse_num("77"))
 var r2 = try_result(() -> parse_num("7a"))
 print(r.is_ok(), r2.is_ok())
 match r2 { Ok(v) => print(v), Err(e) => print("err", e.message) }
-try { print(r.unwrap_or_throw()); print(r2.unwrap_or_throw()) } catch (ParseError e) { print("again", e.message) }
-try { print(parse_int_or_throw("12") + 1); parse_int_or_throw("zz") } catch (ParseError e) { print(e) }
+try { print(r.or_throw()); print(r2.or_throw()) } catch (ParseError e) { print("again", e.message) }
+try { print("12".to_int() + 1); "zz".to_int() } catch (ParseError e) { print(e) }
 List<int> xs = [1, 2]
-try { print(xs.at(5)) } catch (IndexError e) { print(e.message) }
+try { print(xs[5]) } catch (IndexError e) { print(e.message) }
 interface Source { string next() throws }
 class Lines implements Source {
     int n = 0
@@ -151,9 +151,9 @@ void run_all(List<fn() -> void throws> jobs) {
 run_all([() throws -> print("ok job"), () throws -> { throw KeyError("k") }])
 Map<string, int> m = Map<string, int>()
 m["a"] = 1
-try { print(m.get_or_throw("a")); print(m.get_or_throw("b")) } catch (KeyError e) { print(e) }
+try { print(m["a"]); print(m["b"]) } catch (KeyError e) { print(e) }
 Option<int> none = None
-try { print(none.unwrap_or_throw("nothing here")) } catch (ValueError e) { print(e.message) }
+try { print(none.or_throw("nothing here")) } catch (ValueError e) { print(e.message) }
 try { throw Exception("plain") } catch (ValueError e) { print("no") } catch (Exception e) { print("base", e) }
 int lim(int i) throws { if i > 2 { throw ValueError("lim {i}") } return 5 }
 try {

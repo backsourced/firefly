@@ -1,0 +1,4 @@
+// expect: nothing calls `main`
+void main() {
+    print("hello");
+}

@@ -12,7 +12,7 @@ print(Regex(r",\s*").split("a, b,c,   d"))
 if let Some(n) = Regex(r"(?P<key>\w+)=(?P<val>\w+)").named("x=42") { print("{n["key"]} -> {n["val"]}") }
 print(Regex(r"^[a-z]+$").matches_all("hello"), Regex(r"^[a-z]+$").matches_all("Hello"))
 print(Regex(r"(?i)hello").matches("HeLLo world"))
-match Regex.parse("(unclosed") {
+match attempt(() -> Regex.parse("(unclosed")) {
     Ok(r) => print("parsed?"),
     Err(e) => print("bad pattern: {e.len() > 0}")
 }
@@ -20,9 +20,9 @@ match Regex.parse("(unclosed") {
 // ---- compression
 string text = "hello hello hello hello hello hello hello hello hello hello"
 string gz = gzip(text)
-print(gz.len() < text.len(), gunzip(gz).unwrap() == text)
-print(inflate(deflate(text, 9)).unwrap() == text)
-print(gunzip("not gzip at all").is_err())
+print(gz.len() < text.len(), gunzip(gz) == text)
+print(inflate(deflate(text, 9)) == text)
+print(attempt(() -> gunzip("not gzip at all")).is_err())
 
 // ---- dates and times
 DateTime t = DateTime.of(2026, 12, 24, 18, 30, 5)
@@ -33,22 +33,22 @@ print(t.format("dddd, MMMM D YYYY [at] h:mm A"))
 print(t.plus(Duration.days(8)).format("YYYY-MM-DD"))
 print(DateTime.of(2024, 1, 31).plus_months(1).format("YYYY-MM-DD"))
 print(DateTime.of(2023, 1, 31).plus_months(1).format("YYYY-MM-DD"))
-DateTime p = DateTime.parse("2026-12-24T19:30:05+01:00").unwrap()
+DateTime p = DateTime.parse("2026-12-24T19:30:05+01:00")
 print(p.unix_ms == t.unix_ms, p.format("HH:mm Z"), p.to_utc())
-print(DateTime.parse("2026-02-30x").is_err(), DateTime.parse("hello").is_err())
-print(DateTime.parse("1969-07-20T20:17:40Z").unwrap().unix_seconds())
+print(attempt(() -> DateTime.parse("2026-02-30x")).is_err(), attempt(() -> DateTime.parse("hello")).is_err())
+print(DateTime.parse("1969-07-20T20:17:40Z").unix_seconds())
 print(DateTime.from_unix(0), DateTime.from_unix(-1).format("YYYY-MM-DD HH:mm:ss"))
 print(t.diff(DateTime.of(2026, 12, 24)).total_hours())
 print(Duration.minutes(150), Duration.millis(250), Duration.seconds(-90), Duration.days(2).add(Duration.hours(3)))
 print(DateTime.now().unix_ms > 0)
 
 // ---- CSV
-List<List<string>> rows = csv_parse("name,quote\r\nAda,\"says \"\"hi\"\", ok\"\nBob,\"two\nlines\"\n")
+List<List<string>> rows = parse_csv("name,quote\r\nAda,\"says \"\"hi\"\", ok\"\nBob,\"two\nlines\"\n")
 print(rows.len(), rows[1][1], rows[2][1].contains("\n"))
-List<Map<string, string>> people = csv_records("name,age\nAda,36\nBob,41")
+List<Map<string, string>> people = parse_csv_records("name,age\nAda,36\nBob,41")
 print(people[1]["name"], people[1]["age"])
-print(csv_write([["a", "b,c"], ["d\"e", " f"]]))
-print(csv_parse(csv_write(rows)) == rows)
+print(to_csv([["a", "b,c"], ["d\"e", " f"]]))
+print(parse_csv(to_csv(rows)) == rows)
 
 // ---- arguments
 ArgParser ap = ArgParser("resize", "Resize images")

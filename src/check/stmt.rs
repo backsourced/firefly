@@ -47,7 +47,7 @@ impl Checker {
             StmtKind::Decl { ty, name, init } => {
                 let t = self.resolve_ty(ty)?;
                 let is_global = self.global_names.contains(name) && self.ctx().is_main && self.ctx().scopes.len() == 1;
-                let is_boxed = !is_global && self.boxed_names.contains(name);
+                let is_boxed = !is_global && self.shared_vars.contains(&(name.clone(), s.line, s.col));
                 if is_global && self.globals.contains_key(name) && !self.repl {
                     return err(s.line, s.col, format!("'{name}' is already declared in this scope"));
                 }
@@ -100,6 +100,9 @@ impl Checker {
             StmtKind::Assign { target, op, value } => self.check_assign(target, *op, value, s, out)?,
             StmtKind::Expr(e) => {
                 let te = self.check_expr_w(e, &Want::Discard)?;
+                if te.ty != Ty::Void && matches!(e.kind, ExprKind::Unary(UnOp::Neg, _)) {
+                    return err(e.line, e.col, "nothing is done with this value; to go on with the line before, write the `-` at its end");
+                }
                 out.push(TStmt::Expr(te));
             }
             StmtKind::While { cond, body } => {
@@ -159,6 +162,12 @@ impl Checker {
             StmtKind::Return(e) if self.ctx().throws_inner.is_some() => {
                 let v = self.throws_return(e.as_ref(), s)?;
                 self.emit_return(Some(v), out);
+            }
+            StmtKind::Return(e) if self.ctx().is_generator && !matches!(e, Some(Expr { kind: ExprKind::Bool(false), .. })) => {
+                if let Some(e) = e {
+                    return err(e.line, e.col, "a function with `yield` hands out its values with `yield`; `return` alone ends it");
+                }
+                self.emit_return(Some(mk(TK::Bool(false), Ty::Bool, line)), out);
             }
             StmtKind::Return(e) => {
                 let ret = self.ctx().ret.clone();
@@ -246,6 +255,9 @@ impl Checker {
                         return self.check_assign(&fe, op, value, s, out);
                     }
                     if let Some(m) = self.static_in_scope(name) {
+                        if let Some(c) = self.current_class() {
+                            crate::index::member((target.line, target.col), &c, name);
+                        }
                         let id = Expr { kind: ExprKind::Ident(m), line: target.line, col: target.col };
                         return self.check_assign(&id, op, value, s, out);
                     }
@@ -292,7 +304,7 @@ impl Checker {
                     return err(
                         target.line,
                         target.col,
-                        format!("cannot assign to '{name}' inside a lambda: closures capture variables by value unless the variable is declared as a plain `Type name = ...` statement; this one is a parameter, loop variable or pattern binding (copy it into a local variable first)"),
+                        format!("cannot assign to '{name}' inside a lambda: it is a parameter, loop variable or pattern binding, which closures copy (copy it into a variable of its own first)"),
                     );
                 }
                 // a narrowed `T?` local takes nullable values again (and loses its narrowing)
@@ -329,7 +341,7 @@ impl Checker {
                     Ty::Array(el) => {
                         let el = self.shallow(el);
                         let i = self.check_to(idx, &Ty::Int)?;
-                        let numeric_op = op.map_or(true, |o| matches!(o, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem));
+                        let numeric_op = op.map_or(true, |o| matches!(o, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::AddW | BinOp::SubW | BinOp::MulW | BinOp::Div | BinOp::Rem));
                         if numeric_op && (op.is_none() || el.is_num()) {
                             let val = self.check_to(value, &el)?;
                             out.push(TStmt::SetIndex { arr: b, idx: i, op, val, line });
@@ -361,11 +373,39 @@ impl Checker {
                             Some(_) => self.compound_via_temps(b, key, (**v).clone(), op, value, s, out, 2)?,
                         }
                     }
+                    Ty::Adt(..) if self.find_method(&b.ty, "index_set").is_some() => {
+                        // `m[k] = v` calls the class's own `void index_set(K k, V v)`
+                        let i = self.check_expr(idx, None)?;
+                        let tb = self.new_var(b.ty.clone());
+                        let ti = self.new_var(i.ty.clone());
+                        let (vb, vi) = (mk(TK::Var(tb), b.ty.clone(), line), mk(TK::Var(ti), i.ty.clone(), line));
+                        out.push(TStmt::Let(tb, Some(b)));
+                        out.push(TStmt::Let(ti, Some(i)));
+                        let (decl, vars) = self.find_method(&vb.ty, "index_set").unwrap();
+                        let (targs, ps, ret) = self.decl_sig(decl, vars)?;
+                        if ps.len() != 3 {
+                            return err(target.line, target.col, "`index_set` takes the index and the new value");
+                        }
+                        let me = self.coerce(vb.clone(), &ps[0], line, target.col)?;
+                        let key = self.coerce(vi.clone(), &ps[1], idx.line, idx.col)?;
+                        let val = match op {
+                            None => self.check_to(value, &ps[2])?,
+                            Some(op) => {
+                                let get = if matches!(self.shallow(&vi.ty), Ty::Int) && self.find_method(&vb.ty, "index_int").is_some() { "index_int" } else { "index" };
+                                let cur = self.operator_method(get, vb, Some(vi), target.line, target.col)?;
+                                let rhs = self.check_expr(value, None)?;
+                                let r = self.bin_typed(op, cur, rhs, value.line, value.col)?;
+                                self.coerce(r, &ps[2], value.line, value.col)?
+                            }
+                        };
+                        out.push(TStmt::Expr(mk(TK::Call(FnRef::Pending(decl, targs), vec![me, key, val]), ret, line)));
+                    }
                     Ty::Str => return err(target.line, target.col, "strings are immutable; build a new string instead"),
                     t => return err(target.line, target.col, format!("cannot index-assign a value of type {}", self.show(t))),
                 }
             }
             ExprKind::Field(obj, name) => {
+                self.note_static(obj, name, target);
                 if let ExprKind::TypeName(te) = &obj.kind {
                     let Some((g, _)) = self.static_via_type(te, name, target.line, target.col)? else {
                         return err(target.line, target.col, format!("no static field '{name}' here"));
@@ -395,6 +435,9 @@ impl Checker {
                 }
                 if !is_struct {
                     return err(target.line, target.col, format!("type '{}' has no assignable field '{name}'", self.show(&ot)));
+                }
+                if let Ty::Adt(n, _) = &ot {
+                    crate::index::member((target.line, target.col), n, name);
                 }
                 let AdtInfo::Struct { fields, .. } = self.adt_info(&ot)? else { unreachable!() };
                 let Some(i) = fields.iter().position(|f| &f.0 == name) else {
@@ -491,6 +534,43 @@ impl Checker {
         let line = s.line;
         let it = self.check_expr(iter, None)?;
         let t = self.shallow(&it.ty);
+        // an iterator hands out one value at a time
+        let own = matches!(&t, Ty::Adt(..));
+        if own && self.find_method(&t, "has_next").is_some() && self.find_method(&t, "next").is_some() {
+            return self.foreach_next(vars, it, body, s, out);
+        }
+        if own && self.find_method(&t, "iterator").is_some() {
+            self.push_scope();
+            let r = (|| -> Result<TExpr> {
+                let id = self.declare("__src", t.clone(), iter.line, iter.col)?;
+                let mke = |kind| Expr { kind, line: iter.line, col: iter.col };
+                let call = mke(ExprKind::MethodCall { recv: Box::new(mke(ExprKind::Ident("__src".into()))), name: "iterator".into(), args: vec![] });
+                let v = self.check_expr(&call, None)?;
+                let vt = v.ty.clone();
+                Ok(mk(TK::Block(vec![TStmt::Let(id, Some(it))], bx(v)), vt, line))
+            })();
+            self.pop_scope();
+            let it = r?;
+            let t = self.shallow(&it.ty);
+            if self.find_method(&t, "has_next").is_none() || self.find_method(&t, "next").is_none() {
+                return err(iter.line, iter.col, format!("`iterator()` returns {}, which can't be iterated over: it needs the methods `bool has_next()` and `T next()`", self.show(&t)));
+            }
+            return self.foreach_next(vars, it, body, s, out);
+        }
+        // a map of the program's own (e.g. SortedMap): keys, or keys and values
+        if own && self.find_method(&t, "items").is_some() && self.find_method(&t, "keys").is_some() {
+            let name = if vars.len() == 2 { "items" } else { "keys" };
+            let mke = |kind| Expr { kind, line: iter.line, col: iter.col };
+            let call = mke(ExprKind::MethodCall { recv: Box::new(iter.clone()), name: name.into(), args: vec![] });
+            if vars.len() == 1 {
+                return self.check_foreach(vars, &call, body, s, out);
+            }
+            let bind = |n: &String| Pattern { kind: if n == "_" { PatKind::Wild } else { PatKind::Ident(n.clone()) }, line: s.line, col: s.col };
+            let pat = Pattern { kind: PatKind::Tuple(vars.iter().map(bind).collect()), line: s.line, col: s.col };
+            let mut full = vec![Stmt { kind: StmtKind::DeclPat { pat, init: mke(ExprKind::Ident("__entry".into())) }, line: s.line, col: s.col }];
+            full.extend_from_slice(body);
+            return self.check_foreach(&["__entry".into()], &call, &full, s, out);
+        }
         // user types (e.g. Set) are iterable through their `to_list` method
         let (it, t) = if matches!(&t, Ty::Adt(..)) && self.find_method(&t, "to_list").is_some() {
             let call = Expr {
@@ -516,6 +596,13 @@ impl Checker {
                 (3, (**k).clone(), Some((**v).clone()))
             }
             Ty::Var(_) => return err(iter.line, iter.col, "the type of this value is not known yet, so it cannot be iterated"),
+            Ty::Nullable(_) => {
+                let t = t.clone();
+                return self.null_use_err(&t, "cannot iterate", iter.line, iter.col);
+            }
+            t if own => {
+                return err(iter.line, iter.col, format!("cannot iterate over a value of type {}: give it a method `Iterator<T> iterator()`, or `List<T> to_list()`", self.show(t)))
+            }
             t => return err(iter.line, iter.col, format!("cannot iterate over a value of type {}", self.show(t))),
         };
         let src = self.new_var(t.clone());
@@ -580,6 +667,47 @@ impl Checker {
         self.pop_scope();
         out.push(r?);
         Ok(())
+    }
+
+    /// `for x in it` where `it` has `has_next()` and `next()`; `for i, x in it` counts too.
+    fn foreach_next(&mut self, vars: &[String], it: TExpr, body: &[Stmt], s: &Stmt, out: &mut Vec<TStmt>) -> Result<()> {
+        let (line, col) = (s.line, s.col);
+        let mke = |kind| Expr { kind, line, col };
+        self.push_scope();
+        let r = (|| -> Result<()> {
+            let id = self.declare("__it", it.ty.clone(), line, col)?;
+            out.push(TStmt::Let(id, Some(it)));
+            let call = |name: &str| mke(ExprKind::MethodCall { recv: Box::new(mke(ExprKind::Ident("__it".into()))), name: name.into(), args: vec![] });
+            let more = self.check_to(&call("has_next"), &Ty::Bool)?;
+            let next = self.check_expr(&call("next"), None)?;
+            let count = if vars.len() == 2 {
+                let c = self.new_var(Ty::Int);
+                out.push(TStmt::Let(c, Some(mk(TK::Int(-1), Ty::Int, line))));
+                Some(c)
+            } else {
+                None
+            };
+            self.push_scope();
+            let r = (|| -> Result<Vec<TStmt>> {
+                let mut pre = Vec::new();
+                if let Some(c) = count {
+                    let i = self.declare(&vars[0], Ty::Int, line, col)?;
+                    let cv = || mk(TK::Var(c), Ty::Int, line);
+                    pre.push(TStmt::Set(c, mk(TK::Bin(BinOp::Add, bx(cv()), bx(mk(TK::Int(1), Ty::Int, line))), Ty::Int, line)));
+                    pre.push(TStmt::Let(i, Some(cv())));
+                }
+                let v = self.declare(vars.last().unwrap(), next.ty.clone(), line, col)?;
+                pre.push(TStmt::Let(v, Some(next)));
+                let b = self.in_loop(|s| s.check_stmts(body))?;
+                pre.extend(b);
+                Ok(pre)
+            })();
+            self.pop_scope();
+            out.push(TStmt::While(more, r?));
+            Ok(())
+        })();
+        self.pop_scope();
+        r
     }
 
     // --------------------------------------------------------- blocks, if
@@ -775,6 +903,7 @@ impl Checker {
             }
             PatKind::Ident(name) => match self.unit_variant_of(name, ty) {
                 Some((en, vi)) => {
+                    crate::index::member((line, col), &en, name);
                     let aty = self.fresh_adt(&en);
                     if !self.try_unify(&aty, ty) {
                         return mismatch(self, "variant");
@@ -829,8 +958,11 @@ impl Checker {
                         };
                         (path[0].clone(), vi)
                     }
-                    _ => return err(line, col, "variant patterns have the form Variant(..) or Enum::Variant(..)"),
+                    _ => return err(line, col, "write an enum value as `Red` or `Color.Red`"),
                 };
+                if let Some(v) = path.last() {
+                    crate::index::member_after((line, col), &en, v);
+                }
                 let aty = self.fresh_adt(&en);
                 if !self.try_unify(&aty, ty) {
                     return mismatch(self, "variant");

@@ -1,12 +1,15 @@
-// ------------------------------------------------------------------ SQLite
-// Embedded SQLite databases. Values are always passed as parameters (`?` or `?1` in the SQL),
-// never spliced into the text, and convert from plain values automatically:
-//     Db db = Db.open("app.db").unwrap()
-//     db.exec("CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, name TEXT, age INT)")?
-//     db.exec("INSERT INTO users (name, age) VALUES (?, ?)", ["Ada", 36])?
-//     for row in db.query("SELECT * FROM users WHERE age > ?", [30])? { print(row.get_str("name")) }
-// A connection is shared safely between threads, but a transaction belongs to the connection,
-// so give each thread its own `Db` if threads run transactions at the same time.
+// ------------------------------------------------------------------ databases
+// One class for SQLite (built in: a file, or in memory), PostgreSQL and MySQL/MariaDB servers.
+// Values are always passed as parameters (`?` in the SQL), never spliced into the text:
+//     Db db = Db.open("app.db")        // or "postgres://user:password@host/app", "mysql://..."
+//     db.exec("CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, name TEXT, age INT)")
+//     db.exec("INSERT INTO users (name, age) VALUES (?, ?)", ["Ada", 36])
+//     for row in db.query("SELECT * FROM users WHERE age > ?", [30]) { print(row.get_string("name")) }
+//     List<User> users = db.select("SELECT name, age FROM users")
+//     db.transaction(tx -> { tx.exec(...); tx.exec(...) })
+// A `Db` of a server is a pool of connections: any number of threads and light tasks can use it
+// at the same time. Integers, floats, booleans and NULL arrive typed, exact numbers longer than 15
+// digits, times and everything else as text.
 
 class Row {
     Map<string, int> index
@@ -35,9 +38,18 @@ class Row {
         return match v { JBool(b) => if b { 1 } else { 0 }, _ => v.int_or(0) }
     }
     /// Float column (0.0 for NULL).
-    float get_float(string name) { return vals[__col(name)].float_or(0.0) }
+    float get_float(string name) {
+        Json v = vals[__col(name)]
+        return match v { JStr(s) => parse_float(s).unwrap_or(0.0), _ => v.float_or(0.0) }
+    }
+    /// Exact number (0 for NULL), for columns of type NUMERIC and DECIMAL.
+    Decimal get_decimal(string name) throws { return if is_null(name) { Decimal(0) } else { Decimal.from_json(get(name)) } }
+    /// Time column. Without a zone it counts as UTC.
+    DateTime get_time(string name) throws { return DateTime.from_json(get(name)) }
+    /// Date column.
+    Date get_date(string name) throws { return Date.parse(get_string(name).substr(0, 10)) }
     /// Text column ("" for NULL; numbers are formatted).
-    string get_str(string name) {
+    string get_string(string name) {
         Json v = vals[__col(name)]
         return match v { JStr(s) => s, JNull => "", _ => v.to_string() }
     }
@@ -69,7 +81,7 @@ __DbParams __db_params(List<Json> ps) {
     for v in ps {
         match v {
             JNull => { p.kinds.push(0); p.vals.push(0) },
-            JBool(b) => { p.kinds.push(1); p.vals.push(if b { 1 } else { 0 }) },
+            JBool(b) => { p.kinds.push(4); p.vals.push(if b { 1 } else { 0 }) },
             JInt(i) => { p.kinds.push(1); p.vals.push(i) },
             JFloat(f) => { p.kinds.push(2); p.vals.push(__f64_to_bits(f)) },
             JStr(s) => { p.kinds.push(3); p.vals.push(p.strs.len()); p.strs.push(s) },
@@ -109,148 +121,146 @@ List<Row> __db_rows(List<int> tape, List<string> strs) {
     return rows
 }
 
+
+// the runtime's `kind, code, message`
+DbError __db_fail(string raw) {
+    List<string> p = raw.split("\u{1}")
+    return if p.len() == 3 { DbError(p[2], p[0], p[1]) } else { DbError(raw) }
+}
+
 class Db {
     int handle
     string path
-    Db(int handle, string path) {
+    // of a server: `handle` is a pool (above 0) or one connection of it (below 0)
+    bool __server
+    Db(int handle, string path, bool server = false) {
         this.handle = handle
         this.path = path
+        __server = server
     }
-    /// Opens (creating if needed) a database file.
-    static Result<Db, string> open(string path) {
-        int h = __db_open(path)
-        if h < 0 { return Err(__db_error()) }
-        return Ok(Db(h, path))
+    /// Opens a database: the path of an SQLite file (made if it is missing), or the address of a
+    /// server: `postgres://user:password@host:port/database`, `mysql://...`. Of a server up to
+    /// `pool_size` connections are kept. The connection is encrypted if the server offers it;
+    /// `?sslmode=verify-full` insists on it and checks the certificate, `require` only insists,
+    /// `disable` turns it off.
+    static Db open(string path, int pool_size = 10) throws {
+        bool server = path.contains("://") && !path.starts_with("file:")
+        int h = if server { __sql_connect(path, pool_size) } else { __db_open(path) }
+        if h < 0 { throw __db_fail(if server { __sql_error() } else { __db_error() }) }
+        return Db(h, path, server)
     }
-    /// A new private in-memory database.
+    /// A new private in-memory database (SQLite).
     static Db memory() {
         int h = __db_open(":memory:")
-        if h < 0 { panic(__db_error()) }
+        if h < 0 { panic(__db_fail(__db_error()).message) }
         return Db(h, ":memory:")
     }
+    /// "sqlite", "postgres" or "mysql"
+    string kind() { return if !__server { "sqlite" } else if path.starts_with("postgres") { "postgres" } else { "mysql" } }
     /// Runs one statement; returns the number of rows it changed.
-    Result<int, string> exec(string sql, List<Json> params = []) {
+    int exec(string sql, List<Json> params = []) throws {
         __DbParams p = __db_params(params)
-        int n = __db_exec(handle, sql, p.kinds, p.vals, p.strs)
-        if n < 0 { return Err(__db_error()) }
-        return Ok(n)
+        int n = if __server { __sql_exec(handle, sql, p.kinds, p.vals, p.strs) } else { __db_exec(handle, sql, p.kinds, p.vals, p.strs) }
+        if n < 0 { throw __db_fail(if __server { __sql_error() } else { __db_error() }) }
+        return n
     }
     /// Runs several `;`-separated statements without parameters (schema scripts).
-    Result<bool, string> exec_script(string sql) {
-        if !__db_exec_batch(handle, sql) { return Err(__db_error()) }
-        return Ok(true)
+    void exec_script(string sql) throws {
+        if __server {
+            if !__sql_script(handle, sql) { throw __db_fail(__sql_error()) }
+        } else if !__db_exec_batch(handle, sql) { throw __db_fail(__db_error()) }
     }
     /// Runs a query and returns all its rows.
-    Result<List<Row>, string> query(string sql, List<Json> params = []) {
+    List<Row> query(string sql, List<Json> params = []) throws {
         __DbParams p = __db_params(params)
         List<string> strs = List<string>()
-        List<int> tape = __db_query(handle, sql, p.kinds, p.vals, p.strs, strs)
-        if tape.len() == 0 { return Err(__db_error()) }
-        return Ok(__db_rows(tape, strs))
+        List<int> tape = if __server { __sql_query(handle, sql, p.kinds, p.vals, p.strs, strs) } else { __db_query(handle, sql, p.kinds, p.vals, p.strs, strs) }
+        if tape.len() == 0 { throw __db_fail(if __server { __sql_error() } else { __db_error() }) }
+        return __db_rows(tape, strs)
     }
     /// The first row of a query, if any.
-    Result<Option<Row>, string> query_one(string sql, List<Json> params = []) {
-        List<Row> rows = query(sql, params)?
-        if rows.len() == 0 { return Ok(None) }
-        return Ok(Some(rows[0]))
+    Option<Row> query_one(string sql, List<Json> params = []) throws {
+        List<Row> rows = query(sql, params)
+        if rows.len() == 0 { return None }
+        return Some(rows[0])
     }
-    /// Rowid of the last row this thread inserted through this connection.
-    int last_insert_id() { return __db_last_insert_id(handle) }
-    /// Rows changed by this thread's last statement on this connection.
-    int changes() { return __db_changes(handle) }
-    bool in_transaction() { return __db_in_transaction(handle) }
-    Result<int, string> begin() { return exec("BEGIN") }
-    Result<int, string> commit() { return exec("COMMIT") }
-    Result<int, string> rollback() { return exec("ROLLBACK") }
-    /// Runs `f` inside a transaction: committed if it returns Ok, rolled back on Err or panic.
-    Result<bool, string> transaction(fn() -> Result<bool, string> f) {
-        begin()?
-        List<Result<bool, string>> slot = List<Result<bool, string>>()
-        bool panicked = __catch(() -> { slot.push(f()) })
-        if panicked {
-            rollback()
-            return Err("panic in transaction: " + __panic_message())
+    /// Runs a query and makes an object of each row; fields and columns go together by name:
+    /// `List<User> users = db.select("SELECT * FROM users")`.
+    List<T> select<T>(string sql, List<Json> params = []) throws {
+        List<T> out = List<T>()
+        for r in query(sql, params) { T x = from_json(r.to_json()); out.push(x) }
+        return out
+    }
+    /// The first row as an object, or null: `User? u = db.select_one("SELECT ...", [id])`.
+    T? select_one<T>(string sql, List<Json> params = []) throws {
+        List<T> all = select(sql, params)
+        if all.len() == 0 { return null }
+        return all[0]
+    }
+    /// The id of the row the last statement of this thread inserted (SQLite and MySQL; with
+    /// PostgreSQL write `INSERT ... RETURNING id` and read it with `query_one`).
+    int last_insert_id() {
+        if kind() == "postgres" { panic("PostgreSQL does not tell the last id: use `INSERT ... RETURNING id` with query_one") }
+        return if __server { __sql_last_id() } else { __db_last_insert_id(handle) }
+    }
+    /// Rows changed by the last statement of this thread.
+    int changes() { return if __server { __sql_changes() } else { __db_changes(handle) } }
+    bool in_transaction() { return if __server { handle < 0 && __sql_tx_status(handle) != 0 } else { __db_in_transaction(handle) } }
+    void __own() throws {
+        if __server && handle > 0 { throw DbError("a server has many connections: use `db.transaction(tx -> \{ tx.exec(...) \})`, where `tx` is one of them") }
+    }
+    int begin() throws { __own(); return exec("BEGIN") }
+    int commit() throws { __own(); return exec("COMMIT") }
+    int rollback() throws { __own(); return exec("ROLLBACK") }
+    /// Runs `f` inside a transaction: committed when it returns, rolled back when it throws (the
+    /// exception goes on to the caller). `f` gets the database to use inside.
+    void transaction(fn(Db) -> void throws f) throws {
+        Db tx = this
+        bool taken = __server && handle > 0
+        if taken {
+            int c = __sql_acquire(handle)
+            if c == 0 { throw __db_fail(__sql_error()) }
+            tx = Db(c, path, true)
         }
-        Result<bool, string> r = slot[0]
-        if r.is_ok() { commit()? } else { rollback() }
-        return r
-    }
-    void close() { __db_close(handle) }
-}
-
-// ------------------------------------------------------------------ PostgreSQL
-// A pool of connections to a PostgreSQL server, usable from any number of threads (each call
-// borrows a connection). Same `Row` API as SQLite; `?` or `$1` placeholders.
-//     Pg pg = Pg.connect("postgres://app:secret@localhost:5432/app").unwrap()
-//     pg.exec("CREATE TABLE IF NOT EXISTS users (id SERIAL PRIMARY KEY, name TEXT, admin BOOL)")?
-//     Row r = pg.query_one("INSERT INTO users (name, admin) VALUES (?, ?) RETURNING id", ["Ada", true])?.unwrap()
-//     pg.transaction(tx -> { tx.exec("UPDATE ..."); tx.exec("INSERT ..."); return Ok(true) })?
-// Integers, floats, numerics, booleans and NULL arrive typed; everything else as text.
-
-class Pg {
-    int handle
-    Pg(int handle) { this.handle = handle }
-    /// Connects (one connection at once, to check the URL and credentials) and keeps up to
-    /// `pool_size` connections. URL: postgres://user:password@host:port/database
-    static Result<Pg, string> connect(string url, int pool_size = 10) {
-        int h = __pg_connect(url, pool_size)
-        if h < 0 { return Err(__pg_error()) }
-        return Ok(Pg(h))
-    }
-    /// Runs one statement; returns the number of rows it changed.
-    Result<int, string> exec(string sql, List<Json> params = []) {
-        __DbParams p = __db_params(params)
-        int n = __pg_exec(handle, sql, p.kinds, p.vals, p.strs)
-        if n < 0 { return Err(__pg_error()) }
-        return Ok(n)
-    }
-    /// Runs several `;`-separated statements without parameters (schema scripts).
-    Result<bool, string> exec_script(string sql) {
-        if !__pg_script(handle, sql) { return Err(__pg_error()) }
-        return Ok(true)
-    }
-    Result<List<Row>, string> query(string sql, List<Json> params = []) {
-        __DbParams p = __db_params(params)
-        List<string> strs = List<string>()
-        List<int> tape = __pg_query(handle, sql, p.kinds, p.vals, p.strs, strs)
-        if tape.len() == 0 { return Err(__pg_error()) }
-        return Ok(__db_rows(tape, strs))
-    }
-    Result<Option<Row>, string> query_one(string sql, List<Json> params = []) {
-        List<Row> rows = query(sql, params)?
-        if rows.len() == 0 { return Ok(None) }
-        return Ok(Some(rows[0]))
-    }
-    /// Rows changed by this thread's last statement.
-    int changes() { return __pg_changes() }
-    /// Runs `f` on one connection inside a transaction: committed if it returns Ok, rolled back
-    /// on Err or panic. Use the `tx` argument (not this pool) inside.
-    Result<bool, string> transaction(fn(Pg) -> Result<bool, string> f) {
-        int c = __pg_acquire(handle)
-        if c == 0 { return Err(__pg_error()) }
-        Pg tx = Pg(c)
-        Result<int, string> b = tx.exec("BEGIN")
-        if b.is_err() {
-            __pg_release(c)
-            return Err(__pg_error())
-        }
-        List<Result<bool, string>> slot = List<Result<bool, string>>()
-        bool panicked = __catch(() -> { slot.push(f(tx)) })
-        Result<bool, string> r = if panicked { Err("panic in transaction: " + __panic_message()) } else { slot[0] }
-        if r.is_ok() {
-            Result<int, string> cm = tx.exec("COMMIT")
-            if cm.is_err() {
-                __pg_release(c)
-                return Err(__pg_error())
+        try {
+            tx.begin()
+            try {
+                f(tx)
+            } catch (Exception e) {
+                try { tx.rollback() } catch (DbError again) { }
+                throw e
             }
-        } else {
-            tx.exec("ROLLBACK")
+            tx.commit()
+        } finally {
+            if taken { __sql_release(tx.handle) }
         }
-        __pg_release(c)
-        return r
     }
-    bool in_transaction() { return handle < 0 && __pg_tx_status(handle) != 0 }
-    /// [open connections, idle connections] of the pool.
-    List<int> pool_stats() { return __pg_stats(handle) }
-    void close() { if handle > 0 { __pg_close(handle) } }
+    /// For SQLite, where the database itself is the one connection.
+    void transaction(fn() -> void throws f) throws {
+        __own()
+        transaction(tx -> { f() })
+    }
+    /// Brings the tables up to date: runs those of `steps` that this database has not seen yet,
+    /// in order, and remembers them. Add new steps at the end; never change old ones. Returns how
+    /// many ran.
+    int migrate(List<string> steps) throws {
+        exec("CREATE TABLE IF NOT EXISTS firefly_migrations (step INTEGER PRIMARY KEY, script TEXT NOT NULL)")
+        List<Row> done = query("SELECT step, script FROM firefly_migrations ORDER BY step")
+        if done.len() > steps.len() { throw DbError("the database has seen {done.len()} steps, but this program knows only {steps.len()}: it is older than the database") }
+        for i, r in done {
+            if r.get_string("script") != steps[i] { throw DbError("step {i + 1} was changed after it ran: add a new step instead") }
+        }
+        for i in done.len()..steps.len() {
+            transaction(tx -> {
+                tx.exec_script(steps[i])
+                tx.exec("INSERT INTO firefly_migrations (step, script) VALUES (?, ?)", [i + 1, steps[i]])
+            })
+        }
+        return steps.len() - done.len()
+    }
+    /// [open connections, idle connections] of a server's pool.
+    List<int> pool_stats() { return if __server && handle > 0 { __sql_stats(handle) } else { [1, 0] } }
+    void close() {
+        if !__server { __db_close(handle) } else if handle > 0 { __sql_close(handle) }
+    }
 }

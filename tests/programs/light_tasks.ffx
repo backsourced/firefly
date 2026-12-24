@@ -1,0 +1,172 @@
+// light tasks and select
+
+// a result
+LightTask<int> t = spawn_light(() -> 6 * 7)
+print(t.join())
+
+// 100,000 waiting at once
+int many = 100000
+WaitGroup ready = WaitGroup()
+ready.add(many)
+Mutex m = Mutex()
+Condition start = Condition()
+bool started = false
+Atomic sum = Atomic(0)
+List<LightTask<bool>> all = List<LightTask<bool>>()
+for i in 0..many {
+    all.push(go_light(() -> {
+        ready.done()
+        m.lock()
+        while !started { start.wait(m) }
+        m.unlock()
+        sum.add(i)
+    }))
+}
+ready.wait()
+print("all waiting")
+m.lock()
+started = true
+m.unlock()
+start.notify_all()
+for x in all { x.join() }
+print(sum.get())
+
+// sleeping ones
+int t0 = now_ms()
+List<LightTask<int>> sleepers = List<LightTask<int>>()
+for i in 0..1000 { sleepers.push(spawn_light(() -> { sleep_ms(50); return i })) }
+int total = 0
+for s in sleepers { total += s.join() }
+print("{total} {now_ms() - t0 < 2000}")
+
+// a ring of channels
+Channel<int> first = Channel<int>()
+Channel<int> from = first
+for i in 0..1000 {
+    Channel<int> source = from
+    Channel<int> next = Channel<int>.bounded(1)
+    go_light(() -> {
+        for x in source { next.send(x + 1) }
+        next.close()
+    })
+    from = next
+}
+Channel<int> last = from
+go_light(() -> {
+    for i in 0..20 { first.send(i * 1000) }
+    first.close()
+})
+int ring = 0
+for x in last { ring += x }
+print(ring)
+
+// deep recursion, exceptions and catches across waits
+int deep(int n) {
+    if n == 0 { sleep_ms(1); return 0 }
+    return deep(n - 1) + 1
+}
+string careful(int i) {
+    try {
+        sleep_ms(1)
+        if i % 2 == 0 { throw Exception("even {i}") }
+        List<int> xs = [1, 2]
+        sleep_ms(1)
+        return "{xs[i]}"
+    } catch (Exception e) {
+        sleep_ms(1)
+        return e.message
+    }
+}
+LightTask<int> d1 = spawn_light(() -> deep(5000))
+LightTask<int> d2 = spawn_light(() -> deep(3000))
+print("{d1.join()} {d2.join()}")
+print(spawn_light(() -> careful(2)).join())
+print(spawn_light(() -> careful(1)).join())
+print(spawn_light(() -> careful(3)).join())
+
+// tasks and threads share locks
+int counter = 0
+Mutex lock = Mutex()
+List<LightTask<bool>> lights = List<LightTask<bool>>()
+List<Thread<bool>> threads = List<Thread<bool>>()
+void count() {
+    for i in 0..500 {
+        lock.lock()
+        counter += 1
+        if i % 100 == 0 { sleep_ms(0) }
+        lock.unlock()
+    }
+}
+for i in 0..20 { lights.push(go_light(count)) }
+for i in 0..4 { threads.push(go(count)) }
+for x in lights { x.join() }
+for x in threads { x.join() }
+print(counter)
+
+// select
+Channel<int> numbers = Channel<int>()
+Channel<string> names = Channel<string>()
+select {
+    int n from numbers => print("number {n}")
+    else => print("nothing yet")
+}
+select {
+    int n from numbers => print("number {n}")
+    after 20 => print("time ran out")
+}
+go_light(() -> {
+    for i in 0..3 {
+        sleep_ms(5)
+        numbers.send(i)
+        sleep_ms(5)
+        names.send("name {i}")
+    }
+    numbers.close()
+    names.close()
+})
+string describe() {
+    select {
+        n from numbers => { return "number {n}" }
+        string s from names => { return s }
+        closed => { return "end" }
+    }
+}
+while true {
+    string s = describe()
+    print(s)
+    if s == "end" { break }
+}
+
+// many senders, several selecting receivers: nothing is lost
+Channel<int> a = Channel<int>.bounded(4)
+Channel<int> b = Channel<int>()
+WaitGroup senders = WaitGroup()
+senders.add(8)
+for i in 0..8 {
+    go_light(() -> {
+        for k in 0..500 { if i % 2 == 0 { a.send(1) } else { b.send(1) } }
+        senders.done()
+    })
+}
+List<LightTask<int>> receivers = List<LightTask<int>>()
+for r in 0..4 {
+    receivers.push(spawn_light(() -> {
+        int got = 0
+        bool more = true
+        while more {
+            select {
+                x from a => { got += x }
+                x from b => { got += x }
+                closed => { more = false }
+            }
+        }
+        return got
+    }))
+}
+senders.wait()
+a.close()
+b.close()
+int got = 0
+for r in receivers { got += r.join() }
+print(got)
+print("{numbers.recv_for(5).is_none()} {Channel<int>().recv_for(5).is_none()}")

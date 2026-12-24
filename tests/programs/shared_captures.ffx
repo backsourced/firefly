@@ -1,0 +1,37 @@
+// closures share a variable that changes after they were made
+int count = 0
+fn() -> int read = () -> count
+count = 5
+print(read())
+fn() -> void bump = () -> { count += 1 }
+bump()
+bump()
+print("{count} {read()}")
+
+// in a loop, the next round sees the change
+string last = "none"
+List<fn() -> string> fs = List<fn() -> string>()
+for i in 0..3 {
+    int own = i * 10
+    last = "round {i}"
+    fs.push(() -> "{own} {last}")
+}
+for f in fs { print(f()) }
+
+// a variable of the same name elsewhere is not affected
+int twice(int x) {
+    int count = x
+    count += x
+    fn(int) -> int add = (int y) -> y + count
+    return add(0)
+}
+print(twice(4))
+fn() -> int counter() {
+    int n = 0
+    return () -> { n += 1; return n }
+}
+fn() -> int c1 = counter()
+fn() -> int c2 = counter()
+c1()
+c1()
+print("{c1()} {c2()}")

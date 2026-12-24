@@ -1,0 +1,13 @@
+data class Entry { int key, string name }
+
+List<int> numbers = []
+List<Entry> entries = []
+int x = 12345
+for i in 0..2000000 {
+    x = (x * 1103515245 + 12345) & 0x7fffffff
+    numbers.push(x)
+}
+for i in 0..500000 { entries.push(Entry(numbers[i], "n")) }
+numbers.sort()
+entries.sort_by((a, b) -> a.key - b.key)
+print(numbers[0], numbers[1000000], entries[0].key, entries[250000].key)

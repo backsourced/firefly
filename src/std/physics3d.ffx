@@ -54,7 +54,7 @@ class Body3D {
     }
     Transform transform() {
         Vec3 s = Vec3(1.0, 1.0, 1.0)
-        if shape == 0 { s = Vec3::splat(radius * 2.0) }
+        if shape == 0 { s = Vec3.splat(radius * 2.0) }
         if shape == 1 { s = half * 2.0 }
         if shape == 2 { s = Vec3(radius * 2.0, half_height * 2.0 + radius * 2.0, radius * 2.0) }
         return Transform(position, rotation, s)
@@ -114,14 +114,14 @@ class Body3D {
     Vec3 seg_a() { return position + rotation.rotate(Vec3(0.0, half_height, 0.0)) }
     Vec3 seg_b() { return position - rotation.rotate(Vec3(0.0, half_height, 0.0)) }
     void update_bounds() {
-        Vec3 e = Vec3::splat(radius)
+        Vec3 e = Vec3.splat(radius)
         if shape == 1 {
             Vec3 ax = rotation.rotate(Vec3(half.x, 0.0, 0.0)).abs()
             Vec3 ay = rotation.rotate(Vec3(0.0, half.y, 0.0)).abs()
             Vec3 az = rotation.rotate(Vec3(0.0, 0.0, half.z)).abs()
             e = ax + ay + az
         } else if shape == 2 {
-            e = rotation.rotate(Vec3(0.0, half_height, 0.0)).abs() + Vec3::splat(radius)
+            e = rotation.rotate(Vec3(0.0, half_height, 0.0)).abs() + Vec3.splat(radius)
         }
         lo = position - e
         hi = position + e

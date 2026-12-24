@@ -1,0 +1,92 @@
+// Damaged and random input for everything that reads text: an exception of the promised kind is fine, anything
+// else (a crash, a hang, another exception) is not. Run by tests/fuzz.sh: data.ffx <seed> <rounds> [name]
+random_seed(args()[0].to_int())
+int rounds = args()[1].to_int()
+
+string damage(string s) {
+    string t = s
+    for k in 0..max(1, random_int(-3, 5)) {
+        int n = t.byte_len()
+        int a = random_int(0, n + 1)
+        int b = min(n, a + random_int(0, 6))
+        t = match random_int(0, 7) {
+            0 => t.byte_slice(0, a) + t.byte_slice(b, n),
+            1 => t.byte_slice(0, b) + t.byte_slice(a, n),
+            2 => t.byte_slice(0, a),
+            3 => t.byte_slice(0, a) + random_bytes(random_int(1, 4)) + t.byte_slice(b, n),
+            4 => t.byte_slice(0, a) + ["\{", "}", "[", "]", "\"", "\\", "<", ">", "&", ":", ",", "-", "0", "9", "e", ".", "\n", " ", "\t", "\r", "#", "'", "%", "\u{0}", "\u{ffff}", "é", "*", "!", "|", "(", ")", "+", "?"][random_int(0, 33)] + t.byte_slice(b, n),
+            5 => t.byte_slice(0, a) + t.byte_slice(a, b).repeat(random_int(2, 40)) + t.byte_slice(b, n),
+            _ => t.byte_slice(a, n) + t.byte_slice(0, a)
+        }
+    }
+    return t
+}
+
+class Reader {
+    string name
+    List<string> samples
+    fn(string) -> void throws read
+    Reader(string name, List<string> samples, fn(string) -> void throws read) {
+        this.name = name
+        this.samples = samples
+        this.read = read
+    }
+}
+data class Item { int id, string name, List<float> values, string? note, Map<string, bool> flags = {} }
+
+void same(string what, string a, string b) throws { if a != b { throw StateError("{what}: {a} became {b}") } }
+
+string json = "\{\"id\": 12, \"name\": \"A\\u00e9\\n\", \"values\": [1, -2.5e3, 0.1], \"note\": null, \"flags\": \{\"x\": true}}"
+string toml = "title = \"x\"\n[a.b]\nn = 1_000\nf = 6.02e23\nd = 1979-05-27T07:32:00Z\nl = [1, [2, 3],]\ns = '''raw\ntext'''\n[[p]]\nk = \{x = 1}\n"
+string yaml = "a: 1\nb:\n  - x\n  - \{y: [1, 2]}\n  - &r \"q\\n\"\nc: |\n  text\n   more\nd: *r\n? k\n: >-\n  fold\n"
+string xml = "<?xml version=\"1.0\"?><!DOCTYPE a><a x=\"1 &lt; 2\"><b><![CDATA[c]]></b><!-- d -->t&#233;<e/></a>"
+List<Reader> readers = [
+    Reader("json", [json, "[" + json + "," + json + "]", "-0.0", "\"\\ud83d\\ude00\"", "[[[[]]]]"], s -> {
+        Json j = parse_json(s)
+        same("json", j.to_string(), parse_json(j.to_string()).to_string())
+        same("json, indented", j.to_string(), parse_json(j.pretty()).to_string())
+    }),
+    Reader("json into a class", [json], s -> { Item i = from_json(s); Item k = from_json(i.to_json()); same("item", str(i), str(k)) }),
+    Reader("toml", [toml], s -> { parse_toml(s).to_string() }),
+    Reader("yaml", [yaml, json, "- - 1\n  - 2\n-\n"], s -> { parse_yaml(s).to_string() }),
+    Reader("xml", [xml], s -> { Xml x = parse_xml(s); same("xml", x.to_string(), parse_xml(x.to_string()).to_string()) }),
+    Reader("csv", ["a,b\n1,\"x \"\"y\"\"\n\"\n\"\n", "a;b"], s -> { var rows = parse_csv(s); if rows.len() > 0 && rows.all(r -> r.len() > 1) { same("csv", str(rows), str(parse_csv(to_csv(rows)))) } }),
+    Reader("gzip", [gzip("hello hello hello " + json), gzip("")], s -> { gunzip(s) }),
+    Reader("regex", [r"(\d+)-(?:a|b)*[^x-z]{2,3}$", r"(?i)\bw+\b", "(a+)+b"], s -> { Regex r = Regex.parse(s); r.find_all("12-abab aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa c") }),
+    Reader("time", ["2026-12-23T17:03:11.250+01:00", "2026-02-29"], s -> { DateTime t = DateTime.parse(s); same("time", str(t.unix_ms), str(DateTime.parse(t.to_string()).unix_ms)) }),
+    Reader("date", ["2026-12-23"], s -> { same("date", Date.parse(s).to_string(), Date.parse(Date.parse(s).to_string()).to_string()) }),
+    Reader("duration", ["1h30m", "2d", "250ms"], s -> { Duration.parse(s) }),
+    Reader("big number", ["-123456789012345678901234567890"], s -> { BigInt b = BigInt.parse(s); same("big", (b * b / (if b == 0 { BigInt.parse("1") } else { b })).to_string(), b.to_string()) }),
+    Reader("decimal", ["-1234.56789", "1e10"], s -> { same("decimal", Decimal.parse(s).to_string(), Decimal.parse(Decimal.parse(s).to_string()).to_string()) }),
+    Reader("numbers", ["-12", "3.25e-7", "9223372036854775807"], s -> { parse_int(s); parse_float(s); s.to_int() }),
+    Reader("addresses", ["a%20b+c=%C3%A9&d", "x=1&x=2"], s -> { url_decode(s); parse_query(s); join_url("https://a.b/c/d?e", s) }),
+    Reader("base64", [base64_encode("hello"), base64url_encode(json)], s -> { base64_decode(s) }),
+    Reader("sealed", [encrypt("x", "0123456789abcdef"), sign_value("x", "0123456789abcdef")], s -> { unsign_value(s, "0123456789abcdef"); decrypt(s, "0123456789abcdef") }),
+    Reader("cookies", ["a=b; Path=/x; Domain=.b.example; Max-Age=5; Expires=Wed, 21 Oct 2099 07:28:00 GMT"], s -> { CookieStore c = CookieStore(); c.set("https://a.b.example/x/y", s); c.header_for("https://a.b.example/x/") }),
+    Reader("text", ["héllo\u{301} <b>&amp;"], s -> { html_escape(s); s.to_upper(); s.reversed(); s.words(); s.chars(); s.trim(); s.lines(); s.char_list() })
+]
+int bad = 0
+for r in readers {
+    if args().len() > 2 && args()[2] != r.name { continue }
+    int ok = 0
+    int slowest = 0
+    for i in 0..rounds {
+        string s = r.samples[random_int(0, r.samples.len())]
+        if i > 0 { s = damage(s) }
+        int t = now_ms()
+        try {
+            r.read(s)
+            ok += 1
+        } catch (ParseError | ValueError | IOError e) {
+            // what is promised
+        } catch e {
+            bad += 1
+            print("{r.name}: {type_name(e)}: {e.message}\n   for {to_json(s)}")
+            if bad > 20 { exit(1) }
+        }
+        slowest = max(slowest, now_ms() - t)
+        if now_ms() - t > 2000 { bad += 1; print("{r.name}: took {now_ms() - t} ms for {to_json(s.slice(0, 300))}") }
+    }
+    print("{r.name:<22} {rounds} inputs, {ok} read, slowest {slowest} ms")
+}
+exit(if bad > 0 { 1 } else { 0 })

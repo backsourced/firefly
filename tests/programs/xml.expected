@@ -1,0 +1,29 @@
+1 Ann 12.50 a "b" < é
+2 B&B none 
+orders 3 2 2 true
+<order id="2"><customer><name>B&amp;B</name></customer>&lt;raw&gt; &amp; more</order>
+true
+<html lang="en &quot;x&quot;"><p>a &lt; b &amp; c</p><p>one <b>two</b> three</p><br/></html>
+<?xml version="1.0" encoding="UTF-8"?>
+<html lang="en &quot;x&quot;">
+  <p>a &lt; b &amp; c</p>
+  <p>one <b>two</b> three</p>
+  <br/>
+</html>
+
+line 1: there is no element
+line 1: expected an element, found text
+line 1: <a> is not closed
+line 1: </b> closes <a>
+line 1: the value of 'b' needs quotes
+line 1: the attribute 'b' is there twice
+line 1: &foo; is not known (only &lt; &gt; &amp; &quot; &apos; and numbers are)
+line 1: a & that is text is written &amp;
+line 1: only one outermost element is allowed
+line 3: </a> closes <b>
+line 1: a value can't hold < (write &lt;)
+line 1: the comment has no closing --
+line 1: &#0; is not a character
+line 1: expected a name, found '1'
+line 1: expected a blank, > or /> in <a
+line 1: </a> closes nothing

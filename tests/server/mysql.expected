@@ -1,0 +1,21 @@
+mysql
+1
+new id 1
+1 2 1
+1 Ada false 9.5 1 it's "quoted"; DROP TABLE x é 🦋
+2 Bob true 0.0 0 
+12345678901234567890.0123456789 1815-12-10 2026-12-23T10:20:30.125Z
+[Person { id: 1, name: "Ada", age: 36, score: 9.5, admin: true }, Person { id: 2, name: "Bob", age: null, score: null, admin: false }]
+true
+9007199254740993 -5 3 1.5 true 2
+{"a":"?","b":"x"}
+same name: unique 1062
+no name: not_null 1048
+no user: foreign_key 1452
+bad sql: sql 1064
+password: login 1045
+inside: true
+Err("changed my mind")
+Ada,Bob,Cy
+true
+parallel total 486080 pool true

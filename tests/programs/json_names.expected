@@ -1,0 +1,12 @@
+Server { host: "a", port: 8080, tags: [], note: null } Server { host: "b", port: 1, tags: ["x"], note: "n" } Server { host: "c", port: 3, tags: [], note: "z" }
+[] Server { host: "e", port: 9, tags: ["t"], note: null } Server { host: "a", port: 8080, tags: ["t"], note: null }
+Server { host: "h", port: 8080, tags: [], note: null }
+$.host: expected a string, found null
+$.port: expected an integer, found string
+{"firstName":"Ann","e-mail":"a@b.c","birthYear":1990}
+Person { first_name: "Ann", mail: "a@b.c", birth_year: 1990, secret: "none" }
+$.e-mail: expected a string, found int
+["in-progress","done",{"tag":"gone","values":[3]}]
+[InProgress, Deleted(4)]
+{"ItemId":7,"HttpUrl":"u","k":2}
+{"ItemId":1,"HttpUrl":"u","k":2}

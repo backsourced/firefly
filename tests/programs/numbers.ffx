@@ -1,0 +1,74 @@
+// BigInt and Decimal.
+BigInt f = BigInt(1)
+for i in 1..=60 { f = f * i }
+print(f)
+print(f / BigInt("8320987112741390144276341183223364380754172606361245952449277696409600000000000000"), f.digits())
+BigInt a = BigInt("123456789012345678901234567890")
+BigInt b = BigInt("-987654321098765432109876543210")
+print(a + b, a - b, a * b)
+print(b / a, b % a, a / b, a % b, -a, b.abs())
+print(a > b, a == BigInt("123_456_789_012_345_678_901_234_567_890"), a < 5, BigInt(7) > 3)
+print(BigInt(2) ** 200, BigInt(-3) ** 5)
+print(BigInt(MIN_INT), BigInt(MIN_INT).to_int() == MIN_INT, BigInt(MAX_INT).to_int() == MAX_INT, (BigInt(MAX_INT) + 1).fits_int())
+print(BigInt(4).mod_pow(BigInt(13), BigInt(497)), BigInt(48).gcd(BigInt(-36)), (BigInt(10) ** 40).sqrt(), BigInt(99).sqrt())
+print(BigInt("0"), BigInt("-0"), BigInt("000123"), BigInt(0).sign(), BigInt(1000000000), BigInt(5).to_float())
+try { BigInt.parse("12x") } catch (ParseError e) { print(e.message) }
+try { print(a / 0) } catch (RuntimeError e) { print(e.message) }
+try { a.to_int() } catch (RuntimeError e) { print(e.message) }
+
+// (q * d + r) gives the number back, for many sizes
+random_seed(3)
+BigInt random(int digits) {
+    string s = "{random_int(1, 10)}"
+    while s.byte_len() < digits { s = s + (if random_float() < 0.2 { "999999999" } else if random_float() < 0.2 { "000000000" } else { "{random_int(0, 1000000)}" }) }
+    return BigInt(s)
+}
+int bad = 0
+for i in 0..3000 {
+    BigInt n = random(random_int(1, 120))
+    BigInt d = random(random_int(1, 70))
+    if random_float() < 0.5 { n = -n }
+    if random_float() < 0.5 { d = -d }
+    var (q, r) = n.div_rem(d)
+    if q * d + r != n || r.abs() >= d.abs() || (r.sign() != 0 && r.sign() != n.sign()) { bad += 1 }
+    if (n + d) - d != n || BigInt("{n}") != n { bad += 1 }
+}
+print(bad)
+// long multiplication and the faster way agree: (x + y)^2 - (x - y)^2 = 4xy
+BigInt x = random(3000)
+BigInt y = random(2500)
+print((x + y) * (x + y) - (x - y) * (x - y) == x * y * 4, (x * y) / x == y, (x * y).digits() > 5400)
+
+print(Decimal("0.1") + Decimal("0.2"), Decimal("0.1") + Decimal("0.2") == Decimal("0.3"))
+Decimal price = Decimal("19.99")
+Decimal tax = (price * Decimal("0.19")).round(2)
+print(price * Decimal("0.19"), tax, price * 3 + tax)
+print(Decimal(10) / 4, Decimal(1) / 3, Decimal(2) / 3, Decimal("1000000") / 7, Decimal(1) / 1000, Decimal(-5) / 2)
+print(Decimal(10).divide(Decimal(3), 2), Decimal(1).divide(Decimal(8), 2), Decimal(1).divide(Decimal(8), 2, HalfEven))
+for how in [HalfUp, HalfEven, Down, Up, Floor, Ceiling] {
+    print(how, ["2.5", "3.5", "-2.5", "2.4", "-2.6"].map(s -> Decimal(s).round(0, how)))
+}
+print(Decimal("1.50"), Decimal("1.50") == Decimal("1.5"), Decimal("1.500").trimmed(), Decimal("1.5").round(3), Decimal("100").trimmed())
+print(Decimal("1e-7"), Decimal("1.5e3"), Decimal("-.5"), Decimal("+7."), Decimal("0.000"), Decimal.from_float(0.1))
+print(Decimal("7.5") % Decimal("2"), Decimal("-7.5") % 2, -Decimal("0.00"), Decimal("-0.05").abs(), Decimal("1.1") ** 3, Decimal(2) ** -2)
+print(Decimal("99999999999999999999.99") + Decimal("0.01"), Decimal("9223372036854775807") + 1, Decimal("4000000000.5") * Decimal("4000000000.5"))
+print(Decimal("1.005").floor(), Decimal("1.005").ceil(), Decimal("-1.5").to_int(), Decimal("3.25").to_float(), Decimal("12.5") > 12)
+print(Decimal("1234567.891").format(2), Decimal("-1234.5").format(0), Decimal("999.999").format(2, ".", ","), Decimal("0").format(2), Decimal("-0.001").format(2))
+print([Decimal("1.10"), Decimal("2.20")].sum(), [Decimal("2"), Decimal("1.5")].sorted())
+for s in ["", ".", "1.2.3", "1,5", "abc", "1e", "--1", "1.-5"] {
+    try { print(Decimal.parse(s)) } catch (ParseError e) { print(e.message) }
+}
+Map<Decimal, string> m = {}
+m[Decimal("1.50")] = "x"
+print(m[Decimal("1.5")])
+
+// as JSON: text, so that nothing is lost; numbers can be read too
+data class Item { string name, Decimal price, BigInt id }
+Json j = Item("tea", Decimal("2.50"), a).to_json()
+print(j)
+Item back = from_json(j)
+print(back.price + 1, back.id == a, back)
+back = from_json("\{\"name\": \"x\", \"price\": 1.25, \"id\": 7}")
+print(back)
+try { back = from_json("\{\"name\": \"x\", \"price\": \"a\", \"id\": 7}") } catch (ParseError e) { print(e.message) }
+print(Decimal.from_json("\"3.5\""))

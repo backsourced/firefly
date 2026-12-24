@@ -19,7 +19,15 @@
 
 use crate::ast::*;
 use crate::error::FireflyError;
+use crate::index::{self, Pos};
 use std::collections::{HashMap, HashSet};
+
+/// The variables of one block and where each is declared ((0, 0): a member of the class).
+type Scope = HashMap<String, Pos>;
+
+fn members_scope(ms: &HashSet<String>) -> Scope {
+    ms.iter().map(|m| (m.clone(), (0, 0))).collect()
+}
 
 /// One loaded source file.
 pub struct ModFile {
@@ -92,7 +100,6 @@ fn top_names(items: &Items) -> Vec<(String, bool)> {
     v.extend(items.classes.iter().map(|x| (x.name.clone(), false)));
     v.extend(items.interfaces.iter().map(|x| (x.name.clone(), false)));
     v.extend(items.enums.iter().map(|x| (x.name.clone(), false)));
-    v.extend(items.traits.iter().map(|x| (x.name.clone(), false)));
     v.extend(items.consts.iter().map(|x| (x.name.clone(), false)));
     v
 }
@@ -153,6 +160,11 @@ pub fn link(prelude: Items, mut mods: Vec<ModFile>, main: &mut Vec<Stmt>) -> Res
                 None => errors.push(FireflyError::new(l, c, format!("module {} has no item named `{n}`", g.names[t]))),
                 Some(d) if d.private && t != mi => errors.push(FireflyError::new(l, c, format!("`{n}` is private to module {}", g.names[t]))),
                 Some(d) => {
+                    index::global((l, c), n, &d.internal);
+                    if let Some(a) = alias {
+                        index::local_after((l, c), a, (l, c));
+                        sc.aliased.insert(a.clone(), (l, c));
+                    }
                     sc.selected.insert(alias.clone().unwrap_or_else(|| n.to_string()), d.internal.clone());
                 }
             };
@@ -226,11 +238,11 @@ pub fn link(prelude: Items, mut mods: Vec<ModFile>, main: &mut Vec<Stmt>) -> Res
         let mut rw = Rw::new(&g, &scopes[mi]);
         if m.entry {
             // top-level variables of the main file are visible in its functions
-            let mut top = HashSet::new();
+            let mut top = Scope::new();
             for s in main.iter() {
                 match &s.kind {
                     StmtKind::Decl { name, .. } => {
-                        top.insert(name.clone());
+                        top.insert(name.clone(), (s.line, s.col));
                     }
                     StmtKind::DeclPat { pat, .. } => bind_names(pat, &mut top),
                     _ => {}
@@ -243,7 +255,7 @@ pub fn link(prelude: Items, mut mods: Vec<ModFile>, main: &mut Vec<Stmt>) -> Res
         if m.entry {
             // main's own statements see a top-level variable only from its declaration on
             rw.locals.pop();
-            rw.locals.push(HashSet::new());
+            rw.locals.push(Scope::new());
             rw.stmts(main);
         }
         errors.extend(rw.errors);
@@ -251,6 +263,7 @@ pub fn link(prelude: Items, mut mods: Vec<ModFile>, main: &mut Vec<Stmt>) -> Res
         items.imports.clear();
         out.merge(items);
     }
+    index::items(&out);
     if errors.is_empty() {
         Ok(out)
     } else {
@@ -260,10 +273,10 @@ pub fn link(prelude: Items, mut mods: Vec<ModFile>, main: &mut Vec<Stmt>) -> Res
     }
 }
 
-fn bind_names(p: &Pattern, out: &mut HashSet<String>) {
+fn bind_names(p: &Pattern, out: &mut Scope) {
     match &p.kind {
         PatKind::Ident(n) => {
-            out.insert(n.clone());
+            out.insert(n.clone(), (p.line, p.col));
         }
         PatKind::Variant(_, ps) | PatKind::Tuple(ps) | PatKind::Or(ps) => ps.iter().for_each(|x| bind_names(x, out)),
         _ => {}
@@ -275,6 +288,8 @@ struct ModScope {
     me: usize,
     /// `import m.{X as Y}` / `import m.X`: name in this file -> internal name
     selected: HashMap<String, String>,
+    /// the names after `as`, for the editor
+    aliased: HashMap<String, Pos>,
     /// modules imported with `.*` or as a file path
     wild: Vec<usize>,
     /// module aliases (`physics`, `phys`, and the full path `game.physics`) -> module
@@ -284,8 +299,9 @@ struct ModScope {
 struct Rw<'a> {
     g: &'a Globals,
     sc: &'a ModScope,
-    locals: Vec<HashSet<String>>,
-    tparams: Vec<HashSet<String>>,
+    locals: Vec<Scope>,
+    tparams: Vec<Scope>,
+    labels: Vec<(String, Pos)>,
     errors: Vec<FireflyError>,
     reported: HashSet<String>,
     quiet: bool,
@@ -294,7 +310,7 @@ struct Rw<'a> {
 
 impl<'a> Rw<'a> {
     fn new(g: &'a Globals, sc: &'a ModScope) -> Self {
-        Rw { g, sc, locals: Vec::new(), tparams: Vec::new(), errors: Vec::new(), reported: HashSet::new(), quiet: false, new_members: Vec::new() }
+        Rw { g, sc, locals: Vec::new(), tparams: Vec::new(), labels: Vec::new(), errors: Vec::new(), reported: HashSet::new(), quiet: false, new_members: Vec::new() }
     }
 
     fn error(&mut self, line: u32, col: u32, msg: String) {
@@ -304,11 +320,30 @@ impl<'a> Rw<'a> {
     }
 
     fn is_local(&self, n: &str) -> bool {
-        self.locals.iter().any(|s| s.contains(n))
+        self.locals.iter().any(|s| s.contains_key(n))
     }
 
     fn is_tparam(&self, n: &str) -> bool {
-        self.tparams.iter().any(|s| s.contains(n))
+        self.tparams.iter().any(|s| s.contains_key(n))
+    }
+
+    fn note_name(&self, at: Pos, n: &str, internal: &str) {
+        match self.sc.aliased.get(n) {
+            Some(d) if !self.g.defs[self.sc.me].contains_key(n) => index::local(at, *d),
+            _ => index::global(at, n, internal),
+        }
+    }
+
+    /// Note for the editor what the name `n` at `at` means: `internal` if a module defines it.
+    fn note_ty(&self, at: Pos, n: &str, internal: &Option<String>) {
+        match internal {
+            Some(i) => self.note_name(at, n, i),
+            None => {
+                if let Some(d) = self.tparams.iter().rev().find_map(|s| s.get(n)) {
+                    index::local(at, *d);
+                }
+            }
+        }
     }
 
     /// The internal name of unqualified `n` in this module, if a module defines it.
@@ -362,6 +397,12 @@ impl<'a> Rw<'a> {
         }
     }
 
+    /// `Shape.Circle`, `shapes.Shape.Circle`: a type and a name, not a module and a type.
+    fn enum_value(&self, n: &str) -> bool {
+        let Some((p, _)) = n.rsplit_once('.') else { return false };
+        !self.sc.aliases.contains_key(p) && p.rsplit('.').next().unwrap_or("").starts_with(|c: char| c.is_uppercase())
+    }
+
     /// A type name as written (`Body`, `physics.Body`).
     fn resolve_ty_name(&mut self, n: &str, line: u32, col: u32) -> Option<String> {
         if let Some((p, m)) = n.rsplit_once('.') {
@@ -397,7 +438,9 @@ impl<'a> Rw<'a> {
                 for a in args.iter_mut() {
                     self.ty(a);
                 }
-                if let Some(i) = self.resolve_ty_name(&n.clone(), line, col) {
+                let i = self.resolve_ty_name(&n.clone(), line, col);
+                self.note_ty((line, col), n, &i);
+                if let Some(i) = i {
                     *n = i;
                 }
             }
@@ -424,11 +467,15 @@ impl<'a> Rw<'a> {
     }
 
     fn generics(&mut self, gs: &mut [GenericParam], line: u32, col: u32) {
-        let set: HashSet<String> = gs.iter().map(|g| g.name.clone()).collect();
+        let set: Scope = gs.iter().map(|g| (g.name.clone(), (g.line, g.col))).collect();
         self.tparams.push(set);
         for g in gs.iter_mut() {
             for b in g.bounds.iter_mut() {
                 self.bound(b, line, col);
+            }
+            for t in &g.bound_types {
+                // only for the editor: the checker reads the bound's name above
+                self.ty(&mut t.clone());
             }
         }
     }
@@ -461,6 +508,9 @@ impl<'a> Rw<'a> {
             for (_, t) in s.fields.iter_mut() {
                 self.ty(t);
             }
+            for e in s.notes.iter_mut().filter_map(|n| n.default.as_mut()) {
+                self.expr(e);
+            }
             for t in s.interfaces.iter_mut() {
                 self.ty(t);
             }
@@ -474,6 +524,9 @@ impl<'a> Rw<'a> {
                     self.ty(t);
                 }
             }
+            for t in e.interfaces.iter_mut() {
+                self.ty(t);
+            }
             self.tparams.pop();
         }
         for c in it.classes.iter_mut() {
@@ -486,7 +539,7 @@ impl<'a> Rw<'a> {
             for i in c.interfaces.iter_mut() {
                 self.ty(i);
             }
-            self.locals.push(members.clone());
+            self.locals.push(members_scope(&members));
             for f in c.fields.iter_mut() {
                 self.ty(&mut f.ty);
                 if let Some(e) = &mut f.init {
@@ -511,22 +564,9 @@ impl<'a> Rw<'a> {
             }
             self.tparams.pop();
         }
-        for t in it.traits.iter_mut() {
-            self.rename(&mut t.name);
-            let members: HashSet<String> = t.methods.iter().map(|m| m.name.clone()).collect();
-            for m in t.methods.iter_mut() {
-                self.func(m, Some(&members));
-            }
-        }
         for im in it.impls.iter_mut() {
             self.generics(&mut im.generics, im.line, im.col);
             self.ty(&mut im.self_ty);
-            if let Some((tn, l, c)) = &mut im.trait_name {
-                let (l, c) = (*l, *c);
-                if let Some(i) = self.resolve_ty_name(&tn.clone(), l, c) {
-                    *tn = i;
-                }
-            }
             let members = match &im.self_ty.kind {
                 TyKind::Named(n, _) => self.g.members_of(n),
                 _ => HashSet::new(),
@@ -548,9 +588,9 @@ impl<'a> Rw<'a> {
     fn func(&mut self, f: &mut FnItem, members: Option<&HashSet<String>>) {
         self.generics(&mut f.generics, f.line, f.col);
         if let Some(ms) = members {
-            self.locals.push(ms.clone());
+            self.locals.push(members_scope(ms));
         }
-        let mut ps = HashSet::new();
+        let mut ps = Scope::new();
         for p in f.params.iter_mut() {
             if let Some(t) = &mut p.ty {
                 self.ty(t);
@@ -558,7 +598,8 @@ impl<'a> Rw<'a> {
             if let Some(d) = &mut p.default {
                 self.expr(d);
             }
-            ps.insert(p.name.clone());
+            ps.insert(p.name.clone(), (p.line, p.col));
+            index::local_after((p.line, p.col), &p.name, (p.line, p.col));
         }
         self.ty(&mut f.ret);
         self.locals.push(ps);
@@ -573,14 +614,15 @@ impl<'a> Rw<'a> {
     }
 
     fn block(&mut self, ss: &mut Vec<Stmt>) {
-        self.locals.push(HashSet::new());
+        self.locals.push(Scope::new());
         self.stmts(ss);
         self.locals.pop();
     }
 
-    fn declare(&mut self, n: &str) {
+    fn declare(&mut self, n: &str, at: Pos) {
+        index::local_after(at, n, at);
         if let Some(s) = self.locals.last_mut() {
-            s.insert(n.to_string());
+            s.insert(n.to_string(), at);
         }
     }
 
@@ -591,6 +633,7 @@ impl<'a> Rw<'a> {
     }
 
     fn stmt(&mut self, s: &mut Stmt) {
+        let at = (s.line, s.col);
         match &mut s.kind {
             StmtKind::Decl { ty, name, init } => {
                 self.ty(ty);
@@ -598,14 +641,14 @@ impl<'a> Rw<'a> {
                     self.expr(e);
                 }
                 let n = name.clone();
-                self.declare(&n);
+                self.declare(&n, at);
             }
             StmtKind::DeclPat { pat, init } => {
                 self.expr(init);
-                let mut b = HashSet::new();
+                let mut b = Scope::new();
                 self.pat(pat, &mut b);
-                for n in b {
-                    self.declare(&n);
+                for (n, at) in b {
+                    self.declare(&n, at);
                 }
             }
             StmtKind::Assign { target, value, .. } => {
@@ -620,17 +663,24 @@ impl<'a> Rw<'a> {
             StmtKind::For { var, start, end, body, .. } => {
                 self.expr(start);
                 self.expr(end);
-                self.locals.push([var.clone()].into_iter().collect());
+                index::local_after(at, var, at);
+                self.locals.push([(var.clone(), at)].into_iter().collect());
                 self.block(body);
                 self.locals.pop();
             }
             StmtKind::ForEach { vars, iter, body } => {
                 self.expr(iter);
-                self.locals.push(vars.iter().cloned().collect());
+                vars.iter().for_each(|v| index::local_after(at, v, at));
+                self.locals.push(vars.iter().map(|v| (v.clone(), at)).collect());
                 self.block(body);
                 self.locals.pop();
             }
-            StmtKind::Labeled(_, inner) => self.stmt(inner),
+            StmtKind::Labeled(name, inner) => {
+                index::local_after(at, name, at);
+                self.labels.push((name.clone(), at));
+                self.stmt(inner);
+                self.labels.pop();
+            }
             StmtKind::Unsafe(b) => self.block(b),
             StmtKind::Try { body, catches, finally } => {
                 self.block(body);
@@ -638,7 +688,9 @@ impl<'a> Rw<'a> {
                     if let Some(t) = &mut c.ty {
                         self.ty(t);
                     }
-                    self.locals.push([c.name.clone()].into_iter().collect());
+                    let at = (c.line, c.col);
+                    index::local_after(at, &c.name, at);
+                    self.locals.push([(c.name.clone(), at)].into_iter().collect());
                     self.block(&mut c.body);
                     self.locals.pop();
                 }
@@ -646,19 +698,33 @@ impl<'a> Rw<'a> {
                     self.block(f);
                 }
             }
-            StmtKind::Return(None) | StmtKind::Break | StmtKind::Continue | StmtKind::BreakTo(_) | StmtKind::ContinueTo(_) => {}
+            StmtKind::BreakTo(l) | StmtKind::ContinueTo(l) => {
+                if let Some((_, d)) = self.labels.iter().rev().find(|x| x.0 == *l) {
+                    index::local_after(at, l, *d);
+                }
+            }
+            StmtKind::Return(None) | StmtKind::Break | StmtKind::Continue => {}
         }
     }
 
-    fn pat(&mut self, p: &mut Pattern, binds: &mut HashSet<String>) {
+    fn pat(&mut self, p: &mut Pattern, binds: &mut Scope) {
         let (line, col) = (p.line, p.col);
         match &mut p.kind {
             PatKind::Ident(n) => {
-                binds.insert(n.clone());
+                // `(a, 1) | (1, a)`: one variable
+                let first = *binds.entry(n.clone()).or_insert((line, col));
+                index::local((line, col), first);
             }
             PatKind::Variant(path, subs) => {
+                if path.len() > 2 {
+                    // `shapes.Color.Red`
+                    let last = path.pop().unwrap_or_default();
+                    *path = vec![path.join("."), last];
+                }
                 if path.len() >= 2 {
-                    if let Some(i) = self.resolve_ty_name(&path[0].clone(), line, col) {
+                    let i = self.resolve_ty_name(&path[0].clone(), line, col);
+                    self.note_ty((line, col), &path[0], &i);
+                    if let Some(i) = i {
                         path[0] = i;
                     }
                 }
@@ -690,6 +756,9 @@ impl<'a> Rw<'a> {
         };
         if let Some((t, n)) = qualified_member {
             let internal = self.member_of(t, &n, line, col);
+            if let Some(i) = &internal {
+                index::global((line, col), &n, i);
+            }
             let internal = internal.unwrap_or(n);
             let ident = Expr { kind: ExprKind::Ident(internal), line, col };
             let old = std::mem::replace(&mut e.kind, ExprKind::Bool(false));
@@ -704,15 +773,18 @@ impl<'a> Rw<'a> {
         }
         match &mut e.kind {
             ExprKind::Ident(n) => {
-                if !self.is_local(n) {
-                    if let Some(i) = self.resolve(&n.clone(), line, col) {
-                        *n = i;
-                    }
+                if let Some(d) = self.locals.iter().rev().find_map(|s| s.get(n.as_str())) {
+                    index::local((line, col), *d);
+                } else if let Some(i) = self.resolve(&n.clone(), line, col) {
+                    self.note_name((line, col), n, &i);
+                    *n = i;
                 }
             }
             ExprKind::Path(segs) => {
                 if !segs.is_empty() && !self.is_local(&segs[0]) {
-                    if let Some(i) = self.resolve_ty_name(&segs[0].clone(), line, col) {
+                    let i = self.resolve_ty_name(&segs[0].clone(), line, col);
+                    self.note_ty((line, col), &segs[0], &i);
+                    if let Some(i) = i {
                         segs[0] = i;
                     }
                 }
@@ -726,6 +798,14 @@ impl<'a> Rw<'a> {
                 }
             }
             ExprKind::Unary(_, x) | ExprKind::Try(x) | ExprKind::Field(x, _) => self.expr(x),
+            // `shape is Shape.Circle`, for `Shape` of any module (see `check_is`)
+            ExprKind::Is(x, TypeExpr { kind: TyKind::Named(n, args), line, col }) if args.is_empty() && self.enum_value(n) => {
+                self.expr(x);
+                let (p, m) = n.rsplit_once('.').map(|(p, m)| (p.to_string(), m.to_string())).unwrap();
+                let i = self.resolve_ty_name(&p, *line, *col);
+                self.note_ty((*line, *col), &p, &i);
+                *n = format!("{}.{m}", i.unwrap_or(p));
+            }
             ExprKind::Is(x, t) | ExprKind::As(x, t) => {
                 self.expr(x);
                 self.ty(t);
@@ -765,12 +845,13 @@ impl<'a> Rw<'a> {
                 }
             }
             ExprKind::Lambda { params, body } => {
-                let mut ps = HashSet::new();
+                let mut ps = Scope::new();
                 for p in params.iter_mut() {
+                    index::local((p.line, p.col), (p.line, p.col));
                     if let Some(t) = &mut p.ty {
                         self.ty(t);
                     }
-                    ps.insert(p.name.clone());
+                    ps.insert(p.name.clone(), (p.line, p.col));
                 }
                 self.locals.push(ps);
                 match body {
@@ -789,7 +870,7 @@ impl<'a> Rw<'a> {
             ExprKind::Match { scrut, arms } => {
                 self.expr(scrut);
                 for a in arms.iter_mut() {
-                    let mut b = HashSet::new();
+                    let mut b = Scope::new();
                     self.pat(&mut a.pat, &mut b);
                     self.locals.push(b);
                     if let Some(gd) = &mut a.guard {

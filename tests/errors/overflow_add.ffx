@@ -1,0 +1,3 @@
+// expect: integer overflow: 9223372036854775807 + 1 does not fit in int
+int most = int.MAX
+print(most + 1)

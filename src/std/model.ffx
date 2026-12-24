@@ -6,7 +6,7 @@
 // play / loop / cross-fade blending.
 //   Model knight = Model.load("knight.glb")      (or assets.model(...): cached)
 //   knight.play("Walk")                           knight.play("Run", true, 0.3)   (0.3 s blend)
-//   knight.update(dt)                             r.model(knight, Transform::at(pos))
+//   knight.update(dt)                             r.model(knight, Transform.at(pos))
 //   Model second = knight.instance()              (shares meshes/materials, own pose)
 // Parsing is Firefly code (no runtime parser), so it runs identically in the browser.
 
@@ -313,7 +313,7 @@ class Model {
         if skins.len() == 0 { return }
         int n = nodes.len()
         bool[] done = new bool[n]
-        for r in data.roots { world_of(r, Mat4::identity(), done) }
+        for r in data.roots { world_of(r, Mat4.identity(), done) }
         for sk in skins {
             for j in 0..len(sk.joints) {
                 Mat4 m = world[sk.joints[j]] * sk.inverse_bind[j]
@@ -372,7 +372,7 @@ class Model {
     }
     void update_world() {
         bool[] done = new bool[nodes.len()]
-        for r in data.roots { world_of(r, Mat4::identity(), done) }
+        for r in data.roots { world_of(r, Mat4.identity(), done) }
     }
     // Bounding box of the meshes in their rest pose (model space).
     Vec3 bounds_min() { return data.lo }
@@ -403,7 +403,7 @@ class __Gltf {
         while buffers.len() <= i { buffers.push("") }
         if buffers[i] != "" { return buffers[i] }
         Json b = doc["buffers"][i]
-        string uri = b["uri"].str_or("")
+        string uri = b["uri"].string_or("")
         string data = ""
         if uri.starts_with("data:") {
             int k = uri.find(",")
@@ -418,7 +418,7 @@ class __Gltf {
     float[] floats(int acc) {
         Json a = doc["accessors"][acc]
         int count = a["count"].int_or(0)
-        int comps = __gltf_comps(a["type"].str_or("SCALAR"))
+        int comps = __gltf_comps(a["type"].string_or("SCALAR"))
         int ct = a["componentType"].int_or(5126)
         bool norm = a["normalized"].bool_or(false)
         float[] out = new float[count * comps]
@@ -474,7 +474,7 @@ class __Gltf {
         int si = tj["source"].int_or(0)
         Json img = doc["images"][si]
         Texture? tex = null
-        string uri = img["uri"].str_or("")
+        string uri = img["uri"].string_or("")
         if uri != "" && !uri.starts_with("data:") {
             tex = assets.texture(__path_join(dir, __model_url_decode(uri)))
         } else {
@@ -561,7 +561,7 @@ ModelData __gltf_load(string path) {
             o += 8 + clen
         }
     }
-    g.doc = match json_parse(json_text) {
+    g.doc = match attempt(() -> parse_json(json_text)) {
         Ok(v) => v,
         Err(e) => panic("cannot load model '{path}': {e}")
     }
@@ -580,7 +580,7 @@ ModelData __gltf_load(string path) {
         }
         List<Json> e = mj["emissiveFactor"].items()
         if e.len() == 3 { m.emissive(Color(__to_srgb(e[0].float_or(0.0)), __to_srgb(e[1].float_or(0.0)), __to_srgb(e[2].float_or(0.0)), 1.0)) }
-        if mj["alphaMode"].str_or("OPAQUE") != "BLEND" { m.color(col.with_alpha(1.0)) }
+        if mj["alphaMode"].string_or("OPAQUE") != "BLEND" { m.color(col.with_alpha(1.0)) }
         if mj["doubleSided"].bool_or(false) { m.double_sided(true) }
         if mj["extensions"].has("KHR_materials_unlit") { m.unlit(true) }
         d.materials.push(m)
@@ -658,7 +658,7 @@ ModelData __gltf_load(string path) {
     List<Json> njs = doc["nodes"].items()
     for i in 0..njs.len() {
         Json nj = njs[i]
-        d.node_names.push(nj["name"].str_or("node{i}"))
+        d.node_names.push(nj["name"].string_or("node{i}"))
         d.node_mesh.push(nj["mesh"].int_or(-1))
         d.node_skin.push(nj["skin"].int_or(-1))
         List<int> ch = []
@@ -705,7 +705,7 @@ ModelData __gltf_load(string path) {
     // skins
     for sj in doc["skins"].items() {
         Skin k = Skin()
-        k.name = sj["name"].str_or("")
+        k.name = sj["name"].string_or("")
         List<Json> js = sj["joints"].items()
         k.joints = new int[js.len()]
         for i in 0..js.len() { k.joints[i] = js[i].int_or(0) }
@@ -717,7 +717,7 @@ ModelData __gltf_load(string path) {
                 k.inverse_bind[i] = Mat4(Vec4(m[o], m[o + 1], m[o + 2], m[o + 3]), Vec4(m[o + 4], m[o + 5], m[o + 6], m[o + 7]), Vec4(m[o + 8], m[o + 9], m[o + 10], m[o + 11]), Vec4(m[o + 12], m[o + 13], m[o + 14], m[o + 15]))
             }
         } else {
-            for i in 0..js.len() { k.inverse_bind[i] = Mat4::identity() }
+            for i in 0..js.len() { k.inverse_bind[i] = Mat4.identity() }
         }
         if len(k.joints) > 64 { panic("model '{path}': skin '{k.name}' has {len(k.joints)} joints (at most 64 are supported)") }
         d.skins.push(k)
@@ -726,15 +726,15 @@ ModelData __gltf_load(string path) {
     List<Json> ajs = doc["animations"].items()
     for ai in 0..ajs.len() {
         Json aj = ajs[ai]
-        AnimationClip clip = AnimationClip(aj["name"].str_or("animation{ai}"))
+        AnimationClip clip = AnimationClip(aj["name"].string_or("animation{ai}"))
         List<Json> samplers = aj["samplers"].items()
         for cj in aj["channels"].items() {
             Json tg = cj["target"]
-            string p = tg["path"].str_or("")
+            string p = tg["path"].string_or("")
             int path_k = if p == "translation" { 0 } else if p == "rotation" { 1 } else if p == "scale" { 2 } else { -1 }
             if path_k < 0 || !tg.has("node") { continue }
             Json sm = samplers[cj["sampler"].int_or(0)]
-            string ip = sm["interpolation"].str_or("LINEAR")
+            string ip = sm["interpolation"].string_or("LINEAR")
             int interp = if ip == "STEP" { 1 } else if ip == "CUBICSPLINE" { 2 } else { 0 }
             float[] times = g.floats(sm["input"].int_or(0))
             float[] vals = g.floats(sm["output"].int_or(0))

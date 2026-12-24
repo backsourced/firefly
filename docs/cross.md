@@ -96,16 +96,15 @@ each run twice, the second time with a 4 KiB GC threshold:
 
 | target | built | run | how |
 |---|---|---|---|
-| linux-x64 (static musl) | 40 / 40 eligible | 40, all match | directly |
-| linux-arm64 | 39 / 39 | 39, all match | `qemu-aarch64-static` (user-mode emulation) |
-| windows-x64 | 40 / 40 | 40, all match | Wine 9.0 (64-bit) |
-| macos-x64 | 31 / 31 (tests only) | not run | Mach-O x86_64 header checked; no macOS here |
-| macos-arm64 | 30 / 30 (tests only) | not run | Mach-O arm64 header + code signature checked |
-| windows-arm64 | built by hand only | not run | PE header checked |
+| linux-x64 (static musl) | 75 | 75, all match | directly |
+| linux-arm64 | 74 | 74, all match | `qemu-aarch64-static` (user-mode emulation) |
+| windows-x64 | 74 | 74, all match | Wine |
+| macos-x64 | 66 | not run | only the format was checked |
+| macos-arm64 | 65 | not run | only the format was checked |
+| windows-arm64 | built by hand only | not run | only the format was checked |
 
-(Eligible: 31 of the 39 test programs plus 9 examples; the other 8 use threads, networking,
-SQLite or the GUI and are rejected with the errors above. On arm64 `inline_asm` is rejected
-as well: its assembly is x86-64.)
+Another 28 to 30 programs per target use threads, networking, SQLite or windows and are rejected with the errors
+above, or hold x86-64 assembly.
 
 Typical sizes (stripped): hello world 63 KB (linux-x64), 71 KB (linux-arm64), 108 KB
 (windows-x64), 33/71 KB (macos-x64/arm64); `tests/programs/json` 82–127 KB. A host build with

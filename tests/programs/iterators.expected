@@ -1,0 +1,48 @@
+[10, 12, 14]
+[0, 20, 80, 340, 1440, 6100]
+0 HELLO
+1 BIG
+2 WORLD
+3 END
+["A", "B"]
+3
+5
+8
+3
+2
+1
+[16, 9, 4, 1]
+{"a": 1, "b": 2}
+{1: "x", 2: "y"}
+{1, 2, 3}
+{"name":"Ann","tags":["a",1,true,null],"in":{"x":1.5}}
+{"a": [], "b": [1, 2]}
+in f
+one
+two
+bye
+open a
+open c
+close c
+close a
+1
+open a
+open c
+close c
+close a
+caught oops
+open top
+last line
+183.0
+["dot", "-", "square 2", "again 2", "-", "0 of 2x5", "1 of 2x5", "0 of 9x1", "-", "n", "-"]
+[102, 201, 300]
+[0, 2, 5, 8, 2, 1]
+20 true 5
+false []
+{"a": {"x": 1}, "b": {}} 1
+{"n": 4}
+{"one": 1.0, "half": 0.5}
+42
+[3, 2, 1]
+end of program
+close top

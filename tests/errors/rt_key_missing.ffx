@@ -1,3 +1,3 @@
 // expect: key not found in map
-Map<string, int> m = new Map<string, int>()
+Map<string, int> m = Map<string, int>()
 print(m["nope"])

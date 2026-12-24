@@ -12,7 +12,7 @@ class Metrics extends Store {
         if !live.peek() { return }
         List<float> s = series.peek().copy()
         t += 1
-        float v = 50.0 + 25.0 * sin(float(t) * 0.15 * speed.peek()) + 10.0 * sin(float(t) * 0.53) + rand() * 6.0
+        float v = 50.0 + 25.0 * sin(float(t) * 0.15 * speed.peek()) + 10.0 * sin(float(t) * 0.53) + random_float() * 6.0
         s.push(v)
         if s.len() > 120 { s = s.slice_from(s.len() - 120) }
         series.set(s)

@@ -1,5 +1,5 @@
 //! Type checker: unification-based inference, template-style monomorphization
-//! of generics, impl/trait method lookup, closures, patterns.
+//! of generics, method lookup, closures, patterns.
 //!
 //! Generic functions are checked per instantiation (like C++ templates): the
 //! body is type-checked with the type parameters bound to concrete types, so
@@ -26,6 +26,7 @@ mod reflect;
 mod serde;
 mod expr;
 mod stmt;
+mod hash;
 mod synth;
 mod nulls;
 mod units;
@@ -45,7 +46,6 @@ pub struct FnDecl {
 pub struct ImplDecl {
     pub generics: Vec<GenericParam>,
     pub self_ty: TypeExpr,
-    pub trait_name: Option<String>,
     pub methods: HashMap<String, usize>,
 }
 
@@ -110,6 +110,8 @@ pub struct FnCtx {
     /// variables stored in a shared cell (List<T> of length 1) because a closure assigns them
     pub boxed: HashSet<usize>,
     pub is_main: bool,
+    /// the body of a function with `yield`
+    pub is_generator: bool,
     /// depth of enclosing `unsafe` blocks
     pub unsafe_depth: u32,
     /// in a function marked `throws`: its declared result type (`void` is `bool`)
@@ -140,6 +142,7 @@ impl FnCtx {
             ret_seen: false,
             boxed: HashSet::new(),
             is_main: false,
+            is_generator: false,
             unsafe_depth: 0,
             throws_inner: None,
             throws_void: false,
@@ -179,7 +182,6 @@ pub struct Checker {
     pub fns: Vec<FnDecl>,
     pub free_fns: HashMap<String, usize>,
     pub adts: HashMap<String, Rc<AdtDecl>>,
-    pub traits: HashMap<String, TraitItem>,
     pub impls: Vec<ImplDecl>,
     pub consts: HashMap<String, ConstItem>,
     pub units: HashMap<String, (f64, Vec<(String, i32)>)>,
@@ -206,6 +208,9 @@ pub struct Checker {
     /// derived JSON encoders (true) and decoders (false) per type
     pub serde_cache: HashMap<(Ty, bool), usize>,
     pub eq_cache: HashMap<Ty, usize>,
+    pub hash_cache: HashMap<Ty, usize>,
+    /// key type -> its hash and equality functions for maps
+    pub map_key_cache: HashMap<Ty, [usize; 2]>,
     pub wrappers: HashMap<usize, usize>,
     /// class / interface name -> impl block holding its methods
     pub class_impl: HashMap<String, usize>,
@@ -225,7 +230,11 @@ pub struct Checker {
     pub gstatic_globals: HashMap<(String, Vec<Ty>), usize>,
     /// initialisers of per-instantiation statics, run at the start of main
     pub gstatic_inits: Vec<TStmt>,
-    pub boxed_names: HashSet<String>,
+    /// the last throwing lambda had an expression without a value as its body
+    pub lambda_void: bool,
+    pub shared_vars: HashSet<crate::astwalk::DeclKey>,
+    /// The type expected of the call at this address, until its signature is known.
+    pub call_hint: Option<(usize, Ty)>,
     pub globals: HashMap<String, usize>,
     pub global_tys: Vec<Ty>,
     pub st: State,
@@ -233,12 +242,16 @@ pub struct Checker {
     pub fn_overloads: HashMap<String, Vec<usize>>,
     /// method names declared more than once in some class/interface/impl (registered mangled)
     pub method_ovl: HashSet<String>,
+    /// default values and JSON names of fields and variants, by type and name
+    pub notes: HashMap<(String, String), FieldNote>,
     /// overloaded method base name -> mangled names (`name#types`)
     pub method_variants: HashMap<String, Vec<String>>,
     /// inline assembly was used (see asm.rs)
     pub uses_asm: bool,
     /// the `?.` being checked is the left side of `??`, so it may yield a non-reference type
     pub null_scalar_ok: bool,
+    /// what `try from_json(x)` is to become, from where it stands
+    pub json_hint: Option<Ty>,
     /// the `?.m()` being checked is a statement: its result is discarded
     pub null_discard: bool,
     /// generic instantiations whose bounds were checked (see bounds.rs)
@@ -260,7 +273,6 @@ impl Checker {
             fns: Vec::new(),
             free_fns: HashMap::new(),
             adts: HashMap::new(),
-            traits: HashMap::new(),
             impls: Vec::new(),
             consts: HashMap::new(),
             units: HashMap::new(),
@@ -281,6 +293,8 @@ impl Checker {
             repr_cache: HashMap::new(),
             serde_cache: HashMap::new(),
             eq_cache: HashMap::new(),
+            hash_cache: HashMap::new(),
+            map_key_cache: HashMap::new(),
             wrappers: HashMap::new(),
             class_impl: HashMap::new(),
             class_ids: HashMap::new(),
@@ -294,15 +308,19 @@ impl Checker {
             gstatics: HashMap::new(),
             gstatic_globals: HashMap::new(),
             gstatic_inits: Vec::new(),
-            boxed_names: HashSet::new(),
+            lambda_void: false,
+            shared_vars: HashSet::new(),
+            call_hint: None,
             globals: HashMap::new(),
             global_tys: Vec::new(),
             st: State::new(HashMap::new()),
             fn_overloads: HashMap::new(),
             method_ovl: HashSet::new(),
+            notes: HashMap::new(),
             method_variants: HashMap::new(),
             uses_asm: false,
             null_scalar_ok: false,
+            json_hint: None,
             null_discard: false,
             bounds_done: HashSet::new(),
         };
@@ -315,6 +333,11 @@ impl Checker {
             if let Err(e) = ck.check_type_name_free(&s.name, s.line, s.col) {
                 diag::report(e);
                 continue;
+            }
+            for (f, n) in s.fields.iter().zip(s.notes) {
+                if n.default.is_some() || n.json.is_some() {
+                    ck.notes.insert((s.name.clone(), f.0.clone()), n);
+                }
             }
             ck.adts.insert(
                 s.name.clone(),
@@ -330,6 +353,9 @@ impl Checker {
                 for (i, v) in e.variants.iter().enumerate() {
                     ck.global_variants.insert(v.name.clone(), (e.name.clone(), i));
                 }
+            }
+            for v in e.variants.iter().filter(|v| v.json.is_some()) {
+                ck.notes.insert((e.name.clone(), v.name.clone()), FieldNote { default: None, json: v.json.clone() });
             }
             ck.adts.insert(
                 e.name.clone(),
@@ -349,13 +375,6 @@ impl Checker {
             if v.len() == 1 && !ck.global_variants.contains_key(&name) {
                 ck.global_variants.insert(name, v[0].clone());
             }
-        }
-        for t in items.traits {
-            if ck.traits.contains_key(&t.name) {
-                diag::report(FireflyError::new(t.line, t.col, format!("trait '{}' is defined twice", t.name)));
-                continue;
-            }
-            ck.traits.insert(t.name.clone(), t);
         }
         for i in items.interfaces {
             if let Err(e) = ck.add_interface(i) {
@@ -444,7 +463,7 @@ impl Checker {
         let self_args: Vec<TypeExpr> = i.generics.iter().map(|g| Self::named_te(&g.name, vec![], i.line, i.col)).collect();
         let self_ty = Self::named_te(&i.name, self_args, i.line, i.col);
         self.class_impl.insert(i.name.clone(), self.impls.len());
-        self.add_impl(ImplItem { generics: i.generics, self_ty, trait_name: None, methods: i.methods, line: i.line, col: i.col })
+        self.add_impl(ImplItem { generics: i.generics, self_ty, methods: i.methods, line: i.line, col: i.col })
     }
 
     fn add_class(&mut self, c: ClassItem) -> Result<()> {
@@ -501,6 +520,9 @@ impl Checker {
             ctor.body = Some(stmts);
             built_ctors.push(ctor);
         }
+        for f in c.fields.iter().filter(|f| !f.is_static && (f.init.is_some() || f.json.is_some())) {
+            self.notes.insert((c.name.clone(), f.name.clone()), FieldNote { default: f.init.clone(), json: f.json.clone() });
+        }
         let generic_free = c.generics.is_empty();
         let self_args: Vec<TypeExpr> = c.generics.iter().map(|g| Self::named_te(&g.name, vec![], line, col)).collect();
         let self_ty = Self::named_te(&c.name, self_args, line, col);
@@ -524,7 +546,7 @@ impl Checker {
             }),
         );
         self.class_impl.insert(c.name.clone(), self.impls.len());
-        self.add_impl(ImplItem { generics: c.generics, self_ty, trait_name: None, methods, line, col })
+        self.add_impl(ImplItem { generics: c.generics, self_ty, methods, line, col })
     }
 
     fn check_type_name_free(&self, name: &str, line: u32, col: u32) -> Result<()> {
@@ -541,35 +563,8 @@ impl Checker {
         let impl_id = self.impls.len();
         let is_prelude = (im.line >> 20) == 1;
         let mut methods: HashMap<String, usize> = HashMap::new();
-        let mut items: Vec<FnItem> = im.methods.clone();
-
-        if let Some((tn, tl, tc)) = &im.trait_name {
-            let Some(tr) = self.traits.get(tn).cloned() else {
-                return err(*tl, *tc, format!("unknown trait '{tn}'"));
-            };
-            for tm in &tr.methods {
-                let defined = items.iter().any(|m| m.name == tm.name);
-                if !defined {
-                    if tm.body.is_some() {
-                        items.push(tm.clone()); // default method
-                    } else {
-                        return err(
-                            im.line,
-                            im.col,
-                            format!("impl of trait '{tn}' is missing method '{}'", tm.name),
-                        );
-                    }
-                }
-            }
-            for m in &items {
-                if !tr.methods.iter().any(|t| t.name == m.name) {
-                    return err(m.line, m.col, format!("method '{}' is not part of trait '{tn}'", m.name));
-                }
-            }
-        }
-
-        for mut m in items {
-            if im.trait_name.is_none() && self.method_ovl.contains(&m.name) && !m.name.starts_with("__init") {
+                for mut m in im.methods {
+            if self.method_ovl.contains(&m.name) && !m.name.starts_with("__init") {
                 let mangled = format!("{}#{}", m.name, overload::sig_text(&m));
                 let v = self.method_variants.entry(m.name.clone()).or_default();
                 if !v.contains(&mangled) {
@@ -578,7 +573,7 @@ impl Checker {
                 m.name = mangled;
             }
             if methods.contains_key(&m.name) {
-                return err(m.line, m.col, format!("method '{}' is defined twice in this impl", overload::pretty_name(&m.name)));
+                return err(m.line, m.col, format!("method '{}' is defined twice", overload::pretty_name(&m.name)));
             }
             let id = self.fns.len();
             let mut generics = im.generics.clone();
@@ -595,7 +590,6 @@ impl Checker {
         self.impls.push(ImplDecl {
             generics: im.generics,
             self_ty: im.self_ty,
-            trait_name: im.trait_name.map(|t| t.0),
             methods,
         });
         Ok(())
@@ -788,8 +782,8 @@ impl Checker {
                     _ => {
                         if let Some(d) = self.adts.get(name).cloned() {
                             need(d.generics.len(), &targs)?;
-                            if name == "__Throws" && targs[0] == Ty::Void {
-                                targs[0] = Ty::Bool; // `void f() throws` yields bool internally
+                            for t in targs.iter_mut().filter(|t| **t == Ty::Void) {
+                                *t = Ty::Bool; // `void f() throws` and `Thread<void>` hold a bool internally
                             }
                             Ok(Ty::Adt(name.clone(), targs))
                         } else {
@@ -915,19 +909,6 @@ impl Checker {
             }
         }
         self.find_method_inherited(ty, name)
-    }
-
-    pub fn implements(&mut self, ty: &Ty, trait_name: &str) -> bool {
-        for impl_id in 0..self.impls.len() {
-            if self.impls[impl_id].trait_name.as_deref() == Some(trait_name) {
-                let snap = self.st.vars.clone();
-                if self.match_impl(impl_id, ty).is_some() {
-                    self.st.vars = snap;
-                    return true;
-                }
-            }
-        }
-        false
     }
 
     /// Instantiate a declaration's signature with the impl's type arguments and fresh variables
@@ -1312,7 +1293,7 @@ fn check_program_with(mut prog: Program_, prior: Option<&[(String, Ty)]>, rs: Op
         c.methods.extend(synth);
     }
     prog.main.splice(0..0, pre);
-    let (mut gnames, bnames) = crate::astwalk::analyse(&prog.items, &prog.main);
+    let (mut gnames, shared) = crate::astwalk::analyse(&prog.items, &prog.main);
     gnames.extend(statics.values().cloned());
     if prior.is_some() {
         // REPL: every top-level variable persists between inputs
@@ -1333,7 +1314,7 @@ fn check_program_with(mut prog: Program_, prior: Option<&[(String, Ty)]>, rs: Op
     ck.statics = statics;
     ck.gstatics = gstatics;
     ck.global_names = gnames;
-    ck.boxed_names = bnames;
+    ck.shared_vars = shared;
 
     if let Some(rs) = rs.as_deref() {
         // stable class ids and slot numbers across REPL inputs
@@ -1424,13 +1405,24 @@ fn check_program_with(mut prog: Program_, prior: Option<&[(String, Ty)]>, rs: Op
     let funcs: Vec<TFunc> = ck.funcs.into_iter().map(|f| f.expect("every function body is checked")).collect();
     let dbg = diag::debug_info(&funcs);
     let names = std::mem::take(&mut ck.globals);
+    let repl = rs.is_some();
     if let Some(rs) = rs {
         rs.slots = ck.slots.clone();
         rs.class_ids = ck.class_ids.clone();
     }
     let mut prog = crate::hir::Program { funcs, main: main_idx, adts: ck.adt_cache, vtables, n_slots, slot_single, globals, externs: ck.extern_sigs, links: ck.links, uses_asm: ck.uses_asm, dbg, vl: Default::default() };
     prog.vl = crate::vlayout::Layout::new(&prog.adts, &ck.values);
+    crate::generators::lower(&mut prog)?;
+    if let Some(to) = crate::driver::coverage_file() {
+        crate::coverage::instrument(&mut prog, &to);
+    }
+    if !repl {
+        crate::prune::prune(&mut prog);
+        crate::gpromote::constants(&mut prog);
+    }
     crate::faults::outline(&mut prog);
+    crate::specialize::specialize(&mut prog);
+    crate::specialize::join_texts(&mut prog);
     crate::gpromote::promote(&mut prog);
     crate::bce::optimize(&mut prog);
     Ok((prog, names))

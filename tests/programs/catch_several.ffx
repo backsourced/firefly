@@ -1,0 +1,10 @@
+// one catch for several kinds
+void fail(int n) throws {
+    if n == 0 { throw ValueError("value") }
+    if n == 1 { throw KeyError("key") }
+    if n == 2 { throw IOError("io") }
+    throw StateError("state")
+}
+for i in 0..4 {
+    try { fail(i) } catch (ValueError | KeyError e) { print("either:", e.message) } catch (IOError e) { print("io:", e.message) } catch e { print("other:", e.message) } finally { print(i) }
+}

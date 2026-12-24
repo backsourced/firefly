@@ -6,34 +6,22 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// The standard library: every file in `src/std/`, compiled into the binary as one prelude.
-/// (Add new library files to this list.)
-pub const PRELUDE: &str = concat!(
-    include_str!("std/core.ffx"),
-    "\n",
-    // == std files (one line each) ==
-    include_str!("std/autodiff.ffx"),
-    "\n",
-    include_str!("std/exceptions.ffx"), "\n",
-    include_str!("std/ui.ffx"),
-    "\n",
-    include_str!("std/json.ffx"), "\n",
-    include_str!("std/db.ffx"), "\n",
-    include_str!("std/http.ffx"), "\n",
-    include_str!("std/html.ffx"), "\n",
-    include_str!("std/serde.ffx"), "\n",
-    include_str!("std/web.ffx"), "\n",
-    include_str!("std/math3d.ffx"), "\n",
-    include_str!("std/websocket.ffx"), "\n",
-    include_str!("std/auth.ffx"), "\n",
-    include_str!("std/gfx.ffx"), "\n",
-    include_str!("std/game.ffx"), "\n", include_str!("std/assets.ffx"), "\n", include_str!("std/audio.ffx"), "\n",
-    include_str!("std/physics2d.ffx"), "\n", include_str!("std/physics3d.ffx"), "\n", include_str!("std/model.ffx"), "\n",
-    include_str!("std/gc.ffx"), "\n",
-    include_str!("std/regex.ffx"), "\n", include_str!("std/compress.ffx"), "\n", include_str!("std/time.ffx"), "\n",
-    include_str!("std/csv.ffx"), "\n", include_str!("std/cli.ffx"), "\n",
-    include_str!("std/style.ffx"), "\n", include_str!("std/app.ffx"), "\n", include_str!("std/components.ffx"), "\n",
-);
+macro_rules! std_parts {
+    ($($name:literal)*) => {
+        /// The standard library: every file in `src/std/` in one text (file 1 of every program).
+        pub const PRELUDE: &str = concat!($(include_str!(concat!("std/", $name, ".ffx")), "\n"),*);
+        /// The files it is made of: name and text.
+        const PARTS: &[(&str, &str)] = &[$(($name, include_str!(concat!("std/", $name, ".ffx")))),*];
+    };
+}
+// Add new library files to this list. A program loads only the parts whose names it uses (see
+// stdlib.rs); the first two always.
+std_parts! {
+    "core" "exceptions" "autodiff" "ui" "json" "db" "http" "html"
+    "serde" "web" "math3d" "websocket" "auth" "gfx" "game" "assets"
+    "audio" "physics2d" "physics3d" "model" "gc" "regex" "compress" "time"
+    "csv" "cli" "style" "app" "components" "files" "process" "net" "collections" "numbers" "toml" "yaml" "xml" "testing"
+}
 /// The native runtime library, gzip-packed by build.rs. A `static`, not a `const`: rustc copies
 /// a `const` into every place that uses it.
 static RT_LIB: &[u8] = include_bytes!(env!("FIREFLY_RT_LIB"));
@@ -57,13 +45,118 @@ pub fn write_rt_lib(dir: &Path) -> Result<PathBuf, String> {
     }
     first.ok_or_else(|| "this Firefly was built without its runtime library".to_string())
 }
+
+/// The runtime library ready for linking: unpacked once per Firefly into the user's cache
+/// folder. On Linux it is also linked into one object file there without the parts nothing
+/// uses, because the usual linkers need most of a build's time to read the whole library.
+/// Without a cache folder it is unpacked into `tmp`.
+pub fn rt_lib(tmp: &Path, cache: Option<PathBuf>, cc: &str) -> Result<PathBuf, String> {
+    let Some(base) = cache else { return write_rt_lib(tmp) };
+    let me = std::env::current_exe().ok().and_then(|p| std::fs::metadata(p).ok());
+    let key = format!("{cc} {VERSION} {}", me.map(|m| format!("{}:{:?}", m.len(), m.modified().ok())).unwrap_or_default());
+    let name: String = crate::bundle::sha256(key.as_bytes()).iter().take(8).map(|b| format!("{b:02x}")).collect();
+    let dir = base.join(&name);
+    let ready = |dir: &Path| {
+        let name = std::fs::read_to_string(dir.join("ready")).ok()?;
+        Some(dir.join(name)).filter(|p| p.is_file())
+    };
+    if let Some(p) = ready(&dir) {
+        return Ok(p);
+    }
+    let fresh = base.join(format!("{name}.tmp{}", std::process::id()));
+    if std::fs::create_dir_all(&fresh).is_err() {
+        return write_rt_lib(tmp);
+    }
+    let made = write_rt_lib(&fresh).and_then(|lib| {
+        let lib = if cfg!(target_os = "linux") { prelink(&fresh, &lib, cc).unwrap_or(lib) } else { lib };
+        let name = lib.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        std::fs::write(fresh.join("ready"), name).map_err(|e| e.to_string())
+    });
+    if made.is_err() {
+        // for example a full disk
+        let _ = std::fs::remove_dir_all(&fresh);
+        return write_rt_lib(tmp);
+    }
+    if std::fs::rename(&fresh, &dir).is_err() {
+        // another build was faster, or something unfinished is in the way
+        if ready(&dir).is_none() {
+            let _ = std::fs::remove_dir_all(&dir);
+            let _ = std::fs::rename(&fresh, &dir);
+        }
+        let _ = std::fs::remove_dir_all(&fresh);
+    }
+    // libraries of other Firefly versions (or C compilers) that were not used for a week
+    let week = std::time::Duration::from_secs(7 * 24 * 3600);
+    for e in std::fs::read_dir(&base).into_iter().flatten().flatten() {
+        let old = e.metadata().ok().and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok()).is_some_and(|d| d > week);
+        if old && e.path() != dir {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
+    match ready(&dir) {
+        Some(p) => Ok(p),
+        None => write_rt_lib(tmp),
+    }
+}
+
+/// The option that selects mold or lld, on Linux when one is installed.
+pub fn fast_linker() -> Option<&'static str> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    let path = std::env::var_os("PATH")?;
+    let has = |n: &str| std::env::split_paths(&path).any(|d| d.join(n).is_file());
+    [("ld.mold", "-fuse-ld=mold"), ("ld.lld", "-fuse-ld=lld")].into_iter().find(|(n, _)| has(n)).map(|(_, f)| f)
+}
+
+/// Link the library's used parts into one object file. None: this linker can't.
+fn prelink(dir: &Path, lib: &Path, cc: &str) -> Option<PathBuf> {
+    // everything a program can refer to, from the list of symbols at the start of the library
+    let mut f = std::fs::File::open(lib).ok()?;
+    let mut head = [0u8; 72];
+    std::io::Read::read_exact(&mut f, &mut head).ok()?;
+    if &head[..8] != b"!<arch>\n" || !head[8..].starts_with(b"/ ") {
+        return None;
+    }
+    let size: usize = std::str::from_utf8(&head[56..66]).ok()?.trim().parse().ok()?;
+    let count = u32::from_be_bytes(head[68..72].try_into().ok()?) as usize;
+    let mut rest = vec![0u8; size.checked_sub(4)?];
+    std::io::Read::read_exact(&mut f, &mut rest).ok()?;
+    let names = rest.get(count * 4..)?;
+    let mut args = String::new();
+    for n in names.split(|&b| b == 0) {
+        if n == b"main" || n.starts_with(b"__cyg_profile_func_") || n.starts_with(b"firefly_") || n.starts_with(b"ff_") {
+            args.push_str(&format!("-Wl,-u,{}\n", std::str::from_utf8(n).ok()?));
+        }
+    }
+    let list = dir.join("symbols");
+    std::fs::write(&list, args).ok()?;
+    let out = dir.join("firefly_rt.o");
+    let ok = Command::new(cc)
+        .args(["-r", "-nostdlib", "-Wl,--gc-sections", "-Wl,--strip-debug", "-Wl,-e,main"])
+        .arg(format!("@{}", list.display()))
+        .arg(lib)
+        .arg("-o")
+        .arg(&out)
+        .output()
+        .is_ok_and(|o| o.status.success());
+    let _ = std::fs::remove_file(&list);
+    if !ok {
+        let _ = std::fs::remove_file(&out);
+        return None;
+    }
+    let _ = std::fs::remove_file(lib);
+    Some(out)
+}
+
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Where source files come from.
 pub trait Source {
     /// Resolve `import "imp"` written in a file located in directory `dir`.
     /// Returns the file's unique key (also its display name) and its text.
-    fn resolve(&self, dir: &str, imp: &str) -> Option<(String, String)>;
+    /// `from`: the importing file, which is never what it asks for (tests/cart.ffx imports src/cart.ffx).
+    fn resolve(&self, dir: &str, imp: &str, from: &str) -> Option<(String, String)>;
     fn parent(&self, key: &str) -> String;
     /// Source roots (keys of directories) a module's dotted name is taken relative to, after
     /// the entry file's directory: the project's `src/` and root, dependency directories.
@@ -90,14 +183,14 @@ fn with_ext(imp: &str) -> PathBuf {
 }
 
 impl Source for DiskSource {
-    fn resolve(&self, dir: &str, imp: &str) -> Option<(String, String)> {
+    fn resolve(&self, dir: &str, imp: &str, from: &str) -> Option<(String, String)> {
         let rel = with_ext(imp);
         let mut cands = vec![Path::new(dir).join(&rel)];
         for s in &self.search {
             cands.push(s.join(&rel));
         }
         for c in cands {
-            if let Ok(canon) = c.canonicalize() {
+            if let Some(canon) = c.canonicalize().ok().filter(|c| display_path(c) != from) {
                 if let Ok(src) = std::fs::read_to_string(&canon) {
                     return Some((display_path(&canon), src));
                 }
@@ -106,7 +199,7 @@ impl Source for DiskSource {
         // the source directories of the importing file's own project (a test runner or a
         // dependency may be loaded from outside it)
         for s in crate::project::search_dirs(Path::new(dir)) {
-            if let Ok(canon) = s.join(&rel).canonicalize() {
+            if let Some(canon) = s.join(&rel).canonicalize().ok().filter(|c| display_path(c) != from) {
                 if let Ok(src) = std::fs::read_to_string(&canon) {
                     return Some((display_path(&canon), src));
                 }
@@ -174,13 +267,13 @@ pub fn lexical_join(dir: &str, rel: &str) -> String {
 }
 
 impl Source for MemSource {
-    fn resolve(&self, dir: &str, imp: &str) -> Option<(String, String)> {
+    fn resolve(&self, dir: &str, imp: &str, from: &str) -> Option<(String, String)> {
         let rel = with_ext(imp).to_string_lossy().replace('\\', "/");
         let mut cands = vec![lexical_join(dir, &rel)];
         for s in self.search.iter().filter(|s| !s.contains('=')) {
             cands.push(lexical_join(s, &rel));
         }
-        cands.into_iter().find_map(|c| self.files.get(&c).map(|s| (c.clone(), s.clone())))
+        cands.into_iter().filter(|c| c != from).find_map(|c| self.files.get(&c).map(|s| (c.clone(), s.clone())))
     }
     fn parent(&self, key: &str) -> String {
         match key.rfind('/') {
@@ -210,60 +303,169 @@ pub(crate) fn parse_file(src: &str, file: u32, units: &mut HashSet<String>) -> R
     Ok(prog)
 }
 
-/// Parse the prelude, the entry file and (recursively) its imports.
+/// Parse the whole standard library, the entry file and (recursively) its imports.
 pub fn load(entry_key: &str, entry_src: String, fs: &dyn Source) -> Result<Loaded, String> {
-    load_raw(entry_key, entry_src, fs).map_err(|(e, sources)| error::render_all(&sources, e))
+    load_raw(entry_key, entry_src, fs, true).map_err(|(e, sources)| error::render_all(&sources, e))
 }
 
 /// Like `load`, but returns the structured error together with the source table (for tools).
 ///
+/// `whole_std`: with the entire standard library, not only the parts the program seems to use.
 /// Every file is a module (see modules.rs): the entry file and, transitively, the files it
 /// imports are parsed separately and then linked, which resolves names across modules.
-/// The standard library source. `FIREFLY_DEV_STD=<repo>/src/std` reads the files listed in
-/// PRELUDE from disk instead (for working on the standard library without rebuilding).
-fn prelude_text() -> std::borrow::Cow<'static, str> {
-    // FIREFLY_DEV_PRELUDE=file: that whole text is the standard library
-    if let Some(t) = std::env::var("FIREFLY_DEV_PRELUDE").ok().and_then(|p| std::fs::read_to_string(p).ok()) {
-        return std::borrow::Cow::Owned(t);
-    }
-    if let Ok(dir) = std::env::var("FIREFLY_DEV_STD") {
-        let me = include_str!("driver.rs");
-        let start = me.find("pub const PRELUDE").unwrap_or(0);
-        let end = start + me[start..].find(");").unwrap_or(0);
-        let mut out = String::new();
-        for part in me[start..end].split("include_str!(\"std/").skip(1) {
-            let name = &part[..part.find('"').unwrap_or(0)];
-            if let Ok(t) = std::fs::read_to_string(std::path::Path::new(&dir).join(name)) {
-                out.push_str(&t);
-                out.push('\n');
-            }
+/// The parts of the standard library. `FIREFLY_DEV_STD=<repo>/src/std` reads them from disk
+/// instead (for working on the library without rebuilding).
+fn std_parts() -> std::borrow::Cow<'static, [(&'static str, &'static str)]> {
+    let Ok(dir) = std::env::var("FIREFLY_DEV_STD") else { return PARTS.into() };
+    let read = |name: &str| std::fs::read_to_string(Path::new(&dir).join(format!("{name}.ffx"))).ok();
+    PARTS.iter().map(|(n, t)| (*n, read(n).map_or(*t, |t| &*t.leak()))).collect()
+}
+
+/// What becomes of the `test`, `bench`, `before` and `after` blocks of a program.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Blocks {
+    /// they are no part of the program (`run`, `build`)
+    Leave,
+    /// check them too (`check`, the editor)
+    Check,
+    /// the program is the tests of the entry file (`firefly test`)
+    Tests,
+    /// the program is the benchmarks of the entry file (`firefly bench`)
+    Benches,
+}
+
+static BLOCKS: std::sync::Mutex<Blocks> = std::sync::Mutex::new(Blocks::Leave);
+
+pub fn set_blocks(b: Blocks) {
+    *BLOCKS.lock().unwrap() = b;
+}
+
+/// A file whose own statements are not only there for its tests: `firefly test` keeps only its
+/// variables. Files in a `tests` folder run as a whole.
+fn is_program(key: &str) -> bool {
+    !key.replace('\\', "/").split('/').rev().skip(1).any(|d| d == "tests" || d == "benches")
+}
+
+/// The functions that `firefly test` runs, also those written as `void test_name()`.
+fn tests_of(items: &ast::Items) -> Vec<(ast::TestKind, String, String)> {
+    let mut v: Vec<(u32, (ast::TestKind, String, String))> = items.tests.iter().map(|t| (t.func.line, (t.kind, t.name.clone(), t.func.name.clone()))).collect();
+    for f in &items.fns {
+        if f.name.starts_with("test_") && f.params.is_empty() && f.generics.is_empty() && f.body.is_some() {
+            v.push((f.line, (ast::TestKind::Test, f.name.clone(), f.name.clone())));
         }
-        if !out.is_empty() {
-            return std::borrow::Cow::Owned(out);
-        }
     }
-    std::borrow::Cow::Borrowed(PRELUDE)
+    v.sort_by_key(|x| x.0);
+    v.into_iter().map(|x| x.1).collect()
+}
+
+/// The names of the tests and of the benchmarks in a source text.
+pub fn test_names(src: &str) -> Result<(Vec<String>, Vec<String>), Vec<error::FireflyError>> {
+    let prog = parse_file(src, 0, &mut HashSet::new())?;
+    let of = |k| tests_of(&prog.items).into_iter().filter(|t| t.0 == k).map(|t| t.1).collect();
+    Ok((of(ast::TestKind::Test), of(ast::TestKind::Bench)))
+}
+
+/// Does a source text do something by itself, beyond defining things?
+pub fn has_statements(src: &str) -> bool {
+    parse_file(src, 0, &mut HashSet::new()).map_or(true, |p| !p.main.is_empty())
+}
+
+static COVERAGE: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
+/// Programs compiled from now on count which of their lines run, and write that to `to`.
+pub fn set_coverage(to: Option<PathBuf>) {
+    *COVERAGE.lock().unwrap() = to;
+}
+
+pub fn coverage_file() -> Option<PathBuf> {
+    COVERAGE.lock().unwrap().clone()
+}
+
+/// The test blocks become ordinary functions, or are left out.
+pub fn keep_blocks(items: &mut ast::Items, keep: bool) {
+    let blocks = std::mem::take(&mut items.tests);
+    if keep {
+        items.fns.extend(blocks.into_iter().map(|t| t.func));
+    }
+}
+
+/// `void main() { ... }` and nothing that calls it, as other languages have it: the program would do nothing.
+fn unused_main(p: &ast::Program, blocks: Blocks) -> Option<error::FireflyError> {
+    if !p.main.is_empty() || !p.items.tests.is_empty() || matches!(blocks, Blocks::Tests | Blocks::Benches) {
+        return None;
+    }
+    let f = p.items.fns.iter().find(|f| f.name == "main")?;
+    let what = "nothing calls `main`: a program runs the statements of its file from the top, so write them without a function around them, or add `main();` below";
+    Some(error::FireflyError::new(f.line, f.col, what))
+}
+
+/// Turn the entry file into the program that runs its tests or benchmarks.
+fn test_program(program: &mut ast::Program, key: &str, blocks: Blocks) {
+    use ast::{StmtKind, TestKind};
+    let all = tests_of(&program.items);
+    let of = |k: TestKind| all.iter().filter(move |t| t.0 == k);
+    let calls = |k: TestKind| of(k).map(|t| format!("{}()\n", t.2)).collect::<String>();
+    let want = if blocks == Blocks::Tests { TestKind::Test } else { TestKind::Bench };
+    if of(want).next().is_none() {
+        return;
+    }
+    if is_program(key) {
+        program.main.retain(|s| matches!(s.kind, StmtKind::Decl { .. } | StmtKind::DeclPat { .. }));
+    }
+    let arg = if want == TestKind::Bench { "__tests_rounds()" } else { "" };
+    let mut text = String::from("while __tests_next() {\ntry {\n");
+    text.push_str(&calls(TestKind::Before));
+    for (i, t) in of(want).enumerate() {
+        text.push_str(&format!("if __tests_is({i}) {{ {}({arg}) }}\n", t.2));
+    }
+    text.push_str("} catch (Exception __e) { __tests_failed(__e) }\n");
+    if of(TestKind::After).next().is_some() {
+        text.push_str(&format!("try {{\n{}}} catch (Exception __e) {{ __tests_failed(__e) }}\n", calls(TestKind::After)));
+    }
+    text.push_str("__tests_done()\n}\n");
+    let runner = lexer::lex(&text, 1).map_err(|e| vec![e]).and_then(|t| parser::Parser::with_units(t, HashSet::new()).parse_program().map_err(|e| vec![e]));
+    program.main.extend(runner.expect("the test runner parses").main);
 }
 
 pub fn load_raw(
     entry_key: &str,
     entry_src: String,
     fs: &dyn Source,
+    whole_std: bool,
 ) -> Result<Loaded, (Vec<error::FireflyError>, Vec<(String, String)>)> {
     // file ids: 0 = entry, 1 = prelude, 2.. = imports
-    let prelude_src = prelude_text();
-    let mut sources: Vec<(String, String)> = vec![(entry_key.to_string(), entry_src.clone()), ("<prelude>".into(), prelude_src.to_string())];
+    let parts = std_parts();
+    let std_text: String = parts.iter().flat_map(|p| [p.1, "\n"]).collect();
+    let mut sources: Vec<(String, String)> = vec![(entry_key.to_string(), entry_src.clone()), ("<prelude>".into(), std_text)];
     let fail = |sources: &Vec<(String, String)>, e: Vec<error::FireflyError>| (e, sources.clone());
 
     let mut units: HashSet<String> = HashSet::new();
-    let prelude = parse_file(&prelude_src, 1, &mut units).map_err(|e| fail(&sources, e))?;
+    let mut wanted = crate::stdlib::Wanted::new(&parts, whole_std);
+    wanted.used_by(&entry_src);
+    let mut std_items = ast::Items::default();
+    load_std(&parts, &mut wanted, &mut std_items, &mut units).map_err(|e| fail(&sources, e))?;
     crate::macros::set_file_name(entry_key);
     let mut program = parse_file(&entry_src, 0, &mut units).map_err(|e| fail(&sources, e))?;
+    let blocks = *BLOCKS.lock().unwrap();
+    if matches!(blocks, Blocks::Tests | Blocks::Benches) {
+        test_program(&mut program, entry_key, blocks);
+        wanted.used_by("__tests_next");
+        load_std(&parts, &mut wanted, &mut std_items, &mut units).map_err(|e| fail(&sources, e))?;
+    }
+    if let Some(e) = unused_main(&program, blocks) {
+        return Err(fail(&sources, vec![e]));
+    }
+    keep_blocks(&mut program.items, blocks != Blocks::Leave);
     let base = fs.parent(entry_key);
     let packages = fs.packages();
     let roots = module_roots(&base, fs, &packages);
     let mut taken: HashSet<String> = HashSet::new();
-    let entry_name = unique_name(module_name(entry_key, &roots, true), &mut taken);
+    let mut entry_name = module_name(entry_key, &roots, true);
+    if matches!(blocks, Blocks::Tests | Blocks::Benches) {
+        // tests/cart.ffx leaves the name `cart` to the module it tests
+        entry_name.push_str("_test");
+    }
+    let entry_name = unique_name(entry_name, &mut taken);
     resolve_links(&mut program.items, &base, fs);
     let mut pending: Vec<(usize, ast::ImportItem)> = program.items.imports.drain(..).map(|i| (0, i)).collect();
     let mut mods = vec![modules::ModFile { key: entry_key.to_string(), name: entry_name, entry: true, items: std::mem::take(&mut program.items), imports: Vec::new() }];
@@ -273,8 +475,20 @@ pub fn load_raw(
     while next < pending.len() {
         let (from, imp) = pending[next].clone();
         next += 1;
+        // `import std.json`: allowed, but the library is there without it
+        if let Some(part) = imp.path.strip_prefix("std.") {
+            let part = part.split('.').next().unwrap_or(part);
+            let Some(i) = parts.iter().position(|p| p.0 == part) else {
+                let list: Vec<&str> = parts.iter().map(|p| p.0).collect();
+                let what = format!("the standard library has no part '{part}' (it has: {})", list.join(", "));
+                return Err((vec![error::FireflyError::new(imp.line, imp.col, what)], sources.clone()));
+            };
+            wanted.want(i);
+            load_std(&parts, &mut wanted, &mut std_items, &mut units).map_err(|e| fail(&sources, e))?;
+            continue;
+        }
         let dir = fs.parent(&mods[from].key);
-        let Some((key, src, member)) = find_import(fs, &dir, &base, &imp, &packages) else {
+        let Some((key, src, member)) = find_import(fs, (&mods[from].key, &dir), &base, &imp, &packages) else {
             let what = if imp.form == ast::ImportForm::File {
                 format!("cannot find imported file '{}'", imp.path)
             } else {
@@ -292,11 +506,14 @@ pub fn load_raw(
                 let id = sources.len() as u32;
                 sources.push((key.clone(), src.clone()));
                 crate::macros::set_file_name(&key);
+                wanted.used_by(&src);
+                load_std(&parts, &mut wanted, &mut std_items, &mut units).map_err(|e| fail(&sources, e))?;
                 let mut sub = parse_file(&src, id, &mut units).map_err(|e| fail(&sources, e))?;
                 if let Some(s) = sub.main.first() {
-                    let e = error::FireflyError::new(s.line, s.col, "imported files may only contain definitions, not top-level statements");
+                    let e = error::FireflyError::new(s.line, s.col, "an imported file may only contain definitions: make this a `const`, a static field of a class, or part of a function");
                     return Err((vec![e], sources.clone()));
                 }
+                keep_blocks(&mut sub.items, blocks == Blocks::Check);
                 let subdir = fs.parent(&key);
                 resolve_links(&mut sub.items, &subdir, fs);
                 let i = mods.len();
@@ -311,16 +528,28 @@ pub fn load_raw(
         };
         mods[from].imports.push((imp, idx, member));
     }
-    let items = modules::link(prelude.items, mods, &mut program.main).map_err(|e| fail(&sources, e))?;
+    let items = modules::link(std_items, mods, &mut program.main).map_err(|e| fail(&sources, e))?;
     program.items = items;
     Ok(Loaded { program, sources })
 }
 
+/// Parse the parts of the standard library that are wanted and not there yet.
+fn load_std(parts: &[(&str, &str)], wanted: &mut crate::stdlib::Wanted, items: &mut ast::Items, units: &mut HashSet<String>) -> Result<(), Vec<error::FireflyError>> {
+    for (i, first_line) in wanted.take() {
+        let toks = macros::expand(lexer::lex_at(parts[i].1, 1, first_line, 1).map_err(|e| vec![e])?).map_err(|e| vec![e])?;
+        let mut p = parser::Parser::with_units(toks, std::mem::take(units));
+        let prog = p.parse_program().map_err(|e| if p.errors.is_empty() { vec![e] } else { std::mem::take(&mut p.errors) })?;
+        *units = p.unit_names().clone();
+        items.merge(prog.items);
+    }
+    Ok(())
+}
+
 /// Find the file an import names: (key, source, member) where `member` is set when
 /// `import a.b.C` names the item `C` of module `a.b` rather than a module.
-fn find_import(fs: &dyn Source, dir: &str, entry_dir: &str, imp: &ast::ImportItem, packages: &[(String, String)]) -> Option<(String, String, Option<String>)> {
+fn find_import(fs: &dyn Source, (from, dir): (&str, &str), entry_dir: &str, imp: &ast::ImportItem, packages: &[(String, String)]) -> Option<(String, String, Option<String>)> {
     if imp.form == ast::ImportForm::File {
-        return fs.resolve(dir, &imp.path).map(|(k, s)| (k, s, None));
+        return fs.resolve(dir, &imp.path, from).map(|(k, s)| (k, s, None));
     }
     let segs: Vec<&str> = imp.path.split('.').collect();
     let module = |segs: &[&str]| -> Option<(String, String)> {
@@ -333,13 +562,13 @@ fn find_import(fs: &dyn Source, dir: &str, entry_dir: &str, imp: &ast::ImportIte
                 vec![format!("src/{rest}"), rest.clone()]
             };
             for c in cands {
-                if let Some(r) = fs.resolve(pdir, &format!("{}/{c}", pdir.trim_end_matches('/'))) {
+                if let Some(r) = fs.resolve(pdir, &format!("{}/{c}", pdir.trim_end_matches('/')), from) {
                     return Some(r);
                 }
             }
         }
         let rel = segs.join("/");
-        fs.resolve(dir, &rel).or_else(|| fs.resolve(entry_dir, &rel))
+        fs.resolve(dir, &rel, from).or_else(|| fs.resolve(entry_dir, &rel, from))
     };
     if let Some((k, s)) = module(&segs) {
         return Some((k, s, None));
@@ -428,6 +657,7 @@ fn resolve_links(items: &mut ast::Items, dir: &str, fs: &dyn Source) {
     }
 }
 
+/// Check a loaded program.
 pub fn check_loaded(l: Loaded) -> Result<hir::Program, String> {
     let Loaded { program, sources } = l;
     let mut prog = check::check_program_all(program).map_err(|es| error::render_all(&sources, es))?;
@@ -435,17 +665,55 @@ pub fn check_loaded(l: Loaded) -> Result<hir::Program, String> {
     Ok(prog)
 }
 
+/// Load and check a program. It gets the parts of the standard library whose names occur in it;
+/// if that does not work out, everything is done again with the whole library, so that this
+/// saving can never be the reason for an error.
+pub fn compile(entry_key: &str, entry_src: String, fs: &dyn Source) -> Result<hir::Program, String> {
+    if let Ok(Loaded { program, sources }) = load_raw(entry_key, entry_src.clone(), fs, false) {
+        match quietly(|| check::check_program_all(program)) {
+            Ok(Ok(mut prog)) => {
+                prog.dbg.files = sources.iter().map(|(n, _)| n.clone()).collect();
+                return Ok(prog);
+            }
+            Ok(Err(e)) if std::env::var_os("FIREFLY_DEV_PARTS").is_some() => {
+                eprintln!("{entry_key}: checked again with the whole library: {}", e[0].msg);
+            }
+            _ => {}
+        }
+    }
+    check_loaded(load(entry_key, entry_src, fs)?)
+}
+
+/// Run `f`, turning a panic into an error without a word.
+fn quietly<T>(f: impl FnOnce() -> T) -> std::thread::Result<T> {
+    let hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(|_| {}));
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+    std::panic::set_hook(hook);
+    r
+}
+
 /// Compile a file on disk (searching the enclosing project's source/dependency directories).
 pub fn compile_file(path: &Path) -> Result<hir::Program, String> {
-    let l = load_file(path)?;
-    check_loaded(l)
+    crate::packages::ensure(path).map_err(|e| format!("error: {e}"))?;
+    let (key, src, fs) = open_file(path)?;
+    compile(&key, src, &fs)
+}
+
+/// Code given on the command line; it may import the files of this folder or project.
+pub fn compile_line(code: &str) -> Result<hir::Program, String> {
+    compile("command line", code.to_string(), &DiskSource { search: crate::project::search_dirs(&Path::new(".").join("line.ffx")) })
 }
 
 pub fn load_file(path: &Path) -> Result<Loaded, String> {
+    let (key, src, fs) = open_file(path)?;
+    load(&key, src, &fs)
+}
+
+fn open_file(path: &Path) -> Result<(String, String, DiskSource), String> {
     let src = std::fs::read_to_string(path).map_err(|e| format!("cannot read '{}': {e}", path.display()))?;
     let key = display_path(&path.canonicalize().unwrap_or_else(|_| path.to_path_buf()));
-    let fs = DiskSource { search: crate::project::search_dirs(path) };
-    load(&key, src, &fs)
+    Ok((key, src, DiskSource { search: crate::project::search_dirs(path) }))
 }
 
 // ------------------------------------------------------------ native building

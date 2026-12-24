@@ -1,0 +1,599 @@
+// ---------------------------------------------------------------- more about collections
+// Methods for lists and maps beyond the basic ones, and three more collections:
+//   Deque<int> d              both ends in constant time
+//   PriorityQueue<Job> q      always hands out the smallest (or by your own order)
+//   SortedMap<string, int> m  a map in the order of its keys, with ranges
+//   words.group_by(w -> w.len())   sales.sum_by(s -> s.amount)   names.distinct().take(10)
+
+/// A random whole number from `from` up to, but not including, `to`.
+int random_int(int from, int to) {
+    if to <= from { panic("random_int: {from} to {to} is an empty range") }
+    return min(from + int(random_float() * float(to - from)), to - 1)
+}
+
+impl<T> List<T> {
+    /// Puts the values in random order, in place.
+    void shuffle(self) {
+        int i = self.len() - 1
+        while i > 0 {
+            self.swap(i, random_int(0, i + 1))
+            i -= 1
+        }
+    }
+    /// One of the values, at random; None for an empty list.
+    Option<T> random(self) { return if self.len() == 0 { None } else { Some(self[random_int(0, self.len())]) } }
+    /// The values one after the other, for functions that take an `Iterator`.
+    Iterator<T> iterator(self) { return __iter_list(self) }
+    /// This list followed by the values of another one; `a + b` says the same.
+    List<T> concat(self, List<T> other) {
+        List<T> out = self.copy()
+        out.extend(other)
+        return out
+    }
+    /// The first `n` values.
+    List<T> take(self, int n) { return self.slice(0, max(0, min(n, self.len()))) }
+    /// Everything but the first `n` values.
+    List<T> skip(self, int n) { return self.slice(max(0, min(n, self.len())), self.len()) }
+    /// The values without repetitions, in the order in which each comes first.
+    List<T> distinct(self) {
+        Map<T, bool> seen = Map<T, bool>()
+        List<T> out = List<T>()
+        for x in self {
+            if !seen.has(x) {
+                seen.set(x, true)
+                out.push(x)
+            }
+        }
+        return out
+    }
+    /// All results of `f`, which returns a list for each value, in one list.
+    List<U> flat_map<U>(self, fn(T) -> List<U> f) {
+        List<U> out = List<U>()
+        for x in self { out.extend(f(x)) }
+        return out
+    }
+    /// The values by what `key` says about them: `people.group_by(p -> p.city)`.
+    Map<K, List<T>> group_by<K>(self, fn(T) -> K key) {
+        Map<K, List<T>> out = Map<K, List<T>>()
+        for x in self {
+            K k = key(x)
+            if !out.has(k) { out.set(k, List<T>()) }
+            out.get(k).push(x)
+        }
+        return out
+    }
+    /// How many values there are of each kind.
+    Map<K, int> count_by<K>(self, fn(T) -> K key) {
+        Map<K, int> out = Map<K, int>()
+        for x in self {
+            K k = key(x)
+            out.set(k, out.get_or(k, 0) + 1)
+        }
+        return out
+    }
+    /// A map to find a value by its key; the last one wins when keys repeat.
+    Map<K, T> index_by<K>(self, fn(T) -> K key) {
+        Map<K, T> out = Map<K, T>()
+        for x in self { out.set(key(x), x) }
+        return out
+    }
+    /// How many values fit.
+    int count(self, fn(T) -> bool f) {
+        int n = 0
+        for x in self { if f(x) { n += 1 } }
+        return n
+    }
+    /// The position of the first value that fits, or -1.
+    int index_where(self, fn(T) -> bool f) {
+        for i in 0..self.len() { if f(self[i]) { return i } }
+        return -1
+    }
+    /// Those that fit and those that don't.
+    (List<T>, List<T>) partition(self, fn(T) -> bool f) {
+        List<T> yes = List<T>()
+        List<T> no = List<T>()
+        for x in self { if f(x) { yes.push(x) } else { no.push(x) } }
+        return (yes, no)
+    }
+    /// Removes the values that fit, in place; how many they were.
+    int remove_where(self, fn(T) -> bool f) {
+        int w = 0
+        int n = self.len()
+        for i in 0..n {
+            T x = self[i]
+            if !f(x) {
+                self[w] = x
+                w += 1
+            }
+        }
+        for i in w..n { self.pop() }
+        return n - w
+    }
+    /// Lists of `n` values each; the last may be shorter.
+    List<List<T>> chunks(self, int n) {
+        if n < 1 { panic("chunks: the size must be at least 1") }
+        List<List<T>> out = List<List<T>>()
+        int i = 0
+        while i < self.len() {
+            out.push(self.slice(i, min(i + n, self.len())))
+            i += n
+        }
+        return out
+    }
+    /// Sorts by what `key` returns: `files.sort_by_key(f -> f.size)`. Equal ones keep their order.
+    /// Several keys go into brackets: `people.sort_by_key(p -> (p.city, p.name))`.
+    /// `descending: true` puts the largest first.
+    void sort_by_key<K>(self, fn(T) -> K key, bool descending = false) {
+        List<K> keys = self.map(key)
+        List<int> order = range(0, self.len())
+        int before = if descending { 1 } else { -1 }
+        order.sort_by((a, b) -> if keys[a] < keys[b] { before } else if keys[b] < keys[a] { 0 - before } else { 0 })
+        List<T> old = self.copy()
+        for i, at in order { self[i] = old[at] }
+    }
+    /// A sorted copy: see `sort_by_key`.
+    List<T> sorted_by_key<K>(self, fn(T) -> K key, bool descending = false) {
+        List<T> out = self.copy()
+        out.sort_by_key(key, descending)
+        return out
+    }
+    /// Every `n` neighbours: `[1, 2, 3].windows(2)` is `[[1, 2], [2, 3]]`.
+    List<List<T>> windows(self, int n) {
+        List<List<T>> out = List<List<T>>()
+        if n < 1 { return out }
+        for i in 0..self.len() - n + 1 { out.push(self.slice(i, i + n)) }
+        return out
+    }
+    /// The smallest value; None for an empty list.
+    Option<T> min(self) {
+        if self.len() == 0 { return None }
+        T best = self[0]
+        for x in self { if x < best { best = x } }
+        return Some(best)
+    }
+    /// The largest value; None for an empty list.
+    Option<T> max(self) {
+        if self.len() == 0 { return None }
+        T best = self[0]
+        for x in self { if best < x { best = x } }
+        return Some(best)
+    }
+    /// The value with the smallest key; None for an empty list.
+    Option<T> min_by<K>(self, fn(T) -> K key) {
+        if self.len() == 0 { return None }
+        int at = 0
+        K best = key(self[0])
+        for i in 1..self.len() {
+            K k = key(self[i])
+            if k < best {
+                best = k
+                at = i
+            }
+        }
+        return Some(self[at])
+    }
+    /// The value with the largest key; None for an empty list.
+    Option<T> max_by<K>(self, fn(T) -> K key) {
+        if self.len() == 0 { return None }
+        int at = 0
+        K best = key(self[0])
+        for i in 1..self.len() {
+            K k = key(self[i])
+            if best < k {
+                best = k
+                at = i
+            }
+        }
+        return Some(self[at])
+    }
+    /// The sum of a number of each value.
+    N sum_by<N extends Number>(self, fn(T) -> N f) {
+        N s = 0
+        for x in self { s += f(x) }
+        return s
+    }
+    /// Text from each value, with `sep` between: `people.join_by(", ", p -> p.name)`.
+    string join_by(self, string sep, fn(T) -> string f) { return self.map(f).join(sep) }
+}
+
+impl<K, V> Map<K, V> {
+    /// The value of a key; a missing one is first made by `make` and kept.
+    V get_or_put(self, K k, fn() -> V make) {
+        if self.has(k) { return self.get(k) }
+        V v = make()
+        self.set(k, v)
+        return v
+    }
+    /// Sets a key to what `f` makes of its value, or of `start` when there is none.
+    void update(self, K k, V start, fn(V) -> V f) { self.set(k, f(self.get_or(k, start))) }
+    Map<K, U> map_values<U>(self, fn(V) -> U f) {
+        Map<K, U> out = Map<K, U>()
+        for k, v in self { out.set(k, f(v)) }
+        return out
+    }
+    /// The entries that fit.
+    Map<K, V> filter(self, fn(K, V) -> bool f) {
+        Map<K, V> out = Map<K, V>()
+        for k, v in self { if f(k, v) { out.set(k, v) } }
+        return out
+    }
+    /// A new map with the same entries.
+    Map<K, V> copy(self) {
+        Map<K, V> out = Map<K, V>()
+        for k, v in self { out.set(k, v) }
+        return out
+    }
+    /// Adds the entries of another map; its values win.
+    void merge(self, Map<K, V> other) { for k, v in other { self.set(k, v) } }
+}
+
+impl<K> Map<K, int> {
+    /// Counts: adds to the number of a key; one that is not there yet counts from 0.
+    ///     for w in text.words() { counts.add(w) }
+    void add(self, K k, int n = 1) { self.set(k, self.get_or(k, 0) + n) }
+}
+
+/// A list that grows and shrinks at both ends in constant time.
+class Deque<T> {
+    List<T> __items
+    int __head
+    int __n
+    Deque(List<T> items = []) {
+        __items = items.copy()
+        __head = 0
+        __n = items.len()
+    }
+    int len() { return __n }
+    bool is_empty() { return __n == 0 }
+    T index(int i) { return get(i) }
+    void index_set(int i, T x) { set(i, x) }
+    /// In JSON a deque is an array.
+    Json to_json() { return to_list().to_json() }
+    static Deque<T> from_json(Json j) throws {
+        List<T> items = from_json(j)
+        return Deque<T>(items)
+    }
+    int __at(int i) {
+        int p = __head + i
+        return if p >= __items.len() { p - __items.len() } else { p }
+    }
+    void __grow() {
+        if __n < __items.len() { return }
+        List<T> bigger = List<T>()
+        bigger.reserve(max(8, __n * 2))
+        for i in 0..__n { bigger.push(__items[__at(i)]) }
+        // (the other half is filled as values arrive)
+        __items = bigger
+        __head = 0
+    }
+    /// Adds at the end.
+    void push(T x) {
+        if __head == 0 && __n == __items.len() {
+            __items.push(x)
+        } else {
+            __grow()
+            if __n == __items.len() { __items.push(x) } else { __items[__at(__n)] = x }
+        }
+        __n += 1
+    }
+    /// Adds at the front.
+    void push_front(T x) {
+        if __n == __items.len() {
+            // room for as many again, in front
+            List<T> bigger = List<T>()
+            int more = max(8, __n)
+            bigger.reserve(__n + more)
+            for i in 0..more { bigger.push(x) }
+            for i in 0..__n { bigger.push(__items[__at(i)]) }
+            __items = bigger
+            __head = more
+        }
+        __head = if __head == 0 { __items.len() - 1 } else { __head - 1 }
+        __items[__head] = x
+        __n += 1
+    }
+    /// Removes the last value; an error when there is none.
+    T pop() {
+        if __n == 0 { panic("pop: the deque is empty") }
+        __n -= 1
+        return __items[__at(__n)]
+    }
+    /// Removes the first value; an error when there is none.
+    T pop_front() {
+        if __n == 0 { panic("pop_front: the deque is empty") }
+        T x = __items[__head]
+        __head = __at(1)
+        __n -= 1
+        if __n == 0 { clear() }
+        return x
+    }
+    T first() { return get(0) }
+    T last() { return get(__n - 1) }
+    /// The value at a position from the front.
+    T get(int i) {
+        if i < 0 || i >= __n { panic("index out of bounds: the length is {__n} but the index is {i}") }
+        return __items[__at(i)]
+    }
+    void set(int i, T x) {
+        if i < 0 || i >= __n { panic("index out of bounds: the length is {__n} but the index is {i}") }
+        __items[__at(i)] = x
+    }
+    void clear() {
+        __items = List<T>()
+        __head = 0
+        __n = 0
+    }
+    List<T> to_list() {
+        List<T> out = List<T>()
+        for i in 0..__n { out.push(__items[__at(i)]) }
+        return out
+    }
+    Iterator<T> iterator() {
+        int i = 0
+        while i < __n {
+            yield get(i)
+            i += 1
+        }
+    }
+    string to_string() { return "{to_list()}" }
+}
+
+/// Hands out its values in order, the smallest first, whatever the order they came in.
+///     PriorityQueue<int> q = PriorityQueue([5, 1, 3])             // 1, 3, 5
+///     PriorityQueue<Job> jobs = PriorityQueue.ordered((a, b) -> a.urgency > b.urgency)
+class PriorityQueue<T> {
+    List<T> __heap
+    fn(T, T) -> bool __before
+    PriorityQueue(List<T> items = []) {
+        __heap = List<T>()
+        __before = (a, b) -> a < b
+        for x in items { push(x) }
+    }
+    PriorityQueue(fn(T, T) -> bool before, List<T> items) {
+        __heap = List<T>()
+        __before = before
+        for x in items { push(x) }
+    }
+    /// With your own order: `before(a, b)` says if `a` comes first.
+    static PriorityQueue<T> ordered(fn(T, T) -> bool before) { return PriorityQueue<T>(before, List<T>()) }
+    int len() { return __heap.len() }
+    bool is_empty() { return __heap.len() == 0 }
+    void push(T x) {
+        List<T> h = __heap
+        int i = h.len()
+        h.push(x)
+        while i > 0 {
+            int up = (i - 1) / 2
+            if !__before(x, h[up]) { break }
+            h[i] = h[up]
+            i = up
+        }
+        h[i] = x
+    }
+    /// The first value, which stays; an error when there is none.
+    T peek() {
+        if __heap.len() == 0 { panic("peek: the queue is empty") }
+        return __heap[0]
+    }
+    /// Removes and returns the first value; an error when there is none.
+    T pop() {
+        List<T> h = __heap
+        if h.len() == 0 { panic("pop: the queue is empty") }
+        T top = h[0]
+        T x = h.pop()
+        int n = h.len()
+        if n > 0 {
+            int i = 0
+            while true {
+                int k = 2 * i + 1
+                if k >= n { break }
+                if k + 1 < n && __before(h[k + 1], h[k]) { k += 1 }
+                if !__before(h[k], x) { break }
+                h[i] = h[k]
+                i = k
+            }
+            h[i] = x
+        }
+        return top
+    }
+    void clear() { __heap.clear() }
+    /// Everything in order; the queue keeps its values.
+    List<T> to_list() {
+        PriorityQueue<T> q = PriorityQueue.ordered(__before)
+        q.__heap = __heap.copy()
+        List<T> out = List<T>()
+        while !q.is_empty() { out.push(q.pop()) }
+        return out
+    }
+    string to_string() { return "{to_list()}" }
+}
+
+/// A map that keeps its keys in order. Finding, adding and removing take about log(n) steps.
+/// Keys need an order: numbers, strings, or your own type with a `compare` method.
+class SortedMap<K, V> {
+    // blocks of up to 2 * HALF entries, each sorted, and all entries of one before the next
+    List<__SortedBlock<K, V>> __blocks
+    int __n
+    SortedMap() {
+        __blocks = []
+        __n = 0
+    }
+    /// The entries of an ordinary map, in order.
+    static SortedMap<K, V> from(Map<K, V> m) {
+        SortedMap<K, V> out = SortedMap<K, V>()
+        for k, v in m { out.set(k, v) }
+        return out
+    }
+    int len() { return __n }
+    bool is_empty() { return __n == 0 }
+    V index(K k) { return get(k) }
+    void index_set(K k, V v) { set(k, v) }
+    /// In JSON a sorted map is an object, with its keys as text.
+    Json to_json() {
+        Map<string, Json> m = {}
+        for k, v in this { m[str(k)] = v.to_json() }
+        return JObj(m)
+    }
+    static SortedMap<K, V> from_json(Json j) throws {
+        Map<K, V> m = from_json(j)
+        return SortedMap<K, V>.from(m)
+    }
+    // the block that has or would have the key
+    int __block(K k) {
+        int lo = 0
+        int hi = __blocks.len() - 1
+        while lo < hi {
+            int mid = (lo + hi + 1) / 2
+            if k < __blocks[mid].keys[0] { hi = mid - 1 } else { lo = mid }
+        }
+        return lo
+    }
+    bool has(K k) {
+        if __n == 0 { return false }
+        __SortedBlock<K, V> b = __blocks[__block(k)]
+        int i = b.at(k)
+        return i < b.keys.len() && !(k < b.keys[i])
+    }
+    /// The value of a key; an error when it is missing.
+    V get(K k) {
+        if __n > 0 {
+            __SortedBlock<K, V> b = __blocks[__block(k)]
+            int i = b.at(k)
+            if i < b.keys.len() && !(k < b.keys[i]) { return b.vals[i] }
+        }
+        panic("key not found in map: {repr(k)}")
+    }
+    V get_or(K k, V fallback) { return if has(k) { get(k) } else { fallback } }
+    void set(K k, V v) {
+        if __n == 0 {
+            __blocks = [__SortedBlock<K, V>([k], [v])]
+            __n = 1
+            return
+        }
+        int at = __block(k)
+        __SortedBlock<K, V> b = __blocks[at]
+        int i = b.at(k)
+        if i < b.keys.len() && !(k < b.keys[i]) {
+            b.vals[i] = v
+            return
+        }
+        b.keys.insert(i, k)
+        b.vals.insert(i, v)
+        __n += 1
+        int size = b.keys.len()
+        if size > 128 {
+            // filled from the front: leave the first half full, as the next keys go behind it
+            int cut = if i == size - 1 { size - 8 } else { size / 2 }
+            __blocks.insert(at + 1, __SortedBlock<K, V>(b.keys.slice(cut, size), b.vals.slice(cut, size)))
+            b.keys = b.keys.slice(0, cut)
+            b.vals = b.vals.slice(0, cut)
+        }
+    }
+    /// Removes a key; false when it was missing.
+    bool remove(K k) {
+        if __n == 0 { return false }
+        int at = __block(k)
+        __SortedBlock<K, V> b = __blocks[at]
+        int i = b.at(k)
+        if i == b.keys.len() || k < b.keys[i] { return false }
+        b.keys.remove(i)
+        b.vals.remove(i)
+        __n -= 1
+        if b.keys.len() == 0 { __blocks.remove(at) }
+        return true
+    }
+    void clear() {
+        __blocks = []
+        __n = 0
+    }
+    /// The smallest key with its value; None when the map is empty.
+    Option<(K, V)> first() {
+        if __n == 0 { return None }
+        return Some((__blocks[0].keys[0], __blocks[0].vals[0]))
+    }
+    /// The largest key with its value; None when the map is empty.
+    Option<(K, V)> last() {
+        if __n == 0 { return None }
+        __SortedBlock<K, V> b = __blocks[__blocks.len() - 1]
+        int i = b.keys.len() - 1
+        return Some((b.keys[i], b.vals[i]))
+    }
+    /// The entry with the largest key that is not above `k`.
+    Option<(K, V)> at_or_below(K k) {
+        if __n == 0 || k < __blocks[0].keys[0] { return None }
+        __SortedBlock<K, V> b = __blocks[__block(k)]
+        int i = b.at(k)
+        if i == b.keys.len() || k < b.keys[i] { i -= 1 }
+        return Some((b.keys[i], b.vals[i]))
+    }
+    /// The entry with the smallest key that is not below `k`.
+    Option<(K, V)> at_or_above(K k) {
+        if __n == 0 { return None }
+        int at = __block(k)
+        int i = __blocks[at].at(k)
+        if i == __blocks[at].keys.len() {
+            at += 1
+            i = 0
+            if at == __blocks.len() { return None }
+        }
+        return Some((__blocks[at].keys[i], __blocks[at].vals[i]))
+    }
+    /// The entries whose key is at least `from` and below `to`, in order.
+    List<(K, V)> range(K from, K to) {
+        List<(K, V)> out = []
+        if __n == 0 { return out }
+        int at = __block(from)
+        int i = __blocks[at].at(from)
+        while at < __blocks.len() {
+            __SortedBlock<K, V> b = __blocks[at]
+            while i < b.keys.len() {
+                if !(b.keys[i] < to) { return out }
+                out.push((b.keys[i], b.vals[i]))
+                i += 1
+            }
+            i = 0
+            at += 1
+        }
+        return out
+    }
+    List<K> keys() {
+        List<K> out = []
+        for b in __blocks { out.extend(b.keys) }
+        return out
+    }
+    List<V> values() {
+        List<V> out = []
+        for b in __blocks { out.extend(b.vals) }
+        return out
+    }
+    /// All entries in order: `for (k, v) in m.items()`.
+    List<(K, V)> items() {
+        List<(K, V)> out = []
+        for b in __blocks { for i in 0..b.keys.len() { out.push((b.keys[i], b.vals[i])) } }
+        return out
+    }
+    string to_string() {
+        List<string> parts = []
+        for (k, v) in items() { parts.push("{repr(k)}: {repr(v)}") }
+        return "\{" + parts.join(", ") + "\}"
+    }
+}
+
+class __SortedBlock<K, V> {
+    List<K> keys
+    List<V> vals
+    __SortedBlock(List<K> keys, List<V> vals) {
+        this.keys = keys
+        this.vals = vals
+    }
+    // the first position whose key is not below `k`
+    int at(K k) {
+        int lo = 0
+        int hi = keys.len()
+        while lo < hi {
+            int mid = (lo + hi) / 2
+            if keys[mid] < k { lo = mid + 1 } else { hi = mid }
+        }
+        return lo
+    }
+}
