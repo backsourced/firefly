@@ -1797,8 +1797,7 @@ pub fn build_c(prog: &Program, out: &Path, native: bool, emit_c: Option<&Path>) 
             return Ok(());
         }
     }
-    let tmp = std::env::temp_dir().join(format!("firefly-build-c-{}", std::process::id()));
-    std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
+    let tmp = crate::scratch::folder("build-c")?;
     let c_path = tmp.join("program.c");
     std::fs::write(&c_path, src).map_err(|e| e.to_string())?;
     let lib_path = crate::driver::rt_lib(&tmp, build_cache_dir().map(|d| d.with_file_name("runtime")), &cc)?;

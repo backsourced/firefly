@@ -1154,11 +1154,11 @@ data class Mutex {
     void unlock() { __mutex_unlock(self.cell) }
 }
 
-/// Runs `f` while holding `m`.
+/// Runs `f` while holding `m`, and lets go of it also when `f` fails.
 void with_lock(Mutex m, fn() -> void f) {
     m.lock()
+    defer m.unlock()
     f()
-    m.unlock()
 }
 
 /// A condition variable: `wait(m)` atomically unlocks `m`, waits for a notification and

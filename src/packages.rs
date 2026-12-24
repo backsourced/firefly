@@ -54,11 +54,7 @@ struct Temp(PathBuf);
 
 impl Temp {
     fn new(what: &str) -> Res<Temp> {
-        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let d = std::env::temp_dir().join(format!("firefly-{what}-{}-{n}", std::process::id()));
-        std::fs::create_dir_all(&d).map_err(|e| format!("cannot make the folder '{}': {e}", d.display()))?;
-        Ok(Temp(d))
+        Ok(Temp(crate::scratch::folder(what)?))
     }
 }
 
@@ -292,7 +288,7 @@ impl List {
         let whole = list_url();
         let (url, branch) = split_branch(&whole);
         check_url(url)?;
-        let base = home().unwrap_or_else(std::env::temp_dir).join("cache").join("lists");
+        let base = home().ok_or("there is no home folder to keep the package list in: set FIREFLY_HOME")?.join("cache").join("lists");
         let dir = base.join(&hex(&sha256(whole.as_bytes()))[..16]);
         let what = branch.map_or("HEAD".to_string(), |b| format!("refs/heads/{b}"));
         if !dir.join(".git").exists() {
@@ -408,7 +404,11 @@ impl Locked {
             return None;
         }
         let version = if p[0] == "git" { None } else { Some(Version::parse(p[0])?) };
-        Some(Locked { version, url: p[1].into(), commit: p[2].into(), sum: p[3].strip_prefix("sha256:")?.into(), dir: p.get(4).unwrap_or(&"").to_string() })
+        let sum = p[3].strip_prefix("sha256:")?;
+        if sum.len() != 64 || !sum.bytes().all(|b| b.is_ascii_hexdigit()) || check_url(p[1]).is_err() {
+            return None;
+        }
+        Some(Locked { version, url: p[1].into(), commit: p[2].into(), sum: sum.into(), dir: p.get(4).unwrap_or(&"").to_string() })
     }
     fn write(&self) -> String {
         let v = self.version.as_ref().map_or("git".to_string(), |v| v.to_string());
@@ -430,8 +430,10 @@ fn read_lock(root: &Path) -> (Lock, HashMap<String, String>) {
         let Some((k, v)) = l.split_once('=') else { continue };
         let (k, v) = (k.trim().to_string(), v.trim().trim_matches('"'));
         if let Some(x) = Locked::read(v) {
-            m.insert(k, x);
-        } else if is_commit(v) {
+            if project::check_dep_name(&k).is_ok() {
+                m.insert(k, x);
+            }
+        } else if is_commit(v) && project::check_dep_name(&k).is_ok() {
             old.insert(k, v.to_string());
         }
     }
@@ -1410,8 +1412,12 @@ mod tests {
 
     #[test]
     fn lock_lines() {
-        let l = "1.2.0 https://x.org/a 0123456789012345678901234567890123456789 sha256:ab sub/dir";
-        assert_eq!(Locked::read(l).unwrap().write(), l);
+        let sum = "ab".repeat(32);
+        let l = format!("1.2.0 https://x.org/a 0123456789012345678901234567890123456789 sha256:{sum} sub/dir");
+        assert_eq!(Locked::read(&l).unwrap().write(), l);
+        // a damaged or hostile line is refused, not used
+        assert!(Locked::read(&l.replace(&sum, "../../x")).is_none());
+        assert!(Locked::read(&l.replace("https://x.org/a", "--upload-pack=x")).is_none());
         assert!(Locked::read("0123456789012345678901234567890123456789").is_none());
     }
 }

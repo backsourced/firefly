@@ -28,19 +28,21 @@ pub fn wav(b: &[u8]) -> Option<Result<Pcm, String>> {
     if b.len() < 12 || &b[0..4] != b"RIFF" || &b[8..12] != b"WAVE" {
         return None;
     }
-    let mut i = 12;
+    let mut i: usize = 12;
     let (mut fmt, mut channels, mut rate, mut bits) = (0u16, 0u16, 0u32, 0u16);
-    while i + 8 <= b.len() {
+    while i.saturating_add(8) <= b.len() {
         let id = &b[i..i + 4];
         let len = u32le(b, i + 4) as usize;
         let body = i + 8;
-        let end = (body + len).min(b.len());
-        if id == b"fmt " && len >= 16 {
+        let end = body.saturating_add(len).min(b.len());
+        // (what the file really holds: the length it names may go past its end)
+        let have = end - body;
+        if id == b"fmt " && have >= 16 {
             fmt = u16le(b, body);
             channels = u16le(b, body + 2);
             rate = u32le(b, body + 4);
             bits = u16le(b, body + 14);
-            if fmt == 0xFFFE && len >= 26 {
+            if fmt == 0xFFFE && have >= 26 {
                 fmt = u16le(b, body + 24); // WAVE_FORMAT_EXTENSIBLE: sub-format GUID starts with the tag
             }
         } else if id == b"data" {
@@ -59,7 +61,7 @@ pub fn wav(b: &[u8]) -> Option<Result<Pcm, String>> {
             };
             return Some(Ok(Pcm { rate, channels, data }));
         }
-        i = body + len + (len & 1);
+        i = body.saturating_add(len).saturating_add(len & 1);
     }
     Some(Err("WAV: no data chunk".into()))
 }
@@ -154,5 +156,23 @@ struct SharedBytes(Arc<Vec<u8>>);
 impl AsRef<[u8]> for SharedBytes {
     fn as_ref(&self) -> &[u8] {
         &self.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_wav_cut_anywhere_is_no_crash() {
+        let mut w = b"RIFF\x40\0\0\0WAVEfmt \x28\0\0\0".to_vec();
+        w.extend([0xFE, 0xFF, 1, 0, 0x44, 0xAC, 0, 0, 0, 0, 0, 0, 2, 0, 16, 0]);
+        w.extend([0u8; 8]);
+        w.extend([1, 0]);
+        w.extend([0u8; 14]);
+        w.extend(b"data\xff\xff\xff\xff\0\x40\0\xC0");
+        for n in 0..w.len() {
+            let _ = super::wav(&w[..n]);
+        }
+        let p = super::wav(&w).unwrap().unwrap();
+        assert_eq!((p.rate, p.channels, p.data), (44100, 1, vec![0.5, -0.5]));
     }
 }

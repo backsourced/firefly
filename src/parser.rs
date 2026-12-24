@@ -389,7 +389,11 @@ impl Parser {
             }
             if matches!(&self.peek().tok, Tok::Ident(w) if w == "link") && matches!(self.peek_at(1), Tok::Str(_)) {
                 self.next();
-                let Tok::Str(lib) = self.next().tok else { unreachable!() };
+                let Token { tok: Tok::Str(lib), line, col, .. } = self.next() else { unreachable!() };
+                // (the C compiler would take it for one of its options, and some of them run programs)
+                if lib.is_empty() || lib.starts_with(['-', '@']) || lib.contains(|c: char| c.is_control()) {
+                    return Err(FireflyError::new(line, col, format!("{lib:?} is not the name of a library or its file")));
+                }
                 items.links.push(lib);
                 self.eat(&Tok::Semi);
                 return Ok(());
@@ -462,8 +466,14 @@ impl Parser {
                     return Err(FireflyError::new(f.line, f.col, "an extern function has no body"));
                 }
                 let symbol = if self.eat(&Tok::Assign) {
-                    match self.next().tok {
-                        Tok::Str(s) => s,
+                    match self.next() {
+                        Token { tok: Tok::Str(s), line, col, .. } => {
+                            // (it is written into the C program as it is)
+                            if s.is_empty() || !s.bytes().all(|b| b.is_ascii_alphanumeric() || b"_$.@?".contains(&b)) {
+                                return Err(FireflyError::new(line, col, format!("{s:?} is not the name of a C function")));
+                            }
+                            s
+                        }
                         _ => return self.err("expected the C symbol name as a string after `=`"),
                     }
                 } else {

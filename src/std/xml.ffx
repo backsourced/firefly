@@ -196,9 +196,12 @@ class __XmlReader {
         Xml root = Xml("")
         // the open elements, outermost first
         List<Xml> open = []
+        pieces = []
         while true {
             if byte(at) == 60 {
                 int b = byte(at + 1)
+                // (a comment or a CDATA part does not end a text)
+                if b != 33 && b != 63 { end_text(open) }
                 if b == 47 {
                     at += 2
                     string name = word()
@@ -214,7 +217,7 @@ class __XmlReader {
                     at += 9
                     int from = at
                     int end = skip("]]>", "the CDATA part")
-                    text(open, s.byte_slice(from, end))
+                    pieces.push(s.byte_slice(from, end))
                 } else if b == 63 { at += 2; skip("?>", "the instruction") }
                 else {
                     at += 1
@@ -257,7 +260,7 @@ class __XmlReader {
                 if end < 0 { at = n; throw bad("<{open[open.len() - 1].name}> is not closed") }
                 string t = s.byte_slice(from, end)
                 if t.contains("]]>") { throw bad("text can't hold ]]> (write ]]&gt;)") }
-                text(open, plain(t))
+                pieces.push(plain(t))
                 at = end
             }
         }
@@ -265,13 +268,13 @@ class __XmlReader {
         if at < n { throw bad("only one outermost element is allowed") }
         return root
     }
-    // text goes on the piece before it, if there is one
-    void text(List<Xml> open, string t) {
-        Xml x = open[open.len() - 1]
-        if t == "" { return }
-        if x.nodes.len() > 0 && x.nodes[x.nodes.len() - 1].name == "" {
-            x.nodes[x.nodes.len() - 1].value = x.nodes[x.nodes.len() - 1].value + t
-        } else { x.add_text(t) }
+    // the text since the last tag
+    List<string> pieces = []
+    void end_text(List<Xml> open) {
+        if pieces.len() == 0 { return }
+        string t = pieces.join("")
+        pieces.clear()
+        if t != "" { open[open.len() - 1].add_text(t) }
     }
     // with `&lt;` and the like replaced
     string plain(string t) throws {

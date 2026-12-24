@@ -727,10 +727,7 @@ pub fn test(args: &[String]) -> Result<ExitCode, String> {
     let t0 = Instant::now();
     let paint = Paint::new();
     let me = std::env::current_exe().map_err(|e| e.to_string())?.display().to_string();
-    let cov = o.coverage.then(|| std::env::temp_dir().join(format!("firefly-coverage-{}", std::process::id())));
-    if let Some(d) = &cov {
-        std::fs::create_dir_all(d).map_err(|e| format!("cannot make the folder '{}': {e}", d.display()))?;
-    }
+    let cov = if o.coverage { Some(crate::scratch::folder("coverage")?) } else { None };
     let (next, runs, stop) = (AtomicUsize::new(0), AtomicUsize::new(0), AtomicBool::new(false));
     let results: Mutex<HashMap<usize, Vec<Done>>> = Mutex::new(HashMap::new());
     // printed in order, each as soon as those before it are there
@@ -859,9 +856,11 @@ pub fn bench(args: &[String]) -> Result<ExitCode, String> {
             continue;
         }
         println!("{}", paint.by("1", &f.name));
-        let exe = driver::exe_path(std::env::temp_dir().join(format!("firefly-bench-{}", std::process::id())));
+        let dir = crate::scratch::folder("bench")?;
+        let exe = driver::exe_path(dir.join("program"));
         let built = driver::compile_file(&f.path).and_then(|p| driver::build_program(&p, &exe, driver::Backend::C, false));
         if let Err(e) = built {
+            let _ = std::fs::remove_dir_all(&dir);
             println!("{}", indent(&e, "  ", 60));
             failed = true;
             continue;
@@ -898,7 +897,7 @@ pub fn bench(args: &[String]) -> Result<ExitCode, String> {
                 }
             }
         }
-        let _ = std::fs::remove_file(&exe);
+        let _ = std::fs::remove_dir_all(&dir);
     }
     if let Some(f) = &o.save {
         std::fs::write(f, saved).map_err(|e| format!("cannot write '{}': {e}", f.display()))?;

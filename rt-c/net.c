@@ -34,7 +34,7 @@ i64 firefly_fetch_next(void) {
     i64 l = ff_list_new(1);
     int32_t n = ffjs_fetch_next_len();
     if (n < 0) return l;
-    char *buf = malloc((size_t)n + 1);
+    char *buf = ff_malloc((size_t)n + 1);
     ffjs_fetch_take(buf);
     buf[n] = 0;
     size_t pos = 0;
@@ -93,7 +93,7 @@ i64 firefly_net_wsc_next(void) {
     i64 l = ff_list_new(1);
     int32_t n = ffjs_ws_next_len();
     if (n < 0) return l;
-    char *buf = malloc((size_t)n + 1);
+    char *buf = ff_malloc((size_t)n + 1);
     ffjs_ws_take(buf);
     buf[n] = 0;
     size_t pos = 0;

@@ -165,6 +165,9 @@ struct Upload {
     done: bool,
 }
 
+/// Don't begin the next request of a connection while more than this is waiting to be sent on it.
+const OUT_AHEAD: usize = 256 << 10;
+
 /// Stop reading a streamed body when the handler is this far behind.
 const UPLOAD_AHEAD: usize = 256 << 10;
 
@@ -449,6 +452,59 @@ impl Shared {
     }
 }
 
+/// What arrived on a connection and was not worked off yet. Taking a few bytes off the front moves
+/// a position; the rest is only copied down once as much was taken as is left. (Copying it every time
+/// lets one client with many tiny messages in one send keep the loop, and so everybody, waiting.)
+#[derive(Default)]
+struct Inbuf {
+    v: Vec<u8>,
+    at: usize,
+}
+
+impl std::ops::Deref for Inbuf {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        &self.v[self.at..]
+    }
+}
+
+impl Inbuf {
+    fn add(&mut self, b: &[u8]) {
+        self.v.extend_from_slice(b);
+    }
+    fn consume(&mut self, n: usize) {
+        self.at += n;
+        if self.at >= self.v.len() {
+            self.clear();
+        } else if self.at >= 4096 && self.at >= self.v.len() - self.at {
+            self.v.drain(..self.at);
+            self.at = 0;
+        }
+    }
+    fn clear(&mut self) {
+        self.v.clear();
+        self.at = 0;
+    }
+    /// Take out what lies between.
+    fn cut(&mut self, a: usize, b: usize) {
+        self.v.drain(self.at + a..self.at + b);
+    }
+    /// Everything, leaving nothing.
+    fn take(&mut self) -> Vec<u8> {
+        self.v.drain(..self.at);
+        self.at = 0;
+        std::mem::take(&mut self.v)
+    }
+}
+
+/// A chunked body that is arriving: where the next chunk begins and what came before it.
+struct Chunks {
+    at: usize,
+    body: Vec<u8>,
+    /// the last chunk was there, now trailers: how many bytes of them
+    tail: Option<usize>,
+}
+
 #[derive(PartialEq, Clone, Copy)]
 enum Mode {
     Http,
@@ -472,7 +528,7 @@ struct Conn {
     tls: Option<Box<rustls::ServerConnection>>,
     remote: Arc<str>,
     mode: Mode,
-    inbuf: Vec<u8>,
+    inbuf: Inbuf,
     out: Vec<u8>,
     off: usize,
     /// an event is with the workers
@@ -480,6 +536,7 @@ struct Conn {
     /// a complete event waiting for room in the queue
     waiting: Option<Ev>,
     head: Option<Head>,
+    chunks: Option<Chunks>,
     sent_continue: bool,
     req_start: Option<Instant>,
     last_io: Instant,
@@ -579,7 +636,8 @@ fn parse_head(buf: &[u8], cfg: &Config) -> Result<Option<Head>, (u16, String)> {
     let a = parts.next().unwrap_or(b"");
     let b = parts.next().unwrap_or(b"");
     let c = parts.next().unwrap_or(b"");
-    if !is_token(a) || b.is_empty() || c != b"HTTP/1.1" && c != b"HTTP/1.0" {
+    // (the target goes into logs: no control characters, which can write to a terminal)
+    if !is_token(a) || b.is_empty() || b.iter().any(|b| b.is_ascii_control()) || c != b"HTTP/1.1" && c != b"HTTP/1.0" {
         return Err((400, format!("malformed request line: {}", String::from_utf8_lossy(first))));
     }
     let mut spans = Vec::with_capacity(32);
@@ -623,41 +681,52 @@ fn parse_head(buf: &[u8], cfg: &Config) -> Result<Option<Head>, (u16, String)> {
     Ok(Some(Head { spans, head_len: end + 4, length, expect_continue, streamed }))
 }
 
-/// A chunked body starting at `at`: Ok(None) when incomplete, else (body, end offset).
-fn parse_chunked(buf: &[u8], mut at: usize, max: usize) -> Result<Option<(Vec<u8>, usize)>, (u16, String)> {
-    let mut body = Vec::new();
+/// Bytes of trailers behind a chunked body. (Nothing here uses them.)
+const MOST_TRAILERS: usize = 16 << 10;
+
+/// Go on reading a chunked body, from where the last call stopped: Ok(None) when it is not complete,
+/// else where it ends.
+fn read_chunks(buf: &[u8], c: &mut Chunks, max: usize) -> Result<Option<usize>, (u16, String)> {
     loop {
-        let Some(le) = find(&buf[at..], b"\r\n") else {
-            if buf.len() - at > 4096 {
+        let rest = &buf[c.at..];
+        let Some(le) = find(rest, b"\r\n") else {
+            if rest.len() > 4096 {
                 return Err((400, "bad chunk header".into()));
             }
             return Ok(None);
         };
-        let Some(size) = chunk_size(&buf[at..at + le]).and_then(|n| usize::try_from(n).ok()) else {
+        if let Some(n) = &mut c.tail {
+            // trailers until an empty line
+            c.at += le + 2;
+            if le == 0 {
+                return Ok(Some(c.at));
+            }
+            *n += le + 2;
+            if *n > MOST_TRAILERS {
+                return Err((431, "the trailers of the body are too large".into()));
+            }
+            continue;
+        }
+        let Some(size) = chunk_size(&rest[..le]).and_then(|n| usize::try_from(n).ok()) else {
             return Err((400, "bad chunk size".into()));
         };
-        at += le + 2;
         if size == 0 {
-            // trailers until an empty line
-            loop {
-                let Some(p) = find(&buf[at..], b"\r\n") else { return Ok(None) };
-                at += p + 2;
-                if p == 0 {
-                    return Ok(Some((body, at)));
-                }
-            }
+            c.at += le + 2;
+            c.tail = Some(0);
+            continue;
         }
-        if body.len() + size > max {
+        if size > max - c.body.len() {
             return Err((413, "body too large".into()));
         }
-        if buf.len() < at + size + 2 {
+        let data = &rest[le + 2..];
+        if data.len() < size + 2 {
             return Ok(None);
         }
-        if &buf[at + size..at + size + 2] != b"\r\n" {
+        if &data[size..size + 2] != b"\r\n" {
             return Err((400, "a chunk is longer than its size".into()));
         }
-        body.extend_from_slice(&buf[at..at + size]);
-        at += size + 2;
+        c.body.extend_from_slice(&data[..size]);
+        c.at += le + 2 + size + 2;
     }
 }
 
@@ -881,12 +950,13 @@ impl Loop {
                 tls,
                 remote: addr.to_string().into(),
                 mode: Mode::Http,
-                inbuf: Vec::new(),
+                inbuf: Inbuf::default(),
                 out: Vec::new(),
                 off: 0,
                 busy: false,
                 waiting: None,
                 head: None,
+                chunks: None,
                 sent_continue: false,
                 req_start: None,
                 last_io: now,
@@ -964,7 +1034,7 @@ impl Loop {
                             break;
                         }
                         Ok(k) => {
-                            c.inbuf.extend_from_slice(&scratch[..k]);
+                            c.inbuf.add(&scratch[..k]);
                             got = true;
                         }
                         Err(_) => break,
@@ -980,7 +1050,7 @@ impl Loop {
                         break;
                     }
                     Ok(n) => {
-                        c.inbuf.extend_from_slice(&scratch[..n]);
+                        c.inbuf.add(&scratch[..n]);
                         got = true;
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
@@ -1216,14 +1286,36 @@ impl Loop {
 
     /// Parse and dispatch what the connection has buffered (when no worker has it).
     fn advance(&mut self, id: u64) {
+        while self.step(id) {}
+    }
+
+    /// One round of `advance`: true when there is more to do now. It stops early when much is waiting
+    /// to be sent; if all of that went out at once, no event of the socket would bring us back here.
+    /// The same goes for input that was left in the socket when the buffer was full.
+    fn step(&mut self, id: u64) -> bool {
+        let held = self.work(id);
+        let Some(c) = self.conns.get(&id) else { return false };
+        if c.dead || c.busy || c.close_after_flush {
+            return false;
+        }
+        if c.capped && c.upload.is_none() && c.inbuf.len() < UPLOAD_AHEAD {
+            self.read(id);
+            return true;
+        }
+        held && c.out.len() - c.off <= if c.mode == Mode::H2 { h2::MAX_OUT } else { OUT_AHEAD }
+    }
+
+    /// Returns whether it stopped because of what is waiting to be sent.
+    fn work(&mut self, id: u64) -> bool {
         if self.conns.get(&id).is_some_and(|c| c.mode == Mode::H2) {
             return self.frames(id);
         }
         let mut kill: Option<(u16, String)> = None;
         let mut feed = false;
+        let mut held = false;
         {
             let Loop { conns, sh, blocked, cfg, stopping, .. } = self;
-            let Some(c) = conns.get_mut(&id) else { return };
+            let Some(c) = conns.get_mut(&id) else { return false };
             loop {
                 if c.dead || c.busy || c.close_after_flush {
                     break;
@@ -1237,6 +1329,13 @@ impl Loop {
                             if c.peer_eof {
                                 kill = Some((1006, "closed".into()));
                             }
+                            break;
+                        }
+                        if c.out.len() - c.off > OUT_AHEAD {
+                            // a client that asks for more without reading what it got waits until it
+                            // has (`turn` comes back here after sending); its answers are not piled up
+                            c.req_start = None;
+                            held = true;
                             break;
                         }
                         if stopping.is_some() && c.head.is_none() && c.req_start.is_none() {
@@ -1266,10 +1365,10 @@ impl Loop {
                             }
                             Parsed::Req(h, body, used) => {
                                 let head = if c.inbuf.len() == used && h.head_len == used {
-                                    std::mem::take(&mut c.inbuf)
+                                    c.inbuf.take()
                                 } else {
                                     let v = c.inbuf[..h.head_len].to_vec();
-                                    c.inbuf.drain(..used);
+                                    c.inbuf.consume(used);
                                     v
                                 };
                                 c.sent_continue = false;
@@ -1297,7 +1396,7 @@ impl Loop {
                         let parsed = ws::parse(&c.inbuf, cfg.ws_max_msg, true).and_then(|r| match r {
                             None => Ok(None),
                             Some((f, used)) => {
-                                c.inbuf.drain(..used);
+                                c.inbuf.consume(used);
                                 c.asm.push(f, cfg.ws_max_msg).map(Some)
                             }
                         });
@@ -1314,7 +1413,13 @@ impl Loop {
                             }
                             Ok(Some(ws::Msg::None)) => {}
                             Ok(Some(ws::Msg::Pong)) => c.ping_sent = None,
-                            Ok(Some(ws::Msg::Ping(p))) => c.out.extend_from_slice(&ws::encode(ws::OP_PONG, &p, None)),
+                            Ok(Some(ws::Msg::Ping(p))) => {
+                                c.out.extend_from_slice(&ws::encode(ws::OP_PONG, &p, None));
+                                if c.out.len() - c.off > cfg.max_out {
+                                    kill = Some((1008, "client too slow".into()));
+                                    break;
+                                }
+                            }
                             Ok(Some(ws::Msg::Close(code, reason))) => {
                                 c.close_delivered = true;
                                 push_event(sh, Ev::Close { conn: id, code, reason });
@@ -1349,6 +1454,7 @@ impl Loop {
         } else {
             self.flush(id);
         }
+        held
     }
 
     /// Hand what arrived of a streamed request body to its handler.
@@ -1406,7 +1512,7 @@ impl Loop {
                 break;
             }
         }
-        c.inbuf.drain(..at);
+        c.inbuf.consume(at);
         if u.done {
             u.flow.ended(None);
         } else if bad.is_some() || c.peer_eof {
@@ -1418,16 +1524,18 @@ impl Loop {
     }
 
     /// Work off what arrived on an HTTP/2 connection.
-    fn frames(&mut self, id: u64) {
+    fn frames(&mut self, id: u64) -> bool {
         let mut ready = Vec::new();
         let Loop { conns, sh, cfg, parts, next_id, no, .. } = self;
-        let Some(c) = conns.get_mut(&id) else { return };
+        let Some(c) = conns.get_mut(&id) else { return false };
         if c.dead || c.close_after_flush {
-            return;
+            return false;
         }
         let Conn { h2, inbuf, out, .. } = c;
-        let Some(h) = h2 else { return };
-        let r = h.input(inbuf, out, cfg.max_body, &mut ready);
+        let Some(h) = h2 else { return false };
+        let (used, r) = h.input(inbuf, out, cfg.max_body, &mut ready);
+        inbuf.consume(used);
+        let held = out.len() > h2::MAX_OUT;
         for sid in ready {
             let whole = h.is_complete(sid);
             let Some(s) = h.streams.get_mut(&sid) else { continue };
@@ -1477,11 +1585,13 @@ impl Loop {
             c.close_after_flush = true;
             inbuf.clear();
         } else if c.peer_eof {
-            return self.kill(id, 1006, "closed");
+            self.kill(id, 1006, "closed");
+            return false;
         } else if h.closing && h.idle() {
             c.close_after_flush = true;
         }
         self.flush(id);
+        held
     }
 
     /// The HTTP/2 stream of a request, if it is one: runs `f` with it and sends what it wrote.
@@ -1525,11 +1635,25 @@ impl Loop {
                 let used = h.head_len + n;
                 Parsed::Req(c.head.take().unwrap(), body, used)
             }
-            None => match parse_chunked(&c.inbuf, h.head_len, cfg.max_body) {
-                Ok(None) => Parsed::More,
-                Ok(Some((body, used))) => Parsed::Req(c.head.take().unwrap(), body, used),
-                Err((code, m)) => Parsed::Bad(code, m),
-            },
+            None => {
+                let k = c.chunks.get_or_insert_with(|| Chunks { at: h.head_len, body: Vec::new(), tail: None });
+                match read_chunks(&c.inbuf, k, cfg.max_body) {
+                    Ok(None) => {
+                        // the body is in `k` now: what was sent around it (a line of up to 4 KB
+                        // before each byte, if somebody likes) is not kept until the end
+                        if k.at - h.head_len > 64 << 10 {
+                            c.inbuf.cut(h.head_len, k.at);
+                            k.at = h.head_len;
+                        }
+                        Parsed::More
+                    }
+                    Ok(Some(used)) => Parsed::Req(c.head.take().unwrap(), c.chunks.take().unwrap().body, used),
+                    Err((code, m)) => {
+                        c.chunks = None;
+                        Parsed::Bad(code, m)
+                    }
+                }
+            }
         }
     }
 
@@ -1745,6 +1869,10 @@ impl Loop {
         // a body that was not read to its end: the next request can't be found
         let keep = keep && up.is_none_or(|u| u.done);
         let Some(c) = self.conns.get_mut(&conn) else { return };
+        if !c.busy {
+            // it has its answer already
+            return;
+        }
         c.busy = false;
         if c.dead {
             self.conns.remove(&conn);
@@ -1844,7 +1972,7 @@ impl Loop {
                     let quiet = now.duration_since(c.last_io);
                     let Some(h) = &c.h2 else { continue };
                     let half = h.streams.values().any(|s| !s.given || s.upload && s.flow.as_ref().is_some_and(|f| f.unread() == 0)) && h.streams.values().any(|s| !s.given || s.upload);
-                    if (h.idle() && quiet > cfg.idle && now.duration_since(c.last_write) > cfg.idle) || (half && quiet > cfg.body) || (h.stuck() && quiet > cfg.write && now.duration_since(c.last_write) > cfg.write) {
+                    if (h.idle() && quiet > cfg.idle && now.duration_since(c.last_write) > cfg.idle) || (half && quiet > cfg.body) || h.overdue(now, cfg.body) || (h.stuck() && quiet > cfg.write && now.duration_since(c.last_write) > cfg.write) {
                         kill.push((id, 1000, "idle", None));
                     }
                 }
@@ -2320,6 +2448,61 @@ crate::rt_functions! { table_server;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A chunked body that begins at `at`: the body and where it ends.
+    fn chunked(raw: &[u8], at: usize) -> Result<Option<(Vec<u8>, usize)>, (u16, String)> {
+        let mut c = Chunks { at, body: Vec::new(), tail: None };
+        Ok(read_chunks(raw, &mut c, 1000)?.map(|end| (c.body, end)))
+    }
+
+    #[test]
+    fn chunks_that_arrive_byte_by_byte() {
+        let raw = b"4\r\nWiki\r\n1;x=y\r\np\r\n0\r\nTrailer: 1\r\n\r\nrest";
+        let mut c = Chunks { at: 0, body: Vec::new(), tail: None };
+        let mut end = None;
+        for n in 0..raw.len() {
+            let before = c.at;
+            end = read_chunks(&raw[..n], &mut c, 5).unwrap();
+            assert!(c.at >= before, "what was read is not read again");
+            if end.is_some() {
+                break;
+            }
+        }
+        assert_eq!((end, &c.body[..]), (Some(raw.len() - 4), &b"Wikip"[..]));
+        let mut c = Chunks { at: 0, body: Vec::new(), tail: None };
+        assert_eq!(read_chunks(raw, &mut c, 4).unwrap_err().0, 413);
+    }
+
+    #[test]
+    fn endless_trailers_are_refused() {
+        let mut c = Chunks { at: 0, body: Vec::new(), tail: None };
+        let raw = [&b"0\r\n"[..], &b"X: y\r\n".repeat(4000)].concat();
+        assert_eq!(read_chunks(&raw, &mut c, 1000).unwrap_err().0, 431);
+        let mut b = Inbuf::default();
+        b.add(b"..head-gone-rest");
+        b.consume(2);
+        b.cut(4, 9);
+        assert_eq!(&b[..], b"head-rest");
+    }
+
+    #[test]
+    fn many_small_messages_are_not_copied_again_and_again() {
+        let mut b = Inbuf::default();
+        b.add(&vec![7; 32 << 20]);
+        b.add(b"end");
+        let start = Instant::now();
+        while b.len() > 3 {
+            b.consume(1);
+        }
+        assert_eq!(&b[..], b"end");
+        b.add(b"!");
+        b.consume(1);
+        assert_eq!(b.take(), b"nd!");
+        assert!(b.is_empty());
+        // (copying the rest each time would take hours)
+        assert!(start.elapsed() < Duration::from_secs(20));
+    }
+
     #[test]
     fn request_parsing() {
         let cfg = Config::from(&[1000]);
@@ -2349,17 +2532,17 @@ mod tests {
         assert!(parse_head(b"GET / HTTP/1.1\r\n\r\n", &cfg).is_err());
         assert!(parse_head(b"GET / HTTP/1.0\r\n\r\n", &cfg).is_ok());
         for body in ["+4\r\nWiki\r\n0\r\n\r\n", "4\r\nWikipedia\r\n0\r\n\r\n", "2\r\nab\r\nffffffffffffffff\r\n\r\n", "\r\n\r\n", "0x1\r\na\r\n"] {
-            assert!(parse_chunked(body.as_bytes(), 0, 1000).is_err(), "{body:?}");
+            assert!(chunked(body.as_bytes(), 0).is_err(), "{body:?}");
         }
         let raw = b"POST /x?a=1 HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nWiki\r\n5;ext\r\npedia\r\n0\r\n\r\nGET / HTTP/1.1\r\n";
         let h = parse_head(raw, &cfg).unwrap().unwrap();
         assert_eq!(part(raw, h.spans[1]), b"/x?a=1");
         assert_eq!(header(raw, &h.spans, "host"), Some(&b"h"[..]));
         assert!(h.length.is_none());
-        let (body, end) = parse_chunked(raw, h.head_len, 1000).unwrap().unwrap();
+        let (body, end) = chunked(raw, h.head_len).unwrap().unwrap();
         assert_eq!(body, b"Wikipedia");
         assert!(raw[end..].starts_with(b"GET /"));
-        assert!(parse_chunked(&raw[..raw.len() - 25], h.head_len, 1000).unwrap().is_none());
+        assert!(chunked(&raw[..raw.len() - 25], h.head_len).unwrap().is_none());
         assert!(parse_head(b"GET / HTTP/1.1\r\nHost: x\r\n", &cfg).unwrap().is_none());
         assert_eq!(parse_head(b"BLAH\r\n\r\n", &cfg).err().unwrap().0, 400);
         assert_eq!(parse_head(b"POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 5000\r\n\r\n", &cfg).err().unwrap().0, 413);

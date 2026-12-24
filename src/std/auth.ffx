@@ -88,11 +88,15 @@ class Session {
     string to_string() { return "Session({values.len()} values)" }
 }
 
+// Sessions have a key of their own, made from the secret. Otherwise a program that also gives the
+// secret to `sign_value`, for a text that a user chose, would sign sessions for that user.
+string __session_key(Server app) { return hmac_sha256(app.session_secret, "firefly session " + app.session_cookie) }
+
 void __load_session(Server app, Request req) {
     if app.session_secret == "" { return }
     string raw = req.cookie(app.session_cookie)
     if raw == "" { return }
-    match unsign_value(raw, app.session_secret) {
+    match unsign_value(raw, __session_key(app)) {
         Some(v) => {
             match base64_decode(v) {
                 Some(text) => {
@@ -125,7 +129,7 @@ void __save_session(Server app, Request req, Response resp) {
     Map<string, Json> vals = Map<string, Json>()
     for k, v in req.session.values { vals[k] = JStr(v) }
     Json payload = Json.object().set("e", unix_time_ms() + app.session_max_age * 1000).set("v", JObj(vals))
-    string value = sign_value(base64url_encode(payload.to_string()), app.session_secret)
+    string value = sign_value(base64url_encode(payload.to_string()), __session_key(app))
     resp.set_cookie(app.session_cookie, value, "Path=/; HttpOnly; SameSite=Lax; Max-Age={app.session_max_age}" + secure)
 }
 

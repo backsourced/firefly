@@ -63,10 +63,19 @@ static LIVE: AtomicI64 = AtomicI64::new(0);
 static CLIENTS: Mutex<Option<HashMap<i64, Arc<Client>>>> = Mutex::new(None);
 static QUEUE: Mutex<VecDeque<Event>> = Mutex::new(VecDeque::new());
 static READY: Condvar = Condvar::new();
+static WAITING: AtomicUsize = AtomicUsize::new(0);
 
 fn push(id: i64, kind: u8, a: &[u8], b: &[u8]) {
+    WAITING.fetch_add(a.len() + b.len() + 64, Ordering::Relaxed);
     QUEUE.lock().unwrap_or_else(|e| e.into_inner()).push_back(Event { id, kind, a: a.to_vec(), b: b.to_vec() });
     READY.notify_all();
+}
+
+/// Bytes of messages that the program has not taken yet, at which no more are read.
+const MOST_WAITING: usize = 64 << 20;
+
+fn waiting() -> usize {
+    WAITING.load(Ordering::Relaxed)
 }
 
 fn client(id: i64) -> Option<Arc<Client>> {
@@ -126,6 +135,8 @@ fn handshake(url: &str, headers: &[Vec<u8>]) -> Result<(Io, Vec<u8>), String> {
     let u = crate::net::parse_url_pub(&http_url)?;
     let tcp = crate::net::connect_pub(&u.0, u.1, Some(Duration::from_secs(30)))?;
     let _ = tcp.set_nodelay(true);
+    // a server that takes the connection and then says nothing
+    let _ = tcp.set_read_timeout(Some(Duration::from_secs(30)));
     let mut io = if tls {
         let cfg = crate::net::tls_config_pub()?;
         let name = rustls::pki_types::ServerName::try_from(u.0.clone()).map_err(|e| format!("bad TLS server name: {e}"))?;
@@ -141,6 +152,7 @@ fn handshake(url: &str, headers: &[Vec<u8>]) -> Result<(Io, Vec<u8>), String> {
     let mut req = format!("GET {} HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n", u.2);
     for p in headers.chunks(2) {
         if p.len() == 2 {
+            crate::net::check_header(&p[0], &p[1])?;
             req.push_str(&format!("{}: {}\r\n", String::from_utf8_lossy(&p[0]), String::from_utf8_lossy(&p[1])));
         }
     }
@@ -194,6 +206,7 @@ fn run(id: i64, url: String, headers: Vec<Vec<u8>>) {
     // writer side: a clone of the plain socket, or the TLS stream shared under a lock
     let (mut own, tls_slot, c): (Option<Io>, Option<Arc<Mutex<Io>>>, Arc<Client>) = match io {
         Io::Plain(s) => {
+            let _ = s.set_read_timeout(None);
             *c.w.lock().unwrap_or_else(|e| e.into_inner()) = s.try_clone().ok().map(Io::Plain);
             c.open.store(true, Ordering::SeqCst);
             (Some(Io::Plain(s)), None, c)
@@ -215,15 +228,19 @@ fn run(id: i64, url: String, headers: Vec<Vec<u8>>) {
     let mut drained = false;
     let (code, reason) = 'outer: loop {
         // whole frames already buffered
+        let mut at = 0;
         loop {
-            match ws::parse(&buf, max, false) {
-                Ok(None) => break,
+            match ws::parse(&buf[at..], max, false) {
+                Ok(None) => {
+                    buf.drain(..at);
+                    break;
+                }
                 Err((code, why)) => {
                     let _ = send_frame(&c, &ws::encode(ws::OP_CLOSE, &ws::close_payload(code, why), Some(mask())));
                     break 'outer (code, why.to_string());
                 }
                 Ok(Some((f, used))) => {
-                    buf.drain(..used);
+                    at += used;
                     match asm.push(f, max) {
                         Err((code, why)) => {
                             let _ = send_frame(&c, &ws::encode(ws::OP_CLOSE, &ws::close_payload(code, why), Some(mask())));
@@ -244,6 +261,10 @@ fn run(id: i64, url: String, headers: Vec<Vec<u8>>) {
                     }
                 }
             }
+        }
+        // The program has not taken what is there: let the server wait, rather than fill the memory.
+        while waiting() > MOST_WAITING {
+            std::thread::sleep(Duration::from_millis(5));
         }
         let r = match &tls_slot {
             Some(slot) => {
@@ -322,6 +343,7 @@ crate::rt_functions! { table_wsclient;
         let e = QUEUE.lock().unwrap_or_else(|e| e.into_inner()).pop_front();
         match e {
             Some(e) => {
+                WAITING.fetch_sub(e.a.len() + e.b.len() + 64, Ordering::Relaxed);
                 if e.kind == b'C' {
                     if let Some(m) = CLIENTS.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
                         m.remove(&e.id);

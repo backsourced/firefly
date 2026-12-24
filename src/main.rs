@@ -25,6 +25,7 @@ mod prune;
 mod repl;
 mod packages;
 mod profile;
+mod scratch;
 mod semver;
 mod testing;
 mod tools;

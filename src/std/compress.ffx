@@ -5,15 +5,18 @@
 //   string back = gunzip(packed).unwrap()
 
 string gzip(string data, int level = 6) { return __gzip(data, level) }
-string gunzip(string data) throws {
-    string out = __gunzip(data)
+/// Unpacks gzip data. A few kilobytes can unpack to gigabytes: for data from somebody else, give
+/// `max`, the most bytes to accept (0: any number).
+string gunzip(string data, int max = 0) throws {
+    string out = __gunzip(data, max)
     string e = __re_error()
     if e != "" { throw ParseError("not valid gzip data: {e}") }
     return out
 }
 string deflate(string data, int level = 6) { return __deflate(data, level) }
-string inflate(string data) throws {
-    string out = __inflate(data)
+/// Unpacks zlib data; `max` as for `gunzip`.
+string inflate(string data, int max = 0) throws {
+    string out = __inflate(data, max)
     string e = __re_error()
     if e != "" { throw ParseError("not valid deflate (zlib) data: {e}") }
     return out

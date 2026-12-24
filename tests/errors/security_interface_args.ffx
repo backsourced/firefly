@@ -1,0 +1,8 @@
+// expect: expected Source<string>, found Number
+// expect: expected Source<string>, found Named<int>
+interface Source<T> { T get() }
+interface Named<T> extends Source<T> { }
+class Number implements Named<int> { Number() {} int get() { return 77 } }
+Source<string> a = Number()
+Named<int> n = Number()
+Source<string> b = n

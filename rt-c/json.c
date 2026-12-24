@@ -200,7 +200,7 @@ static int number(Parser *p) {
         while (is_digit(p, i)) i++;
     }
     p->i = i;
-    char *txt = malloc(i - st + 1);
+    char *txt = ff_malloc(i - st + 1);
     memcpy(txt, p->s + st, i - st);
     txt[i - st] = 0;
     if (!flt) {
@@ -460,7 +460,8 @@ i64 firefly_str_concat_all(i64 l) {
     ff_gc_poll();
     i64 n = l ? *(i64 *)P(l) : 0;
     i64 data = l ? *(i64 *)P(l + 16) : 0;
-    size_t total = 0, m;
+    u64 total = 0;
+    size_t m;
     for (i64 i = 0; i < n; i++) {
         ff_bytes(((i64 *)P(data))[i], &m);
         total += m;

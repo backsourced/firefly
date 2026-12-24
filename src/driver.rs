@@ -856,8 +856,7 @@ pub fn find_cc() -> Option<String> {
 /// Cranelift ahead-of-time: object file + system linker.
 pub fn build_cranelift(prog: &hir::Program, out: &Path, native: bool) -> Result<(), String> {
     let obj = codegen::compile_object(prog, native)?;
-    let tmp = std::env::temp_dir().join(format!("firefly-build-{}", std::process::id()));
-    std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
+    let tmp = crate::scratch::folder("build")?;
     let obj_path = tmp.join("program.o");
     std::fs::write(&obj_path, obj).map_err(|e| e.to_string())?;
     let lib_path = write_rt_lib(&tmp)?;
@@ -928,10 +927,7 @@ fn build_attached(prog: &hir::Program, out: &Path, native: bool) -> Result<(), S
 /// `firefly run` for programs the JIT cannot compile (inline assembly): build with the C
 /// backend into a temporary executable, run it with `args` and return its exit status.
 pub fn run_via_c(prog: &hir::Program, args: Vec<String>) -> Result<i32, String> {
-    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    let k = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("firefly-run-{}-{k}", std::process::id()));
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let dir = crate::scratch::folder("run")?;
     let exe = exe_path(dir.join("program"));
     let r = crate::cgen::build_c(prog, &exe, false, None).and_then(|()| {
         Command::new(&exe).args(&args).status().map_err(|e| format!("cannot run '{}': {e}", exe.display()))

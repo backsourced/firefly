@@ -117,7 +117,7 @@ for k in 0..3 {
         for i in 0..300 {
             List<string> junk = List<string>()
             for j in 0..20 { junk.push("c{k}-{i}-{j}") }
-            if __catch(() -> { print(empty["missing{i}"]) }) { caught += 1 }
+            try { print(empty["missing{i}"]) } catch (Exception e) { caught += 1 }
         }
         return caught
     }))

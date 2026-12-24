@@ -140,6 +140,9 @@ struct MapObj {
     /// for string keys, when there is an `idx`: a `Tag` per entry, so that a search does not have
     /// to look at the strings themselves, which lie all over the heap
     tags: i64,
+    /// kind 3: counts the changes. The functions of a key type are code of the program and can do
+    /// anything, also change the map that is just being searched (see `Search`).
+    version: AtomicU32,
 }
 
 /// A text of up to 15 bytes in place: its bytes, zeros, and its length in the last byte. All
@@ -296,12 +299,17 @@ fn hash_int(k: i64) -> u64 {
     fold(k as u64 ^ seed(), K0).wrapping_mul(K1).rotate_left(32)
 }
 
+/// The hash of a key from what the function of its type gave.
+fn spread(h: i64) -> u64 {
+    fold(h as u64 ^ seed(), K0).wrapping_mul(K1).rotate_left(32)
+}
+
 #[inline]
 fn hash_key(kind: i64, k: i64) -> u64 {
     match kind & 0xff {
         0 => hash_int(k),
         1 => hash_bytes(bytes(k)),
-        3 => fold(unsafe { (key_fns(kind).hash)(0, k) } as u64 ^ seed(), K0).wrapping_mul(K1).rotate_left(32),
+        3 => spread(unsafe { (key_fns(kind).hash)(0, k) }),
         _ => hash_bytes(value_key(kind, k)),
     }
 }
@@ -499,6 +507,182 @@ unsafe fn map_index_entry(mo: &mut MapObj, ei: usize, h: u64) {
     *(mo.idx as *mut u64).add(i) = h >> 32 << 32 | (ei as u64 + 1);
 }
 
+/// A search in a map of kind 3. `hash` and `equals` of the keys are functions of the program: they can
+/// change this very map, whose tables are then freed or in another place, or end in an error that
+/// is caught elsewhere. So nothing is locked while they run, and after each call it is checked that the
+/// map is still the same before its tables are looked at again.
+struct Search {
+    mp: i64,
+    fns: &'static KeyFns,
+    version: u32,
+}
+
+impl Search {
+    unsafe fn begin(mp: i64) -> Search {
+        check_map_read(mp);
+        Search { mp, fns: key_fns(m(mp).kind), version: Search::version(mp) }
+    }
+    unsafe fn version(mp: i64) -> u32 {
+        (*std::ptr::addr_of!((*(mp as *const MapObj)).version)).load(Relaxed)
+    }
+    unsafe fn check(&self) {
+        if Search::version(self.mp) != self.version {
+            rt_error(0, "a map was changed while it was being searched, by `equals` or `hash` of one of its keys or by another thread");
+        }
+    }
+    unsafe fn hash(&self, k: i64) -> u64 {
+        let h = (self.fns.hash)(0, k);
+        self.check();
+        spread(h)
+    }
+    unsafe fn eq(&self, a: i64, b: i64) -> bool {
+        a == b || {
+            let r = (self.fns.eq)(0, a, b) != 0;
+            self.check();
+            r
+        }
+    }
+    /// The entry for `key`, and its place in `idx` if the map has one. `h`: its hash, then.
+    unsafe fn find(&self, key: i64, h: u64) -> Option<(usize, usize)> {
+        // (raw reads each time: a reference would promise that nothing changes meanwhile)
+        let mo = self.mp as *const MapObj;
+        if (*mo).idx == 0 {
+            for e in 0..(*mo).used as usize {
+                if !is_dead(&*mo, e) && self.eq(*key_at(&*mo, e), key) {
+                    return Some((e, 0));
+                }
+            }
+            return None;
+        }
+        let mask = (*mo).cap_i as usize - 1;
+        let mut i = h as usize & mask;
+        loop {
+            let e = *((*mo).idx as *const u64).add(i);
+            if e == 0 {
+                return None;
+            }
+            let n = (e & GONE) as usize;
+            if (e ^ h) >> 32 == 0 && e & GONE != GONE && self.eq(*key_at(&*mo, n - 1), key) {
+                return Some((n - 1, i));
+            }
+            i = (i + 1) & mask;
+        }
+    }
+    unsafe fn hash_if_needed(&self, key: i64) -> u64 {
+        if m(self.mp).idx == 0 { 0 } else { self.hash(key) }
+    }
+    /// Take the map for writing, now that all functions of the program have returned.
+    unsafe fn write(&self) -> Writing {
+        let w = Writing::map(self.mp);
+        if Search::version(self.mp) != self.version {
+            drop(w);
+            self.check();
+            unreachable!();
+        }
+        (*std::ptr::addr_of!((*(self.mp as *const MapObj)).version)).fetch_add(1, Relaxed);
+        w
+    }
+
+    unsafe fn set(self, key: i64, val: i64) {
+        let mp = self.mp;
+        if let Some(e) = map_recent(m(mp), key) {
+            let _w = self.write();
+            store_ptr(val_at(m(mp), e), val);
+            return;
+        }
+        let mut h = self.hash_if_needed(key);
+        if let Some((e, _)) = self.find(key, h) {
+            let _w = self.write();
+            store_ptr(val_at(m(mp), e), val);
+            return;
+        }
+        let (used, cap, len) = (m(mp).used, m(mp).cap_e, m(mp).len);
+        let _w = if used == cap {
+            let ncap = if len * 2 > cap { cap * 2 } else { cap.max(4) };
+            // all hashes first: afterwards the new tables are made in one go
+            let mut hashes = Vec::new();
+            if ncap > SMALL_MAP {
+                // (kept in memory of the runtime; an error in `hash` leaks it)
+                hashes.reserve(len as usize);
+                for e in 0..used as usize {
+                    if !is_dead(m(mp), e) {
+                        hashes.push(self.hash(*key_at(m(mp), e)));
+                    }
+                }
+                h = self.hash(key);
+            }
+            let w = self.write();
+            map_rebuild_with(mp, ncap, |n, _| hashes[n]);
+            w
+        } else {
+            self.write()
+        };
+        map_append(m(mp), key, val, h);
+    }
+
+    unsafe fn remove(self, key: i64) -> i64 {
+        let h = self.hash_if_needed(key);
+        let Some((e, i)) = self.find(key, h) else { return 0 };
+        let _w = self.write();
+        let mo = m(self.mp);
+        if mo.idx != 0 {
+            *(mo.idx as *mut u64).add(i) |= GONE;
+        }
+        map_drop_entry(mo, e);
+        1
+    }
+}
+
+unsafe fn map_append(mo: &mut MapObj, key: i64, val: i64, h: u64) {
+    let e = mo.used as usize;
+    *key_at(mo, e) = key;
+    *val_at(mo, e) = val;
+    mo.used += 1;
+    mo.len += 1;
+    if mo.idx != 0 {
+        map_index_entry(mo, e, h);
+    }
+}
+
+unsafe fn map_drop_entry(mo: &mut MapObj, e: usize) {
+    if mo.dead == 0 {
+        let d = alloc(mo.cap_e as usize, false) as i64;
+        store_ptr(&mut mo.dead, d);
+    }
+    *(mo.dead as *mut u8).add(e) = 1;
+    if mo.kptr != 0 {
+        store_ptr(key_at(mo, e), 0);
+    }
+    store_ptr(val_at(mo, e), 0);
+    mo.len -= 1;
+}
+
+/// Does the program itself compare the keys of this map?
+#[inline(always)]
+unsafe fn by_program(mp: i64) -> bool {
+    m(mp).kind & 0xff == 3
+}
+
+// (functions of their own: put into the ones for numbers and text, they made these 12% slower)
+#[inline(never)]
+unsafe fn find_by_program(mp: i64, key: i64) -> i64 {
+    if let Some(e) = map_recent(m(mp), key) {
+        return e as i64;
+    }
+    let s = Search::begin(mp);
+    let Some((e, _)) = s.find(key, s.hash_if_needed(key)) else { return -1 };
+    found(m(mp), e);
+    e as i64
+}
+#[inline(never)]
+unsafe fn set_by_program(mp: i64, key: i64, val: i64) {
+    Search::begin(mp).set(key, val)
+}
+#[inline(never)]
+unsafe fn remove_by_program(mp: i64, key: i64) -> i64 {
+    Search::begin(mp).remove(key)
+}
+
 /// Every (key, value) of a map that nothing changes meanwhile, in order.
 pub fn map_each(mp: i64, mut f: impl FnMut(i64, i64)) {
     unsafe {
@@ -531,6 +715,12 @@ unsafe fn map_column(mp: i64, which: usize) -> i64 {
 }
 
 unsafe fn map_rebuild(mp: i64, new_cap: i64) {
+    let kind = m(mp).kind;
+    map_rebuild_with(mp, new_cap, |_, k| hash_key(kind, k));
+}
+
+/// `hash`: the hash of a key, given its number among those that are left.
+unsafe fn map_rebuild_with(mp: i64, new_cap: i64, hash: impl Fn(usize, i64) -> u64) {
     let (old_ents, old_dead, old_idx, old_tags, old_used) = {
         let mo = m(mp);
         (mo.ents, mo.dead, mo.idx, mo.tags, mo.used)
@@ -545,7 +735,7 @@ unsafe fn map_rebuild(mp: i64, new_cap: i64) {
             *key_at(&tmp, n) = *from;
             *val_at(&tmp, n) = *from.add(1);
             if tmp.idx != 0 {
-                let h = hash_key(tmp.kind, *from);
+                let h = hash(n, *from);
                 map_index_entry(&mut tmp, n, h);
             }
             n += 1;
@@ -591,6 +781,9 @@ unsafe fn list_reserve(l: i64, want: i64) {
     wr(l, 1, want);
     free_now(od as usize);
 }
+
+/// No list gets room for more elements than this (as many as an array can have).
+const MOST: i64 = 1 << 36;
 
 /// The first eight bytes of a text as a number that sorts the same way: most comparisons end here.
 fn prefix(b: &[u8]) -> u64 {
@@ -771,6 +964,11 @@ crate::rt_functions! { table_coll;
         }
     }
     fn firefly_list_reserve(l: i64, n: i64) {
+        // (without this, the size in bytes would not fit in 64 bits: a small buffer with a large
+        // capacity, and `push` writing behind it)
+        if n > MOST {
+            rt_error(0, &format!("a list cannot have room for {n} elements"));
+        }
         unsafe {
             let _w = Writing::list(l, 0);
             list_reserve(l, n);
@@ -918,6 +1116,9 @@ crate::rt_functions! { table_coll;
     }
     fn firefly_map_has(mp: i64, key: i64) -> i64 {
         unsafe {
+            if by_program(mp) {
+                return (firefly_map_find(mp, key) >= 0) as i64;
+            }
             check_map_read(mp);
             map_find(m(mp), key).is_some() as i64
         }
@@ -925,7 +1126,8 @@ crate::rt_functions! { table_coll;
     fn firefly_map_get(mp: i64, key: i64, line: i64) -> i64 {
         unsafe {
             check_map_read(mp);
-            match map_find(m(mp), key) {
+            let e = if by_program(mp) { usize::try_from(find_by_program(mp, key)).ok() } else { map_find(m(mp), key) };
+            match e {
                 Some(e) => *val_at(m(mp), e),
                 None if m(mp).kind == 1 => {
                     let key: String = crate::text::text(key).chars().take(80).collect();
@@ -939,6 +1141,9 @@ crate::rt_functions! { table_coll;
     fn firefly_map_find(mp: i64, key: i64) -> i64 {
         unsafe {
             check_map_read(mp);
+            if by_program(mp) {
+                return find_by_program(mp, key);
+            }
             map_find(m(mp), key).map_or(-1, |e| e as i64)
         }
     }
@@ -947,6 +1152,9 @@ crate::rt_functions! { table_coll;
     }
     fn firefly_map_set(mp: i64, key: i64, val: i64) {
         unsafe {
+            if by_program(mp) {
+                return set_by_program(mp, key, val);
+            }
             let _w = Writing::map(mp);
             if let Some(e) = map_recent(m(mp), key) {
                 store_ptr(val_at(m(mp), e), val);
@@ -963,19 +1171,14 @@ crate::rt_functions! { table_coll;
                 map_rebuild(mp, ncap);
                 h = hash_for(m(mp), key);
             }
-            let mo = m(mp);
-            let e = mo.used as usize;
-            *key_at(mo, e) = key;
-            *val_at(mo, e) = val;
-            mo.used += 1;
-            mo.len += 1;
-            if mo.idx != 0 {
-                map_index_entry(mo, e, h);
-            }
+            map_append(m(mp), key, val, h);
         }
     }
     fn firefly_map_remove(mp: i64, key: i64) -> i64 {
         unsafe {
+            if by_program(mp) {
+                return remove_by_program(mp, key);
+            }
             let _w = Writing::map(mp);
             let mo = m(mp);
             let e = if mo.idx == 0 {
@@ -988,16 +1191,7 @@ crate::rt_functions! { table_coll;
                 *slot |= GONE;
                 e
             };
-            if mo.dead == 0 {
-                let d = alloc(mo.cap_e as usize, false) as i64;
-                store_ptr(&mut mo.dead, d);
-            }
-            *(mo.dead as *mut u8).add(e) = 1;
-            if mo.kptr != 0 {
-                store_ptr(key_at(mo, e), 0);
-            }
-            store_ptr(val_at(mo, e), 0);
-            mo.len -= 1;
+            map_drop_entry(mo, e);
             1
         }
     }
@@ -1005,6 +1199,7 @@ crate::rt_functions! { table_coll;
         unsafe {
             let _w = Writing::map(mp);
             let mo = m(mp);
+            mo.version.fetch_add(1, Relaxed);
             mo.len = 0;
             map_alloc_tables(mo, 0);
         }

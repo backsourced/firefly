@@ -10,6 +10,9 @@ on:
     paths-ignore: ["website/**"]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -52,6 +55,7 @@ jobs:
           bash tests/tools.sh
           bash tests/packages.sh
           bash tests/fuzz.sh
+          bash tests/security.sh
       - name: language server
         run: |
           python3 tests/lsp_features.py

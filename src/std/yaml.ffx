@@ -120,7 +120,10 @@ class __Yaml {
             if version { throw bad("a second %YAML line") }
             version = true
             if w.len() != 2 || !w[1].replace(".", "").is_int() { throw bad("expected `%YAML 1.2`") }
-        } else if w[0] == "%TAG" && w.len() == 3 { tags.push(w[1]) }
+        } else if w[0] == "%TAG" && w.len() == 3 {
+            if tags.len() >= 100 { throw bad("too many %TAG lines") }
+            tags.push(w[1])
+        }
     }
 
     // From the end of a line's content on to the next content; `here`: `at` may stand on it.

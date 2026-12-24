@@ -299,8 +299,12 @@ class LevelScene extends Scene {
             r.image_region(items, Vec2(float(f * 16), 0.0), Vec2(16.0, 16.0), c.pos - Vec2(8.0, 8.0), Vec2(16.0, 16.0))
         }
         r.image_region(items, Vec2(64.0, 0.0), Vec2(16.0, 16.0), goal - Vec2(8.0, 8.0), Vec2(16.0, 16.0))
+        Sprite crate_picture = Sprite(tiles)
+        crate_picture.region(80.0, 0.0, 16.0, 16.0)
         for c in crates {
-            __gfx_sprite(tiles.handle, 80.0, 0.0, 16.0, 16.0, c.position.x, c.position.y, 16.0, 16.0, c.angle, 0.5, 0.5, 0xFFFFFF, 0)
+            crate_picture.position = c.position
+            crate_picture.rotation = c.angle
+            r.draw(crate_picture)
         }
         hero.sprite.position = body.center() + Vec2(0.0, -1.0)
         hero.sprite.flip_x = facing_left

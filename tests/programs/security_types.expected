@@ -1,0 +1,10 @@
+class: invalid class cast: the object is not an instance of the requested type
+interface: invalid class cast: the object is not an instance of the requested type
+not generic: invalid class cast: the object is not an instance of the requested type
+through a marker: invalid class cast: the object is not an instance of the requested type
+from the parent: invalid class cast: the object is not an instance of the requested type
+right: 77
+true false
+true false true true
+true false true 5
+int 77

@@ -1,0 +1,80 @@
+# Writing secure programs
+
+What Firefly takes care of, what is up to you, and what it does not protect against. To report a problem in Firefly itself, see
+[SECURITY.md](../SECURITY.md).
+
+## What you can rely on
+
+| Firefly keeps | How |
+| --- | --- |
+| Memory | Every index, size and cast is checked, also `Box<int>` against `Box<string>`. Integers that grow too large stop the program instead of wrapping. |
+| `null` | A value that may be `null` has a type with `?`, and the compiler asks for a check. |
+| SQL | The values of a query travel apart from its text: `db.query("... WHERE name = ?", [name])`. |
+| Pages | `Html` and components write text as text. Use `raw` only for what you wrote yourself. |
+| Links | `link(label, address)` turns `javascript:` addresses into `#`. `attr` does what you say. |
+| Requests and answers | A line break in a header, cookie, address or method can't start another one. The server cleans it, the client refuses it. |
+| Files of a server | `static_dir` serves nothing outside its folder. |
+| Commands | `run_program("git", ["log", name])` starts a program without a shell, so `name` is always one argument. |
+| Packages | A package can't run code while it is installed. `firefly.lock` holds a checksum of each one. |
+
+The rules for memory end where you write one of these words, so they are the lines to look at first in code of somebody else:
+
+* `unsafe`: raw memory, and the inner functions of the library, whose names begin with `__`;
+* `extern` and `link`: functions of a C library, which get what you give them;
+* `asm`: machine code.
+
+```sh
+grep -rnE '\b(unsafe|extern|link|asm)\b' .firefly/deps src
+```
+
+One more thing can go wrong without them: two threads that change the same list or map at once, without a `Mutex`. Firefly notices most
+such mistakes and stops with a message, but not each one. Give each thread its own data, or send it through a `Channel`.
+
+## A server for strangers
+
+```java
+Server app = Server()
+app.max_body = 1 << 20                      // 1 MB; the default is 16
+app.use_sessions(env("SESSION_SECRET"))     // from `firefly run` of: print(random_token())
+app.use_rate_limit(100, 60000)              // 100 requests a minute from one address
+```
+
+* **Secrets** belong in environment variables, not in the source or a package.
+* **Passwords:** `hash_password` and `verify_password` (argon2id). Never store them as they are.
+* **Random numbers** that nobody may guess come from `random_token()` and `secure_random_int(a, b)`, not from `random_int`.
+* **Who may do what** is yours to check in every handler: that somebody is logged in says nothing about whose order 17 is.
+* **Uploads:** choose the file's name yourself. The name that comes with it is what the sender wrote.
+* **Compressed data:** give `gunzip(data, max)` and `inflate(data, max)` the size you are ready for. A few kilobytes can unpack to gigabytes.
+* **Regular expressions** take time in proportion to the text, whatever the pattern, so a stranger's pattern can't block the server. Its size
+  is limited as well.
+* **Your own recursion** is not limited: a function that calls itself once for each level of what a stranger sent can use up the
+  stack, and that ends the whole server. The readers of the library (JSON, YAML, XML) stop at a fixed depth.
+* **Asking other servers** with an address from a stranger: `http_get(address)` can also reach machines inside your own network. Compare the host with a
+  list first.
+* **Memory:** each connection may hold one request body. With `max_body` at 16 MB, a thousand slow senders can hold 16 GB. Set it to
+  what you need, and give only the upload route more.
+* **Files:** `static_dir` serves every file in the folder, including those that begin with a dot, and follows links that lead out
+  of it. Give it a folder with nothing else in it.
+* **`use_compression`** and secrets in one page: when a page holds a secret and text that a stranger chose, the compressed length gives parts of the secret away.
+  Leave such pages uncompressed.
+* **Sessions** are signed, not encrypted: users can read theirs, and a session can't be ended early except by changing the secret.
+
+## Databases on another computer
+
+A connection to PostgreSQL or MySQL is encrypted when the server offers it, but the certificate is only checked when you ask. Somebody
+between the two computers could otherwise pretend to be the database:
+
+```java
+Db db = Db.open("postgres://me:{env("DB_PASSWORD")}@db.example.com/shop?sslmode=verify-full")
+```
+
+## What Firefly does not do
+
+* **No sandbox.** A program can do everything that you can do on your computer: read files, open connections, start programs. This is so for
+  `firefly run`, `firefly test`, `.ffb` files and every package that a program uses. Run code that you don't trust in a container or
+  another user account.
+* **No signatures.** Downloads and packages have checksums, which find damage and later changes. They don't help when the place that
+  publishes both is taken over.
+* **Building** a program from strangers is safer than running it, but not safe: `asm` can copy files of your computer into the result.
+* **Files from strangers for games:** a damaged picture, sound or font can stop the program: the libraries that read them are made to keep out of
+  other memory, not to go on after every mistake. Don't read them in a server.

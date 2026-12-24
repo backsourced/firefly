@@ -1,0 +1,64 @@
+// Ordinary code (no `unsafe`) that tries to reach memory that is not its own. Each case once worked, or is one
+// step away from one that did: see docs/security.md.
+void attempt(string what, fn() -> void f) {
+    try {
+        f()
+        print("{what}: no error")
+    } catch (Exception e) {
+        print("{what}: {e.message}")
+    }
+}
+
+// a size whose product with the size of an element wraps around
+attempt("reserve", () -> { List<int> l = []; l.reserve(1 << 61); for i in 0..1000 { l.push(i) } })
+attempt("array", () -> { int[] a = new int[(1 << 61) + 1]; a[1000] = 1 })
+attempt("repeat", () -> { print("ab".repeat(1 << 62).len()) })
+attempt("slice", () -> { print("abc".byte_slice(9223372036854775806, 9223372036854775807)) })
+attempt("insert", () -> { List<int> l = [1]; l.insert(9223372036854775807, 1) })
+
+// a list that shrinks while a loop runs over it
+class Holder {
+    List<int> l
+    Holder() { l = [1, 2, 3, 4, 5, 6, 7, 8] }
+    void cut() { l = [1] }
+}
+attempt("replaced list", () -> {
+    Holder h = Holder()
+    int t = 0
+    for i in 0..h.l.len() { t += h.l[i]; if i == 3 { h.cut() } }
+})
+void two_names(List<int> x, List<int> y) {
+    int t = 0
+    for i in 0..x.len() { y.pop(); t += x[i] }
+}
+List<int> one = [1, 2, 3, 4, 5, 6]
+attempt("two names", () -> two_names(one, one))
+attempt("sort", () -> {
+    List<int> l = []
+    for i in 0..100 { l.push(i) }
+    l.sort_by((a, b) -> { l.clear(); gc(); return b - a })
+})
+
+// a key whose `equals` changes the map that is asking
+Map<Key, int> m = {}
+bool armed = false
+class Key {
+    int v
+    Key(int v) { this.v = v }
+    int hash() { return 1 }
+    bool equals(Key o) {
+        if armed {
+            armed = false
+            for i in 100..2000 { m[Key(i)] = i }
+            m.clear()
+            gc()
+        }
+        return v == o.v
+    }
+}
+for i in 0..6 { m[Key(i)] = i }
+armed = true
+attempt("map set", () -> { m[Key(999)] = 5 })
+for i in 0..6 { m[Key(i)] = i }
+armed = true
+attempt("map has", () -> { print(m.has(Key(555))) })

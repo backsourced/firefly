@@ -31,9 +31,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref }}
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
+      # (rustup is on GitHub's machines; an action of somebody else's could change what is released)
+      - name: Rust
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --target ${{ matrix.target }}
+          rustup default stable
       - name: zig, to link for older Linux systems
         if: runner.os == 'Linux'
         run: pip install --break-system-packages cargo-zigbuild ziglang

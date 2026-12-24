@@ -3,6 +3,59 @@
 All notable changes to Firefly. Versions follow the rules in
 [docs/compatibility.md](docs/compatibility.md).
 
+## 1.2.0 (2026-12-24): Security
+
+A security review of the whole of Firefly, from the compiler to the package manager. It found some 40 weaknesses in 1.1 and earlier, and this
+version fixes them. **Please upgrade** (`firefly upgrade`) and build your programs again, first of all servers and what opens files or
+answers from others. Nothing to convert.
+
+### The most serious ones
+
+* **One request could end a server** that uses `static_dir`: a range whose end is the largest number.
+* **A package could delete and replace folders outside your project** through the name of a package that it uses, with `firefly add`, `install` or `run`.
+* **Ordinary code could reach memory that is not its own,** without `unsafe`: a `Box<int>` cast to a `Box<string>`, also through an
+  interface; a list that changed while a call in a loop was waiting; `reserve` with an enormous size; a map changed by the `equals` of its own key; an array of a value class with an
+  enormous size, in WebAssembly.
+* **Any website you had open could run programs on your computer** while `firefly playground` was running.
+* **Lines could be smuggled into the answers of a server** (cookies, a whole page) through a header, a redirect or a cookie that holds text from a visitor, and into requests of the HTTP
+  client through an address or a header.
+* **One visitor could block a server or fill its memory:** with a form of very many parts, tiny WebSocket frames or chunks, or requests whose answers are not read. A component that failed while
+  `render_to_html` made a page stopped all later pages.
+
+### Also fixed
+
+* PostgreSQL and MySQL servers that lie, or somebody between the two computers, could stop a program or make it calculate without end. A PostgreSQL server must now prove that it knows the
+  password as well. A statement with a NUL character, or of more than 1 GB, is refused.
+* The HTTP client sent `Proxy-Authorization` on to other servers after a redirect.
+* `.ffb` files held the full folder names of the computer they were made on, often with a user name.
+* Temporary folders had names that other users of the computer could guess and prepare. Private files stay private while they are being replaced.
+* `link "-..."` and the C name of an `extern` function could pass options or code to the C compiler.
+* `link(label, address)` accepted `javascript:` addresses.
+* CSV and XML with very many quotes or comments took time in proportion to the square of their length.
+* Every `Regex` stayed in memory for ever.
+* A damaged WAV file could stop a program.
+* SQLite is 3.54.1: older ones can show leftovers of memory when somebody prepared the database file ([RUSTSEC-2026-0459](https://rustsec.org/advisories/RUSTSEC-2026-0459)).
+* An interface that extends a generic interface keeps its type arguments: `Lists<int>` that extends `Box<List<int>>` is a `Source<List<int>>`, and no longer a `Source<string>`.
+* `with_lock` lets go of the lock when the code in it fails.
+
+### Added
+
+* [Writing secure programs](docs/security.md): what you can rely on, what is up to you, and what Firefly does not protect against.
+* `gunzip(data, max)` and `inflate(data, max)` stop at a size that you choose.
+* `tests/security.sh` attacks a server, a client, packages, bundles and the playground at every change. `firefly`'s own libraries are checked for known holes every week.
+
+### Changed
+
+Each of these only affects programs that did something unusual:
+
+* `x is Box<string>`, `x as Box<string>` and `catch (Failure<string> e)` look at the type argument as well. They used to accept any `Box`.
+* The inner functions of the library, whose names begin with `__`, need an `unsafe { }` block.
+* Users are logged out once: sessions are now signed with a key of their own.
+* The server replaces line breaks in headers, and writes `;` in a cookie's value as `%3B` (`url_decode` turns it back).
+* The HTTP client refuses line breaks and other control characters in addresses, methods and headers.
+* The name of a package has letters, digits, `_` and `-` only.
+* The rate limit counts all addresses of one IPv6 network (/64) as one visitor.
+
 ## 1.1.0 (2026-12-24): One command installs everything
 
 Nothing to convert.

@@ -353,9 +353,27 @@ fn connect_url(u: &Url, a: &Ask, proxy: Option<&str>) -> Result<Io, String> {
     Ok(if u.tls { Io::Tls(Box::new(rustls::StreamOwned::new(tls()?, tcp))) } else { Io::Tcp(tcp) })
 }
 
+/// The characters of the names in HTTP.
+fn is_token(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b)
+}
+
+pub(crate) fn check_header(name: &[u8], value: &[u8]) -> Result<(), String> {
+    if value.iter().any(|b| matches!(b, b'\r' | b'\n' | 0)) {
+        return Err(format!("the header '{}' contains a line end", String::from_utf8_lossy(name).trim()));
+    }
+    if name.is_empty() || !name.iter().all(|&b| is_token(b)) {
+        return Err(format!("{:?} is not the name of a header", String::from_utf8_lossy(name)));
+    }
+    Ok(())
+}
+
 /// Send the head of a request. `length`: of the body; -1: not known.
 fn open(a: &Ask, url: &str, length: i64, fresh: bool) -> Result<Call, String> {
     let u = parse_url(url)?;
+    if a.method.is_empty() || !a.method.bytes().all(is_token) {
+        return Err(format!("{:?} is not a method of HTTP", a.method));
+    }
     let proxy = proxy_for(&u);
     let through = proxy.as_deref().filter(|_| !u.tls);
     let mut req = Vec::new();
@@ -379,9 +397,7 @@ fn open(a: &Ask, url: &str, length: i64, fresh: bool) -> Result<Call, String> {
     }
     for p in a.headers.chunks(2) {
         if p.len() == 2 && !["connection", "content-length", "transfer-encoding"].iter().any(|n| p[0].eq_ignore_ascii_case(n.as_bytes())) {
-            if p[0].iter().chain(&p[1]).any(|b| matches!(b, b'\r' | b'\n' | 0)) {
-                return Err(format!("the header '{}' contains a line end", String::from_utf8_lossy(&p[0]).trim()));
-            }
+            check_header(&p[0], &p[1])?;
             req.extend_from_slice(&p[0]);
             req.extend_from_slice(b": ");
             req.extend_from_slice(&p[1]);
@@ -546,7 +562,7 @@ fn whole(a: &Ask, url: &str, body: &[u8], mut redirects: i64) -> Result<(Head, C
         }
         if (&from.host, from.port) != (&new.host, new.port) {
             // what is meant for one server is not told to another
-            headers = headers.chunks(2).filter(|p| !["authorization", "cookie", "host"].iter().any(|n| p[0].eq_ignore_ascii_case(n.as_bytes()))).flatten().cloned().collect();
+            headers = headers.chunks(2).filter(|p| !["authorization", "cookie", "host", "proxy-authorization"].iter().any(|n| p[0].eq_ignore_ascii_case(n.as_bytes()))).flatten().cloned().collect();
         }
         if head.status == 303 || (matches!(head.status, 301 | 302) && method == "POST") {
             if method != "HEAD" {
@@ -721,12 +737,21 @@ fn parse_url(u: &str) -> Result<Url, String> {
     } else {
         return Err(format!("unsupported URL '{u}' (expected http:// or https://)"));
     };
-    let (auth, path) = match rest.find(['/', '?']) {
+    // What stands here goes into the request as it is: a line end would add headers of somebody
+    // else's, or a whole second request.
+    if let Some(c) = rest.chars().find(|c| c.is_control()) {
+        return Err(format!("the URL {u:?} contains the character {c:?}"));
+    }
+    let (auth, path) = match rest.find(['/', '?', '#']) {
         Some(i) => (&rest[..i], rest[i..].to_string()),
         None => (rest, "/".to_string()),
     };
     let path = if path.starts_with('?') { format!("/{path}") } else { path };
-    let path = path.split('#').next().unwrap_or("/").to_string();
+    let path = if path.starts_with('#') { "/".to_string() } else { path.split('#').next().unwrap_or("/").replace(' ', "%20") };
+    // `http://good.example\\@other.example`: browsers go to the first of these, others to the second
+    if auth.contains(['\\', ' ', '<', '>', '"', '^', '`', '{', '|', '}']) {
+        return Err(format!("the host in the URL {u:?} is not a host"));
+    }
     let auth = auth.rsplit('@').next().unwrap_or(auth);
     let (host, port) = if let Some(r) = auth.strip_prefix('[') {
         let close = r.find(']').ok_or("bad IPv6 address in URL")?;
@@ -988,6 +1013,16 @@ mod tests {
         let u = parse_url("https://[::1]?q").unwrap();
         assert_eq!((u.tls, u.host.as_str(), u.port, u.path.as_str()), (true, "::1", 443, "/?q"));
         assert!(parse_url("ftp://x").is_err());
+        let to = |u: &str| parse_url(u).map(|u| (u.host, u.path));
+        assert_eq!(to("http://a.example#@b.example/x").unwrap(), ("a.example".into(), "/".into()));
+        assert_eq!(to("http://a.example/x y?q=1 2").unwrap().1, "/x%20y?q=1%202");
+        for bad in ["http://a.example/\r\nX: y", "http://a.example\r\n/", "http://a.example/\0", "http://a.example\\@b.example/", "http://a b/"] {
+            assert!(to(bad).is_err(), "{bad:?}");
+        }
+        assert!(check_header(b"X-One", b"two").is_ok());
+        for (n, v) in [("X", "a\r\nY: b"), ("X\r\nY", "b"), ("X Y", "b"), ("X:", "b"), ("", "b")] {
+            assert!(check_header(n.as_bytes(), v.as_bytes()).is_err(), "{n:?}");
+        }
     }
     #[test]
     fn relative_addresses() {

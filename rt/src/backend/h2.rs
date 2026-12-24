@@ -10,6 +10,7 @@ use super::hpack::{self, Field};
 use super::flow::Flow;
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 pub const PREFACE: &[u8] = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
 pub const MAX_STREAMS: usize = 128;
@@ -17,6 +18,8 @@ pub const MAX_STREAMS: usize = 128;
 const WINDOW: i64 = 256 << 10;
 const CONN_WINDOW: i64 = 1 << 20;
 const MAX_FRAME: usize = 16384;
+/// With this much waiting to be sent, no further frames are looked at.
+pub const MAX_OUT: usize = 1 << 20;
 
 const DATA: u8 = 0;
 const HEADERS: u8 = 1;
@@ -72,6 +75,8 @@ pub struct Stream {
     sent: usize,
     out_end: bool,
     head_only: bool,
+    /// when the request began
+    since: Option<Instant>,
 }
 
 pub struct H2 {
@@ -132,7 +137,8 @@ fn valid(f: &[Field], trailers: bool) -> bool {
                 Some(i) if !plain && !trailers => pseudo[i] += 1,
                 _ => return false,
             }
-            if k == b":path" && v.is_empty() {
+            // (these go into logs and into the request line of proxies)
+            if v.iter().any(|b| *b <= 32 || *b == 127) || v.is_empty() && matches!(&k[..], b":path" | b":method") {
                 return false;
             }
             continue;
@@ -183,24 +189,32 @@ impl H2 {
         self.streams.is_empty() && self.running == 0
     }
 
+    /// Has a request been arriving for longer than `limit`? (Other frames don't count: with a ping now
+    /// and then a client could keep half a request, and its memory, here for ever.)
+    pub fn overdue(&self, now: Instant, limit: Duration) -> bool {
+        self.streams.values().any(|s| !s.given && s.since.is_some_and(|t| now.duration_since(t) > limit))
+    }
+
     /// Work off the complete frames in `buf`. `max_body` limits bodies that are not streamed;
     /// `ready` gets the streams whose request, or its head, is complete.
-    pub fn input(&mut self, buf: &mut Vec<u8>, out: &mut Vec<u8>, max_body: usize, ready: &mut Vec<u32>) -> Result<(), Fatal> {
+    /// The first part of the result is how much of `buf` is done with.
+    pub fn input(&mut self, buf: &[u8], out: &mut Vec<u8>, max_body: usize, ready: &mut Vec<u32>) -> (usize, Result<(), Fatal>) {
         let mut at = 0;
         if !self.preface {
             let n = buf.len().min(PREFACE.len());
             if buf[..n] != PREFACE[..n] {
-                return Err(Fatal(PROTOCOL, "bad connection preface"));
+                return (0, Err(Fatal(PROTOCOL, "bad connection preface")));
             }
             if n < PREFACE.len() {
-                return Ok(());
+                return (0, Ok(()));
             }
             self.preface = true;
             at = n;
         }
         let r = loop {
             let b = &buf[at..];
-            if b.len() < 9 {
+            // (a client that does not read gets no more answers to its frames until it does)
+            if b.len() < 9 || out.len() > MAX_OUT {
                 break Ok(());
             }
             let n = u32_at(&[0, b[0], b[1], b[2]]) as usize;
@@ -219,8 +233,7 @@ impl H2 {
             }
             at += 9 + n;
         };
-        buf.drain(..at);
-        r
+        (at, r)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -449,24 +462,27 @@ impl H2 {
             return self.complete(id, out, ready);
         }
         self.last = id;
-        self.chatter = 0;
         let length = field(&fields, "content-length").map(|v| super::server::decimal(v).map(|n| n as u64));
         if !valid(&fields, false) || length == Some(None) {
+            self.chatter += 1;
             frame(out, RST, 0, id, &PROTOCOL.to_be_bytes());
             self.was_cut(id);
             return Ok(());
         }
         if self.closing || self.running.max(self.streams.len()) >= MAX_STREAMS {
+            self.chatter += 1;
             frame(out, RST, 0, id, &REFUSED.to_be_bytes());
             self.was_cut(id);
             return Ok(());
         }
+        self.chatter = 0;
         let s = Stream {
             head_only: field(&fields, ":method") == Some(b"HEAD"),
             head: fields,
             length: length.flatten(),
             recv_window: WINDOW,
             send_window: self.peer_window,
+            since: Some(Instant::now()),
             ..Default::default()
         };
         self.streams.insert(id, s);

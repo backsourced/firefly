@@ -1,0 +1,8 @@
+index 3 is out of bounds for length 1
+true
+href="#">x</a>
+href="#">x</a>
+href="#">x</a>
+href="https://a.b/javascript:">x</a>
+href="/x?a=javascript:">x</a>
+href="mailto:a@b">x</a>

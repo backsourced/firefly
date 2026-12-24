@@ -19,11 +19,15 @@ class Regex {
         this.pattern = pattern
         id = __re_new(pattern)
         if id < 0 { panic("invalid regular expression '{pattern}': {__re_error()}") }
+        __owns(this, 4, id)
     }
     /// A pattern from user input: Err with the reason when it is invalid.
     static Regex parse(string pattern) throws {
-        if __re_new(pattern) < 0 { throw ParseError(__re_error()) }
-        return Regex(pattern)
+        int id = __re_new(pattern)
+        if id < 0 { throw ParseError(__re_error()) }
+        Regex r = Regex(pattern)
+        __re_free(id)   // (the object holds it now)
+        return r
     }
     /// Is there a match anywhere in `s`?
     bool matches(string s) { return __re_is_match(id, s) != 0 }

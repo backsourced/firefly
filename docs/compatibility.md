@@ -34,7 +34,7 @@ program, or code in `unsafe` and `asm` blocks that depends on those.
 
 A platform is **supported** only after the full test suite has run on a real machine of that kind.
 
-| Platform | Status in 1.0 |
+| Platform | Status in 1.2 |
 | --- | --- |
 | Linux, x86-64 | **Supported.** Needs glibc 2.28 (2018) or newer. |
 | Linux, ARM64 | **Supported.** Needs glibc 2.28 or newer. |

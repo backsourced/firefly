@@ -81,6 +81,7 @@ pub const TABLE: &[Entry] = &[
     // == section: stdlib extras (regex, compression, time zone) ==
     ("__local_offset_min", "firefly_local_offset_min", "i->i", false, false),
     ("__re_new", "firefly_re_new", "s->i", false, false),
+    ("__re_free", "firefly_re_free", "i->v", false, false),
     ("__re_error", "firefly_re_error", "->s", false, false),
     ("__re_is_match", "firefly_re_is_match", "i,s->i", false, false),
     ("__re_find", "firefly_re_find", "i,s,i->L<i>", false, false),
@@ -90,9 +91,9 @@ pub const TABLE: &[Entry] = &[
     ("__re_replace", "firefly_re_replace", "i,s,s,i->s", false, false),
     ("__re_split", "firefly_re_split", "i,s->L<s>", false, false),
     ("__gzip", "firefly_gzip", "s,i->s", false, false),
-    ("__gunzip", "firefly_gunzip", "s->s", false, false),
+    ("__gunzip", "firefly_gunzip", "s,i->s", false, false),
     ("__deflate", "firefly_deflate", "s,i->s", false, false),
-    ("__inflate", "firefly_inflate", "s->s", false, false),
+    ("__inflate", "firefly_inflate", "s,i->s", false, false),
     ("env", "firefly_env_var", "s->s", false, false),
     ("arg_count", "firefly_args_count", "->i", false, false),
     ("arg", "firefly_arg", "i->s", false, false),
@@ -549,6 +550,11 @@ impl Checker {
     ) -> Result<Option<TExpr>> {
         if !self.is_builtin_name(name) {
             return Ok(None);
+        }
+        // These skip checks, because the standard library has made sure of what they need: with
+        // `__at` any program could read and write anywhere in its memory.
+        if name.starts_with("__") && line >> 20 != 1 && self.ctx().unsafe_depth == 0 {
+            return err(line, col, format!("'{name}' belongs to the inside of the standard library and does not check what it is given; it can only be used inside an `unsafe {{ }}` block"));
         }
         if let Some(a) = args.iter().find(|a| a.name.is_some()) {
             return err(a.value.line, a.value.col, format!("built-in function '{name}' takes positional arguments"));

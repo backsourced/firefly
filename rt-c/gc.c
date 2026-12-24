@@ -201,7 +201,7 @@ static void init_classes(void) {
     }
 }
 
-static void *xmalloc(size_t n) {
+void *ff_malloc(size_t n) {
     void *p = malloc(n);
     if (!p) ff_rt_error(0, "out of memory");
     return p;
@@ -219,21 +219,21 @@ static void grow(void ***arr, size_t *cap, size_t need, size_t elem) {
 
 static char *get_block_mem(void) {
     if (nspare) return spare_blocks[--nspare];
-    char *raw = xmalloc((CHUNK_BLOCKS + 1) * BLOCK);
+    char *raw = ff_malloc((CHUNK_BLOCKS + 1) * BLOCK);
     char *a = (char *)(((uintptr_t)raw + BLOCK - 1) & ~(uintptr_t)(BLOCK - 1));
     for (u32 i = 1; i < CHUNK_BLOCKS && nspare < 1024; i++) spare_blocks[nspare++] = a + i * BLOCK;
     return a;
 }
 
 static Block *new_small_block(int cls) {
-    Block *b = xmalloc(sizeof(Block));
+    Block *b = ff_malloc(sizeof(Block));
     memset(b, 0, sizeof *b);
     b->kind = 1;
     b->cls = (u8)cls;
     b->objsize = class_size[cls];
     b->nobj = BLOCK / b->objsize;
     b->start = get_block_mem();
-    b->flags = xmalloc(b->nobj);
+    b->flags = ff_malloc(b->nobj);
     memset(b->flags, 0, b->nobj);
     /* free list in index order */
     for (u32 i = 0; i < b->nobj; i++) *(u32 *)(b->start + (size_t)i * b->objsize) = (i + 1 < b->nobj) ? i + 2 : 0;
@@ -383,7 +383,7 @@ static void *alloc_large(size_t total, int scan) {
     if (!raw) ff_rt_error(0, "out of memory");
     char *a = (char *)(((uintptr_t)raw + BLOCK - 1) & ~(uintptr_t)(BLOCK - 1));
     memset(a, 0, total);
-    Block *b = xmalloc(sizeof(Block));
+    Block *b = ff_malloc(sizeof(Block));
     memset(b, 0, sizeof *b);
     b->kind = 2;
     b->start = a;
@@ -399,10 +399,10 @@ static void *alloc_large(size_t total, int scan) {
     return a;
 }
 
-void *ff_alloc(size_t size, int scan) {
+void *ff_alloc(u64 size, int scan) {
     if (!nclasses) init_classes();
-    if (size > ((size_t)1 << 31)) ff_rt_error(0, "out of memory");
-    size_t total = (size + 8 + 15) & ~(size_t)15; /* +8: one-past-the-end stays inside */
+    if (size > ((u64)1 << 31)) ff_rt_error(0, "out of memory");
+    size_t total = ((size_t)size + 8 + 15) & ~(size_t)15; /* +8: one-past-the-end stays inside */
     return total <= MAX_SMALL ? alloc_small(total, scan) : alloc_large(total, scan);
 }
 
@@ -705,7 +705,7 @@ void ff_gc_report(void) {
 i64 firefly_alloc(i64 size, i64 flags) {
     if (size < 0 || size > ((i64)1 << 40)) ff_rt_error(0, "invalid allocation size");
     ff_gc_poll();
-    return W(ff_alloc((size_t)size, (int)(flags & 1)));
+    return W(ff_alloc((u64)size, (int)(flags & 1)));
 }
 void firefly_gc_add_root(i64 addr) {
     grow((void ***)&roots, &caproots, nroots + 1, sizeof(i64));
@@ -719,7 +719,7 @@ i64 firefly_identity(i64 v) { return v; }
 i64 firefly_raw_alloc(i64 bytes, i64 scan) {
     if (bytes < 0 || bytes > ((i64)1 << 40)) ff_rt_error(0, "invalid allocation size");
     ff_gc_poll();
-    return W(ff_alloc((size_t)bytes, scan != 0));
+    return W(ff_alloc((u64)bytes, scan != 0));
 }
 i64 firefly_load64(i64 p, i64 off) { i64 v; memcpy(&v, P(p + off), 8); return v; }
 void firefly_store64(i64 p, i64 off, i64 v) {
@@ -735,14 +735,14 @@ void firefly_storef64(i64 p, i64 off, double v) { memcpy(P(p + off), &v, 8); }
 i64 firefly_ffi_cstr(i64 s) {
     size_t n;
     const u8 *b = ff_bytes(s, &n);
-    char *p = malloc(n + 1);
-    if (!p) ff_rt_error(0, "out of memory");
+    char *p = ff_malloc(n + 1);
     memcpy(p, b, n);
     p[n] = 0;
     return W(p);
 }
 void firefly_ffi_free(i64 p) { if (p) free(P(p)); }
 i64 firefly_ffi_calloc(i64 n) {
+    if (n < 0 || (u64)n > (size_t)-1) ff_rt_error(0, "out of memory"); /* (32 bits: the size shall not wrap) */
     void *p = calloc(n > 0 ? (size_t)n : 1, 1);
     if (!p) ff_rt_error(0, "out of memory");
     return W(p);

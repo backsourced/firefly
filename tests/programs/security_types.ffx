@@ -1,0 +1,32 @@
+// The type arguments are part of what an object is: a `Box<int>` read as a `Box<string>` would use a number as
+// an address.
+interface Source<T> { T get() }
+interface Named<T> extends Source<T> { }
+interface Marker { }
+class Box<T> implements Source<T>, Marker {
+    T v
+    Box(T v) { this.v = v }
+    T get() { return v }
+}
+class Number implements Named<int> { Number() {} int get() { return 77 } }
+class Base { Base() {} }
+class Sub<T> extends Base { T v; Sub(T v) { super(); this.v = v } }
+class Lists<T> extends Box<List<T>> { Lists(T v) { super([v]) } }
+class Failure<T> extends Exception { T v; Failure(T v) { super("failure"); this.v = v } }
+
+void attempt(string what, fn() -> int f) {
+    try { print("{what}: {f()}") } catch (Exception e) { print("{what}: {e.message}") }
+}
+attempt("class", () -> { Box<int> b = Box<int>(77); Box<string> s = b as Box<string>; return s.v.len() })
+attempt("interface", () -> { Source<int> b = Box<int>(77); Source<string> s = b as Source<string>; return s.get().len() })
+attempt("not generic", () -> { Source<int> b = Number(); Source<string> s = b as Source<string>; return s.get().len() })
+attempt("through a marker", () -> { Marker b = Box<int>(77); Box<string> s = b as Box<string>; return s.v.len() })
+attempt("from the parent", () -> { Base b = Sub<int>(77); return (b as Sub<string>).v.len() })
+attempt("right", () -> { Base b = Sub<int>(77); return (b as Sub<int>).v })
+Base s = Sub<int>(1)
+print(s is Sub<int>, s is Sub<string>)
+Source<int> n = Number()
+print(n is Named<int>, n is Named<string>, n is Source<int>, n is Number)
+Source<List<int>> l = Lists<int>(5)
+print(l is Lists<int>, l is Lists<string>, l is Box<List<int>>, (l as Lists<int>).v[0])
+try { throw Failure<int>(77) } catch (Failure<string> e) { print(e.v.len()) } catch (Failure<int> e) { print("int", e.v) }

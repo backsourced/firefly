@@ -580,8 +580,13 @@ pub fn debug(args: &[String]) -> std::process::ExitCode {
             return ExitCode::from(1);
         }
     };
-    let dir = std::env::temp_dir().join(format!("firefly-debug-{}", std::process::id()));
-    let _ = std::fs::create_dir_all(&dir);
+    let dir = match crate::scratch::folder("debug") {
+        Ok(d) => d,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(1);
+        }
+    };
     let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "program".into());
     let exe = match &build_only {
         Some(o) => o.clone(),

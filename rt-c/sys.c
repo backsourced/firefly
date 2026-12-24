@@ -135,7 +135,7 @@ i64 firefly_fault_message(void) { return ff_mk_str(fault_msg ? fault_msg : "", f
 i64 firefly_fault_line(void) { return (fault_line >> 20) == 1 ? 0 : fault_line; }
 i64 firefly_panic_message(void) {
     if (fault_line <= 0 || (fault_line >> 20) == 1) return firefly_fault_message();
-    char *t = malloc(fault_len + 40);
+    char *t = ff_malloc(fault_len + 40);
     memcpy(t, fault_msg, fault_len);
     int k = snprintf(t + fault_len, 40, " (line %lld)", (long long)(fault_line & 0xFFFFF));
     i64 s = ff_mk_str(t, fault_len + (size_t)k);
@@ -146,7 +146,7 @@ i64 firefly_panic_message(void) {
 void firefly_refault(i64 msg, i64 line) {
     size_t n;
     const u8 *p = ff_bytes(msg, &n);
-    char *m = malloc(n + 1);
+    char *m = ff_malloc(n + 1);
     memcpy(m, p, n);
     m[n] = 0;
     ff_rt_error(line, m);
@@ -361,7 +361,7 @@ static void load_args(void) {
         return;
     }
     char **v = calloc(n + 1, sizeof(char *));
-    char *buf = malloc(sz ? sz : 1);
+    char *buf = ff_malloc(sz ? sz : 1);
     if (__wasi_args_get((uint8_t **)v, (uint8_t *)buf) != 0) n = 1;
     argv_ = v + 1; /* skip the program name */
     argc_ = n - 1;
@@ -387,7 +387,7 @@ i64 firefly_env_var(i64 name) {
     size_t n;
     const u8 *p = ff_bytes(name, &n);
     if (n == 0 || memchr(p, '=', n) || memchr(p, 0, n)) return 0;
-    char *z = malloc(n + 1);
+    char *z = ff_malloc(n + 1);
     memcpy(z, p, n);
     z[n] = 0;
     const char *v = getenv(z);

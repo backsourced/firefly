@@ -593,8 +593,24 @@ View rich(List<View> parts) {
     return v
 }
 
-/// A link: in-app paths ("/about") navigate with the Router, other URLs open normally.
+// An address that is a program: a user who can choose a link's address could run code in the
+// browser of everybody who clicks it. (Browsers skip blanks and control characters in the scheme.)
+bool __runs_code(string href) {
+    List<string> scheme = []
+    for i in 0..href.byte_len() {
+        int b = href.byte_at(i)
+        if b == 58 { break }
+        if b > 32 && b != 127 { scheme.push(chr(b)) }
+        if scheme.len() > 12 { return false }
+    }
+    string s = scheme.join("").to_lower()
+    return s == "javascript" || s == "vbscript"
+}
+
+/// A link: in-app paths ("/about") navigate with the Router, other URLs open normally. (An address
+/// that begins with `javascript:` becomes `#`: use `on("click", ..)` for that.)
 View link(string label, string href) {
+    if __runs_code(href) { href = "#" }
     View v = View("link", "a")
     v.props["href"] = href
     v.props["text"] = label
@@ -1337,6 +1353,15 @@ class __SsrLock {
 string render_to_html(Component root, string path = "/") {
     List<string> out = List<string>()
     __SsrLock.get().lock()
+    // (also when a component fails: the pages after this one wait for the lock)
+    defer {
+        __App.ssr = false
+        __App.current = None
+        __App.nodes = Map<int, View>()
+        __App.next_id = 1
+        __App.classes = Map<string, string>()
+        __SsrLock.get().unlock()
+    }
     __App.ssr = true
     __App.host = false
     __App.ops = List<string>()
@@ -1358,11 +1383,6 @@ string render_to_html(Component root, string path = "/") {
     for r in __App.ssr_rules { out.push(r) }
     out.push("</style>")
     for b in body { out.push(b) }
-    __App.ssr = false
-    __App.nodes = Map<int, View>()
-    __App.next_id = 1
-    __App.classes = Map<string, string>()
-    __SsrLock.get().unlock()
     return concat_all(out)
 }
 
