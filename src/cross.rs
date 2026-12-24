@@ -301,10 +301,7 @@ pub fn out_path(out: PathBuf, t: &Target) -> PathBuf {
 
 /// Build `prog` for `t` into `out` (the executable).
 pub fn build(prog: &Program, out: &Path, t: &Target) -> Result<(), String> {
-    let zig = crate::wasm::find_zig().ok_or(format!(
-        "error: cross-compiling for {} needs zig as its C compiler and linker, and none was found.\n  install it (https://ziglang.org, or `pip install ziglang`) or set FIREFLY_ZIG to the zig command",
-        t.name
-    ))?;
+    let zig = crate::zig::get(&format!("building for {}", t.name))?;
     let c = crate::cgen::compile_c(prog)?;
     let c = rewrite(&c, prog, t)?;
     if let Some(parent) = out.parent() {
@@ -374,7 +371,7 @@ pub fn info_line() -> String {
     let names: Vec<&str> = TARGETS.iter().map(|x| x.name).collect();
     match crate::wasm::find_zig() {
         Some(_) => format!("cross targets: {} (via zig; C runtime, no threads/networking/SQLite/GUI)", names.join(", ")),
-        None => format!("cross targets: {} — unavailable: zig not found (install zig, `pip install ziglang`, or set FIREFLY_ZIG)", names.join(", ")),
+        None => format!("cross targets: {} (via zig, which is fetched the first time it is needed)", names.join(", ")),
     }
 }
 

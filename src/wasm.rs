@@ -48,7 +48,7 @@ const APP_JS: &str = include_str!("../web/app.js");
 // ------------------------------------------------------------------ toolchain
 
 /// The command that runs zig as a C compiler: `$FIREFLY_ZIG` (a path or a command line),
-/// `zig` on PATH, or the `ziglang` Python package (`python3 -m ziglang`).
+/// `zig` on PATH, the `ziglang` Python package (`python3 -m ziglang`), or the one fetched earlier (zig.rs).
 pub fn find_zig() -> Option<Vec<String>> {
     let mut cands: Vec<Vec<String>> = Vec::new();
     if let Ok(z) = std::env::var("FIREFLY_ZIG") {
@@ -61,6 +61,7 @@ pub fn find_zig() -> Option<Vec<String>> {
     for py in ["python3", "python"] {
         cands.push(vec![py.into(), "-m".into(), "ziglang".into()]);
     }
+    cands.extend(crate::zig::fetched().map(|z| vec![z]));
     cands.into_iter().find(|c| {
         Command::new(&c[0]).args(&c[1..]).arg("version").output().map(|o| o.status.success()).unwrap_or(false)
     })
@@ -79,7 +80,7 @@ pub fn find_node() -> Option<String> {
 pub fn info_line() -> String {
     match find_zig() {
         Some(z) => format!("wasm target: available (zig: {})", z.join(" ")),
-        None => "wasm target: zig not found (install zig, `pip install ziglang`, or set FIREFLY_ZIG)".into(),
+        None => "wasm target: available (zig is fetched the first time it is needed)".into(),
     }
 }
 
@@ -767,9 +768,7 @@ pub struct WasmOpts {
 
 /// `out` is the output base path: writes `out.wasm`, `out.js` and `out.html`.
 pub fn build(prog: &Program, entry_src: &str, out: &Path, opts: &WasmOpts) -> Result<Vec<PathBuf>, String> {
-    let zig = find_zig().ok_or(
-        "error: the wasm target needs zig as its C compiler, and none was found.\n  install it (https://ziglang.org, or `pip install ziglang`) or set FIREFLY_ZIG to the zig command",
-    )?;
+    let zig = crate::zig::get("building for the browser")?;
     let exports = find_exports(prog, entry_src, &opts.exports)?;
     let c = crate::cgen::compile_c(prog)?;
     let rw = rewrite(&c, prog, &exports)?;

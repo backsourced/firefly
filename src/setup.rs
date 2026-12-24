@@ -74,9 +74,28 @@ fn remove_line(file: &Path) -> std::io::Result<bool> {
     Ok(true)
 }
 
+/// The extension of this version, from the release, into the VS Code that is here.
+fn vscode() -> Result<(), String> {
+    let mac = ["Visual Studio Code.app", "VSCodium.app"].map(|a| format!("/Applications/{a}/Contents/Resources/app/bin/{}", if a.starts_with("VSC") { "codium" } else { "code" }));
+    let names: &[&str] = if cfg!(windows) { &["code.cmd", "codium.cmd"] } else { &["code", "codium", &mac[0], &mac[1]] };
+    let code = names.iter().find(|n| std::process::Command::new(n).arg("--version").output().is_ok_and(|o| o.status.success()));
+    let code = code.ok_or("VS Code was not found: install it from https://code.visualstudio.com, open a new terminal and try again")?;
+    let file = crate::selfupdate::extension()?;
+    let path = std::env::temp_dir().join(format!("firefly-{}.vsix", std::process::id()));
+    std::fs::write(&path, file).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    let done = std::process::Command::new(code).arg("--install-extension").arg(&path).arg("--force").output();
+    let _ = std::fs::remove_file(&path);
+    match done {
+        Ok(o) if o.status.success() => println!("Firefly is in VS Code now. Restart it if it is open."),
+        Ok(o) => return Err(format!("VS Code did not install the extension: {}", String::from_utf8_lossy(&o.stderr).trim())),
+        Err(e) => return Err(format!("cannot start {code}: {e}")),
+    }
+    Ok(())
+}
+
 /// What Firefly keeps so that it needs not make or fetch it again. (Not `$FIREFLY_CACHE`: that folder is the user's.)
 fn caches(home: &Path, user: &Path) -> Vec<PathBuf> {
-    let mut v = vec![home.join("cache").join("lists"), home.join("cache").join("packages"), user.join(".cache").join("firefly")];
+    let mut v = vec![home.join("cache").join("lists"), home.join("cache").join("packages"), home.join("cache").join("zig"), user.join(".cache").join("firefly")];
     for var in ["XDG_CACHE_HOME", "LOCALAPPDATA"] {
         v.extend(std::env::var_os(var).filter(|d| !d.is_empty()).map(|d| PathBuf::from(d).join("firefly")));
     }
@@ -98,8 +117,11 @@ fn on_path(bin: &Path) -> bool {
 }
 
 pub fn setup(args: &[String]) -> Result<(), String> {
-    if let Some(a) = args.first() {
-        return Err(format!("firefly setup takes no arguments, found '{a}'"));
+    if let Some(a) = args.iter().find(|a| *a != "--vscode") {
+        return Err(format!("unknown argument '{a}' (firefly setup [--vscode])"));
+    }
+    if !args.is_empty() {
+        return vscode();
     }
     let home = installed().ok_or("this Firefly is not installed (it does not run from a folder `.firefly/bin`): use the installer")?;
     let bin = home.join("bin");

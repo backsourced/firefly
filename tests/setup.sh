@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 FF=$PWD/${FIREFLY:-target/release/firefly}; SRC=$PWD
 case "$(uname -s)" in MINGW*|MSYS*) echo "setup: tried by packages.yml on Windows"; exit 0 ;; Darwin) bashrc=.bash_profile ;; *) bashrc=.bashrc ;; esac
 T=$(cd "$(mktemp -d)" && pwd -P); trap 'rm -rf "$T"' EXIT
-fails=0
+fails=0; VER=$("$FF" --version | cut -d" " -f2)
 ok() { if "${@:2}"; then echo "ok   $1"; else echo "FAIL $1"; fails=1; fi; }
 has() { grep -qF -- "$2" <<<"$1" || { echo "$1"; return 1; }; }
 export HOME="$T/my home" PATH=/usr/bin:/bin
@@ -40,6 +40,17 @@ ok "and then removes nothing" [ -x "$F" ]
 "$F" uninstall --yes >/dev/null
 ok "other files in the folder stay" [ -d "$HOME/.firefly/projects" -a ! -e "$HOME/.firefly/bin" ]
 ok "the cache goes, and only that" [ -d "$HOME/.cache/other" -a ! -e "$HOME/.cache/firefly" ]
+# a VS Code that only says what it was asked, and a releases page
+mkdir -p "$T/tools" "$T/www/download/v$VER"; echo "the extension" > "$T/www/download/v$VER/firefly-lang-$VER.vsix"
+printf '#!/bin/sh\necho "$@" >> "%s/asked"\n[ "$1" = --install-extension ] && cat "$2" >> "%s/asked"; true\n' "$T" "$T" > "$T/tools/code"; chmod +x "$T/tools/code"
+python3 "$SRC/tests/serve.py" 0 "$T/www" > "$T/srv.log" 2>&1 & SRV=$!
+for _ in $(seq 200); do PORT=$(sed -n 's/.*port \([0-9]*\).*/\1/p' "$T/srv.log" | head -1); [ -n "$PORT" ] && break; sleep 0.1; done
+out=$(PATH="$T/tools:$PATH" FIREFLY_UPGRADE_URL=http://127.0.0.1:$PORT "$FF" setup --vscode 2>&1)
+ok "the extension for VS Code" has "$out" "Firefly is in VS Code now"; ok "is the one of this version" has "$(cat "$T/asked")" "the extension"
+kill $SRV
+echo 'print(1)' > "$T/a.ffx"
+out=$(FIREFLY_NO_DOWNLOAD=1 "$FF" build --target wasm "$T/a.ffx" -o "$T/a" 2>&1)
+if ! { command -v zig || python3 -m ziglang version; } >/dev/null 2>&1; then ok "without zig and downloads, it says what to do" has "$out" "FIREFLY_ZIG"; fi
 out=$("$FF" uninstall --yes 2>&1); ok "a Firefly from a source folder does not remove itself" has "$out" "was not put here by the installer"
 ok "it is still there" [ -x "$FF" ]
 [ $fails = 0 ] && echo "setup: all passed" || { echo "setup: FAILED"; exit 1; }

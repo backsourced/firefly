@@ -191,7 +191,7 @@ firefly build -o links
 
 This gives one file. It needs nothing but the system's C library: no Firefly, no runtime to install. Build on a
 system that is not newer than the server, or make a file that runs on every Linux with
-`firefly build --target linux-x64-static` (this needs zig; it also works from Windows and macOS).
+`firefly build --target linux-x64-static` (it also works from Windows and macOS).
 
 **With systemd**, on your own machine or a rented one:
 

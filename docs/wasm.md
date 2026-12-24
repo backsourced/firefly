@@ -13,7 +13,8 @@ then `http://localhost:8000/out.html`); browsers do not load modules from `file:
 
 **Toolchain.** zig is the C-to-Wasm compiler (it bundles clang, wasm-ld and wasi-libc). It is
 looked up as `$FIREFLY_ZIG` (a path or a command line), `zig` on `PATH`, then
-`python3 -m ziglang` (`pip install ziglang`). `run --target wasm` also needs `node` (or
+`python3 -m ziglang` (`pip install ziglang`). If there is none, Firefly
+fetches it once ([tools.md](tools.md#with-and-without-a-c-compiler)). `run --target wasm` also needs `node` (or
 `$FIREFLY_NODE`). The first build compiles the C runtime and wasi-libc (about 30 s); later
 builds take well under a second.
 

@@ -32,6 +32,7 @@ mod coverage;
 mod wasm;
 mod webassets;
 mod image;
+mod zig;
 mod selfupdate;
 mod setup;
 mod upgrade;
@@ -89,6 +90,7 @@ projects
   new <name>                create a project        init            turn this directory into one
   new --web <name>          full-stack web project: shared/, server/ (HTTP API), client/ (browser UI)
   upgrade [--check]          install the newest Firefly from its repository
+  setup [--vscode]          make `firefly` work in every new terminal; --vscode: the extension for VS Code
   uninstall [--yes]         remove Firefly from this computer
   upgrade [--check] <paths>  rewrite older Firefly code to the current syntax
   explain [code]            explain an error code (E0004) or list them all

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Firefly installer for Linux and macOS.
 #
-#   curl -fsSL https://raw.githubusercontent.com/backsourced/firefly/main/packaging/install.sh | sh
+#   curl -fsSL https://backsourced.github.io/firefly/install.sh | sh
 #
 # Downloads the latest release for this OS/CPU from GitHub (FIREFLY_REPO=owner/name, default
 # below; FIREFLY_VERSION=v1.0.0 for a specific one) into ~/.firefly (FIREFLY_HOME), puts

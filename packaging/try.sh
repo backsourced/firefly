@@ -24,4 +24,5 @@ if [ "${RUN_ONLY:-}" != true ]; then
   "$F" build hello.ffx -o hello >/dev/null && ./hello | has "Hello from Rex!" "firefly build"
   (cd app && "$F" build >/dev/null) && echo "ok   firefly build in a project"
 fi
+"$F" build --target wasm hello.ffx -o page && [ -s page.wasm ] && echo "ok   a web page, with a fetched zig"
 echo "try: all passed"

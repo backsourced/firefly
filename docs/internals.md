@@ -29,7 +29,11 @@ monomorphization) → typed IR (HIR) → { Cranelift JIT | Cranelift object | C 
   a loop counter below a length, the check is left out.
 * Units of measure are checked then erased, so they cost nothing at run time.
 * The runtime is a small Rust crate (`rt/`) linked into every native binary; `firefly build`
-  needs no Rust at run time, only a C compiler as the linker.
+  needs no Rust at run time.
+* Without a C compiler, `firefly build` makes its machine code with Cranelift, as `firefly run` does, and puts it
+  behind a ready-made executable that holds the runtime (`src/image.rs`, `rt/src/program.rs`). At start-up that
+  executable brings the code into memory and fills in the addresses of the runtime's functions, in about a millisecond. No
+  linker takes part, so it is the same on every system.
 
 ## Speed techniques
 

@@ -139,6 +139,16 @@ fn fetch(base: &str, version: &str) -> Result<Vec<u8>, String> {
     Ok(packed)
 }
 
+/// The VS Code extension of this version.
+pub fn extension() -> Result<Vec<u8>, String> {
+    let base = std::env::var("FIREFLY_UPGRADE_URL").unwrap_or_else(|_| RELEASES.into());
+    let url = format!("{}/download/v{VERSION}/firefly-lang-{VERSION}.vsix", base.trim_end_matches('/'));
+    match firefly_rt::net::download(&url)? {
+        (200, file) => Ok(file),
+        (status, _) => Err(format!("cannot download {url} (status {status})")),
+    }
+}
+
 /// Is this program part of a source folder's build rather than an installation?
 fn is_build_output(exe: &Path) -> bool {
     let up = |n: usize| exe.ancestors().nth(n).and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
