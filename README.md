@@ -1,10 +1,59 @@
 # Firefly
 
-**[Documentation](https://backsourced.github.io/firefly/)** · [First steps](docs/start.md) · [Releases](https://github.com/backsourced/firefly/releases) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
+**One typed language for the server, the web page and the desktop window. Rename a field, and the compiler shows you
+every place that still uses the old name, in the browser code too.**
 
-Firefly is a programming language for any project: services and websites, command-line tools, programs with
-windows, data and numbers, games. It is object-oriented, checks types before the program runs, and
-compiles to one fast executable with nothing to install beside it.
+**[Documentation](https://backsourced.github.io/firefly/)** · [Install](#install) · [First steps](docs/start.md) · [Examples](examples) · [Releases](https://github.com/backsourced/firefly/releases) · [Changelog](CHANGELOG.md)
+
+```java
+// shared/model.ffx: used by both sides
+data class Task { int id, string title, int minutes = 0 }
+
+// server/main.ffx: a native program with SQLite built in
+import shared.model.*
+Db db = Db.open("tasks.db")
+db.migrate(["CREATE TABLE tasks (id INTEGER PRIMARY KEY, title TEXT, minutes INTEGER)",
+            "INSERT INTO tasks (title, minutes) VALUES ('Learn Firefly', 30), ('Ship it', 10)"])
+
+Server app = Server()
+app.get("/api/tasks", req -> {
+    List<Task> tasks = db.select("SELECT id, title, minutes FROM tasks")
+    return Response.json(tasks.to_json())
+})
+app.static_dir("/", "public")
+app.listen(8080)
+
+// client/main.ffx: runs in the browser as WebAssembly
+import shared.model.*
+class TaskPage extends Component {
+    State<List<Task>> tasks = state([])
+    void mounted() { fetch_json("/api/tasks", r -> tasks.set(try from_json(r.body) ?? [])) }
+    View render() {
+        return column(tasks.get().map(t -> text("{t.title}: {t.minutes} min")))
+    }
+}
+run_app(TaskPage(), title: "Tasks")
+```
+
+That is a whole web app: `firefly new --web tasks` makes the folders, `firefly dev` runs it and reloads the page when you save.
+There is no JavaScript to write, no JSON code, and no framework to choose.
+
+![A status page written in Firefly is built and runs in the browser. Then a field of the shared type is renamed, and the compiler reports the places in the page and in the server that still use the old name.](docs/images/demo.gif)
+
+The demo is [examples/uptime](examples/uptime), shown without the waiting.
+
+## Why not Go, Rust or Java?
+
+They are good languages, with far more libraries and years of use behind them. Firefly is for when you want one language
+and one tool for the whole program:
+
+| | Usually | In Firefly |
+|---|---|---|
+| **Go** | the page is written in a second language, and the types are written twice | the page is Firefly too, and shares its types with the server |
+| **Rust** | you prove to the compiler who owns each value, and pick a crate for JSON, HTTP, the database and the page | memory is cleaned up for you, and all of these come with the language |
+| **Java** | a runtime, a build tool, a web framework and a front end in another language | one command to install, and one program file to deploy next to its page |
+
+It also makes command-line tools, services and programs with windows, and it reads like Java without the ceremony:
 
 ```firefly
 data class Task { string title, int minutes, bool done = false }
@@ -18,40 +67,6 @@ for t in open.sorted_by_key(t -> t.minutes) { print("- {t.title:<8}{t.minutes:>4
 // - ship      10
 // - write     90
 ```
-
-A web service with a database:
-
-```firefly
-// skip: runs until stopped
-data class Note { int id, string text }
-
-Db db = Db.open("notes.db")                    // or postgres://..., mysql://...
-db.migrate(["CREATE TABLE notes (id INTEGER PRIMARY KEY, text TEXT NOT NULL)"])
-
-Server app = Server()
-app.get("/notes", req -> {
-    List<Note> notes = db.select("SELECT id, text FROM notes ORDER BY id")
-    return Response.json(notes.to_json())
-})
-app.post("/notes", req -> {
-    db.exec("INSERT INTO notes (text) VALUES (?)", [req.body])
-    return Response.text("saved").with_status(201)
-})
-app.listen(8080)
-```
-
-## What is in it
-
-* **The language:** classes, interfaces, data classes, enums with values, generics, lambdas, pattern matching,
-  exceptions, `null` only where a type allows it, iterators, light tasks and channels.
-* **The library:** text, lists, maps, dates and time zones, exact decimal numbers, files, other programs, regular
-  expressions, JSON, YAML, TOML, XML, CSV, compression, encryption, sockets.
-* **Services:** HTTP/1.1 and HTTP/2, WebSockets, HTTPS, logins, uploads, streaming, SQLite, PostgreSQL,
-  MySQL.
-* **Pages and windows:** components that run in the browser (as WebAssembly), on the desktop, and as HTML from
-  the server.
-* **Tools:** tests with coverage, benchmarks, a profiler, a formatter, a linter, a debugger, packages with versions and a check for
-  known security holes, and support for VS Code and other editors.
 
 ## Install
 
@@ -107,6 +122,36 @@ cd firefly
 
 </details>
 
+## Try a real program
+
+With Firefly installed:
+
+```
+git clone https://github.com/backsourced/firefly
+cd firefly/examples/uptime
+firefly dev                    # http://localhost:8080
+```
+
+* **[uptime](examples/uptime)** watches your websites and shows a live status page: server, database and page in 200 lines.
+* **[dupes](examples/dupes)** finds files that exist more than once on your disk, using all processor cores.
+* **[links](examples/links)** makes short addresses, with accounts, a JSON API and files for Docker and systemd.
+* **[logstat](examples/logstat)** answers questions about the log files of web servers.
+
+[All examples](examples)
+
+## What is in it
+
+* **The language:** classes, interfaces, data classes, enums with values, generics, lambdas, pattern matching,
+  exceptions, `null` only where a type allows it, iterators, light tasks and channels.
+* **The library:** text, lists, maps, dates and time zones, exact decimal numbers, files, other programs, regular
+  expressions, JSON, YAML, TOML, XML, CSV, compression, encryption, sockets.
+* **Services:** HTTP/1.1 and HTTP/2, WebSockets, HTTPS, logins, uploads, streaming, SQLite, PostgreSQL,
+  MySQL.
+* **Pages and windows:** components that run in the browser (as WebAssembly), on the desktop, and as HTML from
+  the server.
+* **Tools:** tests with coverage, benchmarks, a profiler, a formatter, a linter, a debugger, packages with versions and a check for
+  known security holes, and support for VS Code and other editors.
+
 ## Learn it
 
 | | |
@@ -117,9 +162,6 @@ cd firefly
 | [The language](docs/language.md) and [the library](docs/library.md) | everything, with examples that are tested |
 | [HTTP](docs/http.md), [databases](docs/databases.md), [full-stack](docs/fullstack.md), [pages and windows](docs/ui.md), [games](docs/games.md) | one area each |
 | [Tools](docs/tools.md), [tests](docs/testing.md), [packages](docs/packages.md), [speed](docs/performance.md) | the `firefly` command, and what it achieves |
-
-The [examples](examples) hold whole programs, among them a [web service with logins](examples/links) and a
-[log analysis tool](examples/logstat).
 
 ## Speed
 

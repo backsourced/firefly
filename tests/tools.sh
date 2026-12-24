@@ -56,7 +56,9 @@ if [ "$a" = "$b" ] && [ "$(head -1 "$work/f.ffx")" = 'string s = r#"' ] && [ "$(
 mkdir -p "$work/fp/src/deep"; echo "[package]" > "$work/fp/firefly.toml"; printf 'if true {\nprint(1)\n}\n' | tee "$work/fp/src/a.ffx" > "$work/fp/src/deep/b.ffx"
 n=$(cd "$work/fp" && "$FF" fmt --check | grep -c "would reformat"; "$FF" fmt src >/dev/null; "$FF" fmt --check && sed -n 2p src/deep/b.ffx; cd "$work" && "$FF" fmt 2>&1 | grep -c "project")
 if [ "$n" = "$(printf '2\n    print(1)\n1')" ]; then echo "ok    fmt of folders"; else echo "FAIL  fmt of folders: $n"; bad=1; fi
-(cd "$here/../../examples/logstat" && "$FF" test) > "$work/out" 2>&1 && echo "ok    examples/logstat" || { echo "FAIL  examples/logstat"; cat "$work/out"; bad=1; }
+for ex in logstat dupes uptime; do
+  (cd "$here/../../examples/$ex" && "$FF" test) > "$work/out" 2>&1 && echo "ok    examples/$ex" || { echo "FAIL  examples/$ex"; cat "$work/out"; bad=1; }
+done
 # new projects pass their own tests
 for kind in "" --app --game --web; do
   (cd "$work" && "$FF" new $kind "p$kind" > /dev/null && cd "p$kind" && "$FF" test > "$work/out" 2>&1 && grep -q '0 failed' "$work/out") && echo "ok    new $kind" || { echo "FAIL  new $kind"; cat "$work/out"; bad=1; }

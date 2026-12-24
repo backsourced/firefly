@@ -1,0 +1,26 @@
+// A status page: asks your sites every few seconds and shows which ones are up.
+//
+//   UPTIME_CONFIG   uptime.toml
+//   UPTIME_DB       uptime.db
+//   PORT            8080
+import monitor.*
+
+string setting(string name, string fallback) { return if env(name) == "" { fallback } else { env(name) } }
+
+try {
+    Monitor monitor = Monitor(read_config(read_file(setting("UPTIME_CONFIG", "uptime.toml"))), setting("UPTIME_DB", "uptime.db"))
+    Server app = Server()
+    app.get("/api/board", req -> Response.json(monitor.board().to_json()))
+    app.static_dir("/", "public")
+
+    go(() -> {
+        while !app.stopped {
+            try { monitor.round() } catch (Exception e) { Log.error("this round failed: {e.message}") }
+            sleep_ms(monitor.config.every.total_millis())
+        }
+    })
+    app.listen(setting("PORT", "8080").to_int())      // until Ctrl-C or SIGTERM
+} catch (Exception e) {
+    eprint("uptime: {e.message}")
+    exit(1)
+}

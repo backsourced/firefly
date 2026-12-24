@@ -1,0 +1,45 @@
+import find.*
+
+// "/" and "\\" sort differently, and Windows has both
+List<string> sorted(List<string> paths) { paths.sort(); return paths }
+
+test "copies are found in all folders, the most wasteful first" {
+    string dir = create_temp_dir()
+    defer delete_dir(dir, contents: true)
+    create_dir(join_path(dir, "a", "deep"))
+    string long = "x".repeat(3000000)
+    write_file(join_path(dir, "a", "one.txt"), "same")
+    write_file(join_path(dir, "a", "deep", "two.txt"), "same")
+    write_file(join_path(dir, "a", "other.txt"), "else")                    // same size, other content
+    write_file(join_path(dir, "a", "long1"), long)
+    write_file(join_path(dir, "a", "deep", "long2"), long)
+    write_file(join_path(dir, "a", "deep", "long3"), long.slice(0, 2999999) + "y")    // differs in the last byte
+    write_file(join_path(dir, "a", ".hidden"), "same")
+    write_file(join_path(dir, "a", "empty1"), "")
+    write_file(join_path(dir, "a", "empty2"), "")
+
+    string top = absolute_path(join_path(dir, "a"))
+    string deep = absolute_path(join_path(dir, "a", "deep"))
+    Finder f = Finder()
+    List<Group> found = f.find([join_path(dir, "a"), join_path(dir, "a", "deep")])        // a folder given twice counts once
+    assert_eq(found.len(), 2)
+    assert_eq(found[0], Group(3000000, sorted([join_path(deep, "long2"), join_path(top, "long1")])))
+    assert_eq(found[1].files, sorted([join_path(deep, "two.txt"), join_path(top, "one.txt")]))
+    assert_eq((f.files, found[0].wasted(), f.skipped.len()), (6, 3000000, 0))
+
+    Finder all = Finder()
+    all.hidden = true
+    assert_eq(all.find([join_path(dir, "a")])[1].files.len(), 3)
+
+    Finder large = Finder()
+    large.min_size = 1000
+    assert_eq(large.find([join_path(dir, "a")]).len(), 1)
+}
+
+test "a missing folder is explained" {
+    assert_throws(() -> Finder().find(["no-such-folder"]), "there is no folder")
+}
+
+test "sizes are easy to read" {
+    assert_eq([size_text(999), size_text(1500), size_text(2000000000)], ["999 bytes", "1.5 KB", "2.0 GB"])
+}

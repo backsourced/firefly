@@ -1,0 +1,37 @@
+// Finds files that exist more than once, and says how much space they waste. Changes nothing.
+//
+//   dupes ~/Pictures ~/Downloads
+//   dupes . --min-size 1000000 --json
+import find.*
+
+ArgParser parser = ArgParser("dupes", "Finds files with the same content")
+parser.option("min-size", "m", "1", "leave out files with fewer bytes")
+parser.option("count", "n", "20", "how many groups to show, the most wasteful first")
+parser.flag("hidden", "a", "also look at names that start with a dot")
+parser.flag("json", "j", "write all groups as JSON")
+parser.positional("folders", "where to look; without any, the current folder", required: false, many: true)
+Args a = parser.parse(args())
+
+try {
+    Finder finder = Finder()
+    finder.min_size = max(a.get_int("min-size"), 1)
+    finder.hidden = a.flag("hidden")
+    int start = unix_time_ms()
+    List<string> folders = if a.list("folders").is_empty() { ["."] } else { a.list("folders") }
+    List<Group> groups = finder.find(folders)
+    if a.flag("json") {
+        print(groups.to_json().pretty())
+    } else {
+        for g in groups.take(a.get_int("count")) {
+            print("{size_text(g.wasted())} wasted, {g.files.len()} times {size_text(g.size)}")
+            for f in g.files { print("    {f}") }
+        }
+        if groups.len() > a.get_int("count") { print("... and {groups.len() - a.get_int("count")} more groups") }
+        int wasted = groups.map(g -> g.wasted()).sum()
+        print("{finder.files} files, {groups.len()} {if groups.len() == 1 { "group" } else { "groups" }} of copies, {size_text(wasted)} wasted, {unix_time_ms() - start} ms")
+    }
+    for path in finder.skipped { eprint("dupes: can't read {path}") }
+} catch (ValueError | IOError e) {
+    eprint("dupes: {e.message}")
+    exit(1)
+}

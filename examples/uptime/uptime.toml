@@ -1,0 +1,17 @@
+# The sites to watch. After a change, start the server again.
+title = "Our services"
+every = "30s"         # how often each site is asked
+keep = "90d"          # older results are deleted
+slow_ms = 1500        # a slower answer is shown in yellow
+
+[[sites]]
+name = "Website"
+url = "https://example.com/"
+
+[[sites]]
+name = "Code"
+url = "https://github.com/"
+
+[[sites]]
+name = "Broken on purpose"
+url = "https://example.com/no-such-page"
