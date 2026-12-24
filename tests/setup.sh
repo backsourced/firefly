@@ -9,7 +9,7 @@ fails=0; VER=$("$FF" --version | cut -d" " -f2)
 ok() { if "${@:2}"; then echo "ok   $1"; else echo "FAIL $1"; fails=1; fi; }
 has() { grep -qF -- "$2" <<<"$1" || { echo "$1"; return 1; }; }
 export HOME="$T/my home" PATH=/usr/bin:/bin
-unset XDG_CONFIG_HOME XDG_CACHE_HOME ZDOTDIR FIREFLY_HOME FIREFLY_CACHE FIREFLY_NO_PATH
+unset XDG_CONFIG_HOME XDG_CACHE_HOME ZDOTDIR FIREFLY_HOME FIREFLY_CACHE FIREFLY_NO_PATH FIREFLY_ZIG
 F="$HOME/.firefly/bin/firefly"
 # a download, unpacked
 mkdir -p "$T/dl/bin" "$T/dl/lib"; cp "$FF" "$T/dl/bin/firefly"; cp src/std/*.ffx "$T/dl/lib/"; cp install.sh "$T/dl/"

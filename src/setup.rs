@@ -13,6 +13,8 @@ const MARK: &str = "# added by Firefly";
 fn installed() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let exe = std::fs::canonicalize(&exe).unwrap_or(exe);
+    // (Windows writes `\\?\C:\...` here, which is not what the installer put into the PATH)
+    let exe = exe.to_str().and_then(|e| e.strip_prefix(r"\\?\")).filter(|e| !e.starts_with("UNC")).map(PathBuf::from).unwrap_or(exe);
     let bin = exe.parent()?;
     let home = bin.parent()?;
     (bin.file_name()? == "bin" && home.join("lib").join("core.ffx").is_file()).then(|| home.to_path_buf())
@@ -233,14 +235,18 @@ if ((Get-Item "HKCU:\Software\Classes\.ffb").GetValue("") -eq "Firefly.App") { R
     let later = r#"
 Wait-Process -Id $env:FIREFLY_PID -ErrorAction SilentlyContinue
 $bin = Join-Path $env:FIREFLY_GONE "bin"
-foreach ($f in "firefly.exe", "firefly.old", "firefly.new") { Remove-Item -Force -ErrorAction SilentlyContinue -LiteralPath (Join-Path $bin $f) }
+# (a virus scanner may hold the program for a while)
+foreach ($n in 1..60) {
+    $left = "firefly.exe", "firefly.old", "firefly.new" | ForEach-Object { Join-Path $bin $_ } | Where-Object { Test-Path -LiteralPath $_ }
+    if (-not $left) { break }
+    $left | ForEach-Object { Remove-Item -Force -ErrorAction SilentlyContinue -LiteralPath $_ }
+    Start-Sleep -Milliseconds 500
+}
 foreach ($d in $bin, $env:FIREFLY_GONE) { if ((Test-Path -LiteralPath $d) -and -not (Get-ChildItem -Force -LiteralPath $d)) { Remove-Item -Force -LiteralPath $d } }
 "#;
-    // (`\\?\C:\...`, as `canonicalize` writes it, is not what the installer put into the PATH)
-    let plain = home.to_string_lossy().trim_start_matches(r"\\?\").to_string();
     let shell = |text: &str| {
         let mut c = std::process::Command::new("powershell");
-        c.args(["-NoProfile", "-NonInteractive", "-Command", text]).env("FIREFLY_GONE", &plain).env("FIREFLY_PID", std::process::id().to_string());
+        c.args(["-NoProfile", "-NonInteractive", "-Command", text]).env("FIREFLY_GONE", home).env("FIREFLY_PID", std::process::id().to_string());
         // (the folder that goes away can't be the one it works in)
         c.current_dir(std::env::temp_dir()).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
         c

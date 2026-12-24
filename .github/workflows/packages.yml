@@ -133,6 +133,8 @@ jobs:
       - name: remove it
         run: |
           "$HOME/.firefly/bin/firefly" uninstall --yes
-          sleep 5   # (Windows removes the program when it has ended)
+          # (Windows removes the program when it has ended)
+          for _ in $(seq 60); do [ -e "$HOME/.firefly/bin" ] || break; sleep 1; done
+          ls -la "$HOME/.firefly" "$HOME/.firefly/bin" 2>/dev/null || true
           [ ! -e "$HOME/.firefly/bin" ]
           [ "$RUNNER_OS" != Windows ] || ! MSYS_NO_PATHCONV=1 reg query 'HKCU\Environment' /v Path | grep -F '.firefly\bin'

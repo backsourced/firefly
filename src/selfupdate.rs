@@ -92,9 +92,21 @@ fn swap(files: &[(String, Vec<u8>)], exe: &Path, new: &Path, version: &str, cann
         // a running program cannot be replaced there, but it can be renamed
         let old = exe.with_extension("old");
         let _ = std::fs::remove_file(&old);
-        std::fs::rename(exe, &old).map_err(|e| cannot(exe, e))?;
-        if let Err(e) = std::fs::rename(new, exe) {
-            let _ = std::fs::rename(&old, exe);
+        // (a virus scanner may hold a new file for a moment)
+        let rename = |from: &Path, to: &Path| {
+            let mut r = std::fs::rename(from, to);
+            for _ in 0..50 {
+                if !r.as_ref().is_err_and(|e| matches!(e.raw_os_error(), Some(5 | 32))) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                r = std::fs::rename(from, to);
+            }
+            r
+        };
+        rename(exe, &old).map_err(|e| cannot(exe, e))?;
+        if let Err(e) = rename(new, exe) {
+            let _ = rename(&old, exe);
             return Err(cannot(exe, e));
         }
         return Ok(());
