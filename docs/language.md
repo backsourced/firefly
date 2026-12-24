@@ -1,11 +1,11 @@
 # The Firefly language
 
-This is the definition of Firefly 0.7: what programs mean, and what the compiler must accept or
+This is the definition of Firefly 1.0: what programs mean, and what the compiler must accept or
 reject. When the compiler and this document disagree, that is a bug in one of them; please report
 it. Every example here is compiled and run by the test suite (`cargo test`), and the lines after
 `// prints:` are its exact output.
 
-For a tour, see the [README](../README.md). For what may change between versions, see
+For an introduction, see [First steps](start.md). For what may change between versions, see
 [compatibility.md](compatibility.md).
 
 ## 1. Programs and files
