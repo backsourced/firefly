@@ -32,6 +32,7 @@ mod coverage;
 mod wasm;
 mod webassets;
 mod selfupdate;
+mod setup;
 mod upgrade;
 mod upgrade_calls;
 mod faults;
@@ -87,6 +88,7 @@ projects
   new <name>                create a project        init            turn this directory into one
   new --web <name>          full-stack web project: shared/, server/ (HTTP API), client/ (browser UI)
   upgrade [--check]          install the newest Firefly from its repository
+  uninstall [--yes]         remove Firefly from this computer
   upgrade [--check] <paths>  rewrite older Firefly code to the current syntax
   explain [code]            explain an error code (E0004) or list them all
   lint [--deny] [paths]     warnings about likely bugs and outdated style
@@ -632,6 +634,10 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         }
+        "setup" | "uninstall" => match if args[1] == "setup" { setup::setup(rest) } else { setup::uninstall(rest) } {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => fail(e),
+        },
         "upgrade" => match upgrade::run(rest) {
             Ok(true) => ExitCode::SUCCESS,
             Ok(false) => ExitCode::FAILURE,

@@ -12,6 +12,8 @@
 | `firefly bench`, `firefly test --coverage` | see [testing.md](testing.md) |
 | `firefly add`, `update`, `audit`, `publish`, ... | see [packages.md](packages.md) |
 | `firefly upgrade [--check]` | install the newest Firefly from its repository (`--check`: only say if there is one) |
+| `firefly uninstall [--yes]` | remove Firefly, what it keeps in its cache, and its line in the settings of your shell; your projects stay |
+| `firefly setup` | make the command `firefly` work in every new terminal (the installer does this) |
 | `firefly upgrade [--check] <paths>` | rewrite code (and Markdown code blocks) written for older Firefly versions |
 | `firefly profile [file]` | run at normal speed and show which functions and lines take the time; `--flame page.html` |
 | `firefly package [--targets host,web,ffb,windows-x64]` | ready-to-ship files: Linux `.tar.gz` + `.deb`, macOS `.app` (zipped), Windows zip, a web zip, the `.ffb` |

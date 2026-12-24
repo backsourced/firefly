@@ -30,13 +30,14 @@ cp "$std"/*.ffx "$home/lib/"
 
 echo
 echo "Installed $new in $home/bin/firefly${old:+ (it was: $old)}"
-case ":$PATH:" in
-  *":$home/bin:"*)
-    found="$(command -v firefly || true)"
-    [ "$found" = "$home/bin/firefly" ] || echo "Note: your shell runs $found first, not this one.";;
-  *) echo "Add this line to ~/.bashrc (or ~/.zshrc), then open a new terminal:"
-     echo "    export PATH=\"$home/bin:\$PATH\"";;
-esac
+# (FIREFLY_NO_PATH=1: leave the settings of the shell alone)
+if [ -n "${FIREFLY_NO_PATH:-}" ]; then
+  echo "Not on your PATH: $home/bin"
+else
+  "$home/bin/firefly" setup
+fi
+found="$(command -v firefly || true)"
+[ -z "$found" ] || [ "$found" -ef "$home/bin/firefly" ] || echo "Note: your shell runs $found first, not this one."
 command -v cc >/dev/null || command -v gcc >/dev/null || command -v clang >/dev/null || \
   echo "Note: 'firefly build' needs a C compiler (gcc or clang). 'firefly run' does not."
 echo
