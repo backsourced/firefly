@@ -1,0 +1,60 @@
+// The page. In the browser it runs as WebAssembly; the same file is also a desktop program:
+//   UPTIME_SERVER=http://localhost:8080 firefly run client/main.ffx
+import shared.model.*
+
+class StatusPage extends Component {
+    State<Board?> board = state(null)
+    State<string> problem = state("")
+
+    void load() {
+        fetch_json("/api/board", resp -> {
+            Board? b = try Board.from_json(resp.body)
+            if resp.ok() && b != null { board.set(b) }
+            problem.set(if resp.ok() && b != null { "" } else { "The server does not answer. Trying again." })
+        })
+    }
+    override void mounted() {
+        load()
+        every(2000, () -> load())
+    }
+
+    override View render() {
+        Board? b = board.get()
+        List<View> parts = []
+        if problem.get() != "" { parts.push(text(problem.get()).color(theme().danger)) }
+        if b == null {
+            parts.push(caption("Loading"))
+        } else {
+            bool bad = b.sites.any(s -> s.down())
+            parts.push(heading(b.title, 1))
+            parts.push(text(b.summary()).font_size(18).bold().color(if bad { theme().danger } else { theme().success }))
+            for s in b.sites { parts.push(site_card(s, b.slow_ms).key(s.url)) }
+        }
+        return column(parts).gap(14).padding(28, 20).max_width(680).fill_width()
+    }
+}
+
+View site_card(Site s, int slow_ms) {
+    Theme t = theme()
+    Check? last = s.latest()
+    string now = if last == null { "not asked yet" } else if last.ok() { "{last.ms} ms" } else { last.problem }
+    List<View> bars = s.checks.map(c -> bar(c, slow_ms))
+    return card([
+        row([
+            link(s.name, s.url).bold(),
+            spacer(),
+            text(now).color(if s.down() { t.danger } else { t.muted })
+        ]).gap(12),
+        row(bars).gap(3).height(28),
+        caption("{s.uptime:.2}% up")
+    ]).gap(10)
+}
+
+View bar(Check c, int slow_ms) {
+    Theme t = theme()
+    Color color = if !c.ok() { t.danger } else if c.ms > slow_ms { t.warning } else { t.success }
+    return column([]).width(12).height(28).radius(3).background(color).key(c.time)
+}
+
+if env("UPTIME_SERVER") != "" { fetch_base(env("UPTIME_SERVER")) }
+run_app(StatusPage(), title: "Status", width: 720, height: 560)

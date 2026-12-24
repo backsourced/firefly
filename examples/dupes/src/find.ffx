@@ -1,0 +1,87 @@
+// Finds files with the same content. Reading is the slow part, so most files are ruled out without it:
+//   1. files of different sizes differ
+//   2. of the rest, those whose first 4 KB differ
+//   3. only what is still alike is read to the end, several files at the same time
+
+data class Group {
+    int size, List<string> files
+    /// What deleting all but one would free.
+    int wasted() { return size * (files.len() - 1) }
+}
+
+class Finder {
+    int min_size = 1
+    bool hidden = false
+    int files = 0                       // looked at
+    List<string> skipped = []           // could not be read
+
+    List<Group> find(List<string> folders) throws {
+        Map<int, List<string>> by_size = {}
+        Set<string> seen = Set<string>()
+        for folder in folders {
+            if !dir_exists(folder) { throw ValueError("there is no folder '{folder}'") }
+            collect(absolute_path(folder), by_size, seen)
+        }
+        List<Group> groups = []
+        for size, paths in by_size { if paths.len() > 1 { groups.push(Group(size, paths)) } }
+        groups = split(groups, 4096)
+        groups = split(groups, int.MAX)
+        for g in groups { g.files.sort() }
+        groups.sort_by_key(g -> (0 - g.wasted(), g.files[0]))
+        return groups
+    }
+
+    // links are not followed: they take no space, and may lead in circles
+    private void collect(string folder, Map<int, List<string>> by_size, Set<string> seen) {
+        List<string> names = try list_dir(folder) ?? []
+        for name in names {
+            if !hidden && name.starts_with(".") { continue }
+            string path = join_path(folder, name)
+            FileInfo? info = try file_info(path)
+            if info == null { skipped.push(path); continue }
+            if info.is_link { continue }
+            if info.is_dir { collect(path, by_size, seen); continue }
+            if !info.is_file || info.size < min_size || seen.has(path) { continue }
+            seen.add(path)
+            files += 1
+            if by_size.has(info.size) { by_size[info.size].push(path) } else { by_size[info.size] = [path] }
+        }
+    }
+
+    // takes each group apart by what the first `limit` bytes of its files are
+    private List<Group> split(List<Group> groups, int limit) {
+        List<(int, string)> work = []
+        for g in groups { for f in g.files { work.push((g.size, f)) } }
+        List<string?> prints = parallel_map(work, w -> try fingerprint(w.1, limit))
+        Map<string, Group> alike = {}
+        for i, print in prints {
+            var (size, path) = work[i]
+            if print == null { skipped.push(path); continue }
+            string key = "{size} {print}"
+            if alike.has(key) { alike[key].files.push(path) } else { alike[key] = Group(size, [path]) }
+        }
+        return alike.values().filter(g -> g.files.len() > 1)
+    }
+}
+
+/// The same for two files when their first `limit` bytes are the same. Reads piece by piece, so a
+/// large file takes no more memory than a small one.
+string fingerprint(string path, int limit) throws {
+    string all = ""
+    int done = 0
+    for piece in read_pieces(path, min(limit, 1048576)) {
+        all = sha256(all + sha256(piece))
+        done += piece.byte_len()
+        if done >= limit { break }
+    }
+    return all
+}
+
+string size_text(int bytes) {
+    float n = float(bytes)
+    for unit in ["bytes", "KB", "MB", "GB"] {
+        if n < 1000.0 { return if unit == "bytes" { "{bytes} bytes" } else { "{n:.1} {unit}" } }
+        n /= 1000.0
+    }
+    return "{n:.1} TB"
+}

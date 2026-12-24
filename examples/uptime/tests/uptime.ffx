@@ -1,0 +1,42 @@
+import shared.model.*
+import server.monitor.*
+
+string settings = "every = \"5s\"\n[[sites]]\nname = \"Shop\"\nurl = \"https://shop.example/\"\n"
+
+test "settings are read, with values for what is left out" {
+    Config c = read_config(settings)
+    assert_eq((c.title, c.every.total_millis(), c.slow_ms), ("Status", 5000, 1500))
+    assert_eq(c.sites, [Watched("Shop", "https://shop.example/")])
+}
+
+test "wrong settings are explained" {
+    assert_throws(() -> read_config("sites = []"), "no [[sites]]")
+    assert_throws(() -> read_config(settings.replace("5s", "10ms")), "at least 1s")
+    assert_throws(() -> read_config(settings.replace("https://", "")), "must start with http")
+}
+
+test "a site is up, broken or gone" {
+    Server shop = Server()
+    shop.host = "127.0.0.1"
+    shop.get("/", req -> Response.text("hello"))
+    int port = shop.start(0)
+    assert(ask("http://127.0.0.1:{port}/").ok())
+    assert_eq(ask("http://127.0.0.1:{port}/none").problem, "answered 404")
+    shop.stop()
+    assert_eq(ask("http://127.0.0.1:1/").problem, "no answer")
+}
+
+test "the board counts, and keeps the newest checks" {
+    Monitor m = Monitor(read_config(settings), ":memory:")
+    assert_eq(m.board().summary(), "Waiting for the first answers")
+    string url = "https://shop.example/"
+    m.add(url, Check(1, 10))
+    m.add(url, Check(2, 11))
+    m.add(url, Check(3, 12))
+    m.add(url, Check(4, 13, "answered 500"))
+    Board b = Board.from_json(m.board(2).to_json())      // as the page gets it
+    assert_eq(b.sites[0].uptime, 75.0)
+    assert_eq(b.sites[0].checks.map(c -> c.time), [3, 4])
+    assert_eq(b.summary(), "1 of 1 down")
+    m.close()
+}

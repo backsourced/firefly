@@ -1,0 +1,30 @@
+// What the server and the page tell each other. Both are compiled against this file, so a field
+// that is renamed here is a compile error in every place that still uses the old name.
+
+/// One question to a site. `problem` is empty when the answer was good.
+data class Check {
+    int time, int ms, string problem = ""
+    bool ok() { return problem == "" }
+}
+
+/// A site with its latest checks, the oldest first.
+data class Site {
+    string name, string url, float uptime, List<Check> checks
+
+    Check? latest() { return if checks.is_empty() { null } else { checks[checks.len() - 1] } }
+    bool down() {
+        Check? c = latest()
+        return c != null && !c.ok()
+    }
+}
+
+/// Everything the page shows.
+data class Board {
+    string title, int slow_ms, List<Site> sites
+
+    string summary() {
+        if sites.all(s -> s.latest() == null) { return "Waiting for the first answers" }
+        int down = sites.filter(s -> s.down()).len()
+        return if down == 0 { "Everything is up" } else { "{down} of {sites.len()} down" }
+    }
+}

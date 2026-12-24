@@ -1,0 +1,4 @@
+public/app.js
+public/app.wasm
+dist/
+uptime.db*

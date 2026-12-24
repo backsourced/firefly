@@ -1,0 +1,80 @@
+// Asks the sites, and remembers the answers in SQLite.
+import shared.model.*
+
+data class Watched { string name, string url }
+data class Config {
+    List<Watched> sites
+    string title = "Status"
+    Duration every = Duration.seconds(30)
+    Duration keep = Duration.days(90)
+    int slow_ms = 1500
+}
+
+Config read_config(string text) throws {
+    Config c = from_json(parse_toml(text))
+    if c.sites.is_empty() { throw ValueError("there are no [[sites]] in the settings") }
+    if c.every.total_millis() < 1000 { throw ValueError("'every' must be at least 1s") }
+    for s in c.sites {
+        if !s.url.starts_with("http://") && !s.url.starts_with("https://") {
+            throw ValueError("the address of '{s.name}' must start with http:// or https://")
+        }
+    }
+    return c
+}
+
+/// Asks one site. Never throws: what went wrong is part of the result.
+Check ask(string url) {
+    int start = unix_time_ms()
+    string problem = ""
+    try {
+        HttpClient http = HttpClient()
+        http.timeout_ms = 10000
+        int status = http.get(url).status
+        if status >= 400 { problem = "answered {status}" }
+    } catch (Exception e) {
+        // the details stay in the log: the page may be public
+        Log.warn("{url}: {e.message}")
+        problem = "no answer"
+    }
+    return Check(start, unix_time_ms() - start, problem)
+}
+
+class Monitor {
+    Config config
+    private Db db
+
+    Monitor(Config config, string file) throws {
+        this.config = config
+        db = Db.open(file)
+        db.migrate([
+            "CREATE TABLE checks (url TEXT NOT NULL, time INTEGER NOT NULL, ms INTEGER NOT NULL, problem TEXT NOT NULL)",
+            "CREATE INDEX checks_of_site ON checks (url, time)"
+        ])
+    }
+
+    void close() { db.close() }
+
+    void add(string url, Check c) throws {
+        db.exec("INSERT INTO checks (url, time, ms, problem) VALUES (?, ?, ?, ?)", [url, c.time, c.ms, c.problem])
+    }
+
+    /// Asks all sites at the same time, then forgets what is too old.
+    void round() throws {
+        List<LightTask<Check>> asked = config.sites.map(s -> spawn_light(() -> ask(s.url)))
+        for i, task in asked { add(config.sites[i].url, task.join()) }
+        db.exec("DELETE FROM checks WHERE time < ?", [unix_time_ms() - config.keep.total_millis()])
+    }
+
+    Board board(int count = 40) throws {
+        List<Site> sites = []
+        for s in config.sites {
+            List<Check> checks = db.select("SELECT time, ms, problem FROM checks WHERE url = ? ORDER BY time DESC LIMIT ?", [s.url, count])
+            checks.reverse()
+            Row? r = db.query_one("SELECT COUNT(*) AS n, COALESCE(SUM(problem = ''), 0) AS good FROM checks WHERE url = ?", [s.url])
+            int n = r?.get_int("n") ?? 0
+            float uptime = if n == 0 { 100.0 } else { r!!.get_int("good") * 100.0 / n }
+            sites.push(Site(s.name, s.url, uptime, checks))
+        }
+        return Board(config.title, config.slow_ms, sites)
+    }
+}
