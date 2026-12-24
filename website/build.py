@@ -140,7 +140,7 @@ def cleanmd(t):
     links={'gfx.md':('guide-gfx','Game engine'),'games.md':('guide-games','Games'),'ui.md':('guide-ui','Apps and websites'),'fullstack.md':('guide-fullstack','Full-stack websites'),'modules.md':('modules','Modules and projects'),'server.md':('guide-server','How the server works'),'wasm.md':('guide-wasm','In the browser'),'cross.md':('cross-compiling','Cross-compiling'),'ui-protocol.md':('guide-window','Simple windows'),'ui-simple.md':('guide-window','Simple windows'),
      'http.md':('guide-http','HTTP'),'databases.md':('guide-databases','Databases'),'web-service.md':('guide-service','A web service from start to server'),'testing.md':('testing','Tests and benchmarks'),'packages.md':('packages','Packages'),'performance.md':('speed','Speed'),'ffi.md':('c-interop','C libraries'),'language.md':('syntax','The language'),'library.md':('lib-builtins','The library'),'start.md':('first-program','Your first program'),'coming-from.md':('coming-from','Coming from another language'),'compatibility.md':('versions','Versions and upgrades'),'advanced.md':('syntax','The language'),'CHANGELOG.md':('timeline','Timeline'),'tools.md':('cli','Command line'),'limits.md':('platforms','Platforms and limits')}
     # links into a section of a page that is split up here
-    parts_={'language.md#12-threads':'concurrency','language.md#11-errors':'errors','language.md#9-functions':'functions','library.md#threads-and-channels':'concurrency','library.md#programs-that-run-in-a-terminal':'lib-cli'}
+    parts_={'language.md#12-threads':'concurrency','language.md#11-errors':'errors','language.md#9-functions':'functions','library.md#threads-and-channels':'concurrency','library.md#programs-that-run-in-a-terminal':'lib-cli','tools.md#with-and-without-a-c-compiler':'c-compiler'}
     def ln(m):
         u=m.group(2)
         if u.startswith(('http','#')): return m.group(0)
@@ -193,6 +193,7 @@ guide('guide-wasm','In the browser','Firefly programs as WebAssembly, and talkin
 guide('testing','Tests, benchmarks and profiles','Check that a program is right, and find out where its time goes.','docs/testing.md')
 guide('packages','Packages','Use what others made, share your own, and check for known security holes.','docs/packages.md')
 guide('debugging','Debugging','Error messages, call stacks, and stepping through a program.','docs/tools.md',start='## Errors and debugging',end='## REPL')
+guide('c-compiler','With and without a C compiler','What a C compiler changes about the programs you build.','docs/tools.md',start='## With and without a C compiler')
 guide('repl','Trying things out','The interactive session: type a line, see the result.','docs/tools.md',start='## REPL',end='## Bundles')
 guide('cross-compiling','Cross-compiling','Programs for Windows, macOS and Linux ARM from one computer.','docs/cross.md',drop=['How it works'])
 guide('memory','Memory','How memory is cleaned up without long pauses.','docs/internals.md',start='## Memory and GC',end='## Repository layout')

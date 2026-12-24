@@ -26,7 +26,7 @@
 
 | Option of `build` | What it does |
 |---|---|
-| `--backend c` or `cranelift` | the code generator; C is the default and makes the fastest programs |
+| `--backend c` or `cranelift` | the code generator; C makes the fastest programs and is used when there is [a C compiler](#c-compiler) |
 | `--target wasm` | a web page: `.wasm`, `.js` and `.html` |
 | `--target windows-x64` | another system: also `linux-x64-static`, `linux-arm64`, `windows-arm64`, `macos-x64`, `macos-arm64` |
 | `--native` | tunes for this computer's processor |
@@ -69,6 +69,8 @@ A `.ffb` file contains your source code.
 | `firefly explain [code]` | explains an error. See [Error codes](#error-codes). |
 | `firefly upgrade [--check]` | installs the newest Firefly; `--check` only says if there is one |
 | `firefly upgrade [--check] <paths>` | rewrites older code in these files or folders to the current syntax; `--check` only lists what would change |
+| `firefly setup [--vscode]` | makes the command `firefly` work in every new terminal, which the installer does already; `--vscode` installs the extension for VS Code |
+| `firefly uninstall [--yes]` | removes Firefly and what it keeps in its cache; your projects stay |
 | `firefly profile [file] [-- args]` | shows which functions and lines take the time, at normal speed; `--flame page.html` draws it |
 | `firefly debug <file> [--break file:line]` | opens the program in gdb or lldb |
 | `firefly doc <paths> [-o out.md]` | makes documentation from `///` comments |
@@ -105,6 +107,9 @@ Silence one line with a comment `// lint: allow L002`, or the whole file with `/
 | `FIREFLY_REGISTRY` | another package list: a git address, with `#branch` for a branch |
 | `FIREFLY_LOG` | level for `Log`: `debug`, `info`, `warn`, `error` or `off` |
 | `FIREFLY_TRACE` | `0` switches off call stacks in error messages |
+| `CC` | the C compiler for `firefly build`; `none` builds without one |
+| `FIREFLY_NO_DOWNLOAD` | `1`: never fetch zig, only say what to install |
+| `FIREFLY_NO_PATH` | `1`: the installer leaves the settings of the terminal alone |
 | `FIREFLY_ZIG` | the zig program to use for browser and cross builds |
 | `FIREFLY_NODE` | the Node.js program for `run --target wasm` |
 | `FIREFLY_KEEP_C` | `1` keeps the generated C code next to the output |
@@ -128,7 +133,7 @@ Silence one line with a comment `// lint: allow L002`, or the whole file with `/
 === platforms | Reference | Platforms and limits | What has been tested, and what Firefly cannot do yet.
 A system counts as supported only after every test has run on a real machine of that kind.
 
-| System | Status in 1.0 |
+| System | Status in 1.1 |
 |---|---|
 | Linux, x86-64 and ARM64 | supported, with glibc 2.28 (2018) or newer |
 | Windows 10 and 11, x86-64 | supported; tested on Windows Server 2025, which shares its core with Windows 11 |
