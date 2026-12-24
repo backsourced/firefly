@@ -1,58 +1,50 @@
-=== install | Start | Install | From nothing to a running program, one step at a time.
-This takes about five minutes on Linux, Windows and Mac. Choose your computer, and the steps change to fit. You type the commands below in a terminal.
+=== install | Start | Install | One command, then your first program.
+Firefly installs with one command on Linux, Windows and Mac. Choose your computer, and the steps change to fit.
 
 @@route@@
 
-## Step: Check your computer
-
-```sh route="Linux,Build it yourself"
-uname -sm
-ldd --version | head -1
-```
-
-```out route="Linux,Build it yourself"
-Linux x86_64
-ldd (GNU libc) 2.39
-```
-
-<p data-route="Linux">The first line must end in <code>x86_64</code> (a normal PC) or <code>aarch64</code> (ARM, such as a Raspberry Pi with a 64-bit system). The number at the end of the second must be 2.28 or higher, which nearly every Linux from 2019 or later has.</p>
-
-<p data-route="Build it yourself">Use this if there is no download for your system, or if you want to change Firefly itself. The download gives the same result in less time. On a Mac the second command does not exist, which is fine.</p>
-
-<p data-route="Windows">Press the Windows key and R, type <code>winver</code>, and press Enter. You need Windows 10 or 11. Then open <strong>PowerShell</strong> from the Start menu.</p>
-
-<p data-route="Mac">Open the Apple menu and choose <strong>About This Mac</strong>. You need macOS 11 or newer. Apple and Intel processors both work. Then open the <strong>Terminal</strong> app.</p>
-
 ## Step: Install Firefly
 
+<p data-route="Linux,Mac">Open a terminal, paste this line and press Enter:</p>
+
+<p data-route="Windows">Open <strong>PowerShell</strong> from the Start menu, paste this line and press Enter:</p>
+
 ```sh route="Linux,Mac"
-curl -fsSL https://raw.githubusercontent.com/backsourced/firefly/main/packaging/install.sh | sh
+curl -fsSL https://backsourced.github.io/firefly/install.sh | sh
 ```
 
 ```sh route="Windows"
-irm https://raw.githubusercontent.com/backsourced/firefly/main/packaging/install.ps1 | iex
+irm https://backsourced.github.io/firefly/install.ps1 | iex
 ```
 
 ```out route="Linux"
 Firefly installed in /home/you/.firefly/bin/firefly
-Add it to your PATH, e.g. in ~/.bashrc or ~/.zshrc:
+Added Firefly to your PATH in /home/you/.bashrc.
+Open a new terminal to use the command `firefly`, or type this in the one you have:
     export PATH="/home/you/.firefly/bin:$PATH"
 ```
 
 ```out route="Mac"
 Firefly installed in /Users/you/.firefly/bin/firefly
-Add it to your PATH, e.g. in ~/.bashrc or ~/.zshrc:
+Added Firefly to your PATH in /Users/you/.zshrc.
+Open a new terminal to use the command `firefly`, or type this in the one you have:
     export PATH="/Users/you/.firefly/bin:$PATH"
 ```
 
 ```out route="Windows"
 Added C:\Users\you\.firefly\bin to your PATH: open a new terminal to use it.
-Installed firefly 1.0.0 in C:\Users\you\.firefly\bin\firefly.exe
+Installed firefly 1.1.0 in C:\Users\you\.firefly\bin\firefly.exe
 ```
 
-<p data-route="Linux,Mac,Windows">This downloads 29 to 37 MB and checks it before installing it. It needs no administrator rights, and everything goes into the folder <code>.firefly</code> in your home folder.</p>
+<p data-route="Linux,Mac,Windows">This downloads about 30 to 45 MB and checks it before installing it. It needs no administrator rights, and there is nothing else to install.</p>
 
-<p data-route="Build it yourself">Install git and a C compiler first. Choose your system:</p>
+<p data-route="Linux">It works on a normal PC and on ARM64, such as a Raspberry Pi with a 64-bit system, with a Linux from 2019 or later.</p>
+
+<p data-route="Windows">It works on Windows 10 and 11.</p>
+
+<p data-route="Mac">It works on macOS 11 or newer, with Apple and Intel processors.</p>
+
+<p data-route="Build it yourself">Use this if there is no download for your system, or if you want to change Firefly itself. The download gives the same result in less time. Install git and a C compiler first. Choose your system:</p>
 
 ```sh route="Build it yourself" tab="Ubuntu, Debian, Mint"
 sudo apt install git curl build-essential
@@ -86,44 +78,22 @@ cd firefly
 ```
 
 ```out route="Build it yourself"
-Installed firefly 1.0.0 in /home/you/.firefly/bin/firefly
-Add this line to ~/.bashrc (or ~/.zshrc), then open a new terminal:
+Installed firefly 1.1.0 in /home/you/.firefly/bin/firefly
+Added Firefly to your PATH in /home/you/.bashrc.
+Open a new terminal to use the command `firefly`, or type this in the one you have:
     export PATH="/home/you/.firefly/bin:$PATH"
 ```
 
-## Step: Let your terminal find it
+## Step: Check that it works
 
-```sh route="Linux,Build it yourself" tab="bash (most Linux systems)"
-echo 'export PATH="$HOME/.firefly/bin:$PATH"' >> ~/.bashrc
-source ~/.bashrc
-```
-
-```sh route="Linux,Build it yourself" tab="zsh"
-echo 'export PATH="$HOME/.firefly/bin:$PATH"' >> ~/.zshrc
-source ~/.zshrc
-```
-
-```sh route="Linux,Build it yourself" tab="fish"
-fish_add_path ~/.firefly/bin
-```
-
-```sh route="Mac"
-echo 'export PATH="$HOME/.firefly/bin:$PATH"' >> ~/.zshrc
-source ~/.zshrc
-```
-
-<p data-route="Linux,Build it yourself">Not sure which one you have? <code>echo $SHELL</code> tells you. Then check that it works:</p>
-
-<p data-route="Mac">Then check that it works:</p>
-
-<p data-route="Windows">The installer has already done this. Close PowerShell, open it again, and check that it works:</p>
+Open a **new** terminal, so that it knows the new command:
 
 ```sh
 firefly --version
 ```
 
 ```out
-firefly 1.0.0
+firefly 1.1.0
 ```
 
 ## Step: Run your first program
@@ -144,26 +114,7 @@ The program is in the file `main.ffx` in the folder `src`. Open it in any text e
 
 ## Step: Make a program you can share
 
-This turns your project into one file that runs on other computers with the same system, without Firefly. It needs a C compiler. If you have none, install one first:
-
-```sh route="Linux"
-sudo apt install gcc
-```
-
-<p data-route="Linux">On Fedora that is <code>sudo dnf install gcc</code>, and on Arch <code>sudo pacman -S gcc</code>.</p>
-
-```sh route="Mac"
-xcode-select --install
-```
-
-```sh route="Windows"
-winget install LLVM.LLVM
-winget install Microsoft.VisualStudio.2022.BuildTools --override "--passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
-```
-
-<p data-route="Windows">That is a big download, a few gigabytes. Open a new PowerShell in the folder <code>hello</code> afterwards.</p>
-
-<p data-route="Linux,Mac,Windows">Then build and run it:</p>
+This turns your project into one file that runs on other computers with the same system, without Firefly:
 
 ```sh route="Linux,Mac,Build it yourself"
 firefly build -o hello
@@ -185,9 +136,19 @@ built hello.exe
 Hello, world!
 ```
 
+If your computer has a C compiler, Firefly uses it, and the program becomes smaller and often faster. [The difference](#c-compiler) matters most for programs that do little but calculate.
+
 ## Step: Set up your editor
 
-In VS Code, open Extensions, choose "Install from VSIX" in the "…" menu, and pick the file `firefly-lang-1.0.0.vsix` from the [releases](https://github.com/backsourced/firefly/releases). You get colours, errors while you type, completion, rename, formatting and a debugger (F5).
+For VS Code or VSCodium, one command adds colours, errors while you type, completion, rename, formatting and a debugger (F5):
+
+```sh
+firefly setup --vscode
+```
+
+```out
+Firefly is in VS Code now. Restart it if it is open.
+```
 
 Any other editor that supports language servers can use `firefly lsp`.
 
@@ -213,19 +174,18 @@ cd firefly-linux-x64
 ./install.sh
 ```
 
-**The downloads are not signed.** macOS blocks an unsigned program that came through a browser. Windows may show "Windows protected your PC": choose *More info*, then *Run anyway*. The command in step 2 avoids both.
+**The downloads are not signed.** macOS blocks an unsigned program that came through a browser. Windows may show "Windows protected your PC": choose *More info*, then *Run anyway*. The command in step 1 avoids both.
 
 ## When something goes wrong
 
 | You see | Do this |
 |---|---|
-| `firefly: command not found`, or Windows does not recognize `firefly` | Do step 3 again, then open a new terminal. |
+| `firefly: command not found`, or Windows does not recognize `firefly` | Open a new terminal. If that does not help, run `~/.firefly/bin/firefly setup`, or on Windows step 1 again. |
 | `download failed` | Check your connection and try again. |
 | `the download does not match its checksum` | The file arrived damaged. Nothing was installed. Try again. |
 | `does not start on this system` or `GLIBC_2.28 not found` | Your Linux is older than the download supports. Choose "Build it yourself". |
 | `cargo not found` | Run `. "$HOME/.cargo/env"`, or open a new terminal. |
 | `signal: 9, SIGKILL` while building | The computer ran out of memory. Close other programs, or build with fewer jobs: `CARGO_BUILD_JOBS=2 ./install.sh`. |
-| `firefly build` cannot find a C compiler | Install the one for your system, as in step 5. |
 | `cannot check for a new version` | `firefly upgrade` could not reach GitHub. Check your connection and try again. |
 | the version is still the old one | `which -a firefly` (on Windows `where.exe firefly`) shows every copy. Remove the one that is not in `.firefly`. |
 
@@ -239,25 +199,29 @@ firefly upgrade
 
 This installs the newest Firefly. It checks the download, and that the new program starts, before it replaces the old one. `firefly upgrade --check` only tells you if there is a newer version. Your projects are not touched.
 
-**On 0.7.1 or older, or a Firefly you built on Windows or Mac before 0.9?** Do step 2 once more to get the newest version. From then on, `firefly upgrade` is enough.
+**On 0.7.1 or older, or a Firefly you built on Windows or Mac before 0.9?** Do step 1 once more to get the newest version. From then on, `firefly upgrade` is enough.
 
 To convert a project written for an older Firefly, give its folder: `firefly upgrade .` See [Versions and upgrades](#versions).
 
-To remove Firefly, delete the folder `.firefly` in your home folder, and take its `bin` folder off your PATH. On Linux and Mac:
+To remove Firefly:
 
 ```sh
-rm -r ~/.firefly ~/.cache/firefly
+firefly uninstall
 ```
 
-## Extra tools for some jobs
+It shows what it will remove and asks first. Your own projects stay. On 1.0 or older this command does not exist yet: run `firefly upgrade` first.
+
+## What some jobs need
 
 | To do this | You also need |
 |---|---|
-| run programs with `firefly run` | nothing |
-| make executables with `firefly build` | a C compiler: see step 5 |
-| build for the browser or another system | zig: `pip install ziglang` |
+| run programs, make executables | nothing |
+| build for the browser or another system | nothing: Firefly fetches zig the first time, about 100 MB. With `FIREFLY_NO_DOWNLOAD=1` it does not. |
+| make the smallest and fastest executables | [a C compiler](#c-compiler) |
 | run browser builds in the terminal | Node.js 18 or newer |
-| debug | gdb on Linux and Windows, lldb on a Mac |
+| debug step by step | a C compiler, and gdb on Linux and Windows or lldb on a Mac |
+
+To keep the installer from changing the settings of your terminal, set `FIREFLY_NO_PATH=1`.
 
 === first-program | Start | Your first program | From an empty file to a finished executable.
 Make a file called `hello.ffx`:
@@ -375,7 +339,7 @@ for word, n in Counter(text.split()).most_common(2):
 ```
 
 === speed | Start | How fast it is | Race Firefly against Rust, and see where it wins and where it loses.
-Firefly programs are compiled to machine code, like Rust programs. Here are 14 programs, written the same way in both languages. Press **Race** to see them run.
+Firefly programs are compiled to machine code, like Rust programs. Here are 14 programs, written the same way in both languages. Press **Race** to see them run. The Firefly programs were built with a C compiler on the computer; [without one](#c-compiler), programs that do little but calculate are slower.
 
 @@race@@
 

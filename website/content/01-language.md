@@ -1416,7 +1416,7 @@ print(cbrt(27.0), strlen("hello"), abs32(-4))
 | `ptr` | `void*` |
 | `extern struct` | a pointer to a C struct; fields are copied back afterwards |
 | `fn(...)` as a parameter | a function pointer to a top-level function |
-| `...` as the last parameter | a variadic function, with the C backend only |
+| `...` as the last parameter | a variadic function; needs a C compiler |
 
 `link "name"` links a system library, and `link "lib/libfoo.a"` or `.so` links a file. Structs cannot be passed by value, and lambdas cannot be used as C callbacks.
 
@@ -1436,7 +1436,7 @@ All functions for raw memory are under [Built-in functions](#lib-builtins).
 
 ## Assembly
 
-`asm`, `asm_int` and `asm_float` put machine instructions in the program. They need the C backend and only work on the processor they are written for.
+`asm`, `asm_int` and `asm_float` put machine instructions in the program. They need a C compiler and only work on the processor they are written for.
 
 ```firefly
 int r = asm_int("lea (%1,%2), %0", 40, 2, out: "=r", inputs: "r,r")
