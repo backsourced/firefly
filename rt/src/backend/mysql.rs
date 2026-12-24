@@ -286,7 +286,7 @@ impl Conn {
     }
 
     fn columns(&mut self, n: usize) -> Res<Vec<Col>> {
-        let mut cols = Vec::with_capacity(n);
+        let mut cols = Vec::with_capacity(n.min(4096));
         for _ in 0..n {
             let m = self.recv()?;
             let mut r = Rd(&m);
@@ -329,7 +329,7 @@ impl Conn {
                             if self.caps & DEPRECATE_EOF != 0 {
                                 self.ok(&row[1..], &mut a);
                             } else {
-                                self.status = Rd(&row[3..]).int(2) as u16;
+                                self.status = Rd(row.get(3..).unwrap_or(&[])).int(2) as u16;
                             }
                             break;
                         }

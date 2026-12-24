@@ -1,0 +1,20 @@
+// What a stranger can put into a page or a request
+class Page extends Component {
+    int at
+    List<int> l = [1]
+    Page(int at) { this.at = at }
+    override View render() { return text("item {l[at]}") }
+}
+class Link extends Component {
+    string h
+    Link(string h) { this.h = h }
+    override View render() { return link("x", h) }
+}
+// a page that fails must not keep the lock that the next one waits for
+try { print(render_to_html(new Page(3))) } catch (Exception e) { print(e.message) }
+print(render_to_html(new Page(0)).contains("item 1"))
+for h in ["javascript:alert(1)", " JaVa\nScript:alert(1)", "\u{1}vbscript:x", "https://a.b/javascript:", "/x?a=javascript:", "mailto:a@b"] {
+    string p = render_to_html(new Link(h))
+    int i = p.find("href=")
+    print(p.substr(i, min(p.len(), i + 40)))
+}

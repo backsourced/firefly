@@ -60,8 +60,10 @@ pub fn parse_manifest(text: &str) -> Result<Manifest, String> {
             ("package", "license" | "licence") => m.license = v,
             ("package", "repository") => m.repository = v,
             ("package", "firefly") => m.firefly = v,
-            ("dependencies", _) => m.deps.push((k, v)),
-            ("dev-dependencies", _) => m.dev_deps.push((k, v)),
+            ("dependencies" | "dev-dependencies", _) => {
+                check_dep_name(&k).map_err(|e| format!("firefly.toml line {}: {e}", n + 1))?;
+                if section == "dependencies" { &mut m.deps } else { &mut m.dev_deps }.push((k, v))
+            }
             _ => {}
         }
     }
@@ -69,6 +71,16 @@ pub fn parse_manifest(text: &str) -> Result<Manifest, String> {
         return Err("firefly.toml: [package] needs a name".into());
     }
     Ok(m)
+}
+
+/// Can this be the name of a dependency? It becomes the name of a folder in `.firefly/deps`, and
+/// a package chooses the names of what it needs itself: `../../notes` would be a folder of yours.
+pub fn check_dep_name(n: &str) -> Result<(), String> {
+    let good = n.len() <= 64 && n.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+    if good {
+        return Ok(());
+    }
+    Err(format!("{n:?} can't be the name of a dependency: letters, digits, `_` and `-`, starting with a letter"))
 }
 
 /// Walk up from `start` looking for `firefly.toml`.

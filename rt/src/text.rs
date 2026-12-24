@@ -506,6 +506,9 @@ crate::rt_functions! { table_text;
     }
     fn firefly_str_repeat(s: i64, n: i64) -> i64 {
         let n = n.max(0) as usize;
+        if bytes(s).len().checked_mul(n).is_none_or(|n| n > 1 << 40) {
+            crate::sys::rt_error(0, "repeat: the text would be longer than any computer can hold");
+        }
         mk_str(&bytes(s).repeat(n))
     }
     fn firefly_str_is_int(s: i64) -> i64 {

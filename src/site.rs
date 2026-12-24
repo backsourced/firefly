@@ -419,18 +419,48 @@ fn respond(s: &mut TcpStream, status: &str, ctype: &str, body: &[u8]) {
     let _ = s.write_all(body);
 }
 
+/// The most a program in the playground may print.
+const SHOWN: usize = 200_000;
+
+/// What `r` says, at most `SHOWN` bytes of it. The rest is read too, so that the program is not
+/// left waiting for somebody to read what it prints.
+fn drain(r: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<(Vec<u8>, bool)> {
+    std::thread::spawn(move || {
+        let (mut out, mut cut, mut buf) = (Vec::new(), false, [0u8; 16384]);
+        let Some(mut r) = r else { return (out, cut) };
+        while let Ok(n) = r.read(&mut buf) {
+            if n == 0 {
+                break;
+            }
+            let room = n.min(SHOWN - out.len());
+            out.extend_from_slice(&buf[..room]);
+            cut |= room < n;
+        }
+        (out, cut)
+    })
+}
+
 fn run_code(src: &str) -> String {
-    let dir = std::env::temp_dir().join(format!("firefly-play-{}", std::process::id()));
-    let _ = std::fs::create_dir_all(&dir);
+    let dir = match crate::scratch::folder("play") {
+        Ok(d) => d,
+        Err(e) => return e,
+    };
+    let out = run_in(&dir, src);
+    let _ = std::fs::remove_dir_all(&dir);
+    out
+}
+
+fn run_in(dir: &Path, src: &str) -> String {
     let f = dir.join("main.ffx");
     if std::fs::write(&f, src).is_err() {
         return "cannot write a temporary file".into();
     }
     let me = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("firefly"));
-    let mut child = match std::process::Command::new(me).arg("run").arg(&f).current_dir(&dir).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn() {
+    let mut child = match std::process::Command::new(me).arg("run").arg(&f).current_dir(dir).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn() {
         Ok(c) => c,
         Err(e) => return format!("cannot start firefly: {e}"),
     };
+    let (out, err) = (drain(child.stdout.take()), drain(child.stderr.take()));
     let t = std::time::Instant::now();
     loop {
         match child.try_wait() {
@@ -443,62 +473,106 @@ fn run_code(src: &str) -> String {
             _ => std::thread::sleep(std::time::Duration::from_millis(20)),
         }
     }
-    let mut out = String::new();
-    if let Some(mut o) = child.stdout.take() {
-        let _ = o.read_to_string(&mut out);
+    let text = |h: std::thread::JoinHandle<(Vec<u8>, bool)>| {
+        let (b, cut) = h.join().unwrap_or_default();
+        let t = String::from_utf8_lossy(&b).into_owned();
+        if cut { t + "\n… (output cut)" } else { t }
+    };
+    text(out) + &text(err).replace(&f.display().to_string(), "main.ffx")
+}
+
+/// One request to the playground.
+struct Ask {
+    method: String,
+    path: String,
+    host: String,
+    origin: Option<String>,
+    len: usize,
+}
+
+impl Ask {
+    fn read(r: &mut impl BufRead) -> Option<Ask> {
+        // no request to this server has a longer head
+        let mut r = r.take(64 << 10);
+        let mut line = String::new();
+        r.read_line(&mut line).ok()?;
+        let mut parts = line.split_whitespace();
+        let mut a = Ask { method: parts.next()?.into(), path: parts.next()?.into(), host: String::new(), origin: None, len: 0 };
+        loop {
+            let mut h = String::new();
+            if r.read_line(&mut h).ok()? == 0 {
+                return None;
+            }
+            if h.trim().is_empty() {
+                return Some(a);
+            }
+            let Some((k, v)) = h.split_once(':') else { continue };
+            let v = v.trim();
+            match k.to_ascii_lowercase().as_str() {
+                "host" => a.host = v.to_ascii_lowercase(),
+                "origin" => a.origin = Some(v.to_ascii_lowercase()),
+                "content-length" => a.len = v.parse().unwrap_or(0),
+                _ => {}
+            }
+        }
     }
-    let mut err = String::new();
-    if let Some(mut e) = child.stderr.take() {
-        let _ = e.read_to_string(&mut err);
+
+    /// Does it come from the playground's own pages? Any website that is open in the browser can
+    /// send requests to this computer too, and this server runs what it is sent. The browser says
+    /// which website asks (`Origin`), and `Host` gives away a name that somebody has pointed at
+    /// this computer to look like the same website.
+    fn is_ours(&self, port: u16) -> bool {
+        let hosts = [format!("127.0.0.1:{port}"), format!("localhost:{port}")];
+        let local = hosts.contains(&self.host) || (port == 80 && ["127.0.0.1", "localhost"].contains(&self.host.as_str()));
+        local && self.origin.as_ref().is_none_or(|o| o.strip_prefix("http://") == Some(&self.host))
     }
-    let err = err.replace(&f.display().to_string(), "main.ffx");
-    if out.len() > 200_000 {
-        out.truncate(200_000);
-        out.push_str("\n… (output cut)");
+
+    /// The file it asks for, inside the folder of the pages.
+    fn file(&self) -> Option<&str> {
+        let name = self.path.split(['?', '#']).next().unwrap_or("").trim_start_matches('/');
+        let name = if name.is_empty() { "index.html" } else { name };
+        // `C:/…` and `\\server\…` are places of their own on Windows
+        let plain = name.split('/').all(|p| !p.is_empty() && !p.starts_with('.') && !p.contains(['\\', ':', '\0']));
+        plain.then_some(name)
     }
-    out + &err
 }
 
 pub fn playground(args: &[String]) -> Result<(), String> {
     let port: u16 = args.iter().position(|a| a == "--port").and_then(|i| args.get(i + 1)).and_then(|p| p.parse().ok()).unwrap_or(8090);
-    let dir = std::env::temp_dir().join(format!("firefly-site-{}", std::process::id()));
-    build_site(&source_root(), &dir, true)?;
     let l = TcpListener::bind(("127.0.0.1", port)).map_err(|e| format!("port {port}: {e}"))?;
+    let port = l.local_addr().map_or(port, |a| a.port());
+    let dir = crate::scratch::folder("site")?;
+    build_site(&source_root(), &dir, true)?;
     println!("Firefly docs and playground: http://127.0.0.1:{port}/playground.html  (only this computer can connect; Ctrl+C to stop)");
     for s in l.incoming().flatten() {
         let dir = dir.clone();
         std::thread::spawn(move || {
             let mut s = s;
-            let mut r = BufReader::new(s.try_clone().unwrap());
-            let mut first = String::new();
-            if r.read_line(&mut first).is_err() {
+            let _ = s.set_read_timeout(Some(std::time::Duration::from_secs(20)));
+            let Ok(half) = s.try_clone() else { return };
+            let mut r = BufReader::new(half);
+            let Some(ask) = Ask::read(&mut r) else { return };
+            if !ask.is_ours(port) {
+                respond(&mut s, "403 Forbidden", "text/plain", b"only the pages of the playground itself can use it");
                 return;
             }
-            let mut len = 0usize;
-            loop {
-                let mut h = String::new();
-                if r.read_line(&mut h).is_err() || h.trim().is_empty() {
-                    break;
+            if ask.method == "POST" && ask.path == "/api/run" {
+                if ask.len > 1 << 20 {
+                    respond(&mut s, "413 Content Too Large", "text/plain", b"the program is longer than 1 MB");
+                    return;
                 }
-                if let Some(v) = h.to_ascii_lowercase().strip_prefix("content-length:") {
-                    len = v.trim().parse().unwrap_or(0);
+                let mut body = vec![0u8; ask.len];
+                if r.read_exact(&mut body).is_err() {
+                    return;
                 }
-            }
-            let mut parts = first.split_whitespace();
-            let (method, path) = (parts.next().unwrap_or(""), parts.next().unwrap_or("/"));
-            if method == "POST" && path == "/api/run" {
-                let mut body = vec![0u8; len.min(1 << 20)];
-                let _ = r.read_exact(&mut body);
                 let out = run_code(&String::from_utf8_lossy(&body));
                 respond(&mut s, "200 OK", "text/plain; charset=utf-8", out.as_bytes());
                 return;
             }
-            let name = path.trim_start_matches('/').split(['?', '#']).next().unwrap_or("");
-            let name = if name.is_empty() { "index.html" } else { name };
-            if name.contains("..") {
+            let Some(name) = ask.file() else {
                 respond(&mut s, "403 Forbidden", "text/plain", b"forbidden");
                 return;
-            }
+            };
             match std::fs::read(dir.join(name)) {
                 Ok(b) => {
                     let ct = if name.ends_with(".json") { "application/json" } else { "text/html; charset=utf-8" };
@@ -513,7 +587,35 @@ pub fn playground(args: &[String]) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::markdown;
+    use super::{markdown, Ask};
+
+    fn ask(head: &str) -> Ask {
+        Ask::read(&mut std::io::Cursor::new(head.replace('\n', "\r\n") + "\r\n\r\n")).unwrap()
+    }
+
+    #[test]
+    fn other_websites_cannot_run_code_in_the_playground() {
+        let from = |host: &str, origin: &str| ask(&format!("POST /api/run HTTP/1.1\nHost: {host}{}", if origin.is_empty() { String::new() } else { format!("\nOrigin: {origin}") })).is_ours(8090);
+        assert!(from("127.0.0.1:8090", "http://127.0.0.1:8090"));
+        assert!(from("localhost:8090", "http://localhost:8090"));
+        assert!(from("127.0.0.1:8090", ""));
+        assert!(!from("127.0.0.1:8090", "https://evil.example"));
+        assert!(!from("127.0.0.1:8090", "null"));
+        assert!(!from("127.0.0.1:8090", "http://127.0.0.1:3000"));
+        // a name of the attacker's that leads to this computer
+        assert!(!from("evil.example:8090", "http://evil.example:8090"));
+        assert!(!from("", ""));
+    }
+
+    #[test]
+    fn the_playground_shows_its_own_pages_only() {
+        let file = |p: &str| ask(&format!("GET {p} HTTP/1.1\nHost: x")).file().map(String::from);
+        assert_eq!(file("/").as_deref(), Some("index.html"));
+        assert_eq!(file("/guide/web.html?x#y").as_deref(), Some("guide/web.html"));
+        for p in ["/../a", "/a/../../b", "/C:/Windows/win.ini", "/\\\\server\\share", "/a\\..\\b", "/.git/config", "/a//b"] {
+            assert_eq!(file(p), None, "{p}");
+        }
+    }
 
     #[test]
     fn markdown_subset() {

@@ -350,10 +350,10 @@ impl Checker {
         mk(TK::Var(id), ty, line)
     }
 
-    fn class_id_of(&self, t: &Ty) -> Option<i64> {
-        match t {
-            Ty::Adt(n, _) if self.class_ids.contains_key(n) => self.class_ids.get(n).copied(),
-            t => self.box_ty(t).and_then(|b| self.class_id_of(&b)),
+    fn class_id_of(&mut self, t: &Ty) -> Option<i64> {
+        match self.class_id(t) {
+            Some(id) => Some(id),
+            None => self.box_ty(t).and_then(|b| self.class_id_of(&b)),
         }
     }
 

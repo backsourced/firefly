@@ -211,7 +211,8 @@ pub fn run(rest: &[String], entry: impl Fn(Option<&String>) -> Result<PathBuf, S
     }
     let input = entry(file.as_ref())?;
     if exact { &debuginfo::PROFILE } else { &debuginfo::SAMPLE }.store(true, Ordering::Relaxed);
-    let tmp = std::env::temp_dir().join(format!("firefly-profile-{}", std::process::id()));
+    let dir = crate::scratch::folder("profile")?;
+    let tmp = dir.join("program");
     let exe = driver::exe_path(tmp.clone());
     let prog = driver::compile_file(&input)?;
     driver::build_program(&prog, &exe, driver::Backend::C, false)?;
@@ -250,7 +251,7 @@ pub fn run(rest: &[String], entry: impl Fn(Option<&String>) -> Result<PathBuf, S
     for p in [&exe, &samples] {
         let _ = std::fs::remove_file(p);
     }
-    let _ = std::fs::remove_dir_all(tmp.with_extension("dSYM"));
+    let _ = std::fs::remove_dir_all(&dir);
     let st = st.map_err(|e| format!("cannot run the profiled program: {e}"))?;
     if !exact {
         let text = text.map_err(|_| "the program ended without leaving a profile".to_string())?;

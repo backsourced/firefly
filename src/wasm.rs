@@ -736,7 +736,7 @@ fn cache_dir() -> PathBuf {
     let base = std::env::var_os("XDG_CACHE_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
-        .unwrap_or_else(std::env::temp_dir);
+        .unwrap_or_else(|| crate::scratch::folder("cache").unwrap_or_default());
     base.join("firefly")
 }
 
@@ -784,8 +784,7 @@ pub fn build(prog: &Program, entry_src: &str, out: &Path, opts: &WasmOpts) -> Re
     let html_path = with_suffix(&base, ".html");
 
     let rt = runtime_dir()?;
-    let tmp = std::env::temp_dir().join(format!("firefly-wasm-{}-{}", std::process::id(), stem));
-    std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
+    let tmp = crate::scratch::folder("wasm")?;
     let c_path = tmp.join("program.c");
     std::fs::write(&c_path, &rw.c).map_err(|e| e.to_string())?;
     if opts.keep_c {
@@ -879,8 +878,7 @@ process.exitCode = app.code;
 /// `firefly run --target wasm`: build into a temporary directory and run under Node.
 pub fn run(prog: &Program, entry_src: &str, args: &[String]) -> Result<i32, String> {
     let node = find_node().ok_or("error: `run --target wasm` needs Node.js (node) on PATH, or set FIREFLY_NODE")?;
-    let tmp = std::env::temp_dir().join(format!("firefly-wasm-run-{}", std::process::id()));
-    std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
+    let tmp = crate::scratch::folder("wasm-run")?;
     let r = (|| {
         build(prog, entry_src, &tmp.join("program"), &WasmOpts { exports: vec![], keep_c: false })?;
         std::fs::write(tmp.join("run.mjs"), RUNNER).map_err(|e| e.to_string())?;

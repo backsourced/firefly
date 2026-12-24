@@ -1,0 +1,50 @@
+// Threads that read a list or map while another one changes it, without a Mutex. That is a mistake, and what the
+// readers see is not defined, but they must never get at memory outside the list or map.
+List<int> numbers = []
+List<string> texts = []
+Map<int, int> by_number = {}
+Map<string, string> by_text = {}
+
+void fill(int k) {
+    for i in 0..300 {
+        numbers.push(i)
+        texts.push("text ${i}")
+        by_number[i] = i
+        by_text["a longer key ${i}"] = "value ${i}"
+        if i % 7 == 3 { by_text.remove("a longer key ${i - 1}") }
+    }
+}
+
+int read() {
+    int sum = 0
+    for k in 0..600 {
+        try {
+            for i in 0..300 {
+                sum += by_number.get_or(i, 0) + by_text.get_or("a longer key ${i}", "").len()
+            }
+            for v in by_text.values() { sum += v.len() }
+            for q, v in by_text { sum += q.len() + v.len() }
+            for i in 0..numbers.len() { sum += numbers[i] + texts[i].len() }
+        } catch (Exception e) { sum += 1 }
+    }
+    return sum
+}
+
+int write() {
+    for k in 0..600 {
+        try {
+            numbers.clear()
+            texts.clear()
+            by_number.clear()
+            by_text.clear()
+            fill(k)
+        } catch (Exception e) {}
+    }
+    return 1
+}
+
+fill(0)
+var a = spawn(() -> read())
+var b = spawn(() -> write())
+bool fine = read() != 0
+print(fine, a.join() != 0, b.join())

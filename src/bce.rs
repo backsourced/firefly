@@ -19,8 +19,9 @@
 //!
 //! The indexed value must be a local variable that is not assigned (or declared) in the loop.
 //! Arrays never change length. For lists, the loop body must also be unable to change the list's
-//! length: no calls to Firefly functions, closures, methods or foreign code, and no runtime calls
-//! that receive a non-scalar argument (push/pop/insert/remove/clear all are such calls). Globals
+//! length: no calls to Firefly functions, closures, methods or foreign code, no runtime calls
+//! that receive a non-scalar argument (push/pop/insert/remove/clear all are such calls), and none that
+//! may wait and so let others change the list. Globals
 //! and fields are not handled (another function or thread could reassign them).
 
 use crate::ast::BinOp;
@@ -232,6 +233,21 @@ fn scalar(t: &Ty) -> bool {
     matches!(t, Ty::Int | Ty::Float | Ty::Char | Ty::Sized(_) | Ty::F32 | Ty::Bool | Ty::Str | Ty::Void | Ty::Never)
 }
 
+/// Runtime functions that neither wait nor call back. While one waits (`sleep_ms`, a socket, a
+/// process, ...) other threads and light tasks run, and these may well change a list; so this names
+/// what is known to be harmless, and a new function is not until somebody looked at it.
+fn returns_at_once(name: &str) -> bool {
+    let n = name.strip_prefix("firefly_").unwrap_or(name);
+    ["str_", "hash_", "json_fmt_", "json_quote", "f64_", "gfx_"].iter().any(|p| n.starts_with(p)) && !matches!(n, "gfx_open" | "gfx_poll" | "gfx_present" | "gfx_end_update" | "gfx_shutdown" | "gfx_run_async" | "gfx_script")
+        || matches!(
+            n,
+            "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "atan2" | "sinh" | "cosh" | "tanh" | "exp" | "ln" | "log10" | "round" | "cbrt" | "pow" | "ipow" | "fmod" | "hypot"
+                | "rand" | "seed" | "crypto_random_int" | "clock" | "now_ms" | "unix_time_ms" | "eprint" | "heap_bytes" | "url_encode" | "url_decode" | "html_escape"
+                | "load64" | "store64" | "load8" | "store8" | "loadf64" | "storef64" | "ffi_load" | "ffi_store" | "ffi_loadf" | "ffi_storef"
+                | "is_instance" | "panic_noreturn" | "cov_hit" | "cpu_count" | "thread_current" | "in_task"
+        )
+}
+
 /// Can executing `ss` not change the length of any list? (No calls that could reach one.)
 fn list_safe(ss: &[TStmt]) -> bool {
     let mut ok = true;
@@ -249,7 +265,7 @@ fn list_safe_expr(e: &TExpr) -> bool {
     let here = match &e.kind {
         TK::Call(..) | TK::CallClosure(..) | TK::CallVirtual { .. } => false,
         TK::Intr(Intr::Extern(_) | Intr::Asm(_), _) => false,
-        TK::Intr(Intr::Rt(..), args) => args.iter().all(|a| scalar(&a.ty)),
+        TK::Intr(Intr::Rt(name, _), args) => returns_at_once(name) && args.iter().all(|a| scalar(&a.ty)),
         TK::Block(ss, _) => list_safe(ss),
         _ => true,
     };

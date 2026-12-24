@@ -1,0 +1,25 @@
+# Known holes in the libraries Firefly is built from: when they change, and every week, because a hole
+# can become known without a change here. (A failed run sends a message to the maintainers.)
+name: advisories
+
+on:
+  push:
+    branches: [main]
+    paths: ["**/Cargo.lock", ".github/workflows/advisories.yml"]
+  pull_request:
+    paths: ["**/Cargo.lock"]
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  advisories:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo install cargo-audit --locked
+      - run: bash tests/advisories.sh

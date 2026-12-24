@@ -355,7 +355,7 @@ i64 firefly_bytes_b64(i64 s) {
         init = 1;
     }
     ff_gc_poll();
-    char *o = ff_alloc(8 + n * 3 / 4 + 3, 0);
+    char *o = ff_alloc(8 + (u64)n * 3 / 4 + 3, 0);
     size_t k = 0;
     u32 acc = 0;
     int bits = 0;

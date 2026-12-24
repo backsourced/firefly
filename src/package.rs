@@ -175,7 +175,7 @@ fn title_case(s: &str) -> String {
 }
 
 fn package_linux(exe: &Path, name: &str, ver: &str, arch: &str, out: &Path, made: &mut Vec<PathBuf>) -> Result<(), String> {
-    let stage = std::env::temp_dir().join(format!("firefly-pkg-{}", std::process::id()));
+    let stage = crate::scratch::folder("pkg")?;
     let folder = format!("{name}-{ver}-linux-{arch}");
     let root = stage.join(&folder);
     std::fs::create_dir_all(root.join("bin")).map_err(|e| e.to_string())?;
@@ -213,7 +213,7 @@ fn package_linux(exe: &Path, name: &str, ver: &str, arch: &str, out: &Path, made
 }
 
 fn package_macos(exe: &Path, name: &str, ver: &str, arch: &str, out: &Path, made: &mut Vec<PathBuf>) -> Result<(), String> {
-    let stage = std::env::temp_dir().join(format!("firefly-pkg-mac-{}", std::process::id()));
+    let stage = crate::scratch::folder("pkg-mac")?;
     let app_name = title_case(name);
     let app = stage.join(format!("{app_name}.app"));
     std::fs::create_dir_all(app.join("Contents/MacOS")).map_err(|e| e.to_string())?;
@@ -235,7 +235,7 @@ fn package_macos(exe: &Path, name: &str, ver: &str, arch: &str, out: &Path, made
 }
 
 fn package_windows(exe: &Path, name: &str, ver: &str, arch: &str, out: &Path, made: &mut Vec<PathBuf>) -> Result<(), String> {
-    let stage = std::env::temp_dir().join(format!("firefly-pkg-win-{}", std::process::id()));
+    let stage = crate::scratch::folder("pkg-win")?;
     let folder = stage.join(format!("{name}-{ver}-windows-{arch}"));
     std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
     std::fs::copy(exe, folder.join(format!("{name}.exe"))).map_err(|e| e.to_string())?;
@@ -266,8 +266,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         }
     });
     std::fs::create_dir_all(&o.out).map_err(|e| e.to_string())?;
-    let work = std::env::temp_dir().join(format!("firefly-package-{}", std::process::id()));
-    std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
+    let work = crate::scratch::folder("package")?;
     let arch = if cfg!(target_arch = "aarch64") { "arm64" } else { "x64" };
     let mut made: Vec<PathBuf> = Vec::new();
     let mut failed: Vec<(String, String)> = Vec::new();

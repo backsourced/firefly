@@ -1,0 +1,10 @@
+reserve: a list cannot have room for 2305843009213693952 elements
+array: array length 2305843009213693953 is too large
+repeat: repeat: the text would be longer than any computer can hold
+slice: byte range 9223372036854775806..9223372036854775807 is out of bounds for a string of 3 bytes
+insert: insert index 9223372036854775807 is out of bounds for list of length 1
+replaced list: index 4 is out of bounds for length 1
+two names: index 3 is out of bounds for length 2
+sort: index 0 is out of bounds for length 0
+map set: a map was changed while it was being searched, by `equals` or `hash` of one of its keys or by another thread
+map has: a map was changed while it was being searched, by `equals` or `hash` of one of its keys or by another thread

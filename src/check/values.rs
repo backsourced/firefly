@@ -104,7 +104,7 @@ impl Checker {
                     );
                 }
                 if c.captures.iter().any(|cap| cap.local_id == id) {
-                    return err(line, col, "cannot assign to a field of a captured value: closures capture value classs by copy");
+                    return err(line, col, "cannot assign to a field of a captured value: closures capture value classes by copy");
                 }
                 Ok(())
             }
@@ -121,7 +121,7 @@ impl Checker {
                 line,
                 col,
                 format!(
-                    "cannot assign to a field of a temporary {} value: value classs are copied, so this would change a copy; assign to a variable, field or array element (for a list: `var t = xs[i]; t.x = 1; xs[i] = t`)",
+                    "cannot assign to a field of a temporary {} value: value classes are copied, so this would change a copy; assign to a variable, field or array element (for a list: `var t = xs[i]; t.x = 1; xs[i] = t`)",
                     self.show(&obj.ty)
                 ),
             ),

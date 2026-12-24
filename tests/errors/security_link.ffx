@@ -1,0 +1,3 @@
+// expect: is not the name of a library
+link "-fplugin=/tmp/x.so"
+print(1)

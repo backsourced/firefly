@@ -8,45 +8,57 @@
 List<List<string>> parse_csv(string text, string sep = ",") {
     List<List<string>> rows = List<List<string>>()
     List<string> row = List<string>()
-    string field = ""
-    bool quoted = false
+    // the pieces of the field so far: adding letter by letter would copy a long field for each
+    List<string> field = List<string>()
     bool was_quoted = false
     int i = 0
-    int n = text.len()
+    int n = text.byte_len()
+    int width = sep.byte_len()
+    int first = if width > 0 { sep.byte_at(0) } else { -1 }
     while i < n {
-        string c = text.char_at(i)
-        if quoted {
-            if c == "\"" {
-                if i + 1 < n && text.char_at(i + 1) == "\"" {
-                    field = field + "\""
-                    i += 1
-                } else {
-                    quoted = false
-                }
-            } else {
-                field = field + c
-            }
-        } else if c == "\"" && field == "" {
-            quoted = true
+        int c = text.byte_at(i)
+        if c == 34 && field.len() == 0 {
             was_quoted = true
-        } else if c == sep {
-            row.push(field)
-            field = ""
+            i += 1
+            while true {
+                int end = text.byte_find("\"", i)
+                if end < 0 { end = n }
+                if end > i { field.push(text.byte_slice(i, end)) }
+                i = end + 1
+                if i >= n || text.byte_at(i) != 34 { break }
+                field.push("\"")
+                i += 1
+            }
+            continue
+        }
+        if c == first && (width == 1 || i + width <= n && text.byte_slice(i, i + width) == sep) {
+            row.push(field.join(""))
+            field.clear()
             was_quoted = false
-        } else if c == "\n" || c == "\r" {
-            if c == "\r" && i + 1 < n && text.char_at(i + 1) == "\n" { i += 1 }
-            row.push(field)
+            i += width
+            continue
+        }
+        if c == 10 || c == 13 {
+            if c == 13 && i + 1 < n && text.byte_at(i + 1) == 10 { i += 1 }
+            row.push(field.join(""))
             rows.push(row)
             row = List<string>()
-            field = ""
+            field.clear()
             was_quoted = false
-        } else {
-            field = field + c
+            i += 1
+            continue
         }
+        int from = i
         i += 1
+        while i < n {
+            c = text.byte_at(i)
+            if c == first || c == 10 || c == 13 { break }
+            i += 1
+        }
+        field.push(text.byte_slice(from, i))
     }
-    if field != "" || was_quoted || row.len() > 0 {
-        row.push(field)
+    if field.len() > 0 || was_quoted || row.len() > 0 {
+        row.push(field.join(""))
         rows.push(row)
     }
     return rows

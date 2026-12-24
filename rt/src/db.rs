@@ -105,7 +105,7 @@ struct Rows {
 
 fn run_query(c: &Connection, sql: &str, ps: &[Value]) -> rusqlite::Result<Rows> {
     let mut st = c.prepare_cached(sql)?;
-    let cols: Vec<String> = st.column_names().iter().map(|s| s.to_string()).collect();
+    let cols: Vec<String> = st.column_names().into_iter().map(|s| s.to_string()).collect();
     let n = cols.len();
     let mut rows = st.query(rusqlite::params_from_iter(ps.iter()))?;
     let mut cells = Vec::new();

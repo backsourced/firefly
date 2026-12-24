@@ -96,7 +96,7 @@ class Request {
     /// part before going on to the next one.
     Iterator<FormPart> parts() throws {
         string mark = __header_option(header("content-type"), "boundary")
-        if mark == "" { throw HttpError(400, "expected a form (multipart/form-data)") }
+        if mark == "" || mark.byte_len() > 200 { throw HttpError(400, "expected a form (multipart/form-data)") }
         __Multipart m = __Multipart(this, "\r\n--" + mark)
         return __form_parts(m)
     }
@@ -200,7 +200,10 @@ class __Multipart {
     Request req
     // the line that ends a part, with the line end before it
     string mark
+    // what has arrived; everything before `pos` is done with. Copying the rest for each part would
+    // let a form of a few megabytes with many small parts keep a processor busy for minutes.
     string buf
+    int pos
     bool in_part
     bool finished
     __Multipart(Request req, string mark) {
@@ -208,27 +211,30 @@ class __Multipart {
         this.mark = mark
         // the first line has no line end before it
         buf = "\r\n"
+        pos = 0
         in_part = true
         finished = false
     }
+    int left() { return buf.byte_len() - pos }
     void more() throws {
         string s = req.read_chunk()
         if s == "" { throw HttpError(400, "the form ends too early") }
-        buf += s
+        buf = if left() == 0 { s } else { buf.byte_slice(pos, buf.byte_len()) + s }
+        pos = 0
     }
     string piece() throws {
         while in_part {
-            int at = buf.byte_find(mark, 0)
-            if at == 0 {
+            int at = buf.byte_find(mark, pos)
+            if at == pos {
                 in_part = false
-                buf = buf.byte_slice(mark.byte_len(), buf.byte_len())
+                pos += mark.byte_len()
                 return ""
             }
             // what could be the start of the mark stays
-            int n = if at > 0 { at } else { buf.byte_len() - mark.byte_len() }
-            if n > 0 {
-                string s = buf.byte_slice(0, n)
-                buf = buf.byte_slice(n, buf.byte_len())
+            int end = if at > 0 { at } else { buf.byte_len() - mark.byte_len() }
+            if end > pos {
+                string s = buf.byte_slice(pos, end)
+                pos = end
                 return s
             }
             more()
@@ -238,18 +244,20 @@ class __Multipart {
     FormPart? next() throws {
         while piece() != "" { }
         if finished { return null }
-        while buf.byte_len() < 2 { more() }
-        if buf.starts_with("--") { finished = true; return null }
-        int end = buf.byte_find("\r\n\r\n", 0)
-        while end < 0 {
-            if buf.byte_len() > 16384 { throw HttpError(400, "the header of a form field is too long") }
+        while left() < 2 { more() }
+        if buf.byte_at(pos) == 45 && buf.byte_at(pos + 1) == 45 { finished = true; return null }
+        int end = buf.byte_find("\r\n\r\n", pos)
+        while end < 0 && left() <= 16384 {
             more()
-            end = buf.byte_find("\r\n\r\n", 0)
+            end = buf.byte_find("\r\n\r\n", pos)
         }
-        string head = buf.byte_slice(0, end)
-        // (the line end stays: a part without content ends with it)
-        buf = buf.byte_slice(end + 2, buf.byte_len())
-        if !buf.starts_with("\r\n--") || buf.byte_find(mark, 0) != 0 { buf = buf.byte_slice(2, buf.byte_len()) }
+        if end < 0 || end - pos > 16384 { throw HttpError(400, "the header of a form field is too long") }
+        string head = buf.byte_slice(pos, end)
+        // (the line end stays when the mark follows: a part without content ends with it)
+        pos = end + 2
+        int n = mark.byte_len()
+        while left() < n && mark.starts_with(buf.byte_slice(pos, buf.byte_len())) { more() }
+        if left() < n || buf.byte_slice(pos, pos + n) != mark { pos += 2 }
         in_part = true
         string name = ""
         string file = ""
@@ -332,12 +340,42 @@ class ResponseWriter {
     /// Sends one event to a browser's `EventSource` (see `Response.events`).
     void event(string data, string name = "", string id = "") throws {
         List<string> b = List<string>()
-        if id != "" { b.push("id: {id}\n") }
-        if name != "" { b.push("event: {name}\n") }
-        for line in data.split("\n") { b.push("data: {line}\n") }
+        // (a browser also ends a line at \r, and a text must not be able to add fields or events)
+        if id != "" { b.push("id: {__one_line(id)}\n") }
+        if name != "" { b.push("event: {__one_line(name)}\n") }
+        for line in data.replace("\r\n", "\n").replace("\r", "\n").split("\n") { b.push("data: {line}\n") }
         b.push("\n")
         write(concat_all(b))
     }
+}
+
+// a number in a `Range` header: -1 when it is none, and the largest int when it is too large for one
+int __range_number(string s) {
+    if s == "" { return -1 }
+    for i in 0..s.byte_len() { if s.byte_at(i) < 48 || s.byte_at(i) > 57 { return -1 } }
+    return parse_int(s).unwrap_or(9223372036854775807)
+}
+
+// text for a header or an event: line ends in it would begin a new header, or the body, and so let
+// whoever wrote the text decide what the answer says
+string __one_line(string s) {
+    if s.byte_find("\n", 0) < 0 && s.byte_find("\r", 0) < 0 && s.byte_find("\0", 0) < 0 { return s }
+    return s.replace("\r\n", " ").replace("\n", " ").replace("\r", " ").replace("\0", " ")
+}
+
+// can `s` be the name of a header?
+bool __header_name(string s) {
+    for i in 0..s.byte_len() {
+        int c = s.byte_at(i)
+        if c <= 32 || c == 58 || c >= 127 { return false }
+    }
+    return s != ""
+}
+
+// a cookie's name or value: what would end it is written as %XX
+string __cookie_text(string s) {
+    if s.byte_find(";", 0) < 0 && __one_line(s) == s { return s }
+    return s.replace(";", "%3B").replace("\r", "%0D").replace("\n", "%0A").replace("\0", "%00")
 }
 
 class Response {
@@ -432,13 +470,13 @@ class Response {
         if range.starts_with("bytes=") && !range.contains(",") && (cond == "" || cond == __etag) {
             List<string> p = range.slice_from(6).split("-")
             if p.len() == 2 {
-                Option<int> a = parse_int(p[0].trim())
-                Option<int> b = parse_int(p[1].trim())
-                if a.is_some() {
-                    from = a.unwrap()
-                    if b.is_some() { end = min(end, b.unwrap() + 1) }
-                } else if b.is_some() {
-                    from = max(0, __size - b.unwrap())
+                int a = __range_number(p[0].trim())
+                int b = __range_number(p[1].trim())
+                if a >= 0 && (b >= 0 || p[1].trim() == "") {
+                    from = a
+                    if b >= 0 && b < end { end = b + 1 }
+                } else if b >= 0 && p[0].trim() == "" {
+                    from = if b < __size { __size - b } else { 0 }
                 } else {
                     range = ""
                 }
@@ -477,16 +515,18 @@ class Response {
         this.status = status
         return this
     }
-    /// Sets a header (replacing one of the same name, whatever its case).
+    /// Sets a header (replacing one of the same name, whatever its case). Line ends in the value are
+    /// sent as spaces, so a value from outside can't add headers of its own.
     Response with_header(string name, string value) {
         string low = name.to_lower()
         for k in headers.keys() { if k.to_lower() == low { headers.remove(k) } }
         headers[name] = value
         return this
     }
-    /// Adds a cookie (`Path=/; HttpOnly; SameSite=Lax` unless `attrs` says otherwise).
+    /// Adds a cookie (`Path=/; HttpOnly; SameSite=Lax` unless `attrs` says otherwise). A `;` or a line
+    /// end in the value becomes `%3B` and so on, because it would end the cookie: `url_decode` turns it back.
     Response set_cookie(string name, string value, string attrs = "Path=/; HttpOnly; SameSite=Lax") {
-        string c = name + "=" + value
+        string c = __cookie_text(name) + "=" + __cookie_text(value)
         if attrs.len() > 0 { c += "; " + attrs }
         set_cookies.push(c)
         return this
@@ -629,6 +669,17 @@ bool __route_match(List<string> pat, List<string> segs, Map<string, string> para
     return i == segs.len()
 }
 
+// Is this part of an address only the name of a file or folder on this system? On Windows `..\\x`
+// and `C:x` lead elsewhere, `.. ` is `..`, and names such as NUL are devices.
+bool __plain_name(string s, bool windows = os_name() == "windows") {
+    if s.byte_find("\0", 0) >= 0 { return false }
+    if !windows || s == "" { return true }
+    if s.contains("\\") || s.contains(":") || s.ends_with(".") || s.ends_with(" ") { return false }
+    string base = s.split(".")[0].trim().to_lower()
+    if ["con", "prn", "aux", "nul", "conin$", "conout$"].contains(base) { return false }
+    return !(base.len() == 4 && (base.starts_with("com") || base.starts_with("lpt")))
+}
+
 Request __http_request(List<string> m, string remote) { return __http_request_at(m, 0, remote) }
 
 /// A request from the runtime's field list starting at `at`: method, target, version,
@@ -677,16 +728,16 @@ List<string> __http_head(Response r, bool keep_alive) {
     out.push("HTTP/1.1 {r.status} {http_status_text(r.status)}\r\n")
     for k, v in r.headers {
         string low = k.to_lower()
-        if low != "content-length" && low != "connection" && low != "transfer-encoding" {
+        if low != "content-length" && low != "connection" && low != "transfer-encoding" && __header_name(k) {
             out.push(k)
             out.push(": ")
-            out.push(v)
+            out.push(__one_line(v))
             out.push("\r\n")
         }
     }
     for c in r.set_cookies {
         out.push("Set-Cookie: ")
-        out.push(c)
+        out.push(__one_line(c))
         out.push("\r\n")
     }
     if !r.has_header("content-type") && r.body.len() > 0 { out.push("Content-Type: text/plain; charset=utf-8\r\n") }
@@ -883,7 +934,7 @@ class Server {
         for i, prefix in static_prefixes {
             if req.path == prefix || req.path.starts_with(prefix + "/") {
                 string rel = __url_decode(req.path.substr(prefix.len(), req.path.len()), false)
-                for seg in rel.split("/") { if seg == ".." { return Some(Response.error(403, "Forbidden")) } }
+                for seg in rel.split("/") { if seg == ".." || !__plain_name(seg) { return Some(Response.error(403, "Forbidden")) } }
                 if rel.len() == 0 || rel.ends_with("/") { rel += "/index.html" }
                 string file = static_dirs[i] + rel
                 if file_exists(file) {
@@ -945,10 +996,14 @@ class Server {
             bool bad = __catch(() -> { a(req, resp) })
             if bad { eprint("error: after-middleware failed: {__caught_fault()}") }
         }
-        __save_session(this, req, resp)
-        resp.__fit(req)
-        if __reload != "" { __add_reload(resp) }
-        if __compress > 0 { __pack(req, resp) }
+        // (what a client sends must not be able to end the program here, either)
+        bool bad = __catch(() -> {
+            __save_session(this, req, resp)
+            resp.__fit(req)
+            if __reload != "" { __add_reload(resp) }
+            if __compress > 0 { __pack(req, resp) }
+        })
+        if bad { resp = __error_response(__caught_fault(), "the answer to {req.method} {req.path}") }
         if logging {
             float ms = (clock() - t0) * 1000.0
             eprint("{req.method} {req.target} {resp.status} {ms:.2}ms")
@@ -1007,7 +1062,11 @@ class Server {
             if k == "X" { break }
             if __srv_saturated(h) && __nworkers.get() < max_workers { __add_worker(h) }
             if k == "R" || k == "S" || k == "r" || k == "s" {
-                __serve_request(h, e)
+                bool bad = __catch(() -> { this.__serve_request(h, e) })
+                if bad {
+                    Response r = __error_response(__caught_fault(), "{e[3]} {e[4]}")
+                    __srv_respond(h, parse_int(e[1]).unwrap_or(0), __http_serialize(r, false, false), false)
+                }
             } else if k == "T" || k == "B" {
                 __ws_event(h, e)
             } else if k == "C" {
@@ -1060,7 +1119,7 @@ class Server {
         bool old = req.version == "HTTP/1.0"
         bool keep = keep_open && (sized || !old)
         List<string> out = __http_head(resp, keep)
-        if sized { out.push("Content-Length: " + resp.header("content-length")) }
+        if sized { out.push("Content-Length: " + __one_line(resp.header("content-length"))) }
         else if !old { out.push("Transfer-Encoding: chunked") }
         __srv_begin(h, conn, concat_all(out), if head { 2 } else if sized || old { 0 } else { 1 })
         if head {
@@ -1112,7 +1171,7 @@ class Server {
         if session_secret != "" && req.session.changed {
             Response tmp = Response.empty(101)
             __save_session(this, req, tmp)
-            for ck in tmp.set_cookies { extra += "Set-Cookie: " + ck + "\r\n" }
+            for ck in tmp.set_cookies { extra += "Set-Cookie: " + __one_line(ck) + "\r\n" }
         }
         __srv_upgrade(h, conn, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + __srv_ws_accept(key) + "\r\n" + extra + "\r\n")
         if logging { eprint("{req.method} {req.target} 101 (WebSocket #{conn})") }
@@ -1188,11 +1247,12 @@ class Server {
     }
 
     /// At most `limit` requests per `window_ms` from one client IP (token bucket); others get
-    /// 429 with a Retry-After header.
+    /// 429 with a Retry-After header. IPv6 addresses count together when their first 64 bits are the
+    /// same: one client has all of these.
     void use_rate_limit(int limit, int window_ms) {
         string scope = "rl:{limit}:{window_ms}:"
         before(req -> {
-            int left = __rate_hit(scope + req.ip(), limit, window_ms)
+            int left = __rate_hit(scope + __client_net(req.ip()), limit, window_ms)
             if left < 0 {
                 int secs = (0 - left + 999) / 1000
                 return Some(Response.error(429, "Too Many Requests").with_header("Retry-After", "{secs}"))
@@ -1222,13 +1282,17 @@ class Server {
         })
         after((req, resp) -> {
             string origin = req.header("origin")
-            if origin == "" || resp.has_header("access-control-allow-origin") { return }
+            if resp.has_header("access-control-allow-origin") { return }
+            // (also when this origin may not: a cache would give the answer to one that may)
+            if !any && !resp.header("vary").to_lower().contains("origin") {
+                resp.with_header("Vary", if resp.has_header("vary") { resp.header("vary") + ", Origin" } else { "Origin" })
+            }
+            if origin == "" { return }
             if any {
                 resp.with_header("Access-Control-Allow-Origin", "*")
             } else if origins.contains(origin) {
                 resp.with_header("Access-Control-Allow-Origin", origin)
                 resp.with_header("Access-Control-Allow-Credentials", "true")
-                resp.with_header("Vary", "Origin")
             }
         })
     }
@@ -1274,6 +1338,20 @@ class Server {
 }
 
 // ---------------------------------------------------------------- client
+
+// what counts as one client for a limit: an IPv4 address, or the first 64 bits of an IPv6 address
+string __client_net(string ip) {
+    if !ip.contains(":") || ip.contains(".") { return ip }
+    List<string> sides = ip.split("::")
+    List<string> groups = sides[0].split(":")
+    if sides[0] == "" { groups = List<string>() }
+    if sides.len() > 1 {
+        int right = if sides[1] == "" { 0 } else { sides[1].split(":").len() }
+        for _ in 0..8 - groups.len() - right { groups.push("0") }
+        if right > 0 { groups.extend(sides[1].split(":")) }
+    }
+    return groups.slice(0, min(4, groups.len())).join(":")
+}
 
 // what the client gets when a handler threw `e`: details only for an HttpError
 Response __error_response(Exception e, string place) {

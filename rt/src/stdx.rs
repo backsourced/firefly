@@ -5,7 +5,9 @@
 use crate::coll::{firefly_list_new, firefly_list_push};
 use crate::text::{bytes, mk_str, mk_string, text};
 use std::io::{Read, Write};
-use std::sync::Mutex;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
 
 #[cfg(unix)]
 #[repr(C)]
@@ -27,14 +29,69 @@ extern "C" {
     fn localtime_r(t: *const i64, out: *mut Tm) -> *mut Tm;
 }
 
-static REGEXES: Mutex<Vec<regex::bytes::Regex>> = Mutex::new(Vec::new());
-static LAST_ERROR: Mutex<String> = Mutex::new(String::new());
+/// Compiled patterns, and how many `Regex` objects use each. One can take megabytes, and a
+/// program may get them from its users, so they go when the last object has gone.
+#[derive(Default)]
+struct Regexes {
+    all: Vec<Option<(regex::bytes::Regex, usize)>>,
+    /// empty places in `all`
+    free: Vec<usize>,
+    by_pattern: HashMap<String, usize>,
+    /// when so many are in use, look for lost ones first
+    sweep: usize,
+}
+
+static REGEXES: LazyLock<Mutex<Regexes>> = LazyLock::new(Default::default);
+thread_local! {
+    static LAST_ERROR: RefCell<String> = const { RefCell::new(String::new()) };
+}
+
+fn set_error(e: String) {
+    LAST_ERROR.with(|x| *x.borrow_mut() = e);
+}
+
+fn regexes() -> std::sync::MutexGuard<'static, Regexes> {
+    REGEXES.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 fn re(id: i64) -> regex::bytes::Regex {
-    let v = REGEXES.lock().unwrap();
-    match v.get(id as usize) {
-        Some(r) => r.clone(), // Regex clones are cheap (shared program)
+    let found = regexes().all.get(id as usize).and_then(|r| r.as_ref()).map(|r| r.0.clone());
+    match found {
+        Some(r) => r, // Regex clones are cheap (shared program)
         None => crate::sys::rt_error(0, "invalid regex handle"),
+    }
+}
+
+/// One object less uses this pattern.
+pub(crate) fn re_free(id: i64) {
+    let mut t = regexes();
+    let Some(Some(r)) = t.all.get_mut(id as usize) else { return };
+    r.1 -= 1;
+    if r.1 == 0 {
+        if let Some((r, _)) = t.all[id as usize].take() {
+            t.by_pattern.remove(r.as_str());
+            t.free.push(id as usize);
+        }
+    }
+}
+
+/// What `from` holds, or 0 and an error.
+fn unpacked(from: impl Read, max: i64) -> i64 {
+    let mut out = Vec::new();
+    let r = if max > 0 { from.take(max as u64 + 1).read_to_end(&mut out) } else { { from }.read_to_end(&mut out) };
+    match r {
+        Ok(_) if max > 0 && out.len() as i64 > max => {
+            set_error(format!("it is larger than {max} bytes when unpacked"));
+            0
+        }
+        Ok(_) => {
+            set_error(String::new());
+            mk_str(&out)
+        }
+        Err(e) => {
+            set_error(e.to_string());
+            0
+        }
     }
 }
 
@@ -82,24 +139,51 @@ crate::rt_functions! { table_stdx;
         }
     }
     fn firefly_re_new(pattern: i64) -> i64 {
-        match regex::bytes::Regex::new(&text(pattern)) {
+        let pattern = text(pattern).into_owned();
+        // the same pattern again: one handle for both
+        let again = |t: &mut Regexes| {
+            let i = *t.by_pattern.get(&pattern)?;
+            t.all[i].as_mut()?.1 += 1;
+            Some(i as i64)
+        };
+        if let Some(i) = again(&mut regexes()) {
+            return i;
+        }
+        let crowded = {
+            let t = regexes();
+            t.by_pattern.len() >= t.sweep.max(256)
+        };
+        if crowded {
+            crate::gc::collect_now();
+            crate::gc::close_lost();
+            let mut t = regexes();
+            t.sweep = 2 * t.by_pattern.len();
+        }
+        match regex::bytes::Regex::new(&pattern) {
             Ok(r) => {
-                let mut v = REGEXES.lock().unwrap();
-                // the same pattern compiled twice shares one handle
-                if let Some(i) = v.iter().position(|x| x.as_str() == r.as_str()) {
-                    return i as i64;
+                let mut t = regexes();
+                if let Some(i) = again(&mut t) {
+                    return i;
                 }
-                v.push(r);
-                (v.len() - 1) as i64
+                let i = t.free.pop().unwrap_or_else(|| {
+                    t.all.push(None);
+                    t.all.len() - 1
+                });
+                t.all[i] = Some((r, 1));
+                t.by_pattern.insert(pattern, i);
+                i as i64
             }
             Err(e) => {
-                *LAST_ERROR.lock().unwrap() = e.to_string();
+                set_error(e.to_string());
                 -1
             }
         }
     }
+    fn firefly_re_free(id: i64) {
+        re_free(id);
+    }
     fn firefly_re_error() -> i64 {
-        mk_string(&LAST_ERROR.lock().unwrap())
+        mk_string(&LAST_ERROR.with(|e| e.borrow().clone()))
     }
     fn firefly_re_is_match(id: i64, s: i64) -> i64 {
         re(id).is_match(bytes(s)) as i64
@@ -157,37 +241,17 @@ crate::rt_functions! { table_stdx;
         let _ = e.write_all(bytes(s));
         mk_str(&e.finish().unwrap_or_default())
     }
-    fn firefly_gunzip(s: i64) -> i64 {
-        let mut d = flate2::read::MultiGzDecoder::new(bytes(s));
-        let mut out = Vec::new();
-        match d.read_to_end(&mut out) {
-            Ok(_) => {
-                LAST_ERROR.lock().unwrap().clear();
-                mk_str(&out)
-            }
-            Err(e) => {
-                *LAST_ERROR.lock().unwrap() = e.to_string();
-                0
-            }
-        }
+    // at most `max` bytes, 0: any number
+    fn firefly_gunzip(s: i64, max: i64) -> i64 {
+        unpacked(flate2::read::MultiGzDecoder::new(bytes(s)), max)
     }
     fn firefly_deflate(s: i64, level: i64) -> i64 {
         let mut e = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::new(level.clamp(0, 9) as u32));
         let _ = e.write_all(bytes(s));
         mk_str(&e.finish().unwrap_or_default())
     }
-    fn firefly_inflate(s: i64) -> i64 {
-        let mut d = flate2::read::ZlibDecoder::new(bytes(s));
-        let mut out = Vec::new();
-        match d.read_to_end(&mut out) {
-            Ok(_) => {
-                LAST_ERROR.lock().unwrap().clear();
-                mk_str(&out)
-            }
-            Err(e) => {
-                *LAST_ERROR.lock().unwrap() = e.to_string();
-                0
-            }
-        }
+    // at most `max` bytes, 0: any number
+    fn firefly_inflate(s: i64, max: i64) -> i64 {
+        unpacked(flate2::read::ZlibDecoder::new(bytes(s)), max)
     }
 }

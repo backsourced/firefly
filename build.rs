@@ -17,7 +17,7 @@ fn main() {
     let target_dir = out.join("rt-target");
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     let output = Command::new(&cargo)
-        .args(["rustc", "--release", "--color", "never", "--manifest-path", "rt/Cargo.toml", "--features", "entry", "--message-format", "json-render-diagnostics", "--target-dir"])
+        .args(["rustc", "--release", "--locked", "--color", "never", "--manifest-path", "rt/Cargo.toml", "--features", "entry", "--message-format", "json-render-diagnostics", "--target-dir"])
         .arg(&target_dir)
         .args(["--crate-type", "staticlib", "--", "--print", "native-static-libs"])
         .env_remove("RUSTFLAGS")

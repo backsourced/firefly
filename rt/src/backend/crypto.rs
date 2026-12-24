@@ -183,9 +183,20 @@ pub fn unsign(signed: &[u8], secret: &[u8]) -> Option<Vec<u8>> {
 struct Bucket {
     tokens: f64,
     last: Instant,
+    /// tokens it holds when full, and gets per millisecond: each limit of a program has its own
+    limit: f64,
+    rate: f64,
 }
 
-static BUCKETS: Mutex<Option<HashMap<Vec<u8>, Bucket>>> = Mutex::new(None);
+impl Bucket {
+    fn refilled(&self, now: Instant) -> f64 {
+        (self.tokens + now.duration_since(self.last).as_secs_f64() * 1000.0 * self.rate).min(self.limit)
+    }
+}
+
+/// The buckets, and at how many of them the full ones are thrown out next.
+static BUCKETS: Mutex<Option<(HashMap<Vec<u8>, Bucket>, usize)>> = Mutex::new(None);
+const SWEEP: usize = 100_000;
 
 /// Token bucket per key: `limit` requests per `window_ms`, refilled continuously. Returns the
 /// requests left (>= 0) or, when the key is over its limit, minus the milliseconds until the
@@ -195,13 +206,16 @@ pub fn rate_hit(key: &[u8], limit: i64, window_ms: i64) -> i64 {
     let rate = limit / window_ms.max(1) as f64; // tokens per ms
     let now = Instant::now();
     let mut g = BUCKETS.lock().unwrap_or_else(|e| e.into_inner());
-    let m = g.get_or_insert_with(HashMap::new);
-    if m.len() > 100_000 {
-        // forget keys whose bucket has refilled completely
-        m.retain(|_, b| b.tokens + now.duration_since(b.last).as_secs_f64() * 1000.0 * rate < limit);
+    let (m, sweep) = g.get_or_insert_with(|| (HashMap::new(), SWEEP));
+    if m.len() >= *sweep {
+        // forget keys whose bucket has refilled completely; not again before there are twice as many
+        // as are left, or many clients at once would make every request look through all of them
+        m.retain(|_, b| b.refilled(now) < b.limit);
+        *sweep = SWEEP.max(m.len() * 2);
     }
-    let b = m.entry(key.to_vec()).or_insert(Bucket { tokens: limit, last: now });
-    b.tokens = (b.tokens + now.duration_since(b.last).as_secs_f64() * 1000.0 * rate).min(limit);
+    let b = m.entry(key.to_vec()).or_insert(Bucket { tokens: limit, last: now, limit, rate });
+    (b.limit, b.rate) = (limit, rate);
+    b.tokens = b.refilled(now);
     b.last = now;
     if b.tokens >= 1.0 {
         b.tokens -= 1.0;

@@ -65,6 +65,58 @@ fn msg(kind: u8, body: &[u8]) -> Vec<u8> {
     m
 }
 
+/// Reads a message from the front. The server (or somebody between) can send anything, so a
+/// message that ends too early is an error, not a reason to stop the program.
+struct Rd<'a>(&'a [u8]);
+
+const WRONG: &str = "protocol error from the database server";
+/// The most work a server may ask for at a login (they ask for 4096 rounds); without a limit it
+/// could keep a program busy for minutes.
+const MAX_ROUNDS: u32 = 10_000_000;
+
+impl<'a> Rd<'a> {
+    fn take(&mut self, n: usize) -> Res<&'a [u8]> {
+        let (a, b) = self.0.split_at_checked(n).ok_or(WRONG)?;
+        self.0 = b;
+        Ok(a)
+    }
+    fn i32(&mut self) -> Res<i32> {
+        self.take(4).map(|b| i32::from_be_bytes([b[0], b[1], b[2], b[3]]))
+    }
+    fn text(&mut self) -> Res<&'a [u8]> {
+        let n = self.0.iter().position(|&x| x == 0).ok_or(WRONG)?;
+        let t = self.take(n)?;
+        self.take(1)?;
+        Ok(t)
+    }
+}
+
+/// The names and types of the columns.
+fn columns(b: &[u8], names: &mut Vec<String>, types: &mut Vec<u32>) -> Res<()> {
+    let mut r = Rd(b);
+    let n = r.take(2)?;
+    for _ in 0..u16::from_be_bytes([n[0], n[1]]) {
+        names.push(String::from_utf8_lossy(r.text()?).into_owned());
+        r.take(6)?;
+        types.push(r.i32()? as u32);
+        r.take(8)?;
+    }
+    Ok(())
+}
+
+fn row(b: &[u8], types: &[u32], cells: &mut Vec<Cell>) -> Res<()> {
+    let mut r = Rd(b);
+    let n = r.take(2)?;
+    if u16::from_be_bytes([n[0], n[1]]) as usize != types.len() {
+        return Err(WRONG.into());
+    }
+    for &t in types {
+        let len = r.i32()?;
+        cells.push(if len < 0 { Cell::Null } else { cell(t, r.take(len as usize)?) });
+    }
+    Ok(())
+}
+
 fn server_error(body: &[u8]) -> Fail {
     let mut code = String::new();
     let mut text = String::new();
@@ -120,7 +172,7 @@ impl Conn {
         let len = i32::from_be_bytes([h[1], h[2], h[3], h[4]]) as usize;
         if !(4..1 << 30).contains(&len) {
             self.broken = true;
-            return Err("protocol error from the database server".into());
+            return Err(WRONG.into());
         }
         let body = self.s.read_exact(len - 4).map_err(|e| self.lost(e))?;
         Ok((h[0], body))
@@ -151,12 +203,16 @@ impl Conn {
         c.send(&start)?;
         let mut scram: Option<(String, String)> = None; // (client nonce, client-first-bare)
         let mut scram_salted: Option<(Vec<u8>, String)> = None; // (salted password, auth message)
+        let mut proven = false;
         loop {
             let (k, b) = c.recv()?;
             match k {
                 b'R' => {
-                    let code = i32::from_be_bytes([b[0], b[1], b[2], b[3]]);
+                    let mut r = Rd(&b);
+                    let code = r.i32()?;
                     match code {
+                        // whoever has not shown that they know the password is not the server
+                        0 if scram.is_some() && !proven => return Err("the database server did not prove who it is".into()),
                         0 => {}
                         3 => {
                             let mut m = Vec::new();
@@ -166,13 +222,13 @@ impl Conn {
                         5 => {
                             let inner = crate::backend::crypto::hex(&md5(format!("{}{}", p.password, p.user).as_bytes()));
                             let mut x = inner.into_bytes();
-                            x.extend_from_slice(&b[4..8]);
+                            x.extend_from_slice(r.take(4)?);
                             let mut m = Vec::new();
                             cstr(&mut m, &format!("md5{}", crate::backend::crypto::hex(&md5(&x))));
                             c.send(&msg(b'p', &m))?;
                         }
                         10 => {
-                            let mechs: Vec<String> = b[4..].split(|&x| x == 0).filter(|s| !s.is_empty()).map(|s| String::from_utf8_lossy(s).into_owned()).collect();
+                            let mechs: Vec<String> = r.0.split(|&x| x == 0).filter(|s| !s.is_empty()).map(|s| String::from_utf8_lossy(s).into_owned()).collect();
                             if !mechs.iter().any(|m| m == "SCRAM-SHA-256") {
                                 return Err(format!("the server wants a login this Firefly does not know: {}", mechs.join(", ")).into());
                             }
@@ -188,7 +244,7 @@ impl Conn {
                         }
                         11 => {
                             let (nonce, bare) = scram.clone().ok_or("unexpected SASL continue")?;
-                            let server_first = String::from_utf8_lossy(&b[4..]).into_owned();
+                            let server_first = String::from_utf8_lossy(r.0).into_owned();
                             let mut r = "";
                             let mut salt = "";
                             let mut iters = 0u32;
@@ -201,7 +257,7 @@ impl Conn {
                                     iters = v.parse().unwrap_or(0);
                                 }
                             }
-                            if !r.starts_with(&nonce) || iters == 0 {
+                            if !r.starts_with(&nonce) || !(1..=MAX_ROUNDS).contains(&iters) {
                                 return Err("bad SCRAM challenge from the server".into());
                             }
                             let salt = crate::backend::crypto::b64_decode(salt.as_bytes()).ok_or("bad SCRAM salt")?;
@@ -220,13 +276,14 @@ impl Conn {
                         12 => {
                             // verify the server's signature (it proves the server knows the password too)
                             let (salted, auth) = scram_salted.clone().ok_or("unexpected SASL final")?;
-                            let fin = String::from_utf8_lossy(&b[4..]).into_owned();
+                            let fin = String::from_utf8_lossy(r.0).into_owned();
                             let v = fin.split(',').find_map(|x| x.strip_prefix("v=")).unwrap_or("");
                             let server_key = crate::backend::crypto::hmac_sha256(&salted, b"Server Key");
                             let want = crate::backend::crypto::b64_encode(&crate::backend::crypto::hmac_sha256(&server_key, auth.as_bytes()), false);
                             if v != want {
                                 return Err("the database server's SCRAM signature does not match".into());
                             }
+                            proven = true;
                         }
                         other => return Err(format!("the server wants a login this Firefly does not know ({other})").into()),
                     }
@@ -250,31 +307,11 @@ impl Conn {
             let (k, b) = self.recv()?;
             match k {
                 b'T' => {
-                    let n = u16::from_be_bytes([b[0], b[1]]) as usize;
-                    let mut at = 2;
                     res = Answer::default();
                     types.clear();
-                    for _ in 0..n {
-                        let end = at + b[at..].iter().position(|&x| x == 0).unwrap_or(0);
-                        res.cols.push(String::from_utf8_lossy(&b[at..end]).into_owned());
-                        at = end + 1;
-                        types.push(u32::from_be_bytes([b[at + 6], b[at + 7], b[at + 8], b[at + 9]]));
-                        at += 18;
-                    }
+                    columns(&b, &mut res.cols, &mut types).inspect_err(|_| self.broken = true)?;
                 }
-                b'D' => {
-                    let mut at = 2;
-                    for &t in &types {
-                        let len = i32::from_be_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]);
-                        at += 4;
-                        if len < 0 {
-                            res.cells.push(Cell::Null);
-                        } else {
-                            res.cells.push(cell(t, &b[at..at + len as usize]));
-                            at += len as usize;
-                        }
-                    }
-                }
+                b'D' => row(&b, &types, &mut res.cells).inspect_err(|_| self.broken = true)?,
                 b'C' => res.changes = changes_of(&String::from_utf8_lossy(b.split(|&x| x == 0).next().unwrap_or(b""))),
                 b'E' => {
                     if err.is_none() {
@@ -294,6 +331,19 @@ impl Conn {
             }
         }
     }
+}
+
+/// Lengths are sent as 32-bit numbers. Without this, a value of more than 4 GB would get a small
+/// length, and the server would read the rest of the value as commands of ours.
+fn check_size(sql: &str, params: &[Cell]) -> Res<()> {
+    if sql.contains('\0') {
+        return Err("SQL cannot contain a zero byte; give the value as a parameter (`?`)".into());
+    }
+    let all: usize = sql.len() + params.iter().map(|p| if let Cell::Text(t) = p { t.len() + 4 } else { 32 }).sum::<usize>();
+    if all > 1 << 30 {
+        return Err("PostgreSQL takes at most 1 GB in one statement".into());
+    }
+    Ok(())
 }
 
 /// A value in text format as its type says.
@@ -316,6 +366,7 @@ impl Wire for Conn {
         if params.len() > 65535 {
             return Err(format!("PostgreSQL takes at most 65535 values in one statement, not {}", params.len()).into());
         }
+        check_size(sql, params)?;
         let mut out = Vec::new();
         let mut p = Vec::new();
         cstr(&mut p, "");
@@ -354,6 +405,7 @@ impl Wire for Conn {
     }
 
     fn script(&mut self, sql: &str) -> Res<()> {
+        check_size(sql, &[])?;
         let mut q = Vec::new();
         cstr(&mut q, sql);
         self.send(&msg(b'Q', &q))?;
@@ -432,6 +484,27 @@ fn changes_of(tag: &str) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn messages_that_end_too_early() {
+        let good = [&1u16.to_be_bytes()[..], b"id\0", &[0; 6], &23i32.to_be_bytes(), &[0; 8]].concat();
+        let (mut names, mut types) = (vec![], vec![]);
+        columns(&good, &mut names, &mut types).unwrap();
+        assert_eq!((names, types.clone()), (vec!["id".to_string()], vec![23]));
+        for n in 0..good.len() {
+            assert!(columns(&good[..n], &mut vec![], &mut vec![]).is_err(), "{n}");
+        }
+        let good = [&1u16.to_be_bytes()[..], &2i32.to_be_bytes(), b"42"].concat();
+        let mut cells = vec![];
+        row(&good, &types, &mut cells).unwrap();
+        assert_eq!(cells, [Cell::Int(42)]);
+        for n in 0..good.len() {
+            assert!(row(&good[..n], &types, &mut vec![]).is_err(), "{n}");
+        }
+        assert!(row(&[0, 1, 0x7f, 0xff, 0xff, 0xff, 1], &types, &mut vec![]).is_err());
+        // more values than columns
+        assert!(row(&[0, 9], &types, &mut vec![]).is_err());
+        assert!(check_size("SELECT 1\0", &[]).is_err());
+    }
     #[test]
     fn helpers() {
         assert_eq!(crate::backend::crypto::hex(&md5(b"abc")), "900150983cd24fb0d6963f7d28e17f72");

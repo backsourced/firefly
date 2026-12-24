@@ -639,7 +639,11 @@ impl Server {
 }
 
 fn std_file() -> (String, String) {
-    let dir = std::env::temp_dir().join("firefly-lsp");
+    // in the user's own folder: anybody can write to the system's temporary one
+    let dir = match crate::packages::home() {
+        Some(h) => h.join("cache").join("lsp"),
+        None => crate::scratch::folder("lsp").unwrap_or_default(),
+    };
     let _ = std::fs::create_dir_all(&dir);
     let p = dir.join(format!("std-{}.ffx", driver::VERSION));
     let _ = std::fs::write(&p, driver::PRELUDE);

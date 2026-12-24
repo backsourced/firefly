@@ -228,7 +228,31 @@ pub fn make(entry: &Path) -> Result<Bundle, String> {
     let mut search: Vec<String> = dirs.iter().map(|p| driver::display_path(p)).collect();
     // packages (`import mathx`) travel as `name=dir` entries
     search.extend(project::packages_in(&dirs).into_iter().map(|(n, d)| format!("{n}={d}")));
-    Ok(Bundle { entry: key, search, files })
+    let mut b = Bundle { entry: key, search, files };
+    leave_out_folders(&mut b);
+    Ok(b)
+}
+
+/// The folder that holds all of a bundle's files gets the name `/app`: where it is on the
+/// computer of whoever made the bundle (often with their name in it) is nobody else's business.
+fn leave_out_folders(b: &mut Bundle) {
+    let within = |p: &str, dir: &str| p == dir || p.strip_prefix(dir).is_some_and(|r| r.starts_with('/'));
+    let dir_of = |s: &str| s.split_once('=').map_or(s, |(_, d)| d).to_string();
+    // (a folder without any file of the program finds nothing, and need not be there)
+    b.search.retain(|s| b.files.iter().any(|(k, _)| within(k, &dir_of(s))));
+    let folders = b.files.iter().filter_map(|(k, _)| k.rsplit_once('/').map(|x| x.0.to_string())).chain(b.search.iter().map(|s| dir_of(s)));
+    let Some(all) = folders.reduce(|a, d| a.split('/').zip(d.split('/')).take_while(|(x, y)| x == y).map(|x| x.0).collect::<Vec<_>>().join("/")) else { return };
+    // none in common: files on different drives of Windows
+    if all.is_empty() {
+        return;
+    }
+    let short = |p: &str| if within(p, &all) { format!("/app{}", &p[all.len()..]) } else { p.to_string() };
+    b.entry = short(&b.entry);
+    b.files.iter_mut().for_each(|(k, _)| *k = short(k));
+    b.search.iter_mut().for_each(|s| *s = match s.split_once('=') {
+        Some((n, d)) => format!("{n}={}", short(d)),
+        None => short(s),
+    });
 }
 
 pub fn serialize(b: &Bundle) -> Vec<u8> {
@@ -307,7 +331,8 @@ pub fn parse(mut data: &[u8]) -> Result<Bundle, String> {
             let mut it = h.split(' ');
             let kl: usize = it.next().and_then(|x| x.parse().ok()).ok_or("corrupt bundle")?;
             let cl: usize = it.next().and_then(|x| x.parse().ok()).ok_or("corrupt bundle")?;
-            if data.len() < kl + cl + 1 {
+            let all = kl.checked_add(cl).and_then(|n| n.checked_add(1)).ok_or("corrupt bundle")?;
+            if data.len() < all {
                 return Err("truncated bundle".into());
             }
             let k = String::from_utf8_lossy(&data[..kl]).into_owned();
@@ -490,6 +515,29 @@ fn make_executable(_p: &Path) {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bundles_do_not_say_where_they_were_made() {
+        let file = |k: &str| (k.to_string(), String::new());
+        let mut b = Bundle {
+            entry: "/home/ada/shop/src/main.ffx".into(),
+            search: vec!["/home/ada/shop/src".into(), "/home/ada/shop".into(), "/home/ada/.firefly/lib".into(), "mathx=/home/ada/mathx/src".into()],
+            files: vec![file("/home/ada/shop/src/main.ffx"), file("/home/ada/mathx/src/lib.ffx")],
+        };
+        leave_out_folders(&mut b);
+        assert_eq!(b.entry, "/app/shop/src/main.ffx");
+        assert_eq!(b.search, ["/app/shop/src", "/app/shop", "mathx=/app/mathx/src"]);
+        assert_eq!(b.files[1].0, "/app/mathx/src/lib.ffx");
+        assert!(!String::from_utf8(serialize(&b)).unwrap().contains("ada"));
+    }
+
+    #[test]
+    fn sizes_that_do_not_fit_are_an_error() {
+        let n = usize::MAX;
+        for h in [format!("file {n} 1\n"), format!("file 1 {n}\n"), format!("file {n} {n}\nabc")] {
+            assert!(parse(&[MAGIC_V1, b"entry a\n", h.as_bytes()].concat()).is_err());
+        }
+    }
 
     #[test]
     fn sha256_known_vectors() {

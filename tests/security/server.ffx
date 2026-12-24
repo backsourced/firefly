@@ -1,0 +1,15 @@
+// The server that tests/security/attack.py attacks
+Server app = Server()
+app.host = "127.0.0.1"
+app.workers = 4
+app.use_sessions("0123456789abcdef0123456789abcdef")
+app.get("/", req -> Response.text("ok"))
+app.get("/go", req -> Response.redirect(req.query_param("to")))
+app.get("/cookie", req -> Response.text("x").set_cookie("name", req.query_param("v")))
+app.get("/header", req -> Response.text("x").with_header("X-Name", req.query_param("v")))
+app.get("/big", req -> Response.text("y".repeat(5000000)))
+app.post("/form", req -> Response.text(str(req.form().len())))
+app.post("/len", req -> Response.text(str(req.body.byte_len())))
+app.static_dir("/static", args()[0])
+app.ws("/ws", ws -> { ws.on_message(m -> { }) })
+app.listen(env("PORT").to_int())

@@ -1,0 +1,17 @@
+// A list can change while a call waits, also in a loop whose index was known to be in bounds.
+List<int> l = []
+for i in 0..100000 { l.push(i) }
+int sum = 0
+var t = spawn_light(() -> { sleep_ms(5); l.clear(); gc() })
+try {
+    for i in 0..l.len() {
+        if i == 10 { sleep_ms(50) }
+        sum += l[i]
+    }
+    print("read freed memory")
+} catch (Exception e) { print(e.message) }
+
+// a lock is let go of when the code that holds it fails
+Mutex m = Mutex()
+try { with_lock(m, () -> { panic("inside") }) } catch (Exception e) { print(e.message) }
+with_lock(m, () -> print("free again"))

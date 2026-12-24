@@ -1,7 +1,18 @@
 /* Arrays, lists and maps (same layouts as rt/src/coll.rs).
  * Array: [len][elements...]   (compact: 1/2/4/8-byte elements; flags bits 8..15 = element size)   List: [len][cap][data ptr][flags]   Map: MapObj below. */
+#ifdef _WIN32
+#define _CRT_RAND_S
+#endif
 #include "firefly_rt.h"
 #include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
+#ifdef __APPLE__
+#include <sys/random.h>
+#endif
 
 #define RD(p, w) (((i64 *)P(p))[w])
 
@@ -11,13 +22,13 @@ static i64 flag_esz(i64 flags) {
 }
 
 static i64 new_arr_sized(i64 n, int scan, i64 esz) {
-    i64 p = W(ff_alloc((8 + (size_t)n * (size_t)esz + 7) & ~(size_t)7, scan));
+    i64 p = W(ff_alloc((8 + (u64)n * (u64)esz + 7) & ~(u64)7, scan));
     RD(p, 0) = n;
     return p;
 }
 
 static i64 new_arr(i64 n, int scan) {
-    i64 p = W(ff_alloc(8 + (size_t)n * 8, scan));
+    i64 p = W(ff_alloc(8 + (u64)n * 8, scan));
     RD(p, 0) = n;
     return p;
 }
@@ -180,7 +191,7 @@ static void list_push(i64 l, i64 v, int poll) {
     if (len == cap) {
         if (poll) ff_gc_poll();
         i64 ncap = cap == 0 ? 4 : cap * 2;
-        i64 nd = W(ff_alloc((size_t)ncap * 8, RD(l, 3) & 1));
+        i64 nd = W(ff_alloc((u64)ncap * 8, RD(l, 3) & 1));
         if (len > 0) memcpy(P(nd), P(RD(l, 2)), (size_t)len * 8);
         ff_wb(&RD(l, 2)); /* the old buffer was copied into an unscanned new one */
         RD(l, 2) = nd;
@@ -192,10 +203,16 @@ static void list_push(i64 l, i64 v, int poll) {
 void ff_list_push(i64 l, i64 v) { list_push(l, v, 0); }
 void firefly_list_push(i64 l, i64 v) { list_push(l, v, 1); }
 void firefly_list_reserve(i64 l, i64 n) {
+    if (n > (i64)1 << 36) { /* the size in bytes has to fit in 64 bits */
+        char b[96];
+        snprintf(b, sizeof b, "a list cannot have room for %lld elements", (long long)n);
+        ff_rt_error(0, b);
+    }
     if (n <= RD(l, 1)) return;
+    if ((u64)n > SIZE_MAX / 16) ff_rt_error(0, "out of memory"); /* (32-bit sizes in WebAssembly) */
     ff_gc_poll();
     i64 len = RD(l, 0);
-    i64 nd = W(ff_alloc((size_t)n * 8, RD(l, 3) & 1));
+    i64 nd = W(ff_alloc((u64)n * 8, RD(l, 3) & 1));
     if (len > 0) memcpy(P(nd), P(RD(l, 2)), (size_t)len * 8);
     ff_wb(&RD(l, 2));
     RD(l, 2) = nd;
@@ -214,7 +231,7 @@ i64 firefly_list_copy(i64 l) {
     i64 out = ff_list_new(RD(l, 3) & 1);
     i64 n = RD(l, 0);
     if (n > 0) {
-        i64 d = W(ff_alloc((size_t)n * 8, RD(l, 3) & 1));
+        i64 d = W(ff_alloc((u64)n * 8, RD(l, 3) & 1));
         memcpy(P(d), P(RD(l, 2)), (size_t)n * 8);
         RD(out, 2) = d;
         RD(out, 1) = n;
@@ -277,6 +294,7 @@ void firefly_list_clear(i64 l) {
 
 typedef struct {
     i64 len, used, cap_e, cap_i, keys, vals, live, idx, kind, kptr, vptr;
+    i64 version; /* counts the changes: `equals` and `hash` of a key may change the map they are in */
 } MapObj;
 #define M(p) ((MapObj *)P(p))
 
@@ -291,28 +309,50 @@ typedef struct {
     i64 (*eq)(i64, i64, i64);
 } KeyFns;
 #define KEY_FNS(kind) ((KeyFns *)P((kind) >> 8))
-static u64 hash_key(i64 kind, i64 k) {
-    if ((kind & 0xff) == 3) return splitmix((u64)KEY_FNS(kind)->hash(0, k));
-    if ((kind & 0xff) == 2) { /* boxed value-type key of (kind >> 8) bytes, compared bytewise */
-        u64 h = 0xcbf29ce484222325ull;
-        const u8 *b = (const u8 *)P(k);
-        for (i64 i = 0; i < (kind >> 8); i++) {
-            h ^= b[i];
-            h *= 0x100000001b3ull;
-        }
-        return splitmix(h);
+/* Different in every run. Without it, whoever chooses the keys (names in a form, say) can choose
+ * them so that all land in one place, and every search goes through all of them. */
+static u64 seed(void) {
+    static u64 s;
+    if (!s) {
+#ifdef _WIN32
+        unsigned a = 0, b = 0;
+        rand_s(&a);
+        rand_s(&b);
+        s = (u64)a << 32 | b;
+#else
+        if (getentropy(&s, sizeof s) != 0) s = splitmix((u64)time(NULL) ^ (u64)W(&s));
+#endif
+        s |= 1;
     }
+    return s;
+}
+/* a round of a hash: both halves of the 128-bit product, so no bits are lost */
+static u64 fold(u64 a, u64 b) {
+    unsigned __int128 r = (unsigned __int128)a * b;
+    return (u64)r ^ (u64)(r >> 64);
+}
+static u64 hash_bytes(const u8 *b, size_t n) {
+    const u64 k0 = 0x9E3779B97F4A7C15ull, k1 = 0xBF58476D1CE4E5B9ull;
+    u64 h = seed() ^ (u64)n * k0, w = 0;
+    size_t i = 0;
+    for (; i + 8 <= n; i += 8) {
+        memcpy(&w, b + i, 8);
+        h = fold(h ^ w, k1);
+    }
+    w = 0;
+    memcpy(&w, b + i, n - i);
+    return fold(fold(h ^ w, k1), k0);
+}
+static u64 hash_key(i64 kind, i64 k) {
+    if ((kind & 0xff) == 3) return splitmix((u64)KEY_FNS(kind)->hash(0, k) ^ seed());
+    /* boxed value-type key of (kind >> 8) bytes, compared bytewise */
+    if ((kind & 0xff) == 2) return hash_bytes((const u8 *)P(k), (size_t)(kind >> 8));
     if (kind == 1) {
-        u64 h = 0xcbf29ce484222325ull;
         size_t n;
         const u8 *b = ff_bytes(k, &n);
-        for (size_t i = 0; i < n; i++) {
-            h ^= b[i];
-            h *= 0x100000001b3ull;
-        }
-        return splitmix(h);
+        return hash_bytes(b, n);
     }
-    return splitmix((u64)k);
+    return splitmix((u64)k ^ seed());
 }
 static int keys_eq(i64 kind, i64 a, i64 b) {
     if ((kind & 0xff) == 3) return a == b || KEY_FNS(kind)->eq(0, a, b) != 0;
@@ -336,27 +376,35 @@ static void alloc_tables(MapObj *mo, i64 cap_e) {
     ff_wb(&mo->vals);
     ff_wb(&mo->live);
     ff_wb(&mo->idx);
-    mo->keys = W(ff_alloc((size_t)cap_e * 8, mo->kptr != 0));
-    mo->vals = W(ff_alloc((size_t)cap_e * 8, mo->vptr != 0));
-    mo->live = W(ff_alloc((size_t)cap_e, 0));
-    mo->idx = W(ff_alloc((size_t)mo->cap_i * 8, 0));
+    mo->keys = W(ff_alloc((u64)cap_e * 8, mo->kptr != 0));
+    mo->vals = W(ff_alloc((u64)cap_e * 8, mo->vptr != 0));
+    mo->live = W(ff_alloc((u64)cap_e, 0));
+    mo->idx = W(ff_alloc((u64)mo->cap_i * 8, 0));
     mo->used = 0;
 }
-static i64 map_find(MapObj *mo, i64 key) {
+static void unchanged(MapObj *mo, i64 version) {
+    if (mo->version != version) ff_rt_error(0, "a map was changed while it was being searched, by `equals` or `hash` of one of its keys or by another thread");
+}
+static i64 map_find_hash(MapObj *mo, i64 key, u64 hash) {
     u64 mask = (u64)mo->cap_i - 1;
-    u64 i = hash_key(mo->kind, key) & mask;
+    u64 i = hash & mask;
+    i64 version = mo->version;
     for (;;) {
         i64 e = ((i64 *)P(mo->idx))[i];
         if (e == 0) return -1;
         i64 ei = e - 1;
-        if (((u8 *)P(mo->live))[ei] && keys_eq(mo->kind, ((i64 *)P(mo->keys))[ei], key)) return ei;
+        if (((u8 *)P(mo->live))[ei]) {
+            int same = keys_eq(mo->kind, ((i64 *)P(mo->keys))[ei], key);
+            unchanged(mo, version); /* (the tables may be others now) */
+            if (same) return ei;
+        }
         i = (i + 1) & mask;
     }
 }
-static void index_entry(MapObj *mo, i64 ei) {
+static i64 map_find(MapObj *mo, i64 key) { return map_find_hash(mo, key, hash_key(mo->kind, key)); }
+static void index_entry(MapObj *mo, i64 ei, u64 hash) {
     u64 mask = (u64)mo->cap_i - 1;
-    i64 key = ((i64 *)P(mo->keys))[ei];
-    u64 i = hash_key(mo->kind, key) & mask;
+    u64 i = hash & mask;
     while (((i64 *)P(mo->idx))[i] != 0) i = (i + 1) & mask;
     ((i64 *)P(mo->idx))[i] = ei + 1;
 }
@@ -373,7 +421,9 @@ static void rebuild(i64 mp, i64 ncap) {
             n++;
         }
     t.used = n;
-    for (i64 e = 0; e < n; e++) index_entry(&t, e);
+    for (i64 e = 0; e < n; e++) index_entry(&t, e, hash_key(t.kind, ((i64 *)P(t.keys))[e]));
+    unchanged(M(mp), old.version);
+    t.version++;
     *M(mp) = t;
 }
 
@@ -426,7 +476,8 @@ i64 firefly_map_get(i64 mp, i64 key, i64 line) {
     return ((i64 *)P(M(mp)->vals))[e];
 }
 void firefly_map_set(i64 mp, i64 key, i64 val) {
-    i64 e = map_find(M(mp), key);
+    u64 hash = hash_key(M(mp)->kind, key);
+    i64 e = map_find_hash(M(mp), key, hash);
     if (e >= 0) {
         ff_wb(&((i64 *)P(M(mp)->vals))[e]);
         ((i64 *)P(M(mp)->vals))[e] = val;
@@ -444,7 +495,8 @@ void firefly_map_set(i64 mp, i64 key, i64 val) {
     ((u8 *)P(mo->live))[e] = 1;
     mo->used++;
     mo->len++;
-    index_entry(mo, e);
+    mo->version++;
+    index_entry(mo, e, hash);
 }
 i64 firefly_map_remove(i64 mp, i64 key) {
     i64 e = map_find(M(mp), key);
@@ -454,11 +506,13 @@ i64 firefly_map_remove(i64 mp, i64 key) {
     ff_wb(&((i64 *)P(mo->vals))[e]);
     ((i64 *)P(mo->vals))[e] = 0;
     mo->len--;
+    mo->version++;
     return 1;
 }
 void firefly_map_clear(i64 mp) {
     ff_gc_poll();
     M(mp)->len = 0;
+    M(mp)->version++;
     alloc_tables(M(mp), 8);
 }
 static i64 entries(i64 mp, int vals) {

@@ -15,6 +15,21 @@ pub struct Browsers {
     error: Arc<Mutex<Option<String>>>,
 }
 
+/// Is this website on this computer or in its own network?
+fn is_near(origin: &str) -> bool {
+    let Some(rest) = origin.strip_prefix("http://").or_else(|| origin.strip_prefix("https://")) else { return false };
+    let host = match rest.strip_prefix('[').and_then(|r| r.split_once(']')) {
+        Some((h, _)) => h,
+        None => rest.split(':').next().unwrap_or(""),
+    };
+    match host.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(a)) => a.is_loopback() || a.is_private() || a.is_link_local(),
+        Ok(std::net::IpAddr::V6(a)) => a.is_loopback() || (a.segments()[0] & 0xfe00) == 0xfc00 || (a.segments()[0] & 0xffc0) == 0xfe80,
+        // (names without a dot are not on the internet)
+        Err(_) => host == "localhost" || host.ends_with(".localhost") || host.ends_with(".local") || (!host.is_empty() && !host.contains('.')),
+    }
+}
+
 fn event(kind: &str, text: &str) -> String {
     format!("data: {}\n\n", obj(vec![("kind", s(kind)), ("text", s(text))]).dump())
 }
@@ -40,8 +55,15 @@ impl Browsers {
         let Ok(copy) = c.try_clone() else { return };
         let mut lines = BufReader::new(copy).lines();
         let Some(Ok(first)) = lines.next() else { return };
-        while lines.next().is_some_and(|l| l.is_ok_and(|l| !l.is_empty())) {}
-        let head = |kind: &str| format!("HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n");
+        let mut from = String::new();
+        while let Some(Ok(l)) = lines.next().filter(|l| l.as_ref().is_ok_and(|l| !l.is_empty())) {
+            if let Some((_, v)) = l.split_once(':').filter(|(k, _)| k.eq_ignore_ascii_case("origin")) {
+                from = v.trim().to_string();
+            }
+        }
+        // compile errors show parts of the program: for its own pages, not for every open website
+        let who = if is_near(&from) { format!("Access-Control-Allow-Origin: {from}\r\nVary: Origin\r\n") } else { String::new() };
+        let head = |kind: &str| format!("HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nCache-Control: no-store\r\n{who}Connection: close\r\n\r\n");
         if first.starts_with("GET /reload.js ") {
             let _ = c.write_all((head("text/javascript; charset=utf-8") + include_str!("livereload.js")).as_bytes());
         } else if first.starts_with("GET /events ") {
@@ -82,5 +104,18 @@ impl Browsers {
         }
         *self.error.lock().unwrap() = Some(plain.clone());
         self.tell("error", &plain);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn only_pages_from_near_see_compile_errors() {
+        for o in ["http://localhost:8080", "http://127.0.0.1:3000", "http://192.168.1.5:8080", "http://[::1]:80", "http://laptop:8080", "http://laptop.local"] {
+            assert!(super::is_near(o), "{o}");
+        }
+        for o in ["https://evil.example", "http://8.8.8.8", "null", "", "http://localhost.evil.example", "http://[2001:db8::1]"] {
+            assert!(!super::is_near(o), "{o}");
+        }
     }
 }

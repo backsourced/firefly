@@ -375,7 +375,7 @@ impl Checker {
                     if n == "Exception" {
                         ctys.push(None);
                     } else {
-                        let id = self.class_ids[&n];
+                        let id = self.class_id(&t).unwrap_or(self.class_ids[&n]);
                         ctys.push(Some((t, id)));
                     }
                 }

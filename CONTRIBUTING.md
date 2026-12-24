@@ -47,8 +47,30 @@ For the browser and cross-compiling targets, also run `pip install ziglang`.
 | `bash tests/c_backend.sh` | programs made with `firefly build` | after a change in `src/cgen*.rs` or `rt-c/` |
 | `bash tests/wasm.sh`, `tests/ui.sh`, `tests/server.sh`, ... | one area each | after a change in that area |
 | `bash tests/gc_stress.sh`, `tests/parallel_stress.sh` | memory and threads, about 20 minutes each | after a change to either |
+| `bash tests/security.sh`, `tests/fuzz.sh` | attacks, random and damaged input | after a change to anything that reads what comes from outside |
 
 A test is a program `tests/programs/name.ffx` next to `name.expected`, which holds its exact output.
+
+## Code that strangers can reach
+
+Each of these rules stands for a hole that Firefly once had. Before you change the server, the client, a reader of data, the package manager or `unsafe` code in the
+runtime:
+
+1. **A length from outside is a wish.** Compare it with the bytes that are there before you use it as an index or reserve memory. Add and multiply
+   sizes with `checked_` or `saturating_` functions, in C with 64 bits: `size_t` has 32 in WebAssembly.
+2. **Never look at the same bytes twice.** Keep a position. Searching, or removing from the front, again for each piece makes the time grow with
+   the square of the length. Add the new text to `tests/fuzz/linear.ffx`.
+3. **Everything that can grow has a limit:** what is read, what waits to be sent, how deep it nests, how many parts it has.
+4. **A name from outside is not a path, an option or a line.** Say which characters it may have; don't look for the bad ones. Line breaks and
+   NUL never go into a header, an address, a command or a file name.
+5. **User code can run in the middle.** `equals`, `hash`, `toString`, a comparison or a waiting call can change the very list or map that is being worked on,
+   or fail. Take pointers and lengths again afterwards, and let go of locks with `defer`.
+6. **An optimisation needs a proof.** Leave a check out only when nothing between the proof and the use can change the length. When in doubt, the check stays.
+7. **A type is all of a type.** Compare type arguments as well as names.
+8. **Text for another language is written by a function for that language:** `Html`, SQL parameters, C literals, JSON.
+9. **Temporary files** come from `scratch::folder`, never from a name that others can guess. What is private is private from the moment it is created.
+10. **A failure must not end the program.** The runtime is built with `panic = "abort"`: an index past the end in Rust stops the user's whole server. Return an error.
+11. **A fix comes with the attack:** a test that fails without it.
 
 ## Where things are
 

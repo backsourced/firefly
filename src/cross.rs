@@ -265,7 +265,7 @@ fn cache_dir() -> PathBuf {
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
         .or_else(|| std::env::var_os("LOCALAPPDATA").map(PathBuf::from))
-        .unwrap_or_else(std::env::temp_dir);
+        .unwrap_or_else(|| crate::scratch::folder("cache").unwrap_or_default());
     base.join("firefly")
 }
 
@@ -310,10 +310,7 @@ pub fn build(prog: &Program, out: &Path, t: &Target) -> Result<(), String> {
         }
     }
     let rt = runtime_dir()?;
-    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    let k = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let tmp = std::env::temp_dir().join(format!("firefly-cross-{}-{k}", std::process::id()));
-    std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
+    let tmp = crate::scratch::folder("cross")?;
     let c_path = tmp.join("program.c");
     std::fs::write(&c_path, &c).map_err(|e| e.to_string())?;
     let mut cmd = Command::new(&zig[0]);

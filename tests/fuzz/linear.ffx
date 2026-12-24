@@ -1,0 +1,43 @@
+// Every fragment, many times over: a reader that takes time in proportion to the square of the length lets a small
+// upload keep a server busy for minutes. Run by tests/security.sh.
+int slow = 0
+void t(string what, string piece, string start, string end, fn(string) -> void parse) {
+    string s = start + piece.repeat(400000 / piece.byte_len()) + end
+    int t0 = now_ms()
+    string r = "ok"
+    try { parse(s) } catch (Exception e) { string m = e.message; r = m.substr(0, min(50, m.len())).replace("\n", " ") }
+    int ms = now_ms() - t0
+    if ms > 1500 { slow += 1; print("FAIL slow: {ms} ms {what} {start.substr(0, min(12,start.len()))} [{piece}]: {r}") }
+}
+fn(string) -> void xml = s -> { parse_xml(s) }
+for p in ["a<!---->", "<a/>", "<a>", "&amp;", "a", "<![CDATA[x]]>", "<?a?>", " a='b'", "\n", "&#65;", "]", "<!--", "&"] {
+    t("xml", p, "<r>", "</r>", xml)
+    t("xml", p, "", "", xml)
+    t("xml", p, "<r", ">", xml)
+    t("xml", p, "<!DOCTYPE r [", "]><r/>", xml)
+}
+fn(string) -> void yaml = s -> { parse_yaml_all(s) }
+for p in ["- ", "a: ", "- a\n", "[", "\{", "a\n", "? ", "&a ", "!a ", "'a' ", "a ", "\n", "- &a\n", "\"\\\n", "a: |\n x\n", " x\n", "[a, ", "'", "a:", "#", "---\n", "%TAG !a! b\n", "[a]: b\n", "-\n", "- - ", "\t", "\{a: b}, ", "*a ", "- *a\n", "\"a\" ", "|\n", ": "] {
+    t("yaml", p, "", "", yaml)
+    t("yaml", p, "- &a b\n- ", "", yaml)
+    t("yaml", p, "[", "]", yaml)
+    t("yaml", p, "\"", "\"", yaml)
+    t("yaml", p, "|\n ", "", yaml)
+}
+int k = 0
+string many = ""
+fn(string) -> void toml = s -> { parse_toml(s) }
+for p in ["a.", "[a]\n", "[[a]]\n", "[", "a = 1\n", "\{a=", "\n", "#", "'", "\"", "a=[", "1,", "[a.b.c.d]\n", "\"\"\"", "\\", "[[a.b]]\n[a.b.c]\n", " ", "1_", "[[a.b.c]]\n"] {
+    t("toml", p, "", "", toml)
+    t("toml", p, "x = [", "]", toml)
+    t("toml", p, "x = \"", "\"", toml)
+    t("toml", p, "", "= 1", toml)
+}
+fn(string) -> void csv = s -> { parse_csv(s) }
+for p in ["a,", "\"", "\n", "\"a\",", "\"\"", "a\n", "\"\n", ","] { t("csv", p, "", "", csv); t("csv", p, "\"", "\"", csv) }
+fn(string) -> void js = s -> { parse_json(s) }
+for p in ["[", "\{\"a\":", "\"a\",", "1,", "\\u0041", "\\", " ", "\{},", "\"\\ud800\",", "1", "[1,", "-"] { t("json", p, "", "", js); t("json", p, "[", "1]", js); t("json", p, "\"", "\"", js) }
+fn(string) -> void re = s -> { Regex.parse(s) }
+for p in ["a", "(", "(a", "a|", "a*", "[a]", "a\{100}", "(?i)", "\\d"] { t("regex", p, "", "", re) }
+if slow == 0 { print("ok   every reader takes time in proportion to the length") }
+exit(if slow > 0 { 1 } else { 0 })

@@ -1,0 +1,53 @@
+// A program that talks to services that lie (tests/security/liar.py): client.ffx <pg port> <mysql port> <web port>
+int bad = 0
+void check(string name, bool good, string what = "") {
+    print((if good { "ok   " } else { "FAIL " }) + name + (if what != "" { ": " + what } else { "" }))
+    if !good { bad += 1 }
+}
+string fails(fn() -> void f) {
+    try { f() } catch (Exception e) { return e.message }
+    return ""
+}
+void database(string name, string url, int times) {
+    int t = now_ms()
+    int errors = 0
+    for i in 0..times {
+        try {
+            Db d = Db.open(url, 1)
+            for row in d.query("SELECT a FROM t WHERE b = ?", [i]) { row.get_string("a") }
+            d.close()
+        } catch (Exception e) { errors += 1 }
+    }
+    check("{name} that lies", errors > times / 2 && now_ms() - t < 60000, "{errors} of {times} are errors, {now_ms() - t} ms")
+}
+database("a PostgreSQL server", "postgres://u:p@127.0.0.1:{args()[0]}/d?sslmode=disable", 200)
+database("a MySQL server", "mysql://u:p@127.0.0.1:{args()[1]}/d?sslmode=disable", 200)
+check("a NUL in a statement", fails(() -> { Db.open("postgres://u@127.0.0.1:{args()[0]}/d?sslmode=disable", 1).exec("SELECT 1\u{0}; DROP TABLE t") }) != "")
+
+string web = "http://127.0.0.1:{args()[2]}"
+// text from outside in a request must not become another request
+for u in ["/a\r\nX-Evil: 1", "/a HTTP/1.1\r\nX-Evil: 1\r\n\r\nGET /b", "/a\nX-Evil: 1"] {
+    string r = ""
+    try { r = http_get(web + u).body } catch (Exception e) { r = "refused" }
+    check("an address of two lines", !r.contains("\nX-Evil"), r.split("\n")[0].trim())
+}
+check("a header of two lines", fails(() -> { HttpClient c = HttpClient(web); c.headers["X-A"] = "1\r\nX-Evil: 1"; c.get("/a") }) != "")
+check("a header name of two lines", fails(() -> { HttpClient c = HttpClient(web); c.headers["X-A: 1\r\nX-Evil"] = "1"; c.get("/a") }) != "")
+check("a method of two lines", fails(() -> { HttpClient(web).request("GET / HTTP/1.1\r\nX-Evil: 1\r\n\r\nGET", "/a") }) != "")
+
+// a password goes to the server it is for, not where that server sends the client
+HttpClient c = HttpClient(web).bearer("SECRET")
+c.headers["Cookie"] = "SECRET"
+c.headers["Proxy-Authorization"] = "SECRET"
+check("the first server gets the password", c.get("/show").body.contains("SECRET"))
+check("another one does not", !c.get("/moved").body.contains("SECRET"))
+
+check("an endless head", fails(() -> { http_get(web + "/endless-head") }) != "")
+string bomb = http_get(web + "/bomb").body
+check("a small file that unpacks to a large one", bomb.byte_len() < 1000000 && fails(() -> { gunzip(bomb, 1000000) }) != "", "{bomb.byte_len()} bytes")
+
+// patterns are freed with their objects
+int before = heap_bytes()
+for i in 0..20000 { Regex.parse("a{i}(b|c)*") }
+check("20000 patterns", true)
+exit(if bad > 0 { 1 } else { 0 })

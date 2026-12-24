@@ -76,20 +76,22 @@ attempt(() -> http_get("http://127.0.0.1:1/")).map_err(e -> { print("error:", e.
 show(attempt(() -> http_get("ftp://example.com/")))
 
 // raw socket: two pipelined keep-alive requests on one connection, then a malformed one
-int s = __net_connect("127.0.0.1", port, 2000)
-__net_write(s, "GET / HTTP/1.1\r\nHost: x\r\n\r\nGET /users/1/posts/2 HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
-string all = ""
-while true {
-    string chunk = __net_read(s, 65536)
-    if chunk.len() == 0 { break }
-    all += chunk
+unsafe {
+    int s = __net_connect("127.0.0.1", port, 2000)
+    __net_write(s, "GET / HTTP/1.1\r\nHost: x\r\n\r\nGET /users/1/posts/2 HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+    string all = ""
+    while true {
+        string chunk = __net_read(s, 65536)
+        if chunk.len() == 0 { break }
+        all += chunk
+    }
+    __net_close(s)
+    print(all.split("HTTP/1.1 200 OK").len() - 1, all.contains("Connection: keep-alive"), all.contains("Connection: close"))
+    s = __net_connect("127.0.0.1", port, 2000)
+    __net_write(s, "BLAH\r\n\r\n")
+    print(__net_read(s, 65536).split("\r\n")[0])
+    __net_close(s)
 }
-__net_close(s)
-print(all.split("HTTP/1.1 200 OK").len() - 1, all.contains("Connection: keep-alive"), all.contains("Connection: close"))
-s = __net_connect("127.0.0.1", port, 2000)
-__net_write(s, "BLAH\r\n\r\n")
-print(__net_read(s, 65536).split("\r\n")[0])
-__net_close(s)
 
 app.stop()
 print(seen.len(), seen[0], seen[1])

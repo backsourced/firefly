@@ -37,7 +37,7 @@ static size_t argc_;
 #ifdef _WIN32
 static char *utf8_of(const wchar_t *w) {
     int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, 0, 0, 0, 0);
-    char *s = malloc(n > 0 ? (size_t)n : 1);
+    char *s = ff_malloc(n > 0 ? (size_t)n : 1);
     if (n <= 0) {
         s[0] = 0;
         return s;
@@ -48,7 +48,7 @@ static char *utf8_of(const wchar_t *w) {
 /* a Firefly string -> malloc'd NUL-terminated UTF-16 */
 static wchar_t *wide_of(const u8 *p, size_t n) {
     int k = MultiByteToWideChar(CP_UTF8, 0, (const char *)p, (int)n, 0, 0);
-    wchar_t *w = malloc(((size_t)(k > 0 ? k : 0) + 1) * sizeof(wchar_t));
+    wchar_t *w = ff_malloc(((size_t)(k > 0 ? k : 0) + 1) * sizeof(wchar_t));
     if (k > 0) MultiByteToWideChar(CP_UTF8, 0, (const char *)p, (int)n, w, k);
     w[k > 0 ? k : 0] = 0;
     return w;
@@ -57,7 +57,7 @@ void ff_win_sleep(i64 ms) { Sleep((DWORD)(ms > 0xFFFFFFF0ll ? 0xFFFFFFF0ll : ms)
 #endif
 
 static char *cstr_of(const u8 *p, size_t n) {
-    char *z = malloc(n + 1);
+    char *z = ff_malloc(n + 1);
     memcpy(z, p, n);
     z[n] = 0;
     return z;
@@ -122,9 +122,17 @@ static void set_os_error(int code) {
     if (last_err_len >= sizeof last_err) last_err_len = sizeof last_err - 1;
 }
 
+/* The system's functions see the end of a text at a zero byte: "a.txt\0.png" would open a.txt. */
+static int bad_path(const u8 *p, size_t n) {
+    if (!memchr(p, 0, n)) return 0;
+    last_err_len = (size_t)snprintf(last_err, sizeof last_err, "file name contained an unexpected NUL byte");
+    return 1;
+}
+
 i64 firefly_read_file(i64 path) {
     size_t pn;
     const u8 *pp = ff_bytes(path, &pn);
+    if (bad_path(pp, pn)) return 0;
     Buf b = {0};
 #ifdef _WIN32
     wchar_t *w = wide_of(pp, pn);
@@ -181,6 +189,7 @@ i64 firefly_read_file(i64 path) {
 i64 firefly_write_file(i64 path, i64 content, i64 append) {
     size_t pn, cn;
     const u8 *pp = ff_bytes(path, &pn), *cp = ff_bytes(content, &cn);
+    if (bad_path(pp, pn)) return 0;
 #ifdef _WIN32
     wchar_t *w = wide_of(pp, pn);
     HANDLE h = CreateFileW(w, append ? FILE_APPEND_DATA : GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, 0,
@@ -235,6 +244,7 @@ i64 firefly_os_name(void) {
 i64 firefly_file_exists(i64 path) {
     size_t pn;
     const u8 *pp = ff_bytes(path, &pn);
+    if (bad_path(pp, pn)) return 0;
 #ifdef _WIN32
     wchar_t *w = wide_of(pp, pn);
     DWORD a = GetFileAttributesW(w);

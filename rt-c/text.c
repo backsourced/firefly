@@ -8,6 +8,7 @@
 
 void buf_put(Buf *b, const void *s, size_t n) {
     if (b->n + n + 1 > b->cap) {
+        if (n > SIZE_MAX / 2 - b->n) ff_rt_error(0, "out of memory");
         size_t nc = b->cap ? b->cap * 2 : 64;
         while (nc < b->n + n + 1) nc *= 2;
         char *p = realloc(b->p, nc);
@@ -165,9 +166,10 @@ static size_t char_len(i64 s) {
 }
 
 /* byte offset of character i; 0 when it is past the end (the end itself is a position) */
-static int byte_offset(i64 s, size_t i, size_t *off) {
+static int byte_offset(i64 s, u64 i, size_t *off) {
     size_t n;
     const u8 *p = ff_bytes(s, &n);
+    if (i > n) return 0; /* (before it is made to fit 32 bits) */
     if (is_ascii(s)) {
         *off = i;
         return i <= n;
@@ -438,7 +440,7 @@ static int parse_f64(const u8 *p, size_t n, double *out) {
         if (ed == 0) return 0;
     }
     if (k != m) return 0;
-    char *tmp = malloc(n + 1);
+    char *tmp = ff_malloc(n + 1);
     memcpy(tmp, p, n);
     tmp[n] = 0;
     *out = strtod(tmp, 0);
@@ -465,7 +467,8 @@ static size_t find_sub(const u8 *h, size_t hn, const u8 *nd, size_t nn, size_t f
 
 static i64 joined(const i64 *parts, int k) {
     ff_gc_poll();
-    size_t n = 0, x;
+    u64 n = 0;
+    size_t x;
     for (int i = 0; i < k; i++) {
         ff_bytes(parts[i], &x);
         n += x;
@@ -534,7 +537,7 @@ i64 firefly_str_ends_with(i64 s, i64 p) {
 }
 i64 firefly_str_substr(i64 s, i64 a, i64 b, i64 line) {
     size_t x, y;
-    if (a < 0 || b < a || !byte_offset(s, (size_t)a, &x) || !byte_offset(s, (size_t)b, &y)) {
+    if (a < 0 || b < a || !byte_offset(s, (u64)a, &x) || !byte_offset(s, (u64)b, &y)) {
         char m[160];
         snprintf(m, sizeof m, "substring range %lld..%lld is out of bounds for a string of length %zu", (long long)a,
                  (long long)b, char_len(s));
@@ -547,15 +550,15 @@ i64 firefly_str_substr(i64 s, i64 a, i64 b, i64 line) {
 i64 firefly_str_byte_find(i64 s, i64 sub, i64 from) {
     size_t n, m;
     const u8 *a = ff_bytes(s, &n), *b = ff_bytes(sub, &m);
-    size_t i = from < 0 ? 0 : (size_t)from;
-    for (; i + m <= n; i++)
+    if (m > n) return -1;
+    for (u64 i = from < 0 ? 0 : (u64)from; i <= n - m; i++)
         if (memcmp(a + i, b, m) == 0) return (i64)i;
     return -1;
 }
 i64 firefly_str_find(i64 s, i64 sub, i64 from) {
     size_t hn, nn, at;
     const u8 *h = ff_bytes(s, &hn), *nd = ff_bytes(sub, &nn);
-    if (!byte_offset(s, from < 0 ? 0 : (size_t)from, &at)) return -1;
+    if (!byte_offset(s, from < 0 ? 0 : (u64)from, &at)) return -1;
     int found;
     size_t r = find_sub(h, hn, nd, nn, at, &found);
     return found ? (i64)char_index(s, r) : -1;
@@ -777,7 +780,7 @@ i64 firefly_str_fmt_float(double v, i64 digits) {
     char small[400];
     size_t n = fmt_fixed(v, d, small, sizeof small);
     if (n < sizeof small) return ff_mk_str(small, n);
-    char *big = malloc(n + 1);
+    char *big = ff_malloc(n + 1);
     fmt_fixed(v, d, big, n + 1);
     i64 r = ff_mk_str(big, n);
     free(big);
@@ -807,7 +810,7 @@ i64 firefly_str_quote(i64 s) {
 static const u8 *char_range(i64 s, i64 i, i64 line, size_t *w) {
     size_t n, o;
     const u8 *p = ff_bytes(s, &n);
-    if (i < 0 || !byte_offset(s, (size_t)i, &o) || o >= n) {
+    if (i < 0 || !byte_offset(s, (u64)i, &o) || o >= n) {
         char m[128];
         snprintf(m, sizeof m, "string index %lld is out of bounds for length %zu", (long long)i, char_len(s));
         ff_rt_error(line, m);
@@ -836,9 +839,10 @@ i64 firefly_str_repeat(i64 s, i64 k) {
     ff_gc_poll();
     size_t n;
     const u8 *p = ff_bytes(s, &n);
-    size_t times = k < 0 ? 0 : (size_t)k;
-    if (n && times > ((size_t)1 << 31) / n) ff_rt_error(0, "out of memory");
-    char *o = ff_alloc(8 + n * times, 0);
+    if (n && k > ((i64)1 << 40) / (i64)n) ff_rt_error(0, "repeat: the text would be longer than any computer can hold");
+    if (n && k > ((i64)1 << 31) / (i64)n) ff_rt_error(0, "out of memory");
+    size_t times = k < 0 || !n ? 0 : (size_t)k;
+    char *o = ff_alloc(8 + (u64)n * times, 0);
     *(i64 *)o = (i64)(n * times);
     p = ff_bytes(s, &n);
     for (size_t t = 0; t < times; t++) memcpy(o + 8 + t * n, p, n);

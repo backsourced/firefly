@@ -83,10 +83,11 @@ fn vscode() -> Result<(), String> {
     let code = names.iter().find(|n| std::process::Command::new(n).arg("--version").output().is_ok_and(|o| o.status.success()));
     let code = code.ok_or("VS Code was not found: install it from https://code.visualstudio.com, open a new terminal and try again")?;
     let file = crate::selfupdate::extension()?;
-    let path = std::env::temp_dir().join(format!("firefly-{}.vsix", std::process::id()));
+    let dir = crate::scratch::folder("setup")?;
+    let path = dir.join("firefly.vsix");
     std::fs::write(&path, file).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     let done = std::process::Command::new(code).arg("--install-extension").arg(&path).arg("--force").output();
-    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_dir_all(&dir);
     match done {
         Ok(o) if o.status.success() => println!("Firefly is in VS Code now. Restart it if it is open."),
         Ok(o) => return Err(format!("VS Code did not install the extension: {}", String::from_utf8_lossy(&o.stderr).trim())),
@@ -97,7 +98,7 @@ fn vscode() -> Result<(), String> {
 
 /// What Firefly keeps so that it needs not make or fetch it again. (Not `$FIREFLY_CACHE`: that folder is the user's.)
 fn caches(home: &Path, user: &Path) -> Vec<PathBuf> {
-    let mut v = vec![home.join("cache").join("lists"), home.join("cache").join("packages"), home.join("cache").join("zig"), user.join(".cache").join("firefly")];
+    let mut v = vec![home.join("cache").join("lists"), home.join("cache").join("lsp"), home.join("cache").join("packages"), home.join("cache").join("zig"), user.join(".cache").join("firefly")];
     for var in ["XDG_CACHE_HOME", "LOCALAPPDATA"] {
         v.extend(std::env::var_os(var).filter(|d| !d.is_empty()).map(|d| PathBuf::from(d).join("firefly")));
     }

@@ -16,15 +16,15 @@ exe=
 case "$(uname -s)" in
   Linux)
     os=linux
-    cargo zigbuild --release --target $rcpu-unknown-linux-gnu.2.28
+    cargo zigbuild --release --locked --target $rcpu-unknown-linux-gnu.2.28
     bin=$target/$rcpu-unknown-linux-gnu/release/firefly ;;
   Darwin)
     os=macos
-    MACOSX_DEPLOYMENT_TARGET=11.0 cargo build --release
+    MACOSX_DEPLOYMENT_TARGET=11.0 cargo build --release --locked
     bin=$target/release/firefly ;;
   MINGW*|MSYS*)
     os=windows exe=.exe
-    cargo build --release
+    cargo build --release --locked
     bin=$target/release/firefly.exe ;;
   *) echo "no release for $(uname -s)" >&2; exit 1 ;;
 esac

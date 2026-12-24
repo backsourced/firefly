@@ -15,23 +15,38 @@ The newest version. Since 1.0, a new version with the same first number runs you
 [compatibility promise](docs/compatibility.md)), so `firefly upgrade` is the way to get a fix. Programs you built contain the
 library: build them again.
 
-## What counts as a security problem
+## What Firefly promises
 
-* A web server made with Firefly can be crashed, blocked or made to use endless memory by what it receives, within the default
-  limits, or answers with something it should not.
-* Sessions, CSRF tokens, password hashes, encryption, HTTPS or the rate limit can be got around.
-* `Db` lets a value become part of a query, or `Html` lets text become part of a page.
-* Reading data (JSON, YAML, XML, CSV, gzip, uploads...) breaks memory or hangs.
-* `firefly add` or `firefly upgrade` installs something other than what was published, or runs code while installing.
-* A program without `unsafe`, `extern` or `asm` breaks memory.
+Something is a security problem in Firefly when one of these does not hold:
+
+* **Memory.** A program without `unsafe`, `extern`, `link` or `asm`, whose threads don't change the same data without a lock, and that is not built with `--no-bounds-checks`, never reads or writes memory that is
+  not its own. That includes casts, generic types, sizes and tasks that wait.
+* **Servers.** What a stranger sends to a server made with Firefly can't crash it, block it or make it use endless memory, within the
+  limits that are set, and can't add lines to an answer or reach files outside the folder of `static_dir`.
+* **Clients.** A server, database or WebSocket partner that lies can cause an exception, never a crash or endless
+  memory, and never sees a password that was meant for another server.
+* **Logins.** Sessions, CSRF tokens, password hashes, encryption, HTTPS and the rate limit can't be got around.
+* **Data stays data.** A value of a `Db` query never becomes part of the query, text in `Html` and components never becomes part of the page.
+* **Readers.** Reading JSON, YAML, TOML, XML, CSV, gzip or an upload takes time in proportion to its size and never breaks memory.
+* **Tools.** `firefly add`, `install`, `update`, `audit` and `upgrade` run no code of a package, write only to the project and to Firefly's own
+  folder, and install only what was published. `firefly playground` and `dev` don't let other websites run programs.
 
 Not a security problem: a program you run can do what you can do. `firefly run`, `test` and `.ffb` files are programs like
-any other, so only run what you trust.
+any other, so only run what you trust. [Writing secure programs](docs/security.md) lists what is up to the author of a program
+and what Firefly does not protect against.
 
-## What is done about it
+## How it is tested
 
-* The code that reads what comes from outside is tested with random and damaged input (`tests/fuzz.sh`), and HTTP/2 with
-  [h2spec](https://github.com/summerwind/h2spec).
-* The runtime uses rustls and ring for encryption, argon2id for passwords, and Mozilla's list of certificate authorities.
-* `firefly audit` checks the packages of a project against the list of known holes, and `firefly.lock` holds a checksum of each.
-* Downloads come with SHA-256 checksums, which the installer and `firefly upgrade` check. They are not signed.
+| What | Where |
+| --- | --- |
+| Attacks that once worked, on memory and types | `tests/programs/security_*.ffx`, `tests/errors/security_*.ffx`: in every backend |
+| Attacks on a server, a client, packages, bundles and the playground | `bash tests/security.sh` |
+| Random and damaged input for every reader, the server, the client and the compiler | `bash tests/fuzz.sh`: another seed every day |
+| Memory of the runtime | `bash tests/gc_stress.sh`, `tests/parallel_stress.sh` |
+| Known holes in the libraries Firefly is built from | `bash tests/advisories.sh`: at every change and every week |
+| HTTP/2 | [h2spec](https://github.com/summerwind/h2spec), in `tests/server.sh` |
+
+The rules for code that reads what comes from outside are in [CONTRIBUTING.md](CONTRIBUTING.md#code-that-strangers-can-reach).
+
+The runtime uses rustls and ring for encryption, argon2id for passwords, and Mozilla's list of certificate authorities. Downloads come with
+SHA-256 checksums, which the installer and `firefly upgrade` check. They are not signed.

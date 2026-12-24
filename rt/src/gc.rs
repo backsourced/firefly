@@ -1521,13 +1521,14 @@ pub(crate) fn close_lost() {
         match kind {
             1 => drop(crate::files::firefly_file_close(handle)),
             2 => crate::sock::firefly_net_close(handle),
+            4 => crate::stdx::re_free(handle),
             _ => crate::process::firefly_proc_free(handle),
         }
     }
 }
 
 crate::rt_functions! { table_gc;
-    // The system resource `handle` (kind: 1 file, 2 socket, 3 program) belongs to `obj`: it is
+    // The system resource `handle` (kind: 1 file, 2 socket, 3 program, 4 regex) belongs to `obj`: it is
     // closed some time after the program has lost the object without closing it.
     fn firefly_gc_owns(obj: i64, kind: i64, handle: i64) {
         lock_heap().0.owned.push((obj as usize, kind, handle));

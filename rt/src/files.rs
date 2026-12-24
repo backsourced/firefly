@@ -126,11 +126,19 @@ fn replace_file(path: &Path, data: &[u8]) -> std::io::Result<()> {
     let name = path.file_name().ok_or_else(|| Error::other("not a file name"))?.to_string_lossy();
     let tmp = path.with_file_name(format!(".{name}.{}", unique()));
     let r = (|| {
-        let mut f = File::create(&tmp)?;
-        f.write_all(data)?;
-        if let Ok(m) = fs::metadata(path) {
-            let _ = f.set_permissions(m.permissions());
+        // as open to others as the old file, from the start: it may hold passwords
+        let old = fs::metadata(path).ok().map(|m| m.permissions());
+        let mut how = fs::OpenOptions::new();
+        how.write(true).create_new(true);
+        #[cfg(unix)]
+        if old.is_some() {
+            std::os::unix::fs::OpenOptionsExt::mode(&mut how, 0o600);
         }
+        let mut f = how.open(&tmp)?;
+        if let Some(p) = old {
+            let _ = f.set_permissions(p);
+        }
+        f.write_all(data)?;
         f.sync_all()?;
         drop(f);
         fs::rename(&tmp, path)
@@ -306,7 +314,11 @@ crate::rt_functions! { table_files;
             2 => Ok(std::env::temp_dir()),
             3 => {
                 let d = std::env::temp_dir().join(format!("{}{}", text(p), unique()));
-                fs::create_dir(&d).map(|_| d)
+                #[allow(unused_mut)]
+                let mut make = fs::DirBuilder::new();
+                #[cfg(unix)]
+                std::os::unix::fs::DirBuilderExt::mode(&mut make, 0o700); // (others can look into /tmp)
+                make.create(&d).map(|_| d)
             }
             4 => fs::canonicalize(&*text(p)),
             _ => fs::read_link(&*text(p)),

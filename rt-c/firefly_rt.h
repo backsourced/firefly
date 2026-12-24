@@ -27,7 +27,8 @@ typedef uint8_t u8;
 
 /* gc.c */
 void ff_gc_poll(void);
-void *ff_alloc(size_t size, int scan); /* zeroed; never collects */
+void *ff_malloc(size_t n); /* malloc that stops the program when there is no memory (WebAssembly does not trap at address 0) */
+void *ff_alloc(u64 size, int scan); /* zeroed; never collects. 64 bits also where size_t has 32: a size shall not wrap */
 void ff_gc_collect(void);
 i64 ff_heap_bytes(void);
 extern int ff_gc_inhibit;

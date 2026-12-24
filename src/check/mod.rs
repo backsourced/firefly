@@ -1388,8 +1388,7 @@ fn check_program_with(mut prog: Program_, prior: Option<&[(String, Ty)]>, rs: Op
     for ty in live {
         let mut slots = ck.vtables.get(&ty).cloned().unwrap_or_default();
         slots.resize(n_slots, None);
-        let Ty::Adt(cn, _) = &ty else { continue };
-        let ids = ck.class_id_list(cn);
+        let ids = ck.class_id_list(&ty);
         vtables.push(crate::hir::VTable { ty, ids, slots });
     }
     let mut slot_single: Vec<Option<usize>> = vec![None; n_slots];

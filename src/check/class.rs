@@ -89,39 +89,40 @@ impl Checker {
         out
     }
 
-    /// Does a class's `implements B<args>` agree with the wanted `B<..>` type?
+    /// The type itself and every class and interface type it is one of, with their type arguments:
+    /// `Names` that implements `Sorted<string>` gives `Names`, `Sorted<string>`, `Container<string>`.
+    pub fn conformed(&mut self, ty: &Ty) -> Vec<Ty> {
+        let mut out = vec![self.deep(ty)];
+        let mut i = 0;
+        while i < out.len() {
+            let Ty::Adt(name, args) = out[i].clone() else { break };
+            i += 1;
+            let Some(d) = self.adts.get(&name).cloned() else { continue };
+            let above: Vec<TypeExpr> = match &d.kind {
+                AdtKind::Class(cd) => cd.parent.iter().chain(&cd.interfaces).cloned().collect(),
+                AdtKind::Interface(id) => id.extends.clone(),
+                _ => continue,
+            };
+            let env: HashMap<String, Ty> = d.generics.iter().map(|g| g.name.clone()).zip(args).collect();
+            for te in above {
+                // (a type that inherits from itself with ever larger arguments has no end)
+                let seen = out.iter().filter(|t| matches!(t, Ty::Adt(n, _) if Some(n) == Self::te_name(&te).as_ref())).count();
+                if seen >= 16 {
+                    continue;
+                }
+                if let Ok(t) = self.with_env(env.clone(), |s| s.resolve_ty(&te)) {
+                    if !out.contains(&t) {
+                        out.push(t);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Does a class or interface that is an `iface` by name agree with the type arguments of `to`?
     fn iface_args_match(&mut self, from: &Ty, iface: &str, to: &Ty) -> bool {
-        let Ty::Adt(cn, cargs) = self.shallow(from) else { return true };
-        let chain = self.class_chain(&cn);
-        let mut candidates: Vec<(String, TypeExpr, Vec<Ty>)> = Vec::new();
-        for c in chain {
-            let Some(d) = self.adts.get(&c).cloned() else { continue };
-            let AdtKind::Class(cd) = &d.kind else { continue };
-            for te in &cd.interfaces {
-                if Self::te_name(te).as_deref() == Some(iface) {
-                    // class generics are bound to the actual arguments of `from` (only for the class itself)
-                    let args = if c == cn { cargs.clone() } else { vec![] };
-                    candidates.push((c.clone(), te.clone(), args));
-                }
-            }
-        }
-        if candidates.is_empty() {
-            return true; // reached through interface inheritance: accept by name
-        }
-        for (c, te, args) in candidates {
-            let d = self.adts.get(&c).cloned().unwrap();
-            let mut env = HashMap::new();
-            for (g, a) in d.generics.iter().zip(args.iter()) {
-                env.insert(g.name.clone(), a.clone());
-            }
-            let resolved = self.with_env(env, |s| s.resolve_ty(&te));
-            if let Ok(r) = resolved {
-                if self.try_unify(&r, to) {
-                    return true;
-                }
-            }
-        }
-        false
+        self.conformed(from).iter().any(|t| matches!(t, Ty::Adt(n, _) if n == iface) && self.try_unify(t, to))
     }
 
     pub fn name_conforms(&self, sub: &str, sup: &str) -> bool {
@@ -335,9 +336,8 @@ impl Checker {
                 }
             }
         } else if self.is_iface(n) {
-            let ex: Vec<String> = self.iface_closure(n).into_iter().skip(1).collect();
-            for i in ex {
-                if let Some(r) = self.own_method(&Ty::Adt(i, vec![]), name) {
+            for i in self.conformed(&t).into_iter().skip(1) {
+                if let Some(r) = self.own_method(&i, name) {
                     return Some(r);
                 }
             }
@@ -659,26 +659,8 @@ impl Checker {
 
     /// The interface type a concrete class type implements, e.g. `Stack<int>` → `Container<int>`.
     pub fn implemented_iface_ty(&mut self, class_ty: &Ty, iface: &str) -> Ty {
-        let mut cur = Some(class_ty.clone());
-        while let Some(c) = cur {
-            if let Ty::Adt(cn, cargs) = &c {
-                if let Some(d) = self.adts.get(cn).cloned() {
-                    if let AdtKind::Class(cd) = &d.kind {
-                        for te in &cd.interfaces {
-                            if Self::te_name(te).as_deref() == Some(iface) {
-                                let mut env = HashMap::new();
-                                for (g, a) in d.generics.iter().zip(cargs.iter()) {
-                                    env.insert(g.name.clone(), a.clone());
-                                }
-                                if let Ok(r) = self.with_env(env, |s| s.resolve_ty(te)) {
-                                    return r;
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            cur = self.parent_ty(&c);
+        if let Some(t) = self.conformed(class_ty).into_iter().find(|t| matches!(t, Ty::Adt(n, _) if n == iface)) {
+            return t;
         }
         let n = self.adts.get(iface).map(|d| d.generics.len()).unwrap_or(0);
         let args = (0..n).map(|_| self.fresh()).collect();
@@ -721,16 +703,37 @@ impl Checker {
         progress
     }
 
-    pub fn class_id_list(&self, cname: &str) -> Vec<i64> {
-        let mut ids = Vec::new();
-        for c in self.class_chain(cname) {
-            ids.push(self.class_ids[&c]);
-        }
-        for i in self.all_ifaces_of_class(cname) {
-            ids.push(self.class_ids[&i]);
-        }
+    /// What `is`, `as` and `catch` can ask an object of this class for: its class, the classes above it and its
+    /// interfaces by name, and those with type arguments also with exactly these (`Box<int>` is no `Box<string>`:
+    /// their fields hold different things).
+    pub fn class_id_list(&mut self, ty: &Ty) -> Vec<i64> {
+        let Ty::Adt(cname, _) = ty else { return vec![] };
+        let mut ids: Vec<i64> = self.class_chain(cname).iter().map(|c| self.class_ids[c]).collect();
+        ids.extend(self.all_ifaces_of_class(cname).iter().map(|i| self.class_ids[i]));
+        ids.extend(self.conformed(ty).iter().filter_map(type_args_id));
         ids
     }
+
+    /// The number an object is asked for to know that it is a `t` (see `class_id_list`).
+    pub fn class_id(&mut self, t: &Ty) -> Option<i64> {
+        let t = self.deep(t);
+        let Ty::Adt(n, _) = &t else { return None };
+        let by_name = self.class_ids.get(n).copied()?;
+        Some(type_args_id(&t).unwrap_or(by_name))
+    }
+}
+
+/// The number of a class type with type arguments. It comes from the type alone, so that it is the same in every
+/// part of a program and in each input of the REPL; those of the names are small numbers.
+fn type_args_id(t: &Ty) -> Option<i64> {
+    use std::hash::{Hash, Hasher};
+    let Ty::Adt(_, args) = t else { return None };
+    if args.is_empty() {
+        return None;
+    }
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    t.hash(&mut h);
+    Some((h.finish() >> 2 | 1 << 62) as i64)
 }
 
 trait KindName {

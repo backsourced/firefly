@@ -2,8 +2,8 @@
 // and every genuine out-of-range access must still be reported.
 
 bool fails(fn() -> void f) {
-    bool bad = __catch(f)
-    if bad { print("  error:", __panic_message()) }
+    bool bad = false
+    unsafe { bad = __catch(f); if bad { print("  error:", __panic_message()) } }
     return bad
 }
 
