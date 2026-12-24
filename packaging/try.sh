@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Tries an installed Firefly (~/.firefly) the way a new user would. RUN_ONLY=true: without `firefly
-# build`, where there is no C compiler for it. EXPECT=<version>: the version it must be.
+# Tries an installed Firefly (~/.firefly) the way a new user would. RUN_ONLY=true: on a computer
+# without a C compiler (elsewhere this is tried with CC=none). EXPECT=<version>: the version it must be.
 set -euo pipefail
 F=$HOME/.firefly/bin/firefly
 rm -rf try-out; mkdir try-out; cd try-out
@@ -16,7 +16,11 @@ printf 'int[] a = [1]\nprint(a[3])\n' > bad.ffx
 (cd app && "$F" test) | has "0 failed" "firefly new --app, firefly test"
 (cd app && FIREFLY_UI_SCRIPT="dump" "$F" run) | has "div " "the app starts"
 "$F" upgrade --check 2>&1 | has "irefly" "firefly upgrade --check"
+[ "${RUN_ONLY:-}" = true ] || export CC=none
+"$F" build hello.ffx -o plain >/dev/null && ./plain | has "Hello from Rex!" "firefly build without a C compiler"
+(cd app && "$F" build -o plain >/dev/null && FIREFLY_UI_SCRIPT="dump" ./plain | has "div " "and an app")
 if [ "${RUN_ONLY:-}" != true ]; then
+  unset CC
   "$F" build hello.ffx -o hello >/dev/null && ./hello | has "Hello from Rex!" "firefly build"
   (cd app && "$F" build >/dev/null) && echo "ok   firefly build in a project"
 fi

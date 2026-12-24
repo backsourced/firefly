@@ -64,8 +64,5 @@
     New-Item -Force -Path "HKCU:\Software\Classes\.ffb" -Value "Firefly.App" | Out-Null
     New-Item -Force -Path "HKCU:\Software\Classes\Firefly.App\shell\open\command" -Value $cmd | Out-Null
     Write-Host "Installed $version in $exe"
-    Write-Host "'firefly run' works now. 'firefly build' also needs clang and the Visual Studio C++ build tools:"
-    Write-Host "    winget install LLVM.LLVM"
-    Write-Host "    winget install Microsoft.VisualStudio.2022.BuildTools --override `"--passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended`""
     Write-Host "Try:  firefly new --app hello; cd hello; firefly run"
 }

@@ -38,7 +38,5 @@ else
 fi
 found="$(command -v firefly || true)"
 [ -z "$found" ] || [ "$found" -ef "$home/bin/firefly" ] || echo "Note: your shell runs $found first, not this one."
-command -v cc >/dev/null || command -v gcc >/dev/null || command -v clang >/dev/null || \
-  echo "Note: 'firefly build' needs a C compiler (gcc or clang). 'firefly run' does not."
 echo
 echo "Try it:   firefly run \"$here/examples/shapes.ffx\""

@@ -52,6 +52,4 @@ if [ -n "${FIREFLY_NO_PATH:-}" ] || ! "$HOME_DIR/bin/firefly" setup 2>/dev/null;
     say "Add it to your PATH, e.g. in ~/.bashrc or ~/.zshrc:"
     say "    export PATH=\"$HOME_DIR/bin:\$PATH\""
 fi
-command -v cc >/dev/null || command -v gcc >/dev/null || command -v clang >/dev/null || \
-    say "note: install a C compiler (gcc or clang) for 'firefly build'; 'firefly run' works without one"
 say "Try:  firefly new --app hello && cd hello && firefly run"

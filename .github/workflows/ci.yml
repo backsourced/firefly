@@ -42,9 +42,12 @@ jobs:
           cargo test --release
           (cd rt && cargo test --release)
       - name: updating itself
-        run: bash tests/upgrade.sh
-      - name: C backend, tools, packages, damaged input
         run: |
+          bash tests/upgrade.sh
+          bash tests/setup.sh
+      - name: C backend, builds without a C compiler, tools, packages, damaged input
+        run: |
+          bash tests/no_cc.sh
           bash tests/c_backend.sh
           bash tests/tools.sh
           bash tests/packages.sh
