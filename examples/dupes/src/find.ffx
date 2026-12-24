@@ -20,7 +20,7 @@ class Finder {
         Set<string> seen = Set<string>()
         for folder in folders {
             if !dir_exists(folder) { throw ValueError("there is no folder '{folder}'") }
-            collect(absolute_path(folder), by_size, seen)
+            collect(folder, by_size, seen)
         }
         List<Group> groups = []
         for size, paths in by_size { if paths.len() > 1 { groups.push(Group(size, paths)) } }
@@ -33,16 +33,20 @@ class Finder {
 
     // links are not followed: they take no space, and may lead in circles
     private void collect(string folder, Map<int, List<string>> by_size, Set<string> seen) {
-        List<string> names = try list_dir(folder) ?? []
+        // the full path is the same however the folder was named, so none is looked at twice
+        string? full = try absolute_path(folder)
+        List<string>? names = try list_dir(folder)
+        if full == null || names == null { skipped.push(folder); return }
+        if seen.has(full) { return }
+        seen.add(full)
         for name in names {
             if !hidden && name.starts_with(".") { continue }
-            string path = join_path(folder, name)
+            string path = join_path(full, name)
             FileInfo? info = try file_info(path)
             if info == null { skipped.push(path); continue }
             if info.is_link { continue }
             if info.is_dir { collect(path, by_size, seen); continue }
-            if !info.is_file || info.size < min_size || seen.has(path) { continue }
-            seen.add(path)
+            if !info.is_file || info.size < min_size { continue }
             files += 1
             if by_size.has(info.size) { by_size[info.size].push(path) } else { by_size[info.size] = [path] }
         }

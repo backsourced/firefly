@@ -1,5 +1,8 @@
 import find.*
 
+// "/" and "\\" sort differently, and Windows has both
+List<string> sorted(List<string> paths) { paths.sort(); return paths }
+
 test "copies are found in all folders, the most wasteful first" {
     string dir = create_temp_dir()
     defer delete_dir(dir, contents: true)
@@ -15,12 +18,13 @@ test "copies are found in all folders, the most wasteful first" {
     write_file(join_path(dir, "a", "empty1"), "")
     write_file(join_path(dir, "a", "empty2"), "")
 
-    string root = absolute_path(dir)
+    string top = absolute_path(join_path(dir, "a"))
+    string deep = absolute_path(join_path(dir, "a", "deep"))
     Finder f = Finder()
     List<Group> found = f.find([join_path(dir, "a"), join_path(dir, "a", "deep")])        // a folder given twice counts once
     assert_eq(found.len(), 2)
-    assert_eq(found[0], Group(3000000, [join_path(root, "a", "deep", "long2"), join_path(root, "a", "long1")]))
-    assert_eq(found[1].files, [join_path(root, "a", "deep", "two.txt"), join_path(root, "a", "one.txt")])
+    assert_eq(found[0], Group(3000000, sorted([join_path(deep, "long2"), join_path(top, "long1")])))
+    assert_eq(found[1].files, sorted([join_path(deep, "two.txt"), join_path(top, "one.txt")]))
     assert_eq((f.files, found[0].wasted(), f.skipped.len()), (6, 3000000, 0))
 
     Finder all = Finder()
