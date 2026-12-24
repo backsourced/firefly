@@ -735,14 +735,7 @@ pub fn exe_path(out: PathBuf) -> PathBuf {
     }
 }
 
-/// Is a `link "..."` entry a file path (static/shared library) rather than a library name?
-pub fn link_is_path(l: &str) -> bool {
-    l.contains('/') || l.contains('\\') || [".a", ".so", ".dylib", ".dll", ".lib", ".o"].iter().any(|e| l.ends_with(e)) || l.contains(".so.")
-}
-
-fn is_shared_lib(l: &str) -> bool {
-    l.ends_with(".so") || l.contains(".so.") || l.ends_with(".dylib") || l.ends_with(".dll")
-}
+pub use firefly_rt::dl::{is_shared_lib, link_is_path, load_links as jit_load_links};
 
 /// Linker arguments for the program's `link` entries: `-lname` for names, the file itself for
 /// `.a`/`.o` paths, and the file plus an rpath for shared-library paths.
@@ -766,129 +759,10 @@ pub fn link_args(links: &[String]) -> Vec<String> {
     v
 }
 
-/// Make the libraries named by `link` available to the JIT (`firefly run`): shared libraries are
-/// loaded with dlopen (RTLD_GLOBAL, so their symbols resolve). Returns Err(reason) when one
-/// cannot be loaded here (a static library, or a library that is not found): the caller then
-/// runs the program through the C backend, whose linker handles it.
-pub fn jit_load_links(links: &[String]) -> Result<(), String> {
-    for l in links {
-        if link_is_path(l) {
-            if !is_shared_lib(l) {
-                return Err(format!("'{l}' is a static library or object file"));
-            }
-            dl::open(l)?;
-            continue;
-        }
-        // system libraries already linked into firefly itself
-        if ["c", "m", "pthread", "dl", "rt", "util", "gcc_s"].contains(&l.as_str()) {
-            continue;
-        }
-        let names: Vec<String> = if cfg!(target_os = "macos") {
-            vec![format!("lib{l}.dylib")]
-        } else if cfg!(windows) {
-            vec![format!("{l}.dll"), format!("lib{l}.dll")]
-        } else {
-            let mut v = vec![format!("lib{l}.so")];
-            // runtime-only installs ship just the versioned name (libfoo.so.N)
-            for d in ["/lib", "/usr/lib", "/usr/local/lib", "/lib64", "/usr/lib64", "/usr/lib/x86_64-linux-gnu", "/lib/x86_64-linux-gnu", "/usr/lib/aarch64-linux-gnu"] {
-                if let Ok(rd) = std::fs::read_dir(d) {
-                    for e in rd.flatten() {
-                        let n = e.file_name().to_string_lossy().into_owned();
-                        if n.starts_with(&format!("lib{l}.so.")) {
-                            v.push(format!("{d}/{n}"));
-                        }
-                    }
-                }
-            }
-            v
-        };
-        let mut last = String::new();
-        if !names.iter().any(|n| match dl::open(n) {
-            Ok(()) => true,
-            Err(e) => {
-                last = e;
-                false
-            }
-        }) {
-            return Err(last);
-        }
-    }
-    Ok(())
-}
-
-/// Shared libraries for the JIT: load one, and find a C function in the loaded ones.
-#[cfg(unix)]
-mod dl {
-    use std::ffi::{c_char, c_int, c_void, CStr, CString};
-    extern "C" {
-        fn dlopen(name: *const c_char, flags: c_int) -> *mut c_void;
-        fn dlerror() -> *const c_char;
-        fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
-    }
-    pub fn open(name: &str) -> Result<(), String> {
-        let c = CString::new(name).map_err(|e| e.to_string())?;
-        // RTLD_NOW | RTLD_GLOBAL
-        let flags = if cfg!(target_os = "macos") { 0x2 | 0x8 } else { 0x2 | 0x100 };
-        if unsafe { dlopen(c.as_ptr(), flags) }.is_null() {
-            let e = unsafe { dlerror() };
-            return Err(if e.is_null() { format!("cannot load {name}") } else { unsafe { CStr::from_ptr(e) }.to_string_lossy().into_owned() });
-        }
-        Ok(())
-    }
-    pub fn find(name: &str) -> Option<*const u8> {
-        let c = CString::new(name).ok()?;
-        // RTLD_DEFAULT: the program and everything loaded with RTLD_GLOBAL
-        let all = if cfg!(target_os = "macos") { -2isize as *mut c_void } else { std::ptr::null_mut() };
-        let p = unsafe { dlsym(all, c.as_ptr()) };
-        (!p.is_null()).then_some(p as *const u8)
-    }
-}
-
-#[cfg(windows)]
-mod dl {
-    use std::ffi::{c_char, c_void, CString};
-    use std::sync::Mutex;
-    extern "system" {
-        fn LoadLibraryA(name: *const c_char) -> *mut c_void;
-        fn GetModuleHandleA(name: *const c_char) -> *mut c_void;
-        fn GetProcAddress(module: *mut c_void, name: *const c_char) -> *const c_void;
-    }
-    /// The libraries opened so far: Windows has no search through all loaded ones.
-    static OPENED: Mutex<Vec<usize>> = Mutex::new(Vec::new());
-
-    pub fn open(name: &str) -> Result<(), String> {
-        let c = CString::new(name).map_err(|e| e.to_string())?;
-        let h = unsafe { LoadLibraryA(c.as_ptr()) };
-        if h.is_null() {
-            return Err(format!("cannot load {name}"));
-        }
-        OPENED.lock().unwrap().push(h as usize);
-        Ok(())
-    }
-    pub fn find(name: &str) -> Option<*const u8> {
-        let c = CString::new(name).ok()?;
-        let mut all = vec![unsafe { GetModuleHandleA(std::ptr::null()) }];
-        all.extend(OPENED.lock().unwrap().iter().map(|&h| h as *mut c_void));
-        // the C library (part of Windows 10 and newer), then the system
-        all.extend([c"ucrtbase.dll", c"msvcrt.dll", c"kernel32.dll"].map(|n| unsafe { LoadLibraryA(n.as_ptr()) }));
-        all.into_iter().filter(|h| !h.is_null()).map(|h| unsafe { GetProcAddress(h, c.as_ptr()) }).find(|p| !p.is_null()).map(|p| p as *const u8)
-    }
-}
-
-#[cfg(not(any(unix, windows)))]
-mod dl {
-    pub fn open(name: &str) -> Result<(), String> {
-        Err(format!("cannot load {name} on this platform"))
-    }
-    pub fn find(_name: &str) -> Option<*const u8> {
-        None
-    }
-}
-
 /// The address of a C function a program run by the JIT needs. A missing one ends the process: the
 /// JIT has no way to report it.
 pub fn find_c_function(name: &str) -> Option<*const u8> {
-    let p = dl::find(name);
+    let p = firefly_rt::dl::find(name);
     if p.is_none() {
         eprintln!("error: the C function '{name}' is not in the C library or in a library named with `link \"...\"`");
         std::process::exit(1);
@@ -953,7 +827,15 @@ pub const NO_CC: &str = if cfg!(target_env = "msvc") {
 pub fn find_cc() -> Option<String> {
     let mut cands: Vec<String> = Vec::new();
     if let Ok(c) = std::env::var("CC") {
+        if c == "none" {
+            return None;
+        }
         cands.push(c);
+    }
+    // `cc` is always there on a Mac, but without the command line tools it only opens a window that offers them
+    if cfg!(target_os = "macos") && !Command::new("xcode-select").arg("-p").output().is_ok_and(|o| o.status.success()) {
+        cands.retain(|c| c.contains('/'));
+        return cands.into_iter().next();
     }
     if cfg!(target_env = "msvc") {
         // gcc on Windows uses other system libraries than the runtime: only clang links with it
@@ -1003,10 +885,44 @@ pub fn build_program(prog: &hir::Program, out: &Path, backend: Backend, native: 
     if let Some(d) = out.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(d).map_err(|e| format!("cannot create the folder '{}': {e}", d.display()))?;
     }
+    // Windows: clang alone does not build a program, it also wants the libraries of Visual Studio
+    let lone = |r: Result<(), String>| match r {
+        Err(e) if cfg!(windows) && !needs_cc(prog) => {
+            eprintln!("note: {e}\nnote: building without the C compiler");
+            build_attached(prog, out, native)
+        }
+        r => r,
+    };
     match backend {
-        Backend::C => crate::cgen::build_c(prog, out, native, None),
-        Backend::Cranelift => build_cranelift(prog, out, native),
+        _ if find_cc().is_none() && !needs_cc(prog) => build_attached(prog, out, native),
+        Backend::C => lone(crate::cgen::build_c(prog, out, native, None)),
+        Backend::Cranelift => lone(build_cranelift(prog, out, native)),
     }
+}
+
+/// Is there something in this build that only a C compiler can do?
+fn needs_cc(prog: &hir::Program) -> bool {
+    crate::debuginfo::debug_on() || codegen::no_asm(prog).is_err() || prog.links.iter().any(|l| link_is_path(l) && !is_shared_lib(l))
+}
+
+/// An executable without a C compiler: the ready-made one with the program behind it (see image.rs).
+fn build_attached(prog: &hir::Program, out: &Path, native: bool) -> Result<(), String> {
+    static BASE: &[u8] = include_bytes!(env!("FIREFLY_BASE"));
+    let image = codegen::compile_image(prog, native)?;
+    let mut exe = Vec::new();
+    std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(BASE), &mut exe).map_err(|e| format!("cannot unpack the base program: {e}"))?;
+    exe.extend_from_slice(&image);
+    // (a program that runs now can be replaced, but not written to)
+    let fresh = out.with_extension(format!("new{}", std::process::id()));
+    let made = std::fs::write(&fresh, exe).and_then(|()| {
+        #[cfg(unix)]
+        std::fs::set_permissions(&fresh, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+        std::fs::rename(&fresh, out)
+    });
+    made.map_err(|e| {
+        let _ = std::fs::remove_file(&fresh);
+        format!("cannot write {}: {e}", out.display())
+    })
 }
 
 /// `firefly run` for programs the JIT cannot compile (inline assembly): build with the C
