@@ -33,7 +33,7 @@ Open a new terminal to use the command `firefly`, or type this in the one you ha
 
 ```out route="Windows"
 Added C:\Users\you\.firefly\bin to your PATH: open a new terminal to use it.
-Installed firefly 1.2.0 in C:\Users\you\.firefly\bin\firefly.exe
+Installed firefly 1.3.0 in C:\Users\you\.firefly\bin\firefly.exe
 ```
 
 <p data-route="Linux,Mac,Windows">This downloads 34 to 44 MB and checks it before installing it. It needs no administrator rights, and there is nothing else to install.</p>
@@ -78,7 +78,7 @@ cd firefly
 ```
 
 ```out route="Build it yourself"
-Installed firefly 1.2.0 in /home/you/.firefly/bin/firefly
+Installed firefly 1.3.0 in /home/you/.firefly/bin/firefly
 Added Firefly to your PATH in /home/you/.bashrc.
 Open a new terminal to use the command `firefly`, or type this in the one you have:
     export PATH="/home/you/.firefly/bin:$PATH"
@@ -93,7 +93,7 @@ firefly --version
 ```
 
 ```out
-firefly 1.2.0
+firefly 1.3.0
 ```
 
 ## Step: Run your first program
@@ -174,7 +174,7 @@ cd firefly-linux-x64
 ./install.sh
 ```
 
-**The downloads are not signed.** macOS blocks an unsigned program that came through a browser. Windows may show "Windows protected your PC": choose *More info*, then *Run anyway*. The command in step 1 avoids both.
+**The downloads have no signature of Apple or Microsoft.** macOS blocks such a program when it came through a browser. Windows may show "Windows protected your PC": choose *More info*, then *Run anyway*. The command in step 1 avoids both. They do have the signature of Firefly's maintainer, and you can [check it by hand](#security).
 
 ## When something goes wrong
 
@@ -187,6 +187,7 @@ cd firefly-linux-x64
 | `cargo not found` | Run `. "$HOME/.cargo/env"`, or open a new terminal. |
 | `signal: 9, SIGKILL` while building | The computer ran out of memory. Close other programs, or build with fewer jobs: `CARGO_BUILD_JOBS=2 ./install.sh`. |
 | `cannot check for a new version` | `firefly upgrade` could not reach GitHub. Check your connection and try again. |
+| `the release at ... can't be trusted`, or `is not signed` | Nothing was changed, and your Firefly still works. Try again in an hour. If it stays, please [report it](https://github.com/backsourced/firefly/blob/main/SECURITY.md): somebody may have changed the download. |
 | the version is still the old one | `which -a firefly` (on Windows `where.exe firefly`) shows every copy. Remove the one that is not in `.firefly`. |
 
 `firefly info` shows what Firefly found on your computer.
@@ -197,7 +198,7 @@ cd firefly-linux-x64
 firefly upgrade
 ```
 
-This installs the newest Firefly. It checks the download, and that the new program starts, before it replaces the old one. `firefly upgrade --check` only tells you if there is a newer version. Your projects are not touched.
+This installs the newest Firefly. It checks that Firefly's maintainer has signed the download, and that the new program starts, before it replaces the old one. `firefly upgrade --check` only tells you if there is a newer version. Your projects are not touched.
 
 **On 0.7.1 or older, or a Firefly you built on Windows or Mac before 0.9?** Do step 1 once more to get the newest version. From then on, `firefly upgrade` is enough.
 

@@ -175,6 +175,11 @@ def sections(t,drop):
 OLDER={}
 def guide(id,title,lede,f,drop=(),start=None,end=None):
     t=S(f)
+    if id=='security':
+        # the keys themselves, where the repository names the file that holds them
+        keys=[l for l in S('src/release-keys.txt').split('\n') if l.startswith('RW')]
+        assert keys,'src/release-keys.txt has no keys yet'
+        t=re.sub(r'KEY is one of the two public keys in .*?\.\n(?=\n)',lambda m:'KEY is one of these two public keys. Compare it with the one in [the repository](https://github.com/backsourced/firefly/blob/main/src/release-keys.txt).\n\n```\n'+'\n'.join(keys)+'\n```\n',t,flags=re.S)
     if start: i=t.index(start); t=t[i+len(start):]; t=t[t.index('\n'):]; 
     if end: t=t[:t.index(end)]
     t=re.sub(r'\A# .*\n','',t)

@@ -53,10 +53,11 @@ A `.ffb` file contains your source code.
 | `firefly add <name>[@version]` | uses a [package](#packages); also `add <name> <folder>` and `add <name> git:<url>#<tag>` |
 | `firefly remove <name>` | stops using it |
 | `firefly install [--locked]` | fetches what `firefly.toml` lists; `--locked` never changes `firefly.lock` |
-| `firefly update [name]` | moves packages to newer versions that you accept |
+| `firefly update [name]` | moves packages to newer versions that you accept; `firefly update <name> --accept-key` also accepts that the author has another key |
 | `firefly outdated`, `firefly tree` | newer versions; what needs what |
 | `firefly search <word>` | searches the public package list |
-| `firefly publish [--dry-run]` | announces a version of your package |
+| `firefly publish [--dry-run]` | signs a version of your package and announces it; `--yank <version> "<reason>"` takes one back |
+| `firefly key [new]` | shows the key that you sign packages with; `new` replaces it. See [Packages](#packages) |
 | `firefly audit` | known security holes in what the project uses |
 | `firefly sbom [-o file]` | a bill of materials, in the CycloneDX format |
 
@@ -67,7 +68,7 @@ A `.ffb` file contains your source code.
 | `firefly fmt [--check] [paths]` | tidies the layout of files, folders or the whole project |
 | `firefly lint [--deny] [paths]` | warns about likely bugs. See [Lint rules](#lint). |
 | `firefly explain [code]` | explains an error. See [Error codes](#error-codes). |
-| `firefly upgrade [--check]` | installs the newest Firefly; `--check` only says if there is one |
+| `firefly upgrade [--check]` | installs the newest Firefly that its maintainer has signed; `--check` only says if there is one |
 | `firefly upgrade [--check] <paths>` | rewrites older code in these files or folders to the current syntax; `--check` only lists what would change |
 | `firefly setup [--vscode]` | makes the command `firefly` work in every new terminal, which the installer does already; `--vscode` installs the extension for VS Code |
 | `firefly uninstall [--yes]` | removes Firefly and what it keeps in its cache; your projects stay |
@@ -127,13 +128,15 @@ Silence one line with a comment `// lint: allow L002`, or the whole file with `/
 | `FIREFLY_GFX_FRAMES`, `FIREFLY_GFX_SCALE` | number of frames and screen scale for snapshots |
 | `FIREFLY_AUDIO_OUT` | records a game's sound to a WAV file |
 | `FIREFLY_UPGRADE_URL` | another address for `firefly upgrade` to fetch new versions from |
+| `FIREFLY_UPGRADE_KEY` | the public key of that address, if it signs with its own |
+| `FIREFLY_PUBLISH_KEY` | another file for the key that `firefly publish` signs with |
 | `FIREFLY_CA_FILE` | certificates to trust for HTTPS |
 | `HTTPS_PROXY`, `http_proxy`, `ALL_PROXY`, `NO_PROXY` | the proxy that the HTTP client uses |
 
 === platforms | Reference | Platforms and limits | What has been tested, and what Firefly cannot do yet.
 A system counts as supported only after every test has run on a real machine of that kind.
 
-| System | Status in 1.2 |
+| System | Status in 1.3 |
 |---|---|
 | Linux, x86-64 and ARM64 | supported, with glibc 2.28 (2018) or newer |
 | Windows 10 and 11, x86-64 | supported; tested on Windows Server 2025, which shares its core with Windows 11 |
