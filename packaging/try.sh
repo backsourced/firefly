@@ -15,7 +15,8 @@ printf 'int[] a = [1]\nprint(a[3])\n' > bad.ffx
 "$F" new --app app >/dev/null
 (cd app && "$F" test) | has "0 failed" "firefly new --app, firefly test"
 (cd app && FIREFLY_UI_SCRIPT="dump" "$F" run) | has "div " "the app starts"
-"$F" upgrade --check 2>&1 | has "irefly" "firefly upgrade --check"
+# (what the releases page holds is not this program's fault: installed.yml looks at that)
+{ "$F" upgrade --check 2>&1 || true; } | has "irefly" "firefly upgrade --check"
 [ "${RUN_ONLY:-}" = true ] || export CC=none
 "$F" build hello.ffx -o plain >/dev/null && ./plain | has "Hello from Rex!" "firefly build without a C compiler"
 (cd app && "$F" build -o plain >/dev/null && FIREFLY_UI_SCRIPT="dump" ./plain | has "div " "and an app")

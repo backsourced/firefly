@@ -1,0 +1,41 @@
+# What a new user does: once a release is signed and published, install it on every system with the
+# one-line installers and use it, and ask `firefly upgrade` whether it accepts the signature.
+name: installed
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  installed:
+    name: install the release on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-26, macos-15-intel, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      FIREFLY_VERSION: ${{ github.event.release.tag_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name }}
+          sparse-checkout: packaging
+      - name: install (Linux, macOS)
+        if: runner.os != 'Windows'
+        run: sh < packaging/install.sh
+      - name: install (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: Get-Content -Raw packaging/install.ps1 | Invoke-Expression
+      - name: use it
+        shell: bash
+        run: EXPECT=${FIREFLY_VERSION#v} bash packaging/try.sh
+      - name: the signature
+        if: ${{ !github.event.release.prerelease }}
+        shell: bash
+        run: ~/.firefly/bin/firefly upgrade --check | tee /dev/stderr | grep -F "is the newest version"

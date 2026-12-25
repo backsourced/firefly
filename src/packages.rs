@@ -5,12 +5,18 @@
 //! the package is and what its files hash to, and `advisories/ID.json` for known security holes.
 //! Packages are fetched from their own repositories and checked against that hash.
 //!
+//! Each entry is signed by the author of the package, with a key that only they have. The first
+//! install of a package writes its key into `firefly.lock`; from then on only versions by that key
+//! are accepted, or by one that it named as its successor. So neither the list nor the repository
+//! can bring something new into a project that already uses the package.
+//!
 //! What a project uses ends up in its `.firefly/deps/NAME`, one version of each package.
 
 use crate::bundle::{hex, sha256};
 use crate::minijson::{self as json, J};
 use crate::project::{self, Manifest};
 use crate::semver::{Req, Version};
+use crate::signing::{self, Mine};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -185,9 +191,19 @@ fn list_url() -> String {
     if let Some(r) = std::env::var("FIREFLY_REGISTRY").ok().filter(|r| !r.is_empty()) {
         return r;
     }
-    let text = home().and_then(|h| std::fs::read_to_string(h.join("config")).ok()).unwrap_or_default();
-    let own = text.lines().find_map(|l| l.trim().strip_prefix("registry").and_then(|r| r.trim().strip_prefix('=')).map(|r| r.trim().trim_matches('"').to_string()));
-    own.unwrap_or_else(|| LIST.to_string())
+    config("registry").unwrap_or_else(|| LIST.to_string())
+}
+
+/// A line `name = "value"` of `~/.firefly/config`.
+fn config(name: &str) -> Option<String> {
+    let text = std::fs::read_to_string(home()?.join("config")).ok()?;
+    text.lines().find_map(|l| l.trim().strip_prefix(name)?.trim().strip_prefix('=').map(|r| r.trim().trim_matches('"').to_string()))
+}
+
+/// Everything in the public list is signed. A list of one's own may do without, unless
+/// `signed = true` in `~/.firefly/config` asks for it.
+fn only_signed() -> bool {
+    list_url() == LIST || config("signed").is_some_and(|v| v == "true")
 }
 
 fn split_branch(url: &str) -> (&str, Option<&str>) {
@@ -212,6 +228,13 @@ pub struct Entry {
     pub deps: Vec<(String, String)>,
     /// taken back by its author, with the reason: not chosen any more, but still there
     pub yanked: Option<String>,
+    /// the author's signature for that
+    pub yank_signature: String,
+    /// `ed25519:...`, the author's public key; empty if the entry is not signed
+    pub key: String,
+    pub signature: String,
+    /// the author's keys from before, newest first, each with its signature for the one after it
+    pub earlier: Vec<(String, String)>,
 }
 
 impl Entry {
@@ -235,6 +258,13 @@ impl Entry {
             firefly: s("firefly"),
             deps,
             yanked: j.get("yanked").str().map(String::from),
+            yank_signature: s("yank_signature"),
+            key: s("key"),
+            signature: s("signature"),
+            earlier: match j.get("earlier_keys") {
+                J::Arr(a) => a.iter().map(|x| (x.get("key").str().unwrap_or("").to_string(), x.get("signature").str().unwrap_or("").to_string())).collect(),
+                _ => vec![],
+            },
         };
         valid_name(&e.name)?;
         check_url(&e.url)?;
@@ -261,10 +291,99 @@ impl Entry {
         field("directory", &self.dir);
         field("commit", &self.commit);
         field("checksum", &self.sum);
+        field("yanked", self.yanked.as_deref().unwrap_or(""));
+        field("yank_signature", &self.yank_signature);
+        field("key", &self.key);
+        field("signature", &self.signature);
+        if !self.earlier.is_empty() {
+            let old: Vec<String> = self.earlier.iter().map(|(k, s)| format!("    {{ \"key\": {}, \"signature\": {} }}", q(k), q(s))).collect();
+            t.push_str(&format!("  \"earlier_keys\": [\n{}\n  ],\n", old.join(",\n")));
+        }
         let deps: Vec<String> = self.deps.iter().map(|(n, r)| format!("    {}: {}", q(n), q(r))).collect();
         t.push_str(&if deps.is_empty() { "  \"dependencies\": {}\n}\n".to_string() } else { format!("  \"dependencies\": {{\n{}\n  }}\n}}\n", deps.join(",\n")) });
         t
     }
+}
+
+/// What a signature is made for: each part with its length in front, so that no two entries have the
+/// same text. It must never change; a new form would get another first part.
+fn signed_text(parts: &[&str]) -> String {
+    parts.iter().map(|p| format!("{}:{p}\n", p.len())).collect()
+}
+
+impl Entry {
+    /// An entry that says nothing but a name and a version.
+    fn bare(name: &str, version: Version) -> Entry {
+        let no = String::new;
+        Entry { name: name.into(), version, url: no(), commit: no(), dir: no(), sum: no(), description: no(), license: no(), firefly: no(), deps: vec![], yanked: None, yank_signature: no(), key: no(), signature: no(), earlier: vec![] }
+    }
+
+    /// Everything the entry says except that it was taken back, which comes later.
+    fn text(&self) -> String {
+        let (version, deps, old) = (self.version.to_string(), self.deps.iter().collect::<BTreeSet<_>>(), self.earlier.len().to_string());
+        let count = deps.len().to_string();
+        let mut p = vec!["firefly-package-1", &self.name, &version, &self.url, &self.dir, &self.commit, &self.sum, &self.description, &self.license, &self.firefly, &self.key, &old];
+        p.extend(self.earlier.iter().map(|e| e.0.as_str()));
+        p.push(&count);
+        p.extend(deps.iter().flat_map(|d| [d.0.as_str(), d.1.as_str()]));
+        signed_text(&p)
+    }
+
+    fn yank_text(&self) -> String {
+        signed_text(&["firefly-yank-1", &self.name, &self.version.to_string(), self.yanked.as_deref().unwrap_or("")])
+    }
+
+    fn sign(&mut self, me: &Mine) {
+        self.key = me.public();
+        self.earlier = me.earlier();
+        self.signature = me.sign(&self.text());
+    }
+
+    /// Is it signed? An error if it is signed wrongly.
+    fn check(&self) -> Res<bool> {
+        if self.key.is_empty() && self.signature.is_empty() && self.earlier.is_empty() {
+            return Ok(false);
+        }
+        if !signing::verify(&self.key, &self.text(), &self.signature) {
+            return Err(format!("the entry of {} {} in the package list was changed after its author signed it", self.name, self.version));
+        }
+        if !signing::good_chain(&self.key, &self.earlier) {
+            return Err(format!("the entry of {} {} in the package list names earlier keys that did not agree to the new one", self.name, self.version));
+        }
+        Ok(true)
+    }
+
+    /// Its key is `key`, or takes the place of it. Only for entries that passed `check`.
+    fn follows(&self, key: &str) -> bool {
+        self.key == key || self.earlier.iter().any(|e| e.0 == key)
+    }
+}
+
+/// May `e` come into a project whose lock file has `had`? `list`: the package's other versions.
+fn trust(e: &Entry, had: Option<&Locked>, list: &[Entry], only_signed: bool, accept: bool) -> Res<()> {
+    let (name, v) = (&e.name, &e.version);
+    let signed = e.check().map_err(|x| format!("{x}. Nothing was installed"))?;
+    if !signed && only_signed {
+        return Err(format!("{name} {v} is not signed by its author, so it could be from anyone. Nothing was installed"));
+    }
+    let Some(had) = had.filter(|h| h.version.is_some()) else { return Ok(()) };
+    let old = had.version.as_ref().unwrap();
+    if old == v && had.sum != e.sum {
+        return Err(format!("{name} {v} is not what it was when this project began to use it: firefly.lock has another checksum than the package list, and a published version never changes. Nothing was installed.\nIf you know why, take the line of '{name}' out of firefly.lock"));
+    }
+    if had.key.is_empty() || accept || e.follows(&had.key) {
+        return Ok(());
+    }
+    // a version from before the key was replaced
+    if v < old && signed && list.iter().any(|o| o.key == had.key && o.follows(&e.key) && o.check() == Ok(true)) {
+        return Ok(());
+    }
+    let what = if signed { format!("is signed with another key than {old}, which this project uses") } else { format!("is not signed, but {old}, which this project uses, is") };
+    Err(format!(
+        "{name} {v} {what}. Nothing was installed.\n  key in firefly.lock: {}\n  key of {v}: {}\nSomebody may have taken over the package. Its author can also have lost the old key: ask them, not the package list or the repository.\nIf the new key is right, `firefly update {name} --accept-key` uses it from now on",
+        had.key,
+        if signed { &e.key } else { "none" }
+    ))
 }
 
 fn valid_name(n: &str) -> Res<()> {
@@ -387,7 +506,8 @@ fn distance(a: &str, b: &str) -> usize {
 // ----------------------------------------------------------------- firefly.lock
 
 /// What was chosen for one dependency. In the file: `name = "VERSION URL COMMIT sha256:SUM DIR"`,
-/// with `git` as the version of a dependency on a repository.
+/// with `git` as the version of a dependency on a repository. The key of a signed one has a line of
+/// its own, `name.key = "ed25519:..."`, which Firefly before 1.3 passes over.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Locked {
     pub version: Option<Version>,
@@ -395,6 +515,8 @@ pub struct Locked {
     pub commit: String,
     pub sum: String,
     pub dir: String,
+    /// the key of its author, or empty
+    pub key: String,
 }
 
 impl Locked {
@@ -408,14 +530,14 @@ impl Locked {
         if sum.len() != 64 || !sum.bytes().all(|b| b.is_ascii_hexdigit()) || check_url(p[1]).is_err() {
             return None;
         }
-        Some(Locked { version, url: p[1].into(), commit: p[2].into(), sum: sum.into(), dir: p.get(4).unwrap_or(&"").to_string() })
+        Some(Locked { version, url: p[1].into(), commit: p[2].into(), sum: sum.into(), dir: p.get(4).unwrap_or(&"").to_string(), key: String::new() })
     }
     fn write(&self) -> String {
         let v = self.version.as_ref().map_or("git".to_string(), |v| v.to_string());
         format!("{v} {} {} sha256:{} {}", self.url, self.commit, self.sum, self.dir).trim_end().to_string()
     }
     fn of(e: &Entry) -> Locked {
-        Locked { version: Some(e.version.clone()), url: e.url.clone(), commit: e.commit.clone(), sum: e.sum.clone(), dir: e.dir.clone() }
+        Locked { version: Some(e.version.clone()), url: e.url.clone(), commit: e.commit.clone(), sum: e.sum.clone(), dir: e.dir.clone(), key: e.key.clone() }
     }
 }
 
@@ -423,7 +545,7 @@ type Lock = BTreeMap<String, Locked>;
 
 /// The lock file, and the commits of one written by Firefly before 1.0.
 fn read_lock(root: &Path) -> (Lock, HashMap<String, String>) {
-    let (mut m, mut old) = (Lock::new(), HashMap::new());
+    let (mut m, mut old, mut keys) = (Lock::new(), HashMap::new(), vec![]);
     let text = std::fs::read_to_string(root.join("firefly.lock")).unwrap_or_default();
     for l in text.lines() {
         let l = project::strip_comment(l).trim();
@@ -433,8 +555,15 @@ fn read_lock(root: &Path) -> (Lock, HashMap<String, String>) {
             if project::check_dep_name(&k).is_ok() {
                 m.insert(k, x);
             }
+        } else if let Some(name) = k.strip_suffix(".key") {
+            keys.push((name.to_string(), v.to_string()));
         } else if is_commit(v) && project::check_dep_name(&k).is_ok() {
             old.insert(k, v.to_string());
+        }
+    }
+    for (name, key) in keys {
+        if let Some(l) = m.get_mut(&name) {
+            l.key = key;
         }
     }
     (m, old)
@@ -444,6 +573,9 @@ fn write_lock(root: &Path, lock: &Lock) -> Res<()> {
     let mut t = String::from(LOCK_HEAD);
     for (k, v) in lock {
         t.push_str(&format!("{k} = \"{}\"\n", v.write()));
+        if !v.key.is_empty() {
+            t.push_str(&format!("{k}.key = \"{}\"\n", v.key));
+        }
     }
     let p = root.join("firefly.lock");
     if std::fs::read_to_string(&p).is_ok_and(|old| old == t) {
@@ -556,6 +688,8 @@ pub enum Update {
     Nothing,
     All,
     Only(String),
+    /// like `Only`, and its new key is all right
+    Accept(String),
 }
 
 impl Update {
@@ -563,7 +697,7 @@ impl Update {
         match self {
             Update::Nothing => false,
             Update::All => true,
-            Update::Only(n) => n == name,
+            Update::Only(n) | Update::Accept(n) => n == name,
         }
     }
 }
@@ -678,8 +812,8 @@ fn direct(root: &Path, m: &Manifest, lock: &Lock, old: &HashMap<String, String>,
                 let kept = lock.get(&name).filter(|l| l.version.is_none() && l.url == url && !update.covers(&name) && rev.is_none_or(|r| !is_commit(r) || r == l.commit));
                 let mut l = match (kept, old.get(&name)) {
                     (Some(l), _) => l.clone(),
-                    (None, Some(c)) if !update.covers(&name) => Locked { version: None, url: url.into(), commit: c.clone(), sum: String::new(), dir: String::new() },
-                    _ => Locked { version: None, url: url.into(), commit: find_commit(url, rev).map_err(|e| format!("dependency '{name}': {e}"))?, sum: String::new(), dir: String::new() },
+                    (None, Some(c)) if !update.covers(&name) => Locked { version: None, url: url.into(), commit: c.clone(), sum: String::new(), dir: String::new(), key: String::new() },
+                    _ => Locked { version: None, url: url.into(), commit: find_commit(url, rev).map_err(|e| format!("dependency '{name}': {e}"))?, sum: String::new(), dir: String::new(), key: String::new() },
                 };
                 let m = bring(root, &name, &mut l)?;
                 d.fixed.insert(name.clone(), spec.clone());
@@ -754,16 +888,18 @@ pub fn install(root: &Path, m: &Manifest, update: &Update, locked: bool) -> Res<
             // packages from the list may need one that this project has from elsewhere
             for (name, _) in &d.fixed {
                 let v = project_version(root, m, name);
-                let e = Entry { name: name.clone(), version: v, url: String::new(), commit: String::new(), dir: String::new(), sum: String::new(), description: String::new(), license: String::new(), firefly: String::new(), deps: vec![], yanked: None };
+                let e = Entry::bare(name, v);
                 s.seen.insert(name.clone(), vec![e]);
             }
             let got = s.solve(&d.needs, 0, &BTreeMap::new())?;
             let chosen = got.ok_or_else(|| s.trouble.take().unwrap_or_default())?;
             let mut out = Lock::new();
+            let chosen: Vec<_> = chosen.into_iter().filter(|c| !d.fixed.contains_key(&c.0)).collect();
+            let only_signed = only_signed();
+            for (name, e) in &chosen {
+                trust(e, lock.get(name), &s.versions(name)?, only_signed, *update == Update::Accept(name.clone()))?;
+            }
             for (name, e) in chosen {
-                if d.fixed.contains_key(&name) {
-                    continue;
-                }
                 let mut l = Locked::of(&e);
                 bring(root, &name, &mut l)?;
                 out.insert(name, l);
@@ -947,14 +1083,19 @@ pub fn install_command(args: &[String], update: bool) -> Res<()> {
     let (root, m) = here()?;
     let locked = args.iter().any(|a| a == "--locked");
     let names: Vec<&String> = args.iter().filter(|a| !a.starts_with('-')).collect();
+    let accept = args.iter().any(|a| a == "--accept-key");
+    if accept && !(update && names.len() == 1) {
+        return Err("a new key is accepted for one package at a time: firefly update NAME --accept-key".into());
+    }
     let what = match (update, names.first()) {
         (false, None) => Update::Nothing,
         (false, Some(n)) => return Err(format!("`firefly install` installs what firefly.toml says; to add a package, write `firefly add {n}`")),
         (true, None) => Update::All,
+        (true, Some(n)) if accept => Update::Accept(n.to_string()),
         (true, Some(n)) => Update::Only(n.to_string()),
     };
     let (before, _) = read_lock(&root);
-    if let Update::Only(n) = &what {
+    if let Update::Only(n) | Update::Accept(n) = &what {
         if !before.contains_key(n) && !m.deps.iter().chain(&m.dev_deps).any(|d| d.0 == *n) {
             return Err(format!("this project does not use '{n}'"));
         }
@@ -964,7 +1105,7 @@ pub fn install_command(args: &[String], update: bool) -> Res<()> {
     for (n, l) in &after {
         match before.get(n) {
             Some(b) if b == l => {}
-            Some(b) => println!("  {n} {} (was {})", show(l), show(b)),
+            Some(b) => println!("  {n} {} (was {}){}", show(l), show(b), if b.key.is_empty() || b.key == l.key { "" } else { ", with a new key of its author" }),
             None => println!("  {n} {}", show(l)),
         }
     }
@@ -1184,14 +1325,49 @@ pub fn sbom(args: &[String]) -> Res<()> {
 
 pub const PUBLISH_HELP: &str = "\
 firefly publish [--dry-run] [--push] [--no-test]
-  Checks this package and announces its version in the package list. The files stay in your own git
-  repository; the list only says where they are. Prints a link that opens the finished entry on
-  GitHub, to be proposed there with one click.
+firefly publish --yank VERSION REASON [--push]
+  Checks this package, signs its version with your key and announces it in the package list. The
+  files stay in your own git repository; the list only says where they are. Prints a link that opens
+  the finished entry on GitHub, to be proposed there with one click.
+  The first time it makes your key (`firefly key` shows it). Keep a copy of that file in a safe place.
 
   --dry-run   only check
   --push      write to the list directly (for a list of your own, or its maintainers)
   --no-test   do not run the tests first
+  --yank      take a version back: it stays there for those who use it, but is not chosen any more
+  --lost-key  publish with another key than before, because you lost the old one; everybody who uses
+              the package is asked whether that is right
 ";
+
+pub const KEY_HELP: &str = "\
+firefly key          show the public key that you publish packages with, and where its file is
+firefly key new      replace it, for example because somebody else may have seen the file. The old key
+                     signs the new one, so projects that use your packages accept it by themselves
+";
+
+/// `firefly key [new]`
+pub fn key(args: &[String]) -> Res<()> {
+    let have = Mine::load()?;
+    let me = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        [] => have.ok_or("you have no key yet; the first `firefly publish` makes one (`firefly key new` does, too)")?,
+        ["new"] => Mine::renew(have)?,
+        ["--help" | "-h"] => {
+            print!("{KEY_HELP}");
+            return Ok(());
+        }
+        _ => return Err(format!("usage:\n{KEY_HELP}")),
+    };
+    println!("{}\nThe secret half is in {}. Keep a copy of that file in a safe place, and give it to nobody.", me.public(), me.at.display());
+    Ok(())
+}
+
+/// Before `e` joins the list: is it by the author of the versions that are there?
+fn same_author(e: &Entry, others: &[Entry]) -> Res<()> {
+    match others.iter().find(|o| !o.key.is_empty() && o.version != e.version && !(e.follows(&o.key) || e.yanked.is_some() && o.follows(&e.key))) {
+        Some(o) => Err(format!("{} {} was signed with another key ({})", o.name, o.version, o.key)),
+        None => Ok(()),
+    }
+}
 
 /// Something that can be imported under the package's name.
 fn has_entry(files: &Files, name: &str) -> bool {
@@ -1251,16 +1427,24 @@ fn percent(s: &str) -> String {
 }
 
 pub fn publish(args: &[String]) -> Res<()> {
-    let mut on = [false; 3];
+    if let Some(i) = args.iter().position(|a| a == "--yank") {
+        let mut rest = args.to_vec();
+        rest.remove(i);
+        let push = rest.iter().position(|a| a == "--push").map(|i| rest.remove(i)).is_some();
+        let [version, reason] = &rest[..] else { return Err(format!("usage: firefly publish --yank VERSION \"REASON\"\n{PUBLISH_HELP}")) };
+        return yank(version, reason, push);
+    }
+    let mut on = [false; 4];
     for a in args {
         match a.as_str() {
             "--dry-run" => on[0] = true,
             "--push" => on[1] = true,
             "--no-test" => on[2] = true,
+            "--lost-key" => on[3] = true,
             _ => return Err(format!("unknown option {a}\n{PUBLISH_HELP}")),
         }
     }
-    let [dry, push, no_test] = on;
+    let [dry, push, no_test, lost] = on;
     let (root, m) = here()?;
     valid_name(&m.name)?;
     let version = Version::parse(&m.version).ok_or(format!("`version = \"{}\"` in firefly.toml should have three numbers, like 1.2.0", m.version))?;
@@ -1280,7 +1464,7 @@ pub fn publish(args: &[String]) -> Res<()> {
     };
     let url = public_url(&url);
     let files = tree(&root, &commit, &dir)?;
-    let e = Entry { name: m.name.clone(), version, url, commit, dir, sum: checksum(&files), description: m.description.clone(), license: m.license.clone(), firefly: m.firefly.clone(), deps: m.deps.clone(), yanked: None };
+    let mut e = Entry { url, commit, dir, sum: checksum(&files), description: m.description.clone(), license: m.license.clone(), firefly: m.firefly.clone(), deps: m.deps.clone(), ..Entry::bare(&m.name, version) };
     check_entry(&e, &files)?;
     let whole = list_url();
     let own_list = std::env::var_os("FIREFLY_REGISTRY").is_some();
@@ -1291,6 +1475,23 @@ pub fn publish(args: &[String]) -> Res<()> {
     let others = list.versions(&e.name)?;
     if others.iter().any(|o| o.version == e.version) {
         return Err(format!("{} {} is already published, and a published version never changes; raise `version` in firefly.toml", e.name, e.version));
+    }
+    // (a dry run makes no key)
+    let mut me = Mine::load()?;
+    let first = me.is_none() && !dry;
+    if first {
+        if let Some(o) = others.iter().find(|o| !o.key.is_empty()).filter(|_| !lost) {
+            return Err(format!("{} {} is signed with the key {}, and there is no key here. {}", o.name, o.version, o.key, no_key(&e.name)?));
+        }
+    }
+    if let Some(k) = &me {
+        e.sign(k);
+        if let Err(x) = same_author(&e, &others) {
+            if !lost {
+                return Err(format!("{x}, and yours is {}. {}", e.key, no_key(&e.name)?));
+            }
+            eprintln!("warning: {x}. Everybody who uses '{}' will be asked whether the new key is right, and the list's maintainers decide whether they take it", e.name);
+        }
     }
     if let Some(o) = others.first().filter(|o| o.url != e.url) {
         eprintln!("warning: '{}' was published from {} before. If that is not yours, choose another name", e.name, o.url);
@@ -1309,35 +1510,89 @@ pub fn publish(args: &[String]) -> Res<()> {
             return Err("the tests fail; nothing was published".into());
         }
     }
+    if first {
+        let k = Mine::renew(None)?;
+        eprintln!("made your key for publishing: {}\n  Keep a copy of it in a safe place. New versions of this package are only accepted with it.", k.at.display());
+        e.sign(&k);
+        me = Some(k);
+    }
+    drop(me);
     let path = format!("packages/{}/{}.json", e.name, e.version);
     if dry {
         println!("{} {} is ready to be published. Its entry, {path}:\n{}", e.name, e.version, e.write());
         return Ok(());
     }
-    let (list_repo, branch) = split_branch(&whole);
     if push {
-        let t = Temp::new("list")?;
-        let to = t.0.join("list");
-        let to_text = to.display().to_string();
-        let mut clone = vec!["clone", "-q"];
-        if let Some(b) = branch {
-            clone.extend(["--branch", b]);
-        }
-        clone.extend(["--", list_repo, &to_text]);
-        git(None, &clone)?;
-        std::fs::create_dir_all(to.join(&path).parent().unwrap()).and_then(|_| std::fs::write(to.join(&path), e.write())).map_err(|x| x.to_string())?;
-        git(Some(&to), &["add", "--", &path])?;
-        git(Some(&to), &["commit", "-q", "-m", &format!("{} {}", e.name, e.version)])?;
-        git(Some(&to), &["push", "-q", "origin", "HEAD"])?;
+        push_entry(&whole, &path, &e, &format!("{} {}", e.name, e.version))?;
         println!("published {} {}; `firefly add {}` gets it", e.name, e.version, e.name);
         return Ok(());
     }
+    let (web, branch) = on_github(&whole, &path, &e)?;
+    println!("{} {} is ready. This link opens its entry on GitHub; choose \"Propose new file\" there:\n\n{web}/new/{branch}?filename={}&value={}\n", e.name, e.version, percent(&path), percent(&e.write()));
+    println!("It is checked automatically, and `firefly add {}` finds it once it is accepted.", e.name);
+    Ok(())
+}
+
+/// What to do when the key of a package is not here.
+fn no_key(name: &str) -> Res<String> {
+    let at = Mine::place()?;
+    Ok(format!("If '{name}' is yours, put your copy of the key at {}; if you lost it, see `firefly publish --help`. If it is not yours, choose another name", at.display()))
+}
+
+fn push_entry(list: &str, path: &str, e: &Entry, what: &str) -> Res<()> {
+    let (list_repo, branch) = split_branch(list);
+    let t = Temp::new("list")?;
+    let to = t.0.join("list");
+    let to_text = to.display().to_string();
+    let mut clone = vec!["clone", "-q"];
+    if let Some(b) = branch {
+        clone.extend(["--branch", b]);
+    }
+    clone.extend(["--", list_repo, &to_text]);
+    git(None, &clone)?;
+    std::fs::create_dir_all(to.join(path).parent().unwrap()).and_then(|_| std::fs::write(to.join(path), e.write())).map_err(|x| x.to_string())?;
+    git(Some(&to), &["add", "--", path])?;
+    git(Some(&to), &["commit", "-q", "-m", what])?;
+    git(Some(&to), &["push", "-q", "origin", "HEAD"])?;
+    Ok(())
+}
+
+/// The list's address on GitHub and its branch, for a proposal.
+fn on_github<'a>(list: &'a str, path: &str, e: &Entry) -> Res<(String, &'a str)> {
+    let (list_repo, branch) = split_branch(list);
     let web = public_url(list_repo);
     if !web.starts_with("https://github.com/") {
-        return Err(format!("this list is not on GitHub; publish with --push, or add {path} to {list_repo} yourself:\n{}", e.write()));
+        return Err(format!("this list is not on GitHub; publish with --push, or write {path} in {list_repo} yourself:\n{}", e.write()));
     }
-    println!("{} {} is ready. This link opens its entry on GitHub; choose \"Propose new file\" there:\n\n{web}/new/{}?filename={}&value={}\n", e.name, e.version, branch.unwrap_or("main"), percent(&path), percent(&e.write()));
-    println!("It is checked automatically, and `firefly add {}` finds it once it is accepted.", e.name);
+    Ok((web, branch.unwrap_or("main")))
+}
+
+/// `firefly publish --yank VERSION REASON`
+fn yank(version: &str, reason: &str, push: bool) -> Res<()> {
+    let (_, m) = here()?;
+    let v = Version::parse(version).ok_or(format!("'{version}' is not a version like 1.2.0"))?;
+    if reason.trim().is_empty() || reason.chars().count() > 200 || reason.chars().any(char::is_control) {
+        return Err("say in one line of at most 200 characters why the version is taken back".into());
+    }
+    let mut e = List::open()?.versions(&m.name)?.into_iter().find(|e| e.version == v).ok_or(format!("{} {v} was never published", m.name))?;
+    if let Some(why) = &e.yanked {
+        return Err(format!("{} {v} was already taken back: {why}", m.name));
+    }
+    e.yanked = Some(reason.to_string());
+    if e.check()? {
+        let me = Mine::load()?.filter(|me| me.public() == e.key || me.earlier().iter().any(|k| k.0 == e.key));
+        let me = me.ok_or(format!("{} {v} is signed with the key {}, which is not here. {}", e.name, e.key, no_key(&e.name)?))?;
+        e.yank_signature = me.sign_as(&e.key, &e.yank_text()).unwrap_or_default();
+    }
+    let path = format!("packages/{}/{v}.json", e.name);
+    let whole = list_url();
+    if push {
+        push_entry(&whole, &path, &e, &format!("{} {v} taken back", e.name))?;
+        println!("took back {} {v}: projects that use it keep it, and nobody else gets it", e.name);
+        return Ok(());
+    }
+    let (web, branch) = on_github(&whole, &path, &e)?;
+    println!("Open {web}/edit/{branch}/{path}, replace the whole text there by this one, and choose \"Propose changes\":\n\n{}", e.write());
     Ok(())
 }
 
@@ -1370,6 +1625,13 @@ pub fn check_list(args: &[String]) -> Res<()> {
             }
             if let Some(o) = list.versions(&e.name)?.iter().find(|o| o.url != e.url) {
                 return Err(format!("'{}' belongs to {}", e.name, o.url));
+            }
+            if !e.check()? && only_signed() {
+                return Err("it is not signed; `firefly publish` of Firefly 1.3 or newer signs it".into());
+            }
+            same_author(&e, &list.versions(&e.name)?)?;
+            if e.yanked.is_some() && !e.key.is_empty() && !signing::verify(&e.key, &e.yank_text(), &e.yank_signature) {
+                return Err("only its author can take it back: the signature for that is missing or wrong".into());
             }
             let files = fetch(&e.url, &e.commit, &e.dir)?;
             if checksum(&files) != e.sum {

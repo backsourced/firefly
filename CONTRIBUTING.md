@@ -48,6 +48,7 @@ For the browser and cross-compiling targets, also run `pip install ziglang`.
 | `bash tests/wasm.sh`, `tests/ui.sh`, `tests/server.sh`, ... | one area each | after a change in that area |
 | `bash tests/gc_stress.sh`, `tests/parallel_stress.sh` | memory and threads, about 20 minutes each | after a change to either |
 | `bash tests/security.sh`, `tests/fuzz.sh` | attacks, random and damaged input | after a change to anything that reads what comes from outside |
+| `bash tests/upgrade.sh`, `tests/packages.sh`, `tests/release.sh` | changed downloads and packages, wrong keys | after a change to `src/selfupdate.rs`, `src/packages.rs`, `src/signing.rs` or `packaging/` |
 
 A test is a program `tests/programs/name.ffx` next to `name.expected`, which holds its exact output.
 
@@ -71,6 +72,18 @@ runtime:
 9. **Temporary files** come from `scratch::folder`, never from a name that others can guess. What is private is private from the moment it is created.
 10. **A failure must not end the program.** The runtime is built with `panic = "abort"`: an index past the end in Rust stops the user's whole server. Return an error.
 11. **A fix comes with the attack:** a test that fails without it.
+
+## Release a version
+
+For the maintainer. A new version number on `main` with a section in `CHANGELOG.md` makes the `release` workflow build a draft, once all tests pass.
+
+```
+bash packaging/sign.sh 1.3.0
+```
+
+checks the draft, shows what changed since the last release, asks, signs with your key (`~/.minisign/firefly.key`) and publishes. It needs
+[minisign](https://jedisct1.github.io/minisign/) and [gh](https://cli.github.com). To replace a key, put the new public key into `src/release-keys.txt` and sign that version with
+a key that the last release knows: the spare one, if the other is lost.
 
 ## Where things are
 

@@ -29,7 +29,8 @@ Something is a security problem in Firefly when one of these does not hold:
 * **Data stays data.** A value of a `Db` query never becomes part of the query, text in `Html` and components never becomes part of the page.
 * **Readers.** Reading JSON, YAML, TOML, XML, CSV, gzip or an upload takes time in proportion to its size and never breaks memory.
 * **Tools.** `firefly add`, `install`, `update`, `audit` and `upgrade` run no code of a package, write only to the project and to Firefly's own
-  folder, and install only what was published. `firefly playground` and `dev` don't let other websites run programs.
+  folder, and install only what was published. `upgrade` installs only what the maintainer signed, never an older version. A project
+  that already uses a package gets new versions only from the holder of the same key, or of one that this key has signed. `firefly playground` and `dev` don't let other websites run programs.
 
 Not a security problem: a program you run can do what you can do. `firefly run`, `test` and `.ffb` files are programs like
 any other, so only run what you trust. [Writing secure programs](docs/security.md) lists what is up to the author of a program
@@ -41,6 +42,7 @@ and what Firefly does not protect against.
 | --- | --- |
 | Attacks that once worked, on memory and types | `tests/programs/security_*.ffx`, `tests/errors/security_*.ffx`: in every backend |
 | Attacks on a server, a client, packages, bundles and the playground | `bash tests/security.sh` |
+| A changed release, a changed package list, stolen, replaced and lost keys | `bash tests/upgrade.sh`, `tests/packages.sh`, `tests/release.sh` |
 | Random and damaged input for every reader, the server, the client and the compiler | `bash tests/fuzz.sh`: another seed every day |
 | Memory of the runtime | `bash tests/gc_stress.sh`, `tests/parallel_stress.sh` |
 | Known holes in the libraries Firefly is built from | `bash tests/advisories.sh`: at every change and every week |
@@ -48,5 +50,13 @@ and what Firefly does not protect against.
 
 The rules for code that reads what comes from outside are in [CONTRIBUTING.md](CONTRIBUTING.md#code-that-strangers-can-reach).
 
-The runtime uses rustls and ring for encryption, argon2id for passwords, and Mozilla's list of certificate authorities. Downloads come with
-SHA-256 checksums, which the installer and `firefly upgrade` check. They are not signed.
+The runtime uses rustls and ring for encryption, argon2id for passwords, and Mozilla's list of certificate authorities. Signatures are
+Ed25519, by ring.
+
+## Who can publish Firefly
+
+GitHub's machines build and test each version and put it into a draft. The maintainer then signs the list of its files on their own computer with
+`packaging/sign.sh`; the key is never on GitHub. `firefly upgrade` accepts either of the two public keys in
+[src/release-keys.txt](src/release-keys.txt): one in use and a spare kept offline, for when the first is lost or stolen. A new version can bring
+new keys, signed by an old one. Someone who takes over the repository can show a bad file to new users, whose installer checks only a checksum, but can't send one
+to those who have Firefly 1.3 or newer. [How to check a download by hand](docs/security.md#check-a-download-by-hand)

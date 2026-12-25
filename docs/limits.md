@@ -32,7 +32,7 @@ gaps.
 * WebAssembly and cross-compiled programs have no threads, sockets, databases, regular expressions or
   compression; the compiler says so. [wasm.md](wasm.md), [cross.md](cross.md)
 * There are no phone apps, no code for the graphics card other than drawing, and no 32-bit systems.
-* The downloads are not signed. The one-line installers avoid the warnings of Windows and macOS.
+* The downloads carry the signature of Firefly's maintainer ([security.md](security.md#check-a-download-by-hand)), but none of Apple or Microsoft. The one-line installers avoid the warnings of Windows and macOS.
 * Stepping through a program needs a C compiler; in VS Code also gdb 14 or newer, or lldb-dap on macOS.
 * Executables built without a C compiler are at least 17 MB, and slower where a program only calculates.
 * `firefly package` builds for other systems only what cross-compiling allows; build the rest on each system.

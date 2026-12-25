@@ -1,8 +1,11 @@
-# Publishes a release when a new version reaches main. It runs after the ci workflow: if the tests
+# Prepares a release when a new version reaches main. It runs after the ci workflow: if the tests
 # passed on every system and the version in Cargo.toml has no release yet, it builds the ready-to-run
 # downloads (packages.yml, which also installs each one on fresh machines) and the VS Code extension,
-# then makes the tag and the release in one step, and installs the published files once more. The
-# installers, `firefly upgrade` and `releases/latest` depend on the file names.
+# lists them all in release.txt, and puts them into a draft that only maintainers see.
+# Nothing here can publish it for `firefly upgrade`: that takes the signature of release.txt, whose
+# key is not on GitHub. A maintainer runs packaging/sign.sh VERSION, which signs and publishes, and
+# then installed.yml tries the published files. The installers, `firefly upgrade` and
+# `releases/latest` depend on the file names.
 name: release
 
 on:
@@ -50,6 +53,10 @@ jobs:
             if ! grep -qxF "$job" <<< "$passed"; then echo "the tests did not pass: $job"; publish=false; fi
           done
           if grep -qxF "v$version" <<< "$tags"; then echo "v$version is already released"; publish=false; fi
+          # one key alone could not be replaced once it is lost
+          if [ $publish = true ] && [ "$(grep -c '^RW' src/release-keys.txt)" -lt 2 ]; then
+            echo "::error::src/release-keys.txt needs two public keys before anything can be released"; exit 1
+          fi
           echo "version $version, publish: $publish"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "publish=$publish" >> "$GITHUB_OUTPUT"
@@ -117,36 +124,15 @@ jobs:
           for f in linux-x64.tar.gz linux-arm64.tar.gz macos-arm64.tar.gz macos-x64.tar.gz windows-x64.tar.gz windows-x64.zip; do
             (cd release && sha256sum -c "firefly-$f.sha256") || { echo "missing or damaged: $f"; exit 1; }
           done
+          { echo "firefly $VERSION"; echo "commit $SHA"; (cd release && sha256sum *.tar.gz *.zip *.vsix); } > release.txt
+          mv release.txt release/
+          # (this token sees drafts: one of an earlier commit makes room, a published release stays)
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name == \"v$VERSION\") | \"\(.id) \(.draft)\"" | while read -r id draft; do
+            [ "$draft" = true ] || { echo "v$VERSION is already released"; exit 1; }
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id"
+          done
           title=$(cat title.txt)
           case "$VERSION" in *-*) pre=--prerelease ;; *) pre= ;; esac
-          gh release create "v$VERSION" release/* --repo "$GITHUB_REPOSITORY" --target "$SHA" \
+          gh release create "v$VERSION" release/* --draft --repo "$GITHUB_REPOSITORY" --target "$SHA" \
             --title "Firefly $VERSION${title:+: $title}" --notes-file notes.md $pre
-
-  # what a new user does: the one-line installers with the published files
-  installed:
-    name: install the release on ${{ matrix.os }}
-    needs: [check, publish]
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-26, macos-15-intel, windows-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    env:
-      FIREFLY_VERSION: v${{ needs.check.outputs.version }}
-      EXPECT: ${{ needs.check.outputs.version }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ env.SHA }}
-          sparse-checkout: packaging
-      - name: install (Linux, macOS)
-        if: runner.os != 'Windows'
-        run: sh < packaging/install.sh
-      - name: install (Windows)
-        if: runner.os == 'Windows'
-        shell: powershell
-        run: Get-Content -Raw packaging/install.ps1 | Invoke-Expression
-      - name: use it
-        shell: bash
-        run: bash packaging/try.sh
+          echo "Firefly $VERSION waits for its signature: bash packaging/sign.sh $VERSION" >> "$GITHUB_STEP_SUMMARY"

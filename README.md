@@ -108,8 +108,9 @@ From the [latest release](https://github.com/backsourced/firefly/releases/latest
 | Mac with an Intel processor (macOS 11 or newer) | `firefly-macos-x64.tar.gz` |
 | Windows 10 or 11 | `firefly-windows-x64.zip` |
 
-Unpack the file. On Windows, double-click `install.cmd`; on Linux and Mac, run `./install.sh` in the folder. The downloads are not signed:
-macOS blocks an unsigned program that came through a browser, and Windows may show "Windows protected your
+Unpack the file. On Windows, double-click `install.cmd`; on Linux and Mac, run `./install.sh` in the folder.
+The downloads carry [the maintainer's signature](docs/security.md#check-a-download-by-hand), but none of Apple or Microsoft:
+macOS blocks such a program when it came through a browser, and Windows may show "Windows protected your
 PC" (choose *More info*, then *Run anyway*). The one-line installers avoid both.
 
 From source you need [Rust](https://rustup.rs), a C compiler, about 6 GB of free memory and 3 GB of disk:
@@ -172,7 +173,7 @@ losses: [Speed](docs/performance.md).
 
 ## What is missing
 
-No phone apps, no HTTP/3, no signed downloads, and no compile-time check for data races as in Rust; memory is cleaned up by a
+No phone apps, no HTTP/3, and no compile-time check for data races as in Rust; memory is cleaned up by a
 collector. The [full list](docs/limits.md) is kept honest.
 
 What works on which system, and what a new version may change, is in the

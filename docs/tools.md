@@ -10,8 +10,8 @@
 | `firefly run -e 'print(1 + 2)'` | run a line of code |
 | `firefly dev` | a full-stack project: build, run, and reload the page at each change |
 | `firefly bench`, `firefly test --coverage` | see [testing.md](testing.md) |
-| `firefly add`, `update`, `audit`, `publish`, ... | see [packages.md](packages.md) |
-| `firefly upgrade [--check]` | install the newest Firefly from its repository (`--check`: only say if there is one) |
+| `firefly add`, `update`, `audit`, `publish`, `key`, ... | see [packages.md](packages.md) |
+| `firefly upgrade [--check]` | install the newest Firefly from its repository, if its maintainer has signed it (`--check`: only say if there is one) |
 | `firefly uninstall [--yes]` | remove Firefly, what it keeps in its cache, and its line in the settings of your shell; your projects stay |
 | `firefly setup [--vscode]` | make the command `firefly` work in every new terminal (the installer does this); `--vscode`: install the extension for VS Code |
 | `firefly upgrade [--check] <paths>` | rewrite code (and Markdown code blocks) written for older Firefly versions |

@@ -64,7 +64,7 @@ want "the lock file is kept as it is" yes 'deep 1.1.0' "$FF" run
 want "outdated" yes 'deep 1.1.0: 2.0.0 is out (other packages' "$FF" outdated
 want "update" yes 'deep 1.2.0 (was 1.1.0)' "$FF" update
 # from nothing but the two files, without the list
-rm -rf .firefly "$FIREFLY_HOME"
+rm -rf .firefly "$FIREFLY_HOME/cache"
 FIREFLY_REGISTRY="$work/nothing" want "install from the lock file alone" yes '2 packages ready' "$FF" install --locked
 rm -rf .firefly; FIREFLY_REGISTRY="$work/nothing" want "run fetches what is missing" yes 'deep 1.2.0' "$FF" run
 sed -i.bak 's/left = .*/left = "^3"/' firefly.toml
@@ -86,13 +86,96 @@ cd "$work/l"; git pull -q "$work/list.git" packages; sed -i.bak 's/"version": "1
 cd "$work/app"; want "a version taken back is noted" yes 'broken on Mondays' "$FF" audit
 mkdir -p "$work/app2/src"; cd "$work/app2"; manifest app2 0.1.0 'deep = "^1.2"'; printf 'import deep\nprint(deep.deep_version())\n' > src/main.ffx
 want "and not chosen any more" yes 'deep 1.2.0' "$FF" run
-# somebody changes a published entry or its files
-rm -rf .firefly "$FIREFLY_HOME" firefly.lock
-cd "$work/l"; sum=$(grep checksum packages/deep/1.2.0.json); sed -i.bak "s/\"checksum\": \"......../\"checksum\": \"00000000/" packages/deep/1.2.0.json; rm packages/deep/*.bak; git commit -qam tamper; git push -q "$work/list.git" HEAD:packages
-cd "$work/app2"; want "changed files are refused" fails 'is not what was published' "$FF" run
-[ ! -e .firefly/deps/deep ] && ok "and not installed" || no "and not installed"
-want "check-list finds it" fails 'another checksum' "$FF" check-list "$work/l" packages/deep/1.2.0.json
-want "check-list accepts a good one" yes 'ok    packages/deep/1.1.0.json' "$FF" check-list "$work/l" packages/deep/1.1.0.json advisories/FF-1.json
+# ---- somebody else has the list in their hands
+list() { git -C "$work/l" reset -q --hard && git -C "$work/l" pull -q "$work/list.git" packages 2> /dev/null; }
+edit() { sed -i.bak "$1" "$2" && rm "$2.bak"; }
+send() { git -C "$work/l" add -A; git -C "$work/l" commit -qm change; git -C "$work/l" push -q "$work/list.git" HEAD:packages; }
+tamper() { list; edit "$1" "$work/l/packages/$2.json"; send; }
+back() { list; git -C "$work/l" revert --no-edit HEAD > /dev/null; git -C "$work/l" push -q "$work/list.git" HEAD:packages; } # undo the last change
+project() { rm -rf "$work/$1"; mkdir -p "$work/$1/src"; cd "$work/$1"; manifest "$1" 0.1.0 "$2"; printf 'import deep\nprint(deep.deep_version())\n' > src/main.ffx; }
+none() { [ ! -e .firefly/deps/deep ] && ok "$1: nothing installed" || no "$1: nothing installed"; }
+key() { grep -o 'ed25519:[A-Za-z0-9+/=]*' | head -1; }
+mine=$("$FF" key | key)
+grep -qF "deep.key = \"$mine\"" "$work/app/firefly.lock" && ok "firefly.lock remembers the key" || no "firefly.lock remembers the key"
+[ "$(uname -s | cut -c1-5)" = MINGW ] || { [ "$(ls -l "$FIREFLY_HOME/keys/publish.key" | cut -c1-10)" = -rw------- ] && ok "only its owner can read the key" || no "only its owner can read the key"; }
+rm -rf "$FIREFLY_HOME/cache" # (so that nothing comes from before)
+tamper 's/"checksum": "......../"checksum": "00000000/' deep/1.2.0
+project app3 'deep = "=1.2.0"'; want "a changed checksum" fails 'was changed after its author signed it' "$FF" run; none "a changed checksum"
+want "check-list finds it" fails 'was changed after its author signed it' "$FF" check-list "$work/l" packages/deep/1.2.0.json
+back; tamper 's/"dependencies": {}/"dependencies": {"left": "*"}/' deep/1.2.0
+want "a dependency slipped in" fails 'was changed after its author signed it' "$FF" run; none "a dependency slipped in"
+back; tamper '/"key"/d; /"signature"/d' deep/1.2.0
+echo 'signed = true' > "$FIREFLY_HOME/config"
+want "a list that has to be signed" fails 'is not signed by its author' "$FF" run; none "a list that has to be signed"
+rm "$FIREFLY_HOME/config"
+# the public list always has to be (git takes this one in its place)
+git config --global "url.$work/list.git.insteadOf" https://github.com/backsourced/firefly
+FIREFLY_REGISTRY= want "the public list" fails 'is not signed by its author' "$FF" run; none "the public list"
+want "a list of one's own may do without" yes 'deep 1.2.0' "$FF" run
+cp firefly.lock "$work/unsigned.lock"; grep -q 'deep.key' firefly.lock && no "and then has no key" || ok "and then has no key"
+back; FIREFLY_REGISTRY= want "the public list, signed" yes 'deep' "$FF" update
+# a thief's version: files, entry and checksum all fit together, only the key is another
+project app4 'deep = "^1"'; want "a project with the right version" yes 'deep 1.2.0' "$FF" run; cp firefly.lock "$work/good.lock"
+export FIREFLY_PUBLISH_KEY="$work/thief.key"
+release deep 1.3.0 '' '" (stolen)"'
+want "publish without the key" fails 'there is no key here' "$FF" publish --push
+[ ! -e "$work/thief.key" ] && ok "and makes none" || no "and makes none"
+"$FF" key new > /dev/null; want "publish with another key" fails 'was signed with another key' "$FF" publish --push
+want "publish --lost-key" yes 'published deep 1.3.0' "$FF" publish --push --lost-key; grep -q "will be asked" "$work/out" && ok "with a warning" || no "with a warning"
+unset FIREFLY_PUBLISH_KEY
+list; want "check-list refuses it" fails 'was signed with another key' "$FF" check-list "$work/l" packages/deep/1.3.0.json
+cd "$work/app4"
+want "update to a stolen version" fails 'is signed with another key than 1.2.0' "$FF" update; grep -qF "$mine" "$work/out" && ok "shows both keys" || no "shows both keys"
+cmp -s firefly.lock "$work/good.lock" && ok "firefly.lock is as before" || no "firefly.lock is as before"
+want "the project still runs" yes 'deep 1.2.0' "$FF" run; ! grep -q stolen "$work/out" && ok "with the right version" || no "with the right version"
+want "--accept-key wants one name" fails 'one package at a time' "$FF" update --accept-key
+want "--accept-key" yes 'with a new key of its author' "$FF" update deep --accept-key
+want "from then on it is the right one" yes 'deep 1.3.0 (stolen)' "$FF" run
+cp "$work/good.lock" firefly.lock
+back; tamper '/"key"/d; /"signature"/d' deep/1.2.0
+sed -i.bak 's/^deep = .*1.2.0/deep = "1.1.0/' firefly.lock
+want "an unsigned version after a signed one" fails 'is not signed, but 1.1.0, which this project uses, is' "$FF" update
+cp "$work/good.lock" firefly.lock; back
+# the same version with other files, by the author's own key
+list; mv "$work/l/packages/deep/1.2.0.json" "$work/120.json"; send
+cd "$work/deep"; git checkout -q v1.2.0; echo '// more' >> src/lib.ffx; git commit -qam again; git push -q -f origin HEAD:refs/heads/again; "$FF" publish --push > "$work/out" 2>&1 || no "publish 1.2.0 again"
+cd "$work/app4"; want "a published version that changed" fails 'is not what it was when this project began to use it' "$FF" update
+list; cp "$work/120.json" "$work/l/packages/deep/1.2.0.json"; send
+# a new key, signed by the old one
+"$FF" key new > "$work/out" 2>&1; new=$(key < "$work/out"); [ "$new" != "$mine" ] && [ -n "$new" ] && ok "key new" || no "key new"
+release deep 1.4.0 ''; want "publish with the new key" yes 'published deep 1.4.0' "$FF" publish --push
+list; want "check-list accepts it" yes 'ok    packages/deep/1.4.0.json' "$FF" check-list "$work/l" packages/deep/1.4.0.json
+cd "$work/app4"; want "a new key that the old one signed" yes 'deep 1.4.0 (was 1.2.0), with a new key' "$FF" update
+grep -qF "deep.key = \"$new\"" firefly.lock && ok "firefly.lock has the new key" || no "firefly.lock has the new key"
+edit 's/^deep = .*/deep = "=1.1.0"/' firefly.toml; want "back to a version by the old key" yes 'deep 1.1.0 (was 1.4.0)' "$FF" install
+tamper 's/"signature": "[^"]*" }/"signature": "'"$(head -c 64 /dev/zero | base64 | tr -d '\n')"'" }/' deep/1.4.0
+cp "$work/good.lock" "$work/app4/firefly.lock"; cd "$work/app4"; edit 's/^deep = .*/deep = "^1"/' firefly.toml
+want "a new key that the old one did not sign" fails 'did not agree to the new one' "$FF" update; back
+# somebody who still has the old key
+printf '%s\n' "$(grep -v '^#' "$FIREFLY_HOME/keys/publish.key" | sed -n 2p)" > "$work/old.key"
+cd "$work/app4"; "$FF" update > /dev/null; release deep 1.5.0 '' '" (old key)"'
+FIREFLY_PUBLISH_KEY="$work/old.key" "$FF" publish --push --lost-key > "$work/out" 2>&1 || no "publish with the old key"
+cd "$work/app4"; want "the old key does not count any more" fails 'is signed with another key than 1.4.0' "$FF" update; back
+# take a version back
+cd "$work/deep"
+want "yank" yes 'took back deep 1.4.0' "$FF" publish --yank 1.4.0 "eats files" --push
+want "yank once" fails 'already taken back: eats files' "$FF" publish --yank 1.4.0 "again" --push
+want "yank what is not there" fails 'was never published' "$FF" publish --yank 7.0.0 "x" --push
+FIREFLY_PUBLISH_KEY="$work/thief.key" want "yank by somebody else" fails 'which is not here' "$FF" publish --yank 1.1.0 "x" --push
+list; want "check-list accepts it" yes 'ok    packages/deep/1.4.0.json' "$FF" check-list "$work/l" packages/deep/1.4.0.json
+want "a version by the old key can be taken back, too" yes 'took back deep 1.1.0' bash -c "cd '$work/deep' && '$FF' publish --yank 1.1.0 'old' --push"
+list; want "and check-list accepts it" yes 'ok    packages/deep/1.1.0.json' "$FF" check-list "$work/l" packages/deep/1.1.0.json
+edit 's/eats files/is fine/' "$work/l/packages/deep/1.4.0.json"; want "a reason that the author did not write" fails 'only its author can take it back' "$FF" check-list "$work/l" packages/deep/1.4.0.json
+cd "$work/app4"; want "those who use it keep it" yes 'deep 1.4.0' "$FF" run
+project app5 'deep = "^1"'; want "others don't get it" yes 'deep 1.2.0' "$FF" run
+# damaged key files
+echo "not a key" > "$work/bad.key"; FIREFLY_PUBLISH_KEY="$work/bad.key" want "a damaged key" fails 'is damaged; put your copy' "$FF" key
+FIREFLY_PUBLISH_KEY="$work/no.key" want "no key yet" fails 'you have no key yet' "$FF" key
+tamper 's/"checksum": "......../"checksum": "00000000/; /"key"/d; /"signature"/d' right/0.3.1
+project app6 'right = "*"'; want "changed files are refused, signed or not" fails 'is not what was published' "$FF" run
+[ ! -e .firefly/deps/right ] && ok "and not installed" || no "and not installed"
+back
+list; want "check-list accepts a good one" yes 'ok    packages/left/1.0.0.json' "$FF" check-list "$work/l" packages/left/1.0.0.json advisories/FF-1.json
 # repositories and folders
 cd "$work/app2"; manifest app2 0.1.0 "deep = \"git:$work/deep.git#v1.0.0\""
 want "a tag of a repository" yes 'deep 1.0.0' "$FF" run

@@ -36,6 +36,7 @@ mod image;
 mod zig;
 mod selfupdate;
 mod setup;
+mod signing;
 mod upgrade;
 mod upgrade_calls;
 mod faults;
@@ -108,6 +109,7 @@ projects
   remove <name>             stop using it       install [--locked]   fetch what firefly.toml says
   update [name]             newer versions      outdated, tree       what is out, what needs what
   search <word>             find packages       publish [--dry-run]  announce this package's version
+  key [new]                 the key that signs what you publish
   audit                     known security holes in what is used    sbom [-o file]  bill of materials
   test [files] [--filter T] run the `test \"name\"` blocks (`firefly test --help`)
   bench [files]             measure the `bench \"name\"` blocks (`firefly bench --help`)
@@ -582,6 +584,8 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         "publish" => done(packages::publish(rest)),
+        "key" => done(packages::key(rest)),
+        "__sign-release" if rest.len() == 1 => done(signing::sign_release(&rest[0])),
         "test" => testing::test(rest).unwrap_or_else(fail),
         "bench" => testing::bench(rest).unwrap_or_else(fail),
         "__run-tests" | "__run-whole" if rest.len() == 1 => {

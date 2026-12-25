@@ -212,6 +212,9 @@ pub fn uninstall(args: &[String]) -> Result<(), String> {
         let _ = std::fs::remove_dir(&home);
     }
     println!("Firefly is removed.");
+    if home.join("keys").is_dir() {
+        println!("Your key for publishing packages is still in {}: without it you can't publish new versions.", home.join("keys").display());
+    }
     if home.join("config").is_file() {
         println!("Your settings stay in {}.", home.join("config").display());
     }

@@ -48,6 +48,10 @@ jobs:
         run: |
           bash tests/upgrade.sh
           bash tests/setup.sh
+      - name: signing a release
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q minisign jq
+          bash tests/release.sh
       - name: C backend, builds without a C compiler, tools, packages, damaged input
         run: |
           bash tests/no_cc.sh

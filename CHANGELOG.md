@@ -3,6 +3,34 @@
 All notable changes to Firefly. Versions follow the rules in
 [docs/compatibility.md](docs/compatibility.md).
 
+## 1.3.0 (2026-12-25): Signed downloads and packages
+
+Until now, whoever took over the place that Firefly or a package comes from could change what you get. Now a signature shows who made it, and the keys are not
+where the files are. Nothing to convert.
+
+### Firefly itself
+
+* **`firefly upgrade` installs only what Firefly's maintainer has signed,** and never an older version. When the signature is missing or wrong, or a file is not the
+  one that was signed, it says so and changes nothing. `firefly setup --vscode` checks the extension in the same way.
+* Each release has `release.txt`, a list of its files, and `release.txt.minisig`, its signature.
+  [How to check a download by hand](docs/security.md#check-a-download-by-hand)
+* This first step, from 1.2 or older to 1.3, is not protected yet, because those versions don't look for a signature.
+
+### Packages
+
+* **`firefly publish` signs each version** with your own key. It makes one the first time: keep a copy of the file.
+* **`firefly.lock` remembers the key of each package's author.** A version by anybody else is refused, even if it is in the package list and the right repository.
+* In the public package list, every version has to be signed. A list of your own may do without; `signed = true` in `~/.firefly/config` asks for it.
+* `firefly key` shows your key, and `firefly key new` replaces it in a way that projects accept by themselves.
+* `firefly publish --yank VERSION "why"` takes a version back, and is signed as well.
+* `firefly update NAME --accept-key` accepts another key, for an author who lost theirs.
+* A published version whose files have changed since your project began to use it is refused.
+
+### For those who run a mirror
+
+* `FIREFLY_UPGRADE_URL` now needs `release.txt` and its signature. A mirror of the official files works as it is. One with files of its own needs its own key, given in
+  `FIREFLY_UPGRADE_KEY`.
+
 ## 1.2.0 (2026-12-24): Security
 
 A security review of the whole of Firefly, from the compiler to the package manager. It found some 40 weaknesses in 1.1 and earlier, and this

@@ -51,6 +51,35 @@ get the same files, even if the package list is out of reach. `firefly update` m
 versions, `firefly update money` only that one. `firefly install --locked` stops with an error
 instead of changing the file, which is what a build server should use.
 
+## Who made it
+
+Every version in the public list is signed by its author, with a key that only they have. The first
+time your project uses a package, `firefly.lock` remembers that key in a line of its own:
+
+```toml
+money = "1.4.2 https://github.com/me/money 0123... sha256:4567..."
+money.key = "ed25519:PYDgRT9r7cU8rpTTXbCi7/xTpvt214HO/mhxkox/Q3E="
+```
+
+From then on, a version by anybody else is refused, also when it is in the list and in the right
+repository. So somebody who takes over the author's GitHub account, or the list, can't bring
+anything new into your project. `firefly` stops then, installs nothing, and shows both keys:
+
+```
+error: money 1.4.3 is signed with another key than 1.4.2, which this project uses. Nothing was installed.
+```
+
+It can be harmless: the author may have lost the key. Ask them in a way that doesn't lead through the
+repository. If the new key is right, `firefly update money --accept-key` uses it from then on.
+
+What this can't do: the first time, there is nothing to compare with, so look at the package before
+you add it. And a signature says who made something, not that it is good.
+
+Packages from folders and git repositories have no signature; `firefly.lock` holds the commit and
+checksum of a repository. A lock file written by Firefly before 1.3 has no keys, and they are added when the package
+is next updated. Everyone who works on a project should use Firefly 1.3 or newer: an older one passes over the keys, and
+drops them when it changes the file.
+
 `firefly outdated` lists newer versions, `firefly tree` what needs what.
 
 ## Known security holes
@@ -66,19 +95,35 @@ runtime.
 ## Publishing
 
 The files stay in your own public git repository. The list only says where they are and what their
-checksum is.
+checksum is, signed by you.
 
 1. Fill in `name`, `version`, `description` and `license` under `[package]`. The name is made of small
    letters, digits and `_`. What others import is `src/lib.ffx`.
 2. Commit and push.
-3. `firefly publish`. It checks the package, runs its tests, and prints a link that opens the finished
+3. `firefly publish`. It checks the package, runs its tests, signs the version, and prints a link that opens the finished
    entry on GitHub. Choose "Propose new file" there.
 
 `firefly publish --dry-run` only checks. A published version never changes; to fix something, raise
-the version and publish again. To take a version back, propose a line `"yanked": "why"` in its entry:
-it is then no longer chosen, but projects that have it in `firefly.lock` still work.
+the version and publish again. `firefly publish --yank 1.4.2 "why"` takes a version back: it is then no
+longer chosen, but projects that have it in `firefly.lock` still work.
 
 The first repository to publish a name keeps it.
+
+### Your key
+
+The first `firefly publish` makes your key, in `~/.firefly/keys/publish.key`. **Keep a copy of that file in
+a safe place,** such as a password manager. It has no password of its own, so whoever has the file can publish in
+your name; never put it into a repository.
+
+| | |
+|---|---|
+| `firefly key` | shows your public key and where the file is |
+| `firefly key new` | makes a new key, signed by the old one. Projects accept it by themselves with your next version. Do this when somebody may have seen the file, and then publish soon |
+| `FIREFLY_PUBLISH_KEY=file` | another place for the file, for example on a build server |
+
+Without your key, `firefly publish` refuses to publish a new version of your package. If it is lost for
+good, `firefly publish --lost-key` publishes with a new one. The automatic check of the list then stops, a
+person has to look at it, and everybody who uses the package is asked whether the new key is right.
 
 ## A list of your own
 
@@ -86,6 +131,10 @@ The list is a git repository, or a branch of one, with a file `packages/NAME/VER
 version and `advisories/ID.json` for each known hole. Point Firefly at another one with
 `FIREFLY_REGISTRY=https://git.example.com/packages.git` (add `#branch` for a branch) or a line
 `registry = "..."` in `~/.firefly/config`. `firefly publish --push` writes to it directly.
+
+Entries in a list of your own may be without a signature, as those made by Firefly before 1.3 are. A line
+`signed = true` in `~/.firefly/config` refuses them. Once a project has a package with a key, a version
+without one is refused either way.
 
 An advisory:
 
@@ -104,5 +153,6 @@ An advisory:
 ## What is not there
 
 There is no server that keeps copies: when an author deletes a repository, projects that have no copy
-in `~/.firefly/cache` can't fetch its packages any more. A project can't use two versions of the same
+in `~/.firefly/cache` can't fetch its packages any more. Whoever controls the list can't change a version,
+but can keep a new one, or an advisory, from you. Advisories are not signed. A project can't use two versions of the same
 package. Git submodules and links inside a package are left out.

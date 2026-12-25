@@ -1,11 +1,15 @@
 //! `firefly upgrade` without paths: fetch the newest Firefly from its GitHub repository and
 //! install it over this one. (With paths it converts code, see upgrade.rs.)
 //!
-//! A release carries `version.txt`, and per system `firefly-<os>-<cpu>.tar.gz` with its
-//! `.sha256`. The archive holds `bin/firefly` and `lib/*.ffx`, in one folder or at the top. The new
-//! program is checked (checksum, and that it starts) before it takes the place of the old one.
-//! `FIREFLY_UPGRADE_URL` replaces the address of the releases page (a mirror, tests).
+//! A release carries `release.txt`, which names its version and the checksum of every file, the
+//! signature of that text (see signing.rs), and per system `firefly-<os>-<cpu>.tar.gz`. The archive
+//! holds `bin/firefly` and `lib/*.ffx`, in one folder or at the top. The new program is checked
+//! (signature, checksum, and that it starts) before it takes the place of the old one.
+//! `FIREFLY_UPGRADE_URL` replaces the address of the releases page (a mirror, tests), and
+//! `FIREFLY_UPGRADE_KEY` is the public key of a page that signs with its own. `version.txt` and the
+//! `.sha256` files of a release are for the installers and for Firefly before 1.3.
 
+use crate::signing::Release;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -114,51 +118,57 @@ fn swap(files: &[(String, Vec<u8>)], exe: &Path, new: &Path, version: &str, cann
     std::fs::rename(new, exe).map_err(|e| cannot(exe, e))
 }
 
-/// The newest version, or None if this one is the newest.
-fn newer(base: &str) -> Result<Option<String>, String> {
-    let url = format!("{base}/latest/download/version.txt");
-    let (status, body) = firefly_rt::net::download(&url).map_err(|e| format!("cannot check for a new version: {e}"))?;
-    if status == 404 {
-        return Err(format!("cannot check for a new version: no release has been published at {base}"));
-    }
-    if status != 200 {
-        return Err(format!("cannot check for a new version: {url} answered with status {status}"));
-    }
-    let text = String::from_utf8_lossy(&body).trim().trim_start_matches('v').to_string();
-    let v = parse_version(&text).ok_or_else(|| format!("cannot check for a new version: {url} does not hold a version number"))?;
-    Ok((v > parse_version(VERSION).unwrap_or_default()).then_some(text))
+fn releases() -> String {
+    let base = std::env::var("FIREFLY_UPGRADE_URL").unwrap_or_else(|_| RELEASES.into());
+    base.trim_end_matches('/').to_string()
 }
 
-fn fetch(base: &str, version: &str) -> Result<Vec<u8>, String> {
-    let name = format!("firefly-{}.tar.gz", system());
-    let url = format!("{base}/download/v{version}/{name}");
-    let (status, sum) = firefly_rt::net::download(&format!("{url}.sha256"))?;
-    if status == 404 {
-        return Err(format!("Firefly {version} has no ready-to-run download for this system ({}). Build it from source: {base}/tag/v{version}", system()));
+/// The signed list of files at `at`, a folder of the releases page. None: there is no such release.
+fn signed(at: &str) -> Result<Option<Release>, String> {
+    let url = format!("{at}/release.txt");
+    let get = |url: &str| match firefly_rt::net::download(url)? {
+        (200, body) => Ok(Some(body)),
+        (404, _) => Ok(None),
+        (status, _) => Err(format!("{url} answered with status {status}")),
+    };
+    let Some(text) = get(&url)? else {
+        // (releases before 1.3 were not signed)
+        return match get(&format!("{at}/version.txt"))? {
+            Some(_) => Err(format!("the release at {at} is not signed. Nothing was changed")),
+            None => Ok(None),
+        };
+    };
+    let refuse = |why: String| format!("the release at {at} can't be trusted: {why}. Nothing was changed");
+    let sig = get(&format!("{url}.minisig"))?.ok_or_else(|| refuse("its signature is missing".into()))?;
+    Release::open(&text, &sig).map(Some).map_err(refuse)
+}
+
+/// The newest release, or None if this version is the newest.
+fn newer(base: &str) -> Result<Option<Release>, String> {
+    let cannot = |e: String| format!("cannot check for a new version: {e}");
+    let r = signed(&format!("{base}/latest/download")).map_err(cannot)?.ok_or_else(|| cannot(format!("no release has been published at {base}")))?;
+    let v = parse_version(&r.version).ok_or_else(|| cannot(format!("'{}' is not a version number", r.version)))?;
+    Ok((v > parse_version(VERSION).unwrap_or_default()).then_some(r))
+}
+
+/// A file of the release, exactly as it was signed.
+fn fetch(base: &str, r: &Release, name: &str) -> Result<Vec<u8>, String> {
+    let url = format!("{base}/download/v{}/{name}", r.version);
+    match firefly_rt::net::download(&url)? {
+        (200, body) => r.check(name, &body).map(|_| body),
+        (status, _) => Err(format!("cannot download {url} (status {status})")),
     }
-    let want = String::from_utf8_lossy(&sum).split_whitespace().next().unwrap_or("").to_ascii_lowercase();
-    if status != 200 || want.len() != 64 {
-        return Err(format!("cannot read the checksum of {name} (status {status})"));
-    }
-    let (status, packed) = firefly_rt::net::download(&url)?;
-    if status != 200 {
-        return Err(format!("cannot download {url} (status {status})"));
-    }
-    let got: String = crate::bundle::sha256(&packed).iter().map(|b| format!("{b:02x}")).collect();
-    if got != want {
-        return Err(format!("the download does not match its checksum, so it was not installed ({url})"));
-    }
-    Ok(packed)
 }
 
 /// The VS Code extension of this version.
 pub fn extension() -> Result<Vec<u8>, String> {
-    let base = std::env::var("FIREFLY_UPGRADE_URL").unwrap_or_else(|_| RELEASES.into());
-    let url = format!("{}/download/v{VERSION}/firefly-lang-{VERSION}.vsix", base.trim_end_matches('/'));
-    match firefly_rt::net::download(&url)? {
-        (200, file) => Ok(file),
-        (status, _) => Err(format!("cannot download {url} (status {status})")),
+    let base = releases();
+    let at = format!("{base}/download/v{VERSION}");
+    let r = signed(&at)?.ok_or_else(|| format!("there is no release of Firefly {VERSION} at {base}"))?;
+    if r.version != VERSION {
+        return Err(format!("the release at {at} is Firefly {}, not {VERSION}", r.version));
     }
+    fetch(&base, &r, &format!("firefly-lang-{VERSION}.vsix"))
 }
 
 /// Is this program part of a source folder's build rather than an installation?
@@ -169,22 +179,26 @@ fn is_build_output(exe: &Path) -> bool {
 
 /// `firefly upgrade [--check]`. True if nothing is left to do.
 pub fn run(check: bool) -> Result<bool, String> {
-    let base = std::env::var("FIREFLY_UPGRADE_URL").unwrap_or_else(|_| RELEASES.into());
-    let base = base.trim_end_matches('/');
+    let base = releases();
     let exe = std::env::current_exe().and_then(std::fs::canonicalize).map_err(|e| format!("cannot find the installed program: {e}"))?;
     if cfg!(windows) {
         let _ = std::fs::remove_file(exe.with_extension("old")); // from the last upgrade
     }
     let mut program = exe.clone();
-    match newer(base)? {
+    match newer(&base)? {
         None => println!("Firefly {VERSION} is the newest version."),
-        Some(v) if check => println!("Firefly {v} is available (this is {VERSION}). Run `firefly upgrade` to install it."),
-        Some(v) => {
+        Some(r) if check => println!("Firefly {} is available (this is {VERSION}). Run `firefly upgrade` to install it.", r.version),
+        Some(r) => {
+            let v = &r.version;
             if is_build_output(&exe) {
                 return Err(format!("Firefly {v} is available, but {} was built in a source folder. Get the new source and run ./install.sh there.", exe.display()));
             }
+            let name = format!("firefly-{}.tar.gz", system());
+            if r.sum(&name).is_none() {
+                return Err(format!("Firefly {v} has no ready-to-run download for this system ({}). Build it from source: {base}/tag/v{v}", system()));
+            }
             println!("Downloading Firefly {v}...");
-            install(&unpack(&fetch(base, &v)?)?, &exe, &v)?;
+            install(&unpack(&fetch(&base, &r, &name)?)?, &exe, v)?;
             println!("Updated Firefly from {VERSION} to {v} ({}).\nWhat changed: {base}/tag/v{v}", exe.display());
             program = PathBuf::from(&exe);
         }

@@ -41,12 +41,22 @@ ok "and then removes nothing" [ -x "$F" ]
 ok "other files in the folder stay" [ -d "$HOME/.firefly/projects" -a ! -e "$HOME/.firefly/bin" ]
 ok "the cache goes, and only that" [ -d "$HOME/.cache/other" -a ! -e "$HOME/.cache/firefly" ]
 # a VS Code that only says what it was asked, and a releases page
-mkdir -p "$T/tools" "$T/www/download/v$VER"; echo "the extension" > "$T/www/download/v$VER/firefly-lang-$VER.vsix"
+mkdir -p "$T/tools" "$T/www/download/v$VER"; echo 1 > "$T/www/download/v$VER/version.txt"; echo "the extension" > "$T/www/download/v$VER/firefly-lang-$VER.vsix"
 printf '#!/bin/sh\necho "$@" >> "%s/asked"\n[ "$1" = --install-extension ] && cat "$2" >> "%s/asked"; true\n' "$T" "$T" > "$T/tools/code"; chmod +x "$T/tools/code"
 python3 "$SRC/tests/serve.py" 0 "$T/www" > "$T/srv.log" 2>&1 & SRV=$!
 for _ in $(seq 200); do PORT=$(sed -n 's/.*port \([0-9]*\).*/\1/p' "$T/srv.log" | head -1); [ -n "$PORT" ] && break; sleep 0.1; done
-out=$(PATH="$T/tools:$PATH" FIREFLY_UPGRADE_URL=http://127.0.0.1:$PORT "$FF" setup --vscode 2>&1)
+export FIREFLY_UPGRADE_URL=http://127.0.0.1:$PORT
+out=$(PATH="$T/tools:$PATH" "$FF" setup --vscode 2>&1)
+ok "an extension that nobody signed is not installed" has "$out" "is not signed"; ok "not even shown to VS Code" [ "$(grep -c "the extension" "$T/asked" 2>/dev/null || true)" != 1 ]
+D=$T/www/download/v$VER
+{ echo "firefly $VER"; echo "commit 0"; echo "$( (sha256sum "$D"/*.vsix || shasum -a 256 "$D"/*.vsix) 2>/dev/null | cut -c1-64 | tr -d '\\')  firefly-lang-$VER.vsix"; } > "$D/release.txt"
+export FIREFLY_UPGRADE_KEY=$(FIREFLY_PUBLISH_KEY=$T/release.key "$FF" __sign-release "$D/release.txt")
+out=$(PATH="$T/tools:$PATH" "$FF" setup --vscode 2>&1)
 ok "the extension for VS Code" has "$out" "Firefly is in VS Code now"; ok "is the one of this version" has "$(cat "$T/asked")" "the extension"
+echo "something else" > "$D/firefly-lang-$VER.vsix"
+out=$(PATH="$T/tools:$PATH" "$FF" setup --vscode 2>&1)
+ok "a changed extension is refused" has "$out" "is not the file that was released"
+unset FIREFLY_UPGRADE_URL FIREFLY_UPGRADE_KEY
 kill $SRV
 echo 'print(1)' > "$T/a.ffx"
 out=$(FIREFLY_NO_DOWNLOAD=1 "$FF" build --target wasm "$T/a.ffx" -o "$T/a" 2>&1)
