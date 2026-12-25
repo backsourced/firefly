@@ -1,2 +1,4 @@
 # The public keys that a Firefly release may be signed with (one per line, as minisign writes them).
 # The secret halves are on the maintainer's own computer and on a spare kept offline, never on GitHub.
+RWQq99EwZeK7zLgrYIH6crrkSTXibxUBgh3OXfG8d9okK1s8YF8moAQw
+RWTwAoy/1hpZ5tHtEazGLGgNMrlP1fGBvM5OjfF9T8rt9npAxiiM4phV
