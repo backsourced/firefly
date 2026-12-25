@@ -38,4 +38,7 @@ jobs:
       - name: the signature
         if: ${{ !github.event.release.prerelease }}
         shell: bash
-        run: ~/.firefly/bin/firefly upgrade --check | tee /dev/stderr | grep -F "is the newest version"
+        run: |
+          out=$(~/.firefly/bin/firefly upgrade --check 2>&1) || true
+          echo "$out"
+          grep -qF "is the newest version" <<< "$out"
