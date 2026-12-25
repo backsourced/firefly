@@ -82,7 +82,8 @@ bash packaging/sign.sh 1.3.0
 ```
 
 checks the draft, shows what changed since the last release, asks, signs with your key (`~/.minisign/firefly.key`) and publishes. It needs
-[minisign](https://jedisct1.github.io/minisign/) and [gh](https://cli.github.com). To replace a key, put the new public key into `src/release-keys.txt` and sign that version with
+[minisign](https://jedisct1.github.io/minisign/) and [gh](https://cli.github.com). A key is made with `minisign -G -E -s FILE.key -p FILE.pub` (leave out `-E` before minisign 2);
+its public half begins with `RW`. To replace a key, put the new public key into `src/release-keys.txt` and sign that version with
 a key that the last release knows: the spare one, if the other is lost.
 
 ## Where things are

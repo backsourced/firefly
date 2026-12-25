@@ -64,7 +64,7 @@ read -r -p "Do you know all of these changes, and should $version go out to ever
 [ "$answer" = yes ] || stop "you did not say yes"
 
 # the plain form of the signature (-l): the one that Firefly reads
-minisign -S -l -s "$key" -m release.txt -x release.txt.minisig -c "Firefly $version" -t "firefly $version" || stop "it could not be signed"
+minisign -S -l -s "$key" -m release.txt -x release.txt.minisig -c "Firefly $version" -t "firefly $version" || stop "it could not be signed (Firefly needs an Ed25519 key; minisign 2 makes one only with \`minisign -G -E\`)"
 # would those who have Firefly accept it? They have the keys of the last release, new users those of this one
 for at in "$commit" $last; do
   keys=$(gh api -H "Accept: application/vnd.github.raw+json" "repos/$repo/contents/src/release-keys.txt?ref=$at" 2> /dev/null) || { [ "$at" = "$last" ] && continue; stop "cannot read the keys of $at"; }

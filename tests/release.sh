@@ -36,7 +36,9 @@ esac
 E2
 chmod +x "$T/bin/gh"
 C=0123456789012345678901234567890123456789
-for k in mine other; do minisign -G -W -p "$T/$k.pub" -s "$T/$k.key" > /dev/null || exit 1; done
+for k in mine other; do # (minisign 2 makes another kind of key without -E, which older ones don't know)
+  minisign -G -E -W -p "$T/$k.pub" -s "$T/$k.key" > /dev/null 2>&1 || minisign -G -W -p "$T/$k.pub" -s "$T/$k.key" > /dev/null || exit 1
+done
 list() { (cd "$GH/files" && { echo "firefly 9.9.9"; echo "commit $C"; sum *.tar.gz *.zip *.vsix; } > release.txt); }
 fresh() {
   export GH=$T/github; rm -rf "$GH"; mkdir -p "$GH/files"
