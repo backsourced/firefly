@@ -1,0 +1,4 @@
+int total = 0
+void add(int x) { total += x }
+parallel_for(0, 100, i -> add(i))
+print(total)

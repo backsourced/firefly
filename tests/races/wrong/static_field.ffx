@@ -1,0 +1,4 @@
+interface Job { void run() }
+class Work implements Job { static int done = 0; override void run() { Work.done += 1 } }
+List<Job> jobs = [Work(), Work()]
+for j in jobs { go(() -> j.run()) }

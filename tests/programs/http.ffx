@@ -2,8 +2,9 @@
 Server app = Server()
 app.max_body = 1000
 List<string> seen = []
+Mutex seen_lock = Mutex()
 app.before(req -> {
-    seen.push(req.method + " " + req.path)
+    with_lock(seen_lock, () -> seen.push(req.method + " " + req.path))
     if req.path == "/private" && req.header("authorization") != "Bearer s3cret" {
         return Some(Response.error(401, "no entry"))
     }
@@ -94,4 +95,4 @@ unsafe {
 }
 
 app.stop()
-print(seen.len(), seen[0], seen[1])
+with_lock(seen_lock, () -> print(seen.len(), seen[0], seen[1]))

@@ -236,6 +236,10 @@ pub struct Checker {
     /// The type expected of the call at this address, until its signature is known.
     pub call_hint: Option<(usize, Ty)>,
     pub globals: HashMap<String, usize>,
+    /// lines of code inside `unsafe { }` (see races.rs)
+    pub unsafe_lines: HashSet<u32>,
+    /// classes and data classes that are not the library's
+    pub own_classes: HashSet<String>,
     pub global_tys: Vec<Ty>,
     pub st: State,
     /// overloaded free functions: name -> every declaration
@@ -312,6 +316,8 @@ impl Checker {
             shared_vars: HashSet::new(),
             call_hint: None,
             globals: HashMap::new(),
+            unsafe_lines: HashSet::new(),
+            own_classes: HashSet::new(),
             global_tys: Vec::new(),
             st: State::new(HashMap::new()),
             fn_overloads: HashMap::new(),
@@ -328,6 +334,7 @@ impl Checker {
         let (_free_ovl, meth_ovl) = overload::overloaded_names(&items);
         ck.method_ovl = meth_ovl;
 
+        ck.own_classes = items.structs.iter().map(|s| (&s.name, s.line)).chain(items.classes.iter().map(|s| (&s.name, s.line))).filter(|s| s.1 >> 20 != 1).map(|s| s.0.clone()).collect();
         let boxes = boxes::object_classes(&items);
         for s in items.structs {
             if let Err(e) = ck.check_type_name_free(&s.name, s.line, s.col) {
@@ -1401,6 +1408,8 @@ fn check_program_with(mut prog: Program_, prior: Option<&[(String, Ty)]>, rs: Op
         }
     }
     let globals: Vec<Ty> = ck.global_tys.clone().iter().map(|t| ck.deep(t)).collect();
+    let (free, own) = (std::mem::take(&mut ck.unsafe_lines), std::mem::take(&mut ck.own_classes));
+    let parents: HashMap<String, String> = ck.adts.keys().filter_map(|n| Some((n.clone(), ck.parent_name(n)?))).collect();
     let funcs: Vec<TFunc> = ck.funcs.into_iter().map(|f| f.expect("every function body is checked")).collect();
     let dbg = diag::debug_info(&funcs);
     let names = std::mem::take(&mut ck.globals);
@@ -1417,6 +1426,11 @@ fn check_program_with(mut prog: Program_, prior: Option<&[(String, Ty)]>, rs: Op
     }
     if !repl {
         crate::prune::prune(&mut prog);
+        let clashes = crate::races::check(&prog, names.iter().map(|(n, g)| (*g as u32, n.clone())).collect(), &parents, &free, &own);
+        if !clashes.is_empty() {
+            clashes.into_iter().for_each(diag::report);
+            return Err(FireflyError::new(0, 0, ""));
+        }
         crate::gpromote::constants(&mut prog);
     }
     crate::faults::outline(&mut prog);

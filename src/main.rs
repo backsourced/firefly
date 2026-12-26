@@ -22,6 +22,7 @@ mod macros;
 mod parser;
 mod project;
 mod prune;
+mod races;
 mod repl;
 mod packages;
 mod profile;

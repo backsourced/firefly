@@ -1,0 +1,6 @@
+Channel<List<int>> ch = Channel<List<int>>()
+Thread<int> t = spawn(() -> ch.recv().unwrap().sum())
+List<int> xs = [1, 2]
+ch.send(xs)
+xs.push(3)
+print(t.join())

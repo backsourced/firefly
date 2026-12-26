@@ -1,0 +1,4 @@
+List<string> got = []
+List<LightTask<bool>> ts = []
+for u in ["a", "b"] { ts.push(go_light(() -> { got.push(u) })) }
+for t in ts { t.join() }

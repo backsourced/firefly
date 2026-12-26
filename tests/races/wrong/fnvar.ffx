@@ -1,0 +1,5 @@
+List<int> xs = []
+fn() -> void f = () -> xs.push(1)
+Thread<bool> t = go(f)
+f()
+t.join()

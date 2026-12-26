@@ -1,11 +1,12 @@
 // Threads that read a list or map while another one changes it, without a Mutex. That is a mistake, and what the
-// readers see is not defined, but they must never get at memory outside the list or map.
+// readers see is not defined, but they must never get at memory outside the list or map. The compiler refuses
+// such a program; `unsafe` says that it is meant.
 List<int> numbers = []
 List<string> texts = []
 Map<int, int> by_number = {}
 Map<string, string> by_text = {}
 
-void fill(int k) {
+void fill(int k) { unsafe {
     for i in 0..300 {
         numbers.push(i)
         texts.push("text ${i}")
@@ -13,9 +14,9 @@ void fill(int k) {
         by_text["a longer key ${i}"] = "value ${i}"
         if i % 7 == 3 { by_text.remove("a longer key ${i - 1}") }
     }
-}
+} }
 
-int read() {
+int read() { unsafe {
     int sum = 0
     for k in 0..600 {
         try {
@@ -28,9 +29,9 @@ int read() {
         } catch (Exception e) { sum += 1 }
     }
     return sum
-}
+} }
 
-int write() {
+int write() { unsafe {
     for k in 0..600 {
         try {
             numbers.clear()
@@ -41,7 +42,7 @@ int write() {
         } catch (Exception e) {}
     }
     return 1
-}
+} }
 
 fill(0)
 var a = spawn(() -> read())

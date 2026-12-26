@@ -143,7 +143,12 @@ impl Checker {
                 self.ctx().unsafe_depth += 1;
                 let r = self.check_stmts(body);
                 self.ctx().unsafe_depth -= 1;
-                out.extend(r?);
+                let mut r = r?;
+                self.unsafe_lines.extend(r.iter().map(crate::gpromote::first_line));
+                crate::gpromote::stmts_mut(&mut r, &mut |e| {
+                    self.unsafe_lines.insert(e.line);
+                });
+                out.extend(r);
             }
             StmtKind::Labeled(l, inner) => {
                 self.ctx().pending_label = Some(l.clone());

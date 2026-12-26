@@ -1,0 +1,14 @@
+class Cache<T> {
+    private Map<string, T> items = {}
+    private Mutex m = Mutex()
+    T get(string k, fn() -> T make) {
+        m.lock()
+        defer m.unlock()
+        if !items.has(k) { items[k] = make() }
+        return items[k]
+    }
+}
+Cache<int> c = Cache<int>()
+Server app = Server()
+app.get("/", req -> Response.text("{c.get(req.path, () -> 4)}"))
+app.listen(1)

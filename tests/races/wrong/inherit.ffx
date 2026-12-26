@@ -1,0 +1,6 @@
+class A { int n = 0 }
+class B extends A { void up() { n += 1 } }
+B b = B()
+Thread<bool> t = go(() -> b.up())
+b.n = 4
+t.join()

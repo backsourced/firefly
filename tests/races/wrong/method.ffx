@@ -1,0 +1,4 @@
+class Counter { int n = 0; void inc() { n += 1 } }
+Counter c = Counter()
+parallel_for(0, 100, i -> c.inc())
+print(c.n)

@@ -1,0 +1,5 @@
+int[] n = [0]
+Thread<bool> a = go(() -> { n[0] += 1 })
+Thread<bool> b = go(() -> { n[0] += 1 })
+a.join()
+b.join()

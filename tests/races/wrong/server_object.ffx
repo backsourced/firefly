@@ -1,0 +1,6 @@
+class Store { List<string> names = []; void add(string s) { names.push(s) } }
+void routes(Server app, Store s) { app.post("/", req -> { s.add(req.body); return Response.text("") }) }
+Store s = Store()
+Server app = Server()
+routes(app, s)
+app.listen(80)

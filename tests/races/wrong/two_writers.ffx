@@ -1,0 +1,4 @@
+List<int> xs = []
+Thread<bool> t = go(() -> { for i in 0..10 { xs.push(i) } })
+xs.push(5)
+t.join()

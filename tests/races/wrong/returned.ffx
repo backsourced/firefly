@@ -1,0 +1,3 @@
+List<int> make() { List<int> xs = []; go(() -> { for i in 0..99 { xs.push(i) } }); return xs }
+List<int> l = make()
+l.push(3)

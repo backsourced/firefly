@@ -1,0 +1,6 @@
+class W { List<int> mine = []; int n = 0; void run() { for i in 0..10 { mine.push(i); n += 1 } } }
+List<W> ws = []
+List<Thread<bool>> ts = []
+for i in 0..4 { W w = W(); ws.push(w); ts.push(go(() -> w.run())) }
+join_all(ts)
+print(ws.map(w -> w.n).sum())

@@ -1,0 +1,4 @@
+Map<string, int> hits = {}
+Server app = Server()
+app.get("/", req -> { hits[req.path] = 1; return Response.text("x") })
+app.listen(8000)

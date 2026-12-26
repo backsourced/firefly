@@ -1,0 +1,7 @@
+class Config { Map<string, string> v = {}; int port = 0 }
+Config c = Config()
+c.v["a"] = "b"
+c.port = 80
+Server app = Server()
+app.get("/", req -> Response.text(c.v["a"] + "{c.port}"))
+app.listen(1)
