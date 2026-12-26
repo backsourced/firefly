@@ -14,7 +14,9 @@
 //!   `loop is empty || (x != null && |C| <= 4096 && |E| <= 2^61 && |v| <= 2^40 &&
 //!    0 <= C*lo+E < len(x) && 0 <= C*hi+E < len(x))`
 //!   The magnitude bounds rule out wrap-around, so the index is exactly linear in `v` and its two
-//!   endpoints bound every iteration. If the test holds, a copy of the loop without those checks
+//!   endpoints bound every iteration. The test also covers the loops directly inside this one, as in
+//!   `for i in 0..n { for j in i + 1..n { ... x[i] ... x[j] ... } }`: there `j` lies between the ends
+//!   of its own loop, which are affine in `i`. So a short inner loop has no test of its own. If the test holds, a copy of the loop without those checks
 //!   runs; otherwise the original, fully checked loop does (same behaviour, same error).
 //!
 //! The indexed value must be a local variable that is not assigned (or declared) in the loop.
@@ -54,7 +56,7 @@ fn optimize_func(f: &mut TFunc) {
     // n -> array c, where `int n = c.len()` and neither is ever reassigned
     let len_of: HashMap<usize, usize> =
         inits.iter().filter(|(n, (c, list))| !*list && stable(**n) && stable(*c)).map(|(n, (c, _))| (*n, *c)).collect();
-    let mut cx = Cx { var_tys: std::mem::take(&mut f.var_tys), len_of, budget: BUDGET };
+    let mut cx = Cx { var_tys: std::mem::take(&mut f.var_tys), len_of, budget: BUDGET, inner: Default::default() };
     let mut body = std::mem::take(&mut f.body);
     cx.stmts(&mut body);
     f.body = body;
@@ -381,9 +383,45 @@ impl Sym {
 }
 
 /// `index = c * v + e`
+#[derive(Clone)]
 struct Aff {
     c: Sym,
     e: Sym,
+}
+
+impl Aff {
+    /// As far as it is known: the test before the loop looks at the rest.
+    fn small(&self) -> bool {
+        !matches!(self.c, Sym::K(c) if c.unsigned_abs() > MAX_COEF as u64) && !matches!(self.e, Sym::K(e) if e.unsigned_abs() > MAX_OFF as u64)
+    }
+    fn add(self, o: Aff, line: u32) -> Aff {
+        Aff { c: Sym::add(self.c, o.c, line), e: Sym::add(self.e, o.e, line) }
+    }
+}
+
+/// `a` is at least 0 (`low`) and less than the length (`high`) for every value of the loop variable.
+struct Need {
+    a: Aff,
+    low: bool,
+    high: bool,
+    /// What `a` is the sum of: each part has to be small too, or the sum could wrap around.
+    parts: Vec<Aff>,
+}
+
+/// How often an access runs: perhaps not at all, in every round of an inner loop, in every round.
+#[derive(Clone, Copy, PartialEq, PartialOrd)]
+enum Runs {
+    Maybe,
+    Inner,
+    Always,
+}
+
+/// A loop directly in the body of the one looked at: its variable, start and end.
+struct Inner {
+    var: usize,
+    start: TExpr,
+    end: TExpr,
+    inclusive: bool,
 }
 
 /// Is `e` a pure integer expression of constants and the variables accepted by `inv`?
@@ -391,7 +429,7 @@ fn inv_expr(e: &TExpr, inv: &dyn Fn(usize) -> bool) -> bool {
     match &e.kind {
         TK::Int(_) => true,
         TK::Var(x) => inv(*x) && e.ty.is_intlike(),
-        TK::Bin(BinOp::Add | BinOp::Sub | BinOp::Mul, a, b) => e.ty == Ty::Int && inv_expr(a, inv) && inv_expr(b, inv),
+        TK::Bin(BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::AddW | BinOp::SubW | BinOp::MulW, a, b) => e.ty == Ty::Int && inv_expr(a, inv) && inv_expr(b, inv),
         TK::Neg(a) => e.ty == Ty::Int && inv_expr(a, inv),
         TK::Conv(a) => e.ty == Ty::Int && a.ty.is_intlike() && inv_expr(a, inv),
         _ => false,
@@ -412,15 +450,16 @@ fn affine(e: &TExpr, v: usize, inv: &dyn Fn(usize) -> bool) -> Option<Aff> {
         return Some(Aff { c: Sym::K(0), e: Sym::E(e.clone()) });
     }
     match &e.kind {
-        TK::Bin(op @ (BinOp::Add | BinOp::Sub), a, b) => {
+        // (the forms that wrap around are the same: the test makes sure that nothing does)
+        TK::Bin(op @ (BinOp::Add | BinOp::Sub | BinOp::AddW | BinOp::SubW), a, b) => {
             let x = affine(a, v, inv)?;
             let mut y = affine(b, v, inv)?;
-            if *op == BinOp::Sub {
+            if matches!(op, BinOp::Sub | BinOp::SubW) {
                 y = Aff { c: Sym::neg(y.c, line), e: Sym::neg(y.e, line) };
             }
             Some(Aff { c: Sym::add(x.c, y.c, line), e: Sym::add(x.e, y.e, line) })
         }
-        TK::Bin(BinOp::Mul, a, b) => {
+        TK::Bin(BinOp::Mul | BinOp::MulW, a, b) => {
             let x = affine(a, v, inv)?;
             let y = affine(b, v, inv)?;
             let (k, z) = match (&x.c, &y.c) {
@@ -444,6 +483,8 @@ struct Cx {
     var_tys: Vec<Ty>,
     len_of: HashMap<usize, usize>,
     budget: usize,
+    /// while accesses are visited: the inner loop they are in
+    inner: std::cell::RefCell<Option<Inner>>,
 }
 
 /// What a loop's analysis needs about the loop.
@@ -467,7 +508,7 @@ impl LoopInfo<'_> {
 enum Verdict {
     No,
     Static,
-    Versioned(Aff),
+    Versioned(Vec<Need>),
 }
 
 /// `ArrLen(Var c)` / `ListLen(Var c)` minus a constant.
@@ -495,12 +536,14 @@ impl Cx {
         self.var_tys.len() - 1
     }
 
-    fn judge(&self, li: &LoopInfo, x: usize, is_list: bool, idx: &TExpr, uncond: bool) -> Verdict {
+    fn judge(&self, li: &LoopInfo, x: usize, is_list: bool, idx: &TExpr, runs: Runs) -> Verdict {
         if !li.inv(x) || (is_list && !li.list_ok) || matches!(idx.kind, TK::InBounds(_)) {
             return Verdict::No;
         }
         let inv = |y: usize| li.inv(y);
-        let Some(a) = affine(idx, li.v, &inv) else { return Verdict::No };
+        let Some(a) = affine(idx, li.v, &inv) else {
+            return if runs == Runs::Inner { self.in_inner(li, idx) } else { Verdict::No };
+        };
         // static: for v in s0..len(x) - d, index v + k
         if let (Sym::K(1), Sym::K(k), Some(s0), Some((c, l, d))) = (&a.c, &a.e, li.start_const, li.end_len) {
             if c == x && l == is_list && li.step > 0 && s0 >= 0 && s0.checked_add(*k).is_some_and(|z| z >= 0) {
@@ -510,108 +553,129 @@ impl Cx {
                 }
             }
         }
-        if !uncond {
+        if runs == Runs::Maybe {
             return Verdict::No;
         }
-        if let Sym::K(c) = a.c {
-            if c.abs() > MAX_COEF {
-                return Verdict::No;
-            }
+        if !a.small() {
+            return Verdict::No;
         }
-        if let Sym::K(e) = a.e {
-            if e.abs() > MAX_OFF {
-                return Verdict::No;
-            }
+        Verdict::Versioned(vec![Need { a, low: true, high: true, parts: Vec::new() }])
+    }
+
+    /// An index `j + e` where `j` counts the inner loop, and `e` and the ends of that loop are
+    /// affine in the variable of the outer one.
+    fn in_inner(&self, li: &LoopInfo, idx: &TExpr) -> Verdict {
+        let inner = self.inner.borrow();
+        let Some(l) = inner.as_ref() else { return Verdict::No };
+        let (inv, line) = (|y: usize| li.inv(y), idx.line);
+        let outer = |e: &TExpr| affine(e, li.v, &inv);
+        let Some(Aff { c: Sym::K(1), e }) = affine(idx, l.var, &|y| y == li.v || li.inv(y)) else { return Verdict::No };
+        let (Some(e), Some(first), Some(mut last)) = (outer(&e.expr(line)), outer(&l.start), outer(&l.end)) else { return Verdict::No };
+        if !l.inclusive {
+            last.e = Sym::add(last.e, Sym::K(-1), line);
         }
-        Verdict::Versioned(a)
+        let parts = vec![first.clone(), last.clone(), e.clone()];
+        let (low, high) = (first.add(e.clone(), line), last.add(e, line));
+        if !low.small() || !high.small() || !parts.iter().all(Aff::small) {
+            return Verdict::No;
+        }
+        Verdict::Versioned(vec![Need { a: low, low: true, high: false, parts }, Need { a: high, low: false, high: true, parts: Vec::new() }])
     }
 
     /// Visit every array/list access in `ss` (relative to loop `li`); `f` decides and may wrap.
-    fn visit_stmts(&self, ss: &mut [TStmt], uncond: bool, f: &mut dyn FnMut(&Self, usize, bool, &mut TExpr, bool)) {
+    fn visit_stmts(&self, ss: &mut [TStmt], runs: Runs, f: &mut dyn FnMut(&Self, usize, bool, &mut TExpr, Runs)) {
         for s in ss.iter_mut() {
             match s {
                 TStmt::SetIndex { arr, idx, val, .. } => {
-                    self.visit_expr(arr, uncond, f);
-                    self.visit_expr(idx, uncond, f);
-                    self.visit_expr(val, uncond, f);
+                    self.visit_expr(arr, runs, f);
+                    self.visit_expr(idx, runs, f);
+                    self.visit_expr(val, runs, f);
                     if let TK::Var(x) = arr.kind {
-                        f(self, x, false, idx, uncond);
+                        f(self, x, false, idx, runs);
                     }
                 }
-                TStmt::Let(_, Some(e)) | TStmt::Set(_, e) | TStmt::SetGlobal(_, e) | TStmt::Expr(e) | TStmt::Return(Some(e)) => self.visit_expr(e, uncond, f),
+                TStmt::Let(_, Some(e)) | TStmt::Set(_, e) | TStmt::SetGlobal(_, e) | TStmt::Expr(e) | TStmt::Return(Some(e)) => self.visit_expr(e, runs, f),
                 TStmt::SetField { obj, val, .. } => {
-                    self.visit_expr(obj, uncond, f);
-                    self.visit_expr(val, uncond, f);
+                    self.visit_expr(obj, runs, f);
+                    self.visit_expr(val, runs, f);
                 }
                 TStmt::While(c, body) => {
-                    self.visit_expr(c, false, f);
-                    self.visit_stmts(body, false, f);
+                    self.visit_expr(c, Runs::Maybe, f);
+                    self.visit_stmts(body, Runs::Maybe, f);
                 }
-                TStmt::For { start, end, body, .. } => {
-                    self.visit_expr(start, uncond, f);
-                    self.visit_expr(end, uncond, f);
-                    self.visit_stmts(body, false, f);
+                TStmt::For { var, start, end, inclusive, step, body } => {
+                    self.visit_expr(start, runs, f);
+                    self.visit_expr(end, runs, f);
+                    let mut defs = HashSet::new();
+                    body_defs(body, &mut defs);
+                    if runs == Runs::Always && *step > 0 && !defs.contains(var) && self.var_tys.get(*var) == Some(&Ty::Int) {
+                        *self.inner.borrow_mut() = Some(Inner { var: *var, start: start.clone(), end: end.clone(), inclusive: *inclusive });
+                        self.visit_stmts(body, Runs::Inner, f);
+                        *self.inner.borrow_mut() = None;
+                    } else {
+                        self.visit_stmts(body, Runs::Maybe, f);
+                    }
                 }
                 _ => {}
             }
         }
     }
 
-    fn visit_expr(&self, e: &mut TExpr, uncond: bool, f: &mut dyn FnMut(&Self, usize, bool, &mut TExpr, bool)) {
+    fn visit_expr(&self, e: &mut TExpr, runs: Runs, f: &mut dyn FnMut(&Self, usize, bool, &mut TExpr, Runs)) {
         match &mut e.kind {
             TK::Index(a, i) => {
-                self.visit_expr(a, uncond, f);
-                self.visit_expr(i, uncond, f);
+                self.visit_expr(a, runs, f);
+                self.visit_expr(i, runs, f);
                 if let TK::Var(x) = a.kind {
-                    f(self, x, false, i, uncond);
+                    f(self, x, false, i, runs);
                 }
             }
             TK::Intr(Intr::ListGet | Intr::ListSet, args) => {
                 for a in args.iter_mut() {
-                    self.visit_expr(a, uncond, f);
+                    self.visit_expr(a, runs, f);
                 }
                 if let TK::Var(x) = args[0].kind {
-                    f(self, x, true, &mut args[1], uncond);
+                    f(self, x, true, &mut args[1], runs);
                 }
             }
             TK::If(c, a, b) => {
-                self.visit_expr(c, uncond, f);
-                self.visit_expr(a, false, f);
-                self.visit_expr(b, false, f);
+                self.visit_expr(c, runs, f);
+                self.visit_expr(a, Runs::Maybe, f);
+                self.visit_expr(b, Runs::Maybe, f);
             }
             TK::And(a, b) | TK::Or(a, b) => {
-                self.visit_expr(a, uncond, f);
-                self.visit_expr(b, false, f);
+                self.visit_expr(a, runs, f);
+                self.visit_expr(b, Runs::Maybe, f);
             }
             TK::Match { scrut, arms } => {
-                self.visit_expr(scrut, uncond, f);
+                self.visit_expr(scrut, runs, f);
                 for arm in arms.iter_mut() {
                     if let Some(g) = &mut arm.guard {
-                        self.visit_expr(g, false, f);
+                        self.visit_expr(g, Runs::Maybe, f);
                     }
-                    self.visit_expr(&mut arm.body, false, f);
+                    self.visit_expr(&mut arm.body, Runs::Maybe, f);
                 }
             }
             TK::Block(ss, v) => {
-                self.visit_stmts(ss, uncond, f);
-                self.visit_expr(v, uncond, f);
+                self.visit_stmts(ss, runs, f);
+                self.visit_expr(v, runs, f);
             }
             TK::Neg(a) | TK::Not(a) | TK::Conv(a) | TK::Wrap(a) | TK::IntToFloat(a) | TK::FloatToInt(a) | TK::Field(a, _) | TK::InBounds(a) => {
-                self.visit_expr(a, uncond, f)
+                self.visit_expr(a, runs, f)
             }
             TK::Bin(_, a, b) | TK::ArrBin(_, _, a, b) => {
-                self.visit_expr(a, uncond, f);
-                self.visit_expr(b, uncond, f);
+                self.visit_expr(a, runs, f);
+                self.visit_expr(b, runs, f);
             }
             TK::Call(_, xs) | TK::CallVirtual { args: xs, .. } | TK::Intr(_, xs) | TK::ArrLit(xs) | TK::StructNew(xs) | TK::TupleNew(xs) | TK::EnumNew { fields: xs, .. } | TK::MakeClosure { captures: xs, .. } => {
                 for x in xs.iter_mut() {
-                    self.visit_expr(x, uncond, f);
+                    self.visit_expr(x, runs, f);
                 }
             }
             TK::CallClosure(g, xs) => {
-                self.visit_expr(g, uncond, f);
+                self.visit_expr(g, runs, f);
                 for x in xs.iter_mut() {
-                    self.visit_expr(x, uncond, f);
+                    self.visit_expr(x, runs, f);
                 }
             }
             _ => {}
@@ -728,10 +792,10 @@ impl Cx {
             inclusive,
         };
         // pass 1: annotate statically proven accesses, collect the versioning conditions
-        let mut conds: Vec<(usize, bool, Aff)> = Vec::new();
-        self.visit_stmts(&mut body, true, &mut |cx, x, is_list, idx, uncond| match cx.judge(&li, x, is_list, idx, uncond) {
+        let mut conds: Vec<(usize, bool, Need)> = Vec::new();
+        self.visit_stmts(&mut body, Runs::Always, &mut |cx, x, is_list, idx, runs| match cx.judge(&li, x, is_list, idx, runs) {
             Verdict::Static => wrap(idx),
-            Verdict::Versioned(a) => conds.push((x, is_list, a)),
+            Verdict::Versioned(a) => conds.extend(a.into_iter().map(|a| (x, is_list, a))),
             Verdict::No => {}
         });
         let size = size_stmts(&body);
@@ -743,8 +807,8 @@ impl Cx {
         self.budget -= size;
         // pass 2: the fast copy, with the versioned accesses annotated too
         let mut fast = body.clone();
-        self.visit_stmts(&mut fast, true, &mut |cx, x, is_list, idx, uncond| {
-            if let Verdict::Versioned(_) | Verdict::Static = cx.judge(&li, x, is_list, idx, uncond) {
+        self.visit_stmts(&mut fast, Runs::Always, &mut |cx, x, is_list, idx, runs| {
+            if let Verdict::Versioned(_) | Verdict::Static = cx.judge(&li, x, is_list, idx, runs) {
                 wrap(idx)
             }
         });
@@ -765,7 +829,7 @@ impl Cx {
         out.push(TStmt::Expr(TExpr { kind: TK::If(Box::new(pre), Box::new(block(lp(fast))), Box::new(block(lp(body)))), ty: Ty::Void, line }));
     }
 
-    fn precondition(&self, ts: usize, te: usize, step: i64, inclusive: bool, conds: &[(usize, bool, Aff)], line: u32) -> TExpr {
+    fn precondition(&self, ts: usize, te: usize, step: i64, inclusive: bool, conds: &[(usize, bool, Need)], line: u32) -> TExpr {
         let s = || var_int(ts, line);
         let e = || var_int(te, line);
         let (empty, lo, hi) = match (step > 0, inclusive) {
@@ -776,28 +840,50 @@ impl Cx {
         };
         let within = |x: TExpr, lim: i64| and(bin(BinOp::Ge, x.clone(), int(-lim, line)), bin(BinOp::Le, x, int(lim, line)));
         let mut ok = and(bin(BinOp::Ge, lo.clone(), int(-MAX_VAR, line)), bin(BinOp::Le, hi.clone(), int(MAX_VAR, line)));
-        let mut seen: HashSet<usize> = HashSet::new();
-        for (x, is_list, a) in conds {
+        // (many accesses ask for the same)
+        let mut seen: HashSet<String> = HashSet::new();
+        for (x, is_list, Need { a, low, high, parts }) in conds {
             let xt = self.var_tys[*x].clone();
             let xv = || var(*x, xt.clone(), line);
-            if seen.insert(*x) {
-                let null = TExpr { kind: TK::Intr(Intr::IsNull, vec![xv()]), ty: Ty::Bool, line };
-                ok = and(ok, TExpr { kind: TK::Not(Box::new(null)), ty: Ty::Bool, line });
-            }
-            if let Sym::E(c) = &a.c {
-                ok = and(ok, within(c.clone(), MAX_COEF));
-            }
-            if let Sym::E(o) = &a.e {
-                ok = and(ok, within(o.clone(), MAX_OFF));
+            let null = TExpr { kind: TK::Intr(Intr::IsNull, vec![xv()]), ty: Ty::Bool, line };
+            let mut tests = vec![TExpr { kind: TK::Not(Box::new(null)), ty: Ty::Bool, line }];
+            for a in parts.iter().chain([a]) {
+                if let Sym::E(c) = &a.c {
+                    tests.push(within(c.clone(), MAX_COEF));
+                }
+                if let Sym::E(o) = &a.e {
+                    tests.push(within(o.clone(), MAX_OFF));
+                }
             }
             let len = TExpr { kind: TK::Intr(if *is_list { Intr::ListLen } else { Intr::ArrLen }, vec![xv()]), ty: Ty::Int, line };
             for end in [&lo, &hi] {
                 let ix = Sym::add(Sym::mul(a.c.clone(), Sym::E(end.clone()), line), a.e.clone(), line).expr(line);
-                ok = and(ok, and(bin(BinOp::Ge, ix.clone(), int(0, line)), bin(BinOp::Lt, ix, len.clone())));
+                if *low {
+                    tests.push(bin(BinOp::Ge, ix.clone(), int(0, line)));
+                }
+                if *high {
+                    tests.push(bin(BinOp::Lt, ix, len.clone()));
+                }
+            }
+            for t in tests {
+                if seen.insert(without_lines(&t)) {
+                    ok = and(ok, t);
+                }
             }
         }
         or(empty, ok)
     }
+}
+
+/// An expression as text, the same wherever it stands in the program.
+fn without_lines(e: &TExpr) -> String {
+    let text = format!("{:?}", e.kind);
+    let mut parts = text.split("line: ");
+    let mut out = parts.next().unwrap_or_default().to_string();
+    for p in parts {
+        out.push_str(p.trim_start_matches(|c: char| c.is_ascii_digit()));
+    }
+    out
 }
 
 fn var_int(v: usize, line: u32) -> TExpr {

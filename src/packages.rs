@@ -1640,7 +1640,7 @@ pub fn publish(args: &[String]) -> Res<()> {
         return Ok(());
     }
     let (web, branch) = on_github(&whole, &path, &e)?;
-    println!("{} {} is ready. This link opens its entry on GitHub; choose \"Propose new file\" there:\n\n{web}/new/{branch}?filename={}&value={}\n", e.name, e.version, percent(&path), percent(&e.write()));
+    println!("{} {} is ready. This link opens its entry on GitHub; choose \"Propose new file\" there (\"Commit changes\" if the list is your own):\n\n{web}/new/{branch}?filename={}&value={}\n", e.name, e.version, percent(&path), percent(&e.write()));
     println!("It is checked automatically, and `firefly add {}` finds it once it is accepted.", e.name);
     Ok(())
 }

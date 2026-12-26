@@ -284,7 +284,8 @@ Arguments are passed as they are; no shell takes them apart. `or_throw()` turns 
 ## Threads and channels
 
 `go`, `spawn`, `go_light`, `spawn_light`, `Channel` and `select` are part of the
-[language definition](language.md#12-threads).
+[language definition](language.md#12-threads). The compiler refuses data that one thread changes while another one uses it, so
+a list, a map or an object that threads share needs a `Mutex`.
 
 ```firefly
 List<int> squares = parallel_map([1, 2, 3], n -> n * n)

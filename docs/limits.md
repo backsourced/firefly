@@ -15,10 +15,9 @@ gaps.
 * A list uses 8 bytes for each element, whatever the type. An array of bytes uses one.
 * The limits of a generic type (`T extends Number`) are checked where it is used, not where it is written.
 * Macros work on words of code, not on its meaning.
-* There is no compile-time check for data races, as Rust has. Two threads that change the same list or map without a
-  lock are noticed while the program runs, and get an error. A thread that only reads while another one changes the list or map is often not
-  noticed: it finds old, new or empty elements, and a program that uses an object from an empty place ends with a message. Use a
-  `Mutex` for data that several threads share, or send it through a `Channel`.
+* The check for data that threads share ([language.md](language.md#12-threads)) is not a proof, as Rust's is. It does not notice two threads that use the same
+  index of a list by mistake, a sender that changes what it has sent through a `Channel` in a roundabout way, and code in `unsafe`, `extern` or the REPL.
+  It also refuses some programs that would be fine, because it can't see why.
 
 ## Memory
 

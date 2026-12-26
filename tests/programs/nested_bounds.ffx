@@ -1,0 +1,57 @@
+// Loops inside loops: one test before the outer loop covers both. The errors stay what they are.
+int pairs(int[] x, int n, int first) {
+    int sum = 0
+    for i in 0..n {
+        for j in i + first..n { sum += x[i] * x[j] }
+    }
+    return sum
+}
+
+int shifted(int[] x, int from, int to, int e) {
+    int sum = 0
+    for i in 0..2 {
+        for j in from..to { sum += x[j + e] + i }
+    }
+    return sum
+}
+
+int upto(int[] x, int n) {
+    int sum = 0
+    for i in 1..=n {
+        for j in 0..=n - i { sum += x[j] + x[i + j - 1] }
+    }
+    return sum
+}
+
+int in_list(List<int> x, int n) {
+    int sum = 0
+    for i in 0..n {
+        for j in i..n {
+            x[j] = x[j] + 1
+            sum += x[j - i]
+        }
+    }
+    return sum
+}
+
+void attempt(string name, fn() -> int f) {
+    try { print("{name}: {f()}") } catch e { print("{name}: {e.message}") }
+}
+
+int[] x = [1, 2, 3, 4, 5]
+int least = -9223372036854775807 - 1
+int most = 9223372036854775807
+attempt("pairs", () -> pairs(x, 5, 1))
+attempt("too long", () -> pairs(x, 6, 1))
+attempt("before the start", () -> pairs(x, 5, -1))
+attempt("no rounds", () -> pairs(x, 0, 1))
+attempt("shifted", () -> shifted(x, 10, 15, -10))
+attempt("shifted too far", () -> shifted(x, 10, 16, -10))
+attempt("empty inside", () -> shifted(x, 7, 7, 100))
+attempt("least", () -> shifted(x, least, most, least))
+attempt("most", () -> shifted(x, most - 2, most, most))
+attempt("least and most", () -> shifted(x, least, least + 3, most))
+attempt("upto", () -> upto(x, 5))
+attempt("upto too far", () -> upto(x, 6))
+attempt("list", () -> in_list([1, 2, 3], 3))
+attempt("list too short", () -> in_list([1, 2, 3], 4))

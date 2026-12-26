@@ -28,9 +28,58 @@ The rules for memory end where you write one of these words, so they are the lin
 grep -rnE '\b(unsafe|extern|link|asm)\b' .firefly/deps src
 ```
 
-One more thing can go wrong without them: a thread that uses a list, map or object while another thread changes it, without a `Mutex`. Two
-threads that change one list or map at once get an error. A thread that reads meanwhile may find old, new or empty elements, and the whole
-program can end when it uses an object that is not there: in a server, that is something a visitor could bring about. Give each thread its own data, or send it through a `Channel`.
+Since 2.0, the compiler also refuses data that one thread changes while another one uses it ([language.md](language.md#12-threads)). What it can't
+see is listed in [limits.md](limits.md#the-language). A thread that reads a list while another one changes it may find old, new or empty elements, and the whole
+program can end when it uses an object that is not there.
+
+## Limits for a program
+
+`firefly run` and `firefly test` can shut a program in. With `--sandbox` it reads and writes no files, opens no connections, starts no other
+programs and sees no environment variables. Each `--allow-...` opens one door, and one of them alone closes all others:
+
+```sh
+firefly run --sandbox app.ffx                                  # nothing
+firefly run --allow-read=data --allow-write=out app.ffx        # these folders
+firefly run --allow-net=api.example.com,*.example.org app.ffx  # these computers
+firefly run --allow-listen=8080 --allow-env=PORT server.ffx    # a server
+```
+
+| Option | What it allows |
+|---|---|
+| `--allow-read[=PATHS]` | reading files and folders |
+| `--allow-write[=PATHS]` | changing, making and deleting them |
+| `--allow-net[=HOSTS]` | connections to other computers: `example.com`, `*.example.com` (what is below it), `example.com:443` |
+| `--allow-listen[=PORTS]` | waiting for connections |
+| `--allow-env[=NAMES]` | reading environment variables |
+| `--allow-run` | starting other programs. **These can do everything** |
+| `--allow-unsafe` | `unsafe`, `extern`, `link` and `asm`. **Such code can get around the limits** |
+
+Without `=`, an option allows all of its kind. What is refused is an exception that says which option would allow it:
+
+```
+cannot read '/etc/hostname': not allowed; `firefly run --allow-read=/etc/hostname` would allow it
+```
+
+A link in an allowed folder that leads out of it is refused, too. A Firefly program that the program starts gets the same limits.
+
+**What the limits don't cover:** a program made by `firefly build` runs without them; windows, sound, the clipboard, and files that a person picks in a dialog
+stay open; and nothing limits processor time or memory. The limits are part of Firefly's own library, not of the operating system. For code that you
+have reason to fear, use a container or a virtual machine as well.
+
+## What a package can reach
+
+`firefly add` shows what a package, and what it brings with it, can do, before anything is installed, and asks in a terminal. `firefly inspect NAME` only shows it:
+
+```
+weather 1.0.0
+can reach
+  files on this computer: write_file (src/lib.ffx:5)
+  the network: http_get (src/lib.ffx:3)
+  environment variables: env (src/lib.ffx:2)
+```
+
+Firefly reads the code of the package for this, not what the author says about it. It may name something that is never used. More in
+[packages.md](packages.md#what-a-package-can-reach).
 
 ## A server for strangers
 
@@ -72,9 +121,8 @@ Db db = Db.open("postgres://me:{env("DB_PASSWORD")}@db.example.com/shop?sslmode=
 
 ## What Firefly does not do
 
-* **No sandbox.** A program can do everything that you can do on your computer: read files, open connections, start programs. This is so for
-  `firefly run`, `firefly test`, `.ffb` files and every package that a program uses. Run code that you don't trust in a container or
-  another user account.
+* **No limits by themselves.** Without `--sandbox` or an `--allow-...` option, a program can do everything that you can do on your computer, and so can every package that it
+  uses. The limits are for the program as a whole; a package can't have fewer rights than the program.
 * **The first download** can't be checked by a program that you don't have yet: the installer checks a checksum from the same place. See
   below how to check it by hand. The same goes for the first version of a package that you add.
 * **A signature says who, not how good.** An author with bad intentions can sign, too, and the programs are built on GitHub's
