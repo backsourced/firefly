@@ -1,0 +1,14 @@
+{
+  "name": "text_table",
+  "version": "1.0.0",
+  "description": "Tables for the terminal and for Markdown, with columns that line up",
+  "license": "MIT OR Apache-2.0",
+  "firefly": "2.0",
+  "repository": "https://github.com/backsourced/firefly",
+  "directory": "packages/text_table",
+  "commit": "fed03db3d1ec1194b64f3a7c62fd9cee610188d5",
+  "checksum": "9da164903fb1e19ef6954c43ca0241734965b68c3f6cae234069b7a3940bf7d9",
+  "key": "ed25519:HmizL1HX7Wbr6xXxUEGgO/eNRgIuWhifte4/4W9Kz3w=",
+  "signature": "JDH4jW9+AzjK2rS8IlrWTufQDCQ3ktQxQh8V4EMX6HMj2KZx3tDhjgVlosLpBF/vLK9OpOBS2AlWMg4YzqyLDA==",
+  "dependencies": {}
+}
