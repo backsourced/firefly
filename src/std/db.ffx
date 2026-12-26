@@ -188,7 +188,7 @@ class Db {
     /// `List<User> users = db.select("SELECT * FROM users")`.
     List<T> select<T>(string sql, List<Json> params = []) throws {
         List<T> out = List<T>()
-        for r in query(sql, params) { T x = from_json(r.to_json()); out.push(x) }
+        for r in query(sql, params) { T x = __from_row(r.to_json()); out.push(x) }
         return out
     }
     /// The first row as an object, or null: `User? u = db.select_one("SELECT ...", [id])`.

@@ -47,9 +47,12 @@ Json __tj_char(char c) { return JStr(str(c)) }
 /// Decoding state: the first error (with its JSON path) wins.
 class __JsonDec {
     string err
-    __JsonDec() { err = "" }
+    // a row of a database: SQLite and MySQL have no booleans and give 0 or 1
+    bool row
+    __JsonDec(bool row = false) { err = ""; this.row = row }
 }
 __JsonDec __jd_new() { return __JsonDec() }
+__JsonDec __jd_new_row() { return __JsonDec(true) }
 void __jd_fail(__JsonDec d, string path, string want, Json j) {
     if d.err == "" { d.err = "{path}: expected {want}, found {j.kind()}" }
 }
@@ -84,6 +87,7 @@ string __jd_str(__JsonDec d, Json j, string path) {
 bool __jd_bool(__JsonDec d, Json j, string path) {
     return match j {
         JBool(b) => b,
+        JInt(i) if d.row => i != 0,
         _ => { __jd_fail(d, path, "a boolean", j); false }
     }
 }

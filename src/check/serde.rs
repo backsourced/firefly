@@ -493,6 +493,11 @@ impl Checker {
     /// `T::from_json(x)` / `from_json(x)` with a known `T`: `x` is a `Json` or a
     /// JSON text (`string`).
     pub fn serde_from_json(&mut self, target: &Ty, arg: TExpr, line: u32, col: u32) -> Result<TExpr> {
+        self.serde_from(target, arg, "__jd_new", line, col)
+    }
+
+    /// `new_dec` makes the decoder: `__jd_new`, or `__jd_new_row` for a row of a database.
+    fn serde_from(&mut self, target: &Ty, arg: TExpr, new_dec: &str, line: u32, col: u32) -> Result<TExpr> {
         let t = self.deep(target);
         if super::zonk::has_var(&t) {
             return err(line, col, "from_json needs a known result type: write `T.from_json(j)` or `T x = from_json(j)`");
@@ -500,7 +505,7 @@ impl Checker {
         let dv = self.new_var(dec_ty());
         let jv = self.new_var(json_ty());
         let at = self.deep(&arg.ty);
-        let new_d = self.serde_call("__jd_new", vec![], line)?;
+        let new_d = self.serde_call(new_dec, vec![], line)?;
         let mut stmts = vec![TStmt::Let(dv, Some(new_d))];
         let j = match at {
             Ty::Str => self.serde_call("__jd_parse", vec![mk(TK::Var(dv), dec_ty(), line), arg], line)?,
@@ -517,9 +522,10 @@ impl Checker {
         Ok(mk(TK::Block(stmts, bx(fin)), ty, line))
     }
 
-    /// Free-function forms `to_json(x)` and `from_json(x)`; `Ok(None)` for other names.
+    /// Free-function forms `to_json(x)` and `from_json(x)`; `Ok(None)` for other names. The library's
+    /// own `__from_row(x)` is `from_json` for a row of a database.
     pub fn check_serde_call(&mut self, name: &str, args: &[Arg], line: u32, col: u32, hint: Option<&Ty>) -> Result<Option<TExpr>> {
-        if name != "to_json" && name != "from_json" {
+        if !matches!(name, "to_json" | "from_json" | "__from_row") {
             return Ok(None);
         }
         if args.len() != 1 {
@@ -537,6 +543,6 @@ impl Checker {
             Some(t) if !super::zonk::has_var(&t) => t,
             _ => return err(line, col, "from_json needs a known result type: write `T.from_json(j)` or `T x = from_json(j)`"),
         };
-        self.serde_from_json(&target, v, line, col).map(Some)
+        self.serde_from(&target, v, if name == "__from_row" { "__jd_new_row" } else { "__jd_new" }, line, col).map(Some)
     }
 }

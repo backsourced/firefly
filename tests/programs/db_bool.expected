@@ -1,0 +1,7 @@
+milk true false
+tea false null
+rice false true
+milk true
+true
+Err("$.many: expected a boolean, found int")
+Err("$.many: expected a boolean, found string")

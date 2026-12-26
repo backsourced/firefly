@@ -59,7 +59,7 @@ impl<'a> Wanted<'a> {
         for w in words(text) {
             if seen.insert(w) {
                 // the checker writes these for every class, with the help of this part
-                if w == "to_json" || w == "from_json" {
+                if matches!(w, "to_json" | "from_json" | "__from_row") {
                     if let Some(p) = self.parts.iter().position(|p| p.0 == "serde") {
                         self.want(p);
                     }
