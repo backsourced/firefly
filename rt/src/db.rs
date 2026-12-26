@@ -135,7 +135,7 @@ fn open(p: &str) -> rusqlite::Result<Connection> {
             return ffi::SQLITE_OK;
         }
         // (null: the name is only known later)
-        let ok = !name.is_null() && std::ffi::CStr::from_ptr(name).to_str().is_ok_and(|n| matches!(n, "" | ":memory:") || (!n.starts_with("file:") && crate::allow::read_write(n).is_ok_and(|at| at == std::path::Path::new(n))));
+        let ok = !name.is_null() && std::ffi::CStr::from_ptr(name).to_str().is_ok_and(crate::allow::attach);
         if ok { ffi::SQLITE_OK } else { ffi::SQLITE_DENY }
     }
     let c = if p == ":memory:" {

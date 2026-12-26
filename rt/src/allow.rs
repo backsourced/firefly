@@ -217,10 +217,34 @@ fn real(p: &Path, last: bool) -> Result<PathBuf> {
                 todo.push_front(c);
             }
         } else {
-            out = here;
+            out = match long_name(&here) {
+                Some(n) => out.join(n),
+                None => here,
+            };
         }
     }
     Ok(out)
+}
+
+/// Windows has a second, short name for many files: `RUNNER~1` for `runneradmin`. The same place
+/// has to look the same in the list and in the question. (`p` itself is no link.)
+fn long_name(p: &Path) -> Option<OsString> {
+    if !cfg!(windows) || !p.file_name()?.to_string_lossy().contains('~') {
+        return None;
+    }
+    p.canonicalize().ok()?.file_name().map(|n| n.to_os_string())
+}
+
+/// Does `p` name its place without any link on the way? Then it is safe to give to code that opens
+/// it by itself. The links that macOS has at the top are fine: only the system can change them.
+fn direct(p: &Path) -> bool {
+    let system = |d: &Path| cfg!(target_os = "macos") && ["/var", "/tmp", "/etc"].iter().any(|s| d == Path::new(s));
+    p.is_absolute() && !p.components().any(|c| c == Component::ParentDir) && p.ancestors().all(|d| system(d) || std::fs::read_link(d).is_err())
+}
+
+/// May SQLite open this file for a statement, which names it itself?
+pub fn attach(name: &str) -> bool {
+    matches!(name, "" | ":memory:") || (!name.starts_with("file:") && direct(Path::new(name)) && read_write(name).is_ok())
 }
 
 fn is_drive(s: &str) -> bool {
@@ -456,6 +480,8 @@ mod tests {
         assert!(ok("in") && ok("in/sub/new/file") && ok("door/x") && ok("in/away/../in/x") && ok("in/sub/../x"));
         assert!(!ok("out") && !ok("in/away") && !ok("in/away/x") && !ok("in/dangling") && !ok("in/loop") && !ok("in/../out"));
         assert!(!ok("in/sub/../../out") && !ok("in2") && !ok("in/none/../../out/x"));
+        assert!(direct(&d.join("in/sub/new")) && direct(&d.join("out")));
+        assert!(!direct(&d.join("in/away/x")) && !direct(&d.join("in/dangling")) && !direct(&d.join("door/x")) && !direct(&d.join("in/../out")) && !direct(Path::new("in")));
         // a link itself is where it is
         assert_eq!(real(&d.join("in/away"), false).unwrap(), d.join("in/away"));
         let _ = std::fs::remove_dir_all(&d);

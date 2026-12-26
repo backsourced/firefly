@@ -116,6 +116,8 @@ no("ATTACH", () -> { db.exec("ATTACH '{outside}/b.db' AS b") })
 no("ATTACH file:", () -> { db.exec("ATTACH 'file:{outside}/b.db' AS b") })
 no("ATTACH with a computed name", () -> { db.exec("ATTACH ('{outside}' || '/b.db') AS b") })
 no("ATTACH with a parameter", () -> { db.exec("ATTACH ? AS b", [outside + "/b.db"]) })
+no("ATTACH through a link", () -> { db.exec("ATTACH '{inside}/away/b.db' AS b") })
+no("ATTACH, up and down", () -> { db.exec("ATTACH '{inside}/../out/b.db' AS b") })
 no("VACUUM INTO", () -> { db.exec("VACUUM INTO '{outside}/c.db'") })
 no("ATTACH in memory", () -> { Db.open(":memory:").exec("ATTACH '{outside}/b.db' AS b") })
 
