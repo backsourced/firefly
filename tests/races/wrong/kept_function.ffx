@@ -1,0 +1,7 @@
+class Job { fn() -> void f; Job(fn() -> void f) { this.f = f } }
+int n = 0
+Job j = Job(() -> { n += 1 })
+Thread<bool> a = go(() -> j.f())
+Thread<bool> b = go(() -> j.f())
+a.join()
+b.join()

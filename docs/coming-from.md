@@ -57,7 +57,7 @@ The same things side by side, and what will surprise you.
 
 * Types are written and checked before the program runs. A list holds one type of thing.
 * Compiled code runs at the speed of C or Rust, so a plain loop over ten million numbers is fine.
-* Threads really run at the same time. Protect what they share with a `Mutex` or an `Atomic`.
+* Threads really run at the same time. What they share needs a `Mutex` or an `Atomic`, and the compiler says where one is missing.
 * `/` between whole numbers drops the fraction: `7 / 2` is 3. `7 / 2.0` is 3.5.
 * Slices look like `xs[1..3]`, and `xs[-1..]` starts at the last one.
 

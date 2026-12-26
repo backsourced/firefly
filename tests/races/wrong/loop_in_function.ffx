@@ -1,0 +1,4 @@
+List<int> xs = []
+void worker() { xs.push(1) }
+void start_all() { for i in 0..3 { go(worker) } }
+start_all()

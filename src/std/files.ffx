@@ -46,7 +46,13 @@ FileInfo file_info(string path) throws {
 /// Is there a folder at `path`?
 bool dir_exists(string path) {
     List<int> v = __fs_info(path)
+    __may_look(__is_null(v), path)
     return !__is_null(v) && v[0] == 2
+}
+
+/// "There is none" would be wrong when the program may not look (`firefly run --sandbox`).
+void __may_look(bool failed, string path) {
+    if failed && last_error().starts_with("not allowed") { panic("cannot look for '{path}': {last_error()}") }
 }
 
 /// The names of the files and folders in a folder, sorted.
@@ -273,6 +279,7 @@ void __find_in(string dir, List<string> parts, int k, List<string> out) {
 
 List<string> __names_in(string dir) {
     List<string> v = __fs_list(if dir == "" { "." } else { dir })
+    __may_look(__is_null(v), dir)
     return if __is_null(v) { List<string>() } else { v }
 }
 

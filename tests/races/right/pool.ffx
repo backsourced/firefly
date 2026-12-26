@@ -1,0 +1,27 @@
+class Job { int id; string result = ""; Job(int id) { this.id = id } }
+class Pool {
+    private List<Job> queue = []
+    private Mutex m = Mutex()
+    private Condition more = Condition()
+    private bool closed = false
+    private List<Thread<bool>> workers = []
+    Atomic done = Atomic(0)
+    Pool(int n) { for i in 0..n { workers.push(go(() -> { work() })) } }
+    void add(Job j) { m.lock(); queue.push(j); m.unlock(); more.notify_one() }
+    private void work() {
+        while true {
+            m.lock()
+            while queue.is_empty() && !closed { more.wait(m) }
+            if queue.is_empty() { m.unlock(); return }
+            Job j = queue.pop()
+            m.unlock()
+            print(j.id)
+            done.add(1)
+        }
+    }
+    void close() { m.lock(); closed = true; m.unlock(); more.notify_all(); for w in workers { w.join() } }
+}
+Pool p = Pool(3)
+for i in 0..10 { p.add(Job(i)) }
+p.close()
+print(p.done.get())

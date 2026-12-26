@@ -307,6 +307,34 @@ pub const CODES: &[Explain] = &[
         title: "syntax from another language",
         text: "A few forms from Java, C# or JavaScript are written differently.\n\n  for (x in items) { }          // wrong\n  for x in items { }            // right\n  int m = a > b ? a : b         // wrong\n  int m = if a > b { a } else { b }   // right\n  i++                           // wrong\n  i += 1                        // right\n  switch (n) { case 1: a(); }   // wrong\n  match n { 1 => a(), _ => b() }      // right\n  let n = 3                     // wrong\n  int n = 3                     // right",
     },
+    Explain {
+        code: "E0050",
+        matches: &["is changed here while"],
+        title: "two threads use the same data and one of them changes it",
+        text: "Threads run at the same time. When one changes a list, map, object or variable while another one
+looks at it, the other may see half of a change, or a change may be lost. So the compiler refuses it:
+
+    int visits = 0
+    app.get(\"/\", req -> { visits += 1; return Response.text(\"hello\") })      // many visitors at once
+
+Ways out, the simplest first:
+
+    Atomic visits = Atomic(0)                                  // a number: visits.add(1), visits.get()
+
+    Mutex lock = Mutex()                                       // anything else: one at a time
+    with_lock(lock, () -> { names.push(name) })                // everywhere where `names` is used
+
+    Thread<int> t = spawn(() -> count(part))                   // each thread has its own data and
+    total += t.join()                                          // hands back a result
+
+    Channel<string> found = Channel<string>()                  // or sends what it has found
+
+After `join()`, `join_all` or `WaitGroup.wait()` the other threads are done, and no lock is needed. Threads may
+write different places of one array or list (`out[i] = ...` with an `i` of their own).
+
+If you know that it can't happen, for a reason that the compiler does not see, put the line into
+`unsafe { }`.",
+    },
 ];
 
 /// The code for an error message, if it is one of the explained kinds. Syntax errors (E0022)
@@ -508,6 +536,7 @@ mod tests {
         assert_eq!(code_for("undefined variable 'x'"), Some("E0001"));
         assert_eq!(code_for("expected int, found string"), Some("E0004"));
         assert_eq!(code_for("'f' expects 2 argument(s), but 1 were given"), Some("E0005"));
+        assert_eq!(code_for("'xs' is changed here while another thread reads it in line 3; expected"), Some("E0050"));
         assert_eq!(code_for("something unrelated"), None);
         assert_eq!(code_for("expected a type, found ')'"), Some("E0022"));
         assert_eq!(suggest("totl", ["total", "tot", "x"].into_iter()), Some("tot".into()));

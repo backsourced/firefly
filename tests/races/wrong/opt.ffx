@@ -1,0 +1,6 @@
+class N { int v = 0 }
+Option<N> o = Some(N())
+N n = o.unwrap()
+Thread<bool> t = go(() -> { n.v = 1 })
+o.unwrap().v = 2
+t.join()

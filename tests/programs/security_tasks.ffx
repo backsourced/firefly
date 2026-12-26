@@ -2,7 +2,7 @@
 List<int> l = []
 for i in 0..100000 { l.push(i) }
 int sum = 0
-var t = spawn_light(() -> { sleep_ms(5); l.clear(); gc() })
+var t = spawn_light(() -> { sleep_ms(5); unsafe { l.clear() } gc() })
 try {
     for i in 0..l.len() {
         if i == 10 { sleep_ms(50) }

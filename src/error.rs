@@ -5,6 +5,7 @@
 #[derive(Debug, Clone)]
 pub struct FireflyError {
     pub line: u32,
+    /// from 1; 0 for the start of the code in the line
     pub col: u32,
     pub msg: String,
 }
@@ -45,13 +46,14 @@ pub fn render(sources: &[(String, String)], e: &FireflyError) -> String {
     let line_text = src.lines().nth(ln.saturating_sub(1) as usize).unwrap_or("");
     let num = ln.to_string();
     let pad = " ".repeat(num.len());
-    let caret_pad = " ".repeat(e.col.saturating_sub(1) as usize);
+    let col = if e.col == 0 { line_text.chars().take_while(|c| c.is_whitespace()).count() as u32 + 1 } else { e.col };
+    let caret_pad = " ".repeat(col as usize - 1);
     match crate::explain::code_for(&e.msg) {
         Some(code) => format!(
             "error[{code}]: {}\n{pad}--> {}:{}:{}\n{pad} |\n{num} | {}\n{pad} | {}^\n{pad} = help: `firefly explain {code}` explains this error\n",
-            e.msg, name, ln, e.col, line_text, caret_pad
+            e.msg, name, ln, col, line_text, caret_pad
         ),
-        None => format!("error: {}\n{pad}--> {}:{}:{}\n{pad} |\n{num} | {}\n{pad} | {}^\n", e.msg, name, ln, e.col, line_text, caret_pad),
+        None => format!("error: {}\n{pad}--> {}:{}:{}\n{pad} |\n{num} | {}\n{pad} | {}^\n", e.msg, name, ln, col, line_text, caret_pad),
     }
 }
 

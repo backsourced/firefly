@@ -121,13 +121,13 @@ pub enum Found {
 
 pub fn find(path: &str) -> Option<Found> {
     let p = Path::new(path);
-    if p.is_file() {
+    if crate::allow::readable(p) && p.is_file() {
         return Some(Found::File(p.to_path_buf()));
     }
     if p.is_relative() {
         for d in program_dirs() {
             let c = d.join(p);
-            if c.is_file() {
+            if crate::allow::readable(&c) && c.is_file() {
                 return Some(Found::File(c));
             }
         }
@@ -153,6 +153,7 @@ pub fn read(path: &str) -> Result<Vec<u8>, String> {
             f.read_exact(&mut b).map_err(|e| e.to_string())?;
             Ok(b)
         }
+        None if !crate::allow::readable(Path::new(path)) => Err(format!("cannot read '{path}': {}", crate::allow::read(path).map_or_else(|e| e.to_string(), |_| String::new()))),
         None => Err(format!("cannot find '{path}' (looked in the working directory, the program's directory and embedded assets)")),
     }
 }

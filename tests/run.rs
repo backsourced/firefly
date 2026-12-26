@@ -80,6 +80,20 @@ fn errors_are_reported() {
     });
 }
 
+/// Programs with threads: those that share data without a lock are refused, the others are not.
+#[test]
+fn shared_data_needs_a_lock() {
+    let check = |p: &Path| Command::new(env!("CARGO_BIN_EXE_firefly")).arg("check").arg(p).output().unwrap();
+    each_program("tests/races/wrong", 25, |p| {
+        let e = text(&check(p).stderr);
+        if e.contains("error[E0050]") { Ok(()) } else { Err(format!("should be refused, got: {e}")) }
+    });
+    each_program("tests/races/right", 10, |p| {
+        let out = check(p);
+        if out.status.success() { Ok(()) } else { Err(format!("is right, but: {}", text(&out.stderr))) }
+    });
+}
+
 #[test]
 fn compiled_executables_match_expected_output() {
     let tmp = std::env::temp_dir().join(format!("firefly-aot-test-{}", std::process::id()));

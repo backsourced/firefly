@@ -1,0 +1,4 @@
+class R extends WebSocketHandler { int seen = 0; override void on_message(WebSocket ws, string m) { seen += 1 } }
+Server app = Server()
+app.ws("/", R())
+app.listen(1)

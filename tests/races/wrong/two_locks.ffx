@@ -1,0 +1,8 @@
+Mutex a = Mutex()
+Mutex b = Mutex()
+int[] xs = [0]
+Thread<bool> t = go(() -> { a.lock(); xs[0] += 1; a.unlock() })
+b.lock()
+xs[0] += 1
+b.unlock()
+t.join()

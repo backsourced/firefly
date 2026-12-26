@@ -1,0 +1,7 @@
+data class P { int x }
+List<P> ps = [P(1), P(2)]
+List<int> r = parallel_map(ps, p -> { p.x += 1; return p.x })
+Set<int> s = Set<int>()
+parallel_for(0, 3, i -> { Set<int> own = Set<int>(); own.add(i) })
+s.add(1)
+print(r, ps[0].x, s.len())

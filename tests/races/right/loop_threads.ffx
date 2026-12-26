@@ -1,0 +1,5 @@
+void serve(int id) { List<int> own = []; while own.len() < 5 { own.push(id) } print(own) }
+for i in 0..3 { go(() -> serve(i)).join() }
+int total = 0
+for i in 0..3 { Thread<int> t = spawn(() -> i * 2); total += t.join() }
+print(total)

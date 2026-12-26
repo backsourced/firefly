@@ -1,0 +1,6 @@
+int[] n = [0]
+Mutex m = Mutex()
+void up(bool safe) { if safe { m.lock() } n[0] += 1; if safe { m.unlock() } }
+Thread<bool> t = go(() -> up(true))
+up(false)
+t.join()

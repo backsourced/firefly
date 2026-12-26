@@ -1,0 +1,7 @@
+[package]
+name = "text_table"
+version = "1.0.0"
+description = "Tables for the terminal and for Markdown, with columns that line up"
+license = "MIT OR Apache-2.0"
+firefly = "2.0"
+repository = "https://github.com/backsourced/firefly"

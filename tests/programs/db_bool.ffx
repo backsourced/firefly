@@ -1,0 +1,17 @@
+// SQLite keeps true and false as 1 and 0, also in a BOOLEAN column: `select` puts them into `bool` fields.
+data class Todo { int id, string title, bool done, bool? urgent }
+data class Name { int id }
+Db db = Db.memory()
+db.exec_script("CREATE TABLE todos (id INTEGER PRIMARY KEY, title TEXT, done BOOLEAN NOT NULL, urgent INTEGER)")
+db.exec("INSERT INTO todos (title, done, urgent) VALUES (?, ?, ?), (?, ?, ?), (?, 0, 1)", ["milk", true, false, "tea", false, JNull, "rice"])
+List<Todo> all = db.select("SELECT * FROM todos ORDER BY id")
+for t in all { print(t.title, t.done, t.urgent) }
+Todo? one = db.select_one("SELECT * FROM todos WHERE done = ?", [true])
+if one != null { print(one.title, one.done) }
+// a comparison gives 1 or 0 as well
+data class Check { bool many }
+Check? c = db.select_one("SELECT count(*) > 2 AS many FROM todos")
+if c != null { print(c.many) }
+// only a row may do this: a number in JSON is still no boolean, and a text in a row neither
+print(attempt(() -> { Check x = from_json("\{\"many\": 1}"); return x.many }))
+print(attempt(() -> { List<Check> x = db.select("SELECT title AS many FROM todos"); return x.len() }))

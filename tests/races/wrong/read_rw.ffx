@@ -1,0 +1,3 @@
+RwLock l = RwLock()
+List<int> xs = []
+for i in 0..3 { go(() -> { l.read_lock(); xs.push(i); l.read_unlock() }) }

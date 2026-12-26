@@ -1,0 +1,3 @@
+Set<int> s = Set<int>()
+parallel_for(0, 100, i -> { s.add(i) })
+print(s.len())

@@ -26,6 +26,7 @@ impl Checker {
             "asm_float" => Ty::Float,
             _ => return Ok(None),
         };
+        crate::access::raw_code(line, col, "`asm`")?;
         let lit = |a: &Arg, what: &str| -> Result<String> {
             match &a.value.kind {
                 ExprKind::Str(s) => Ok(s.clone()),

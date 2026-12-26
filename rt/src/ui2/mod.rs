@@ -1319,9 +1319,15 @@ fn commit(ops: &str) {
     window::effects(fx);
 }
 
+/// May the program read (or write) `path`? What a person chooses in a dialog is always allowed.
+fn allowed(path: &str, write: bool) -> bool {
+    if write { crate::allow::write(path).is_ok() } else { crate::allow::read(path).is_ok() }
+}
+
 fn dialog(h: &mut Host, save: bool, suggested: &str, filter: &str) -> Option<String> {
     if h.headless {
-        return h.dialog_answers.pop_front().filter(|a| !a.is_empty());
+        // (a test gives the answers, not a person)
+        return h.dialog_answers.pop_front().filter(|a| !a.is_empty() && allowed(a, save));
     }
     let _ = filter;
     let tries: Vec<Vec<String>> = if save {
@@ -1354,7 +1360,7 @@ fn dialog(h: &mut Host, save: bool, suggested: &str, filter: &str) -> Option<Str
     }
     // no dialog program: a path from the environment, else the suggested name in the working directory
     if save {
-        Some(suggested.to_string())
+        Some(suggested.to_string()).filter(|s| allowed(s, true))
     } else {
         None
     }
@@ -1381,7 +1387,9 @@ fn store_path(title: &str) -> std::path::PathBuf {
 
 fn store_load(title: &str) -> HashMap<String, String> {
     let mut m = HashMap::new();
-    if let Ok(s) = std::fs::read_to_string(store_path(title)) {
+    let at = store_path(title);
+    let at = crate::allow::read(&at).unwrap_or_else(|e| crate::sys::rt_error(0, &format!("cannot read the settings of the app: {e}")));
+    if let Ok(s) = std::fs::read_to_string(at) {
         for line in s.lines() {
             if let Some((k, v)) = line.split_once('=') {
                 m.insert(k.to_string(), v.replace("\\n", "\n").replace("\\\\", "\\"));
@@ -1396,6 +1404,9 @@ pub fn store_get(title: &str, key: &str) -> String {
 }
 
 pub fn store_set(title: &str, key: &str, value: &str) {
+    if let Err(e) = crate::allow::write(store_path(title)) {
+        crate::sys::rt_error(0, &format!("cannot keep the settings of the app: {e}"));
+    }
     let mut m = store_load(title);
     m.insert(key.to_string(), value.to_string());
     let mut keys: Vec<&String> = m.keys().collect();

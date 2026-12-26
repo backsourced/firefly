@@ -1,0 +1,4 @@
+bool running = true
+Thread<bool> t = go(() -> { while running { sleep_ms(1) } })
+running = false
+t.join()

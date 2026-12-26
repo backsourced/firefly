@@ -177,7 +177,7 @@ crate::rt_functions! { table_process;
         if io & 8 != 0 {
             c.stdin(Stdio::inherit());
         }
-        let mut child = match c.spawn() {
+        let mut child = match crate::allow::run().and_then(|()| c.spawn()) {
             Ok(c) => c,
             Err(e) => {
                 set_err(start_error(&list_strings(argv)[0], &text(dir), e));
@@ -259,6 +259,7 @@ crate::rt_functions! { table_process;
         c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let inp = bytes(input).to_vec();
         let r = offload(move || {
+            crate::allow::run()?;
             let mut child = c.spawn()?;
             let limit = (timeout_ms > 0).then(|| Instant::now() + Duration::from_millis(timeout_ms as u64));
             let out: [Arc<Pipe>; 2] = Default::default();

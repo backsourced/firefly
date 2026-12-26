@@ -133,6 +133,7 @@ fn handshake(url: &str, headers: &[Vec<u8>]) -> Result<(Io, Vec<u8>), String> {
     };
     let http_url = format!("{}://{rest}", if tls { "https" } else { "http" });
     let u = crate::net::parse_url_pub(&http_url)?;
+    crate::allow::connect(&u.0, Some(u.1))?;
     let tcp = crate::net::connect_pub(&u.0, u.1, Some(Duration::from_secs(30)))?;
     let _ = tcp.set_nodelay(true);
     // a server that takes the connection and then says nothing

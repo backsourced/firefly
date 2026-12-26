@@ -1,0 +1,36 @@
+import lib.{Table, Align}
+
+Table sample() {
+    Table t = Table(["name", "size", "kind"])
+    t.align(1, Align.Right).align(2, Align.Center)
+    t.row(["main.ffx", "1204", "code"])
+    t.row(["é", "7"])
+    return t
+}
+
+test "lines up" {
+    assert_eq(sample().to_string(), "name     │ size │ kind\n─────────┼──────┼─────\nmain.ffx │ 1204 │ code\né        │    7 │")
+    assert_eq(sample().plain(), "name      size  kind\nmain.ffx  1204  code\né            7")
+}
+
+test "markdown" {
+    Table t = Table(["a", "b"]).align(1, Align.Right)
+    t.row(["x|y", "1"])
+    assert_eq(t.markdown(), "| a    |   b |\n|------|----:|\n| x\\|y |   1 |")
+}
+
+test "long cells and line ends" {
+    Table t = Table(["text"]).limit(5)
+    t.row(["one\ntwo three"])
+    assert_eq(t.plain(), "text\none …")
+}
+
+test "mistakes" {
+    assert_throws(() -> { Table(["a"]).row(["1", "2"]) })
+    assert_throws(() -> { Table(["a"]).align(1, Align.Left) })
+}
+
+test "no rows" {
+    assert_eq(Table(["a", "b"]).to_string(), "a │ b\n──┼──")
+    assert_eq(Table(["a"]).len(), 0)
+}

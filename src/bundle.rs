@@ -441,7 +441,7 @@ pub fn cached_exe(data: &[u8]) -> Option<PathBuf> {
 /// runs start that executable directly (full native speed, no compile time).
 /// `FIREFLY_APP_CACHE=0` turns the cache off.
 pub fn run(data: &[u8], args: Vec<String>) -> Result<i32, String> {
-    let use_cache = std::env::var("FIREFLY_APP_CACHE").map(|v| v != "0").unwrap_or(true);
+    let use_cache = std::env::var("FIREFLY_APP_CACHE").map(|v| v != "0").unwrap_or(true) && !firefly_rt::allow::limited(); // (compiling checks for `unsafe`)
     if use_cache {
         if let Some(exe) = cached_exe(data) {
             if exe.is_file() {

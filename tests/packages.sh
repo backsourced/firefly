@@ -184,4 +184,29 @@ printf 'import deep\nimport right\nprint(deep.deep_version(), right.right_versio
 want "its needs are met by what the project has" yes 'deep 1.0.0 right 0.3.1 + deep 1.0.0' "$FF" run
 sed -i.bak 's/^version.*/version = "0.1.0"\nfirefly = "99.0"/' firefly.toml
 want "a project that needs a newer Firefly" fails 'needs Firefly 99.0' "$FF" run
+# what a package can reach is said before it comes into the project
+release loud 1.0.0 '' '"!"'
+"$FF" publish --push > /dev/null 2>&1 || no "publish loud"
+printf 'import std.process\nstring loud_version() throws {\n    unsafe { }\n    return "{env("X")}" + http_get("http://localhost/").body + run_program("ls").output\n}\n' > src/lib.ffx
+sed -i.bak 's/1.0.0/1.1.0/' firefly.toml; rm firefly.toml.bak; git commit -qam 1.1.0; git push -q origin HEAD:main; "$FF" publish --push > "$work/out" 2>&1 || no "publish loud 1.1.0"
+project app7 ''
+want "add a package that reaches nothing" yes 'loud 1.0.0 reaches nothing outside the program' "$FF" add loud@=1.0.0
+want "inspect" yes 'other programs: run_program (src/lib.ffx:4)' "$FF" inspect loud; cp "$work/out" "$work/inspect"
+for t in 'loud 1.1.0, from' 'signed with ed25519:' 'the network: http_get (src/lib.ffx:4)' 'environment variables: env (src/lib.ffx:4)' 'which no limit stops: unsafe (src/lib.ffx:3)'; do grep -qF "$t" "$work/inspect" && ok "inspect: $t" || no "inspect: $t"; done
+grep -q files "$work/inspect" && no "inspect: no files" || ok "inspect: no files"
+grep -q '^loud = "=1.0.0"' firefly.toml && ok "inspect changes nothing" || no "inspect changes nothing"
+want "inspect a repository" yes 'can reach' "$FF" inspect "git:$work/loud.git"
+want "inspect a folder" yes 'can reach' "$FF" inspect "$work/loud"
+edit 's/^loud = .*/loud = "*"/' firefly.toml
+want "an update that reaches more" yes 'loud 1.1.0 can now also reach' "$FF" update
+want "add says it" yes '  other programs: run_program' bash -c "cd '$work' && rm -rf app8 && mkdir -p app8/src && cd app8 && printf '[package]\nname = \"app8\"\n' > firefly.toml && '$FF' add loud"
+# (`script` gives it a terminal, where it asks; the BSD one takes other options)
+if script -qec true /dev/null > /dev/null 2>&1; then
+  for a in n y; do
+    project app9 ''
+    printf "$a\n" | script -qec "'$FF' add loud" /dev/null > "$work/out" 2>&1
+    grep -qF 'use it? [y/N]' "$work/out" && ok "asks ($a)" || no "asks ($a)"
+    if [ $a = n ]; then grep -q '^loud' firefly.toml && no "no is no" || ok "no is no"; else grep -q '^loud' firefly.toml && ok "yes is yes" || no "yes is yes"; fi
+  done
+fi
 exit $bad

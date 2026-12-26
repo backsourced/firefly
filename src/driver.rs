@@ -315,7 +315,7 @@ pub fn load(entry_key: &str, entry_src: String, fs: &dyn Source) -> Result<Loade
 /// imports are parsed separately and then linked, which resolves names across modules.
 /// The parts of the standard library. `FIREFLY_DEV_STD=<repo>/src/std` reads them from disk
 /// instead (for working on the library without rebuilding).
-fn std_parts() -> std::borrow::Cow<'static, [(&'static str, &'static str)]> {
+pub fn std_parts() -> std::borrow::Cow<'static, [(&'static str, &'static str)]> {
     let Ok(dir) = std::env::var("FIREFLY_DEV_STD") else { return PARTS.into() };
     let read = |name: &str| std::fs::read_to_string(Path::new(&dir).join(format!("{name}.ffx"))).ok();
     PARTS.iter().map(|(n, t)| (*n, read(n).map_or(*t, |t| &*t.leak()))).collect()

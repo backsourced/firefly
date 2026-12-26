@@ -1,0 +1,113 @@
+// Tables for the terminal and for Markdown, with columns that line up.
+//     Table t = Table(["name", "size"])
+//     t.align(1, Align.Right)
+//     t.row(["main.ffx", "1204"])
+//     print(t)
+
+/// On which side the text of a column stands.
+enum Align { Left, Right, Center }
+
+/// A table: its heading, then row by row. `print(t)` shows it.
+class Table {
+    private List<string> head
+    private List<List<string>> rows = []
+    private List<Align> sides = []
+    private int widest = 0
+
+    /// A table with these columns.
+    Table(List<string> heading) {
+        head = heading.map(__one_line)
+        for _ in heading { sides.push(Align.Left) }
+    }
+
+    /// Adds a row. Cells that are missing stay empty; more than there are columns is a mistake.
+    Table row(List<string> cells) {
+        if cells.len() > head.len() { panic("the table has {head.len()} columns, but the row has {cells.len()} cells") }
+        List<string> r = cells.map(__one_line)
+        while r.len() < head.len() { r.push("") }
+        rows.push(r)
+        return this
+    }
+
+    /// Puts the text of a column (the first is 0) on one side.
+    Table align(int column, Align side) {
+        if column < 0 || column >= head.len() { panic("the table has no column {column}; it has {head.len()}") }
+        sides[column] = side
+        return this
+    }
+
+    /// Cuts cells longer than `characters`, with `…` at the end. 0 is no limit.
+    Table limit(int characters) {
+        widest = characters
+        return this
+    }
+
+    /// How many rows it has, without the heading.
+    int len() { return rows.len() }
+
+    /// With lines between the columns and under the heading.
+    string to_string() {
+        List<int> w = widths()
+        List<string> out = [line(head, w, " │ ").trim_end(), w.map(n -> "─".repeat(n)).join("─┼─")]
+        for r in rows { out.push(line(r, w, " │ ").trim_end()) }
+        return out.join("\n")
+    }
+
+    /// Only spaces between the columns.
+    string plain() {
+        List<int> w = widths()
+        List<string> out = [line(head, w, "  ").trim_end()]
+        for r in rows { out.push(line(r, w, "  ").trim_end()) }
+        return out.join("\n")
+    }
+
+    /// As a table in Markdown.
+    string markdown() {
+        Table t = Table(head.map(__escape))
+        t.sides = sides
+        t.widest = widest
+        for r in rows { t.rows.push(r.map(__escape)) }
+        List<int> w = t.widths().map(n -> max(n, 3))
+        List<string> out = ["| " + t.line(t.head, w, " | ") + " |"]
+        List<string> marks = []
+        for i in 0..w.len() {
+            marks.push(match sides[i] {
+                Align.Left => "-".repeat(w[i] + 2),
+                Align.Right => "-".repeat(w[i] + 1) + ":",
+                Align.Center => ":" + "-".repeat(w[i]) + ":"
+            })
+        }
+        out.push("|" + marks.join("|") + "|")
+        for r in t.rows { out.push("| " + t.line(r, w, " | ") + " |") }
+        return out.join("\n")
+    }
+
+    private string cut(string s) {
+        return if widest > 0 && s.len() > widest { s.chars().slice(0, widest - 1).join("") + "…" } else { s }
+    }
+
+    private List<int> widths() {
+        List<int> w = head.map(h -> cut(h).len())
+        for r in rows {
+            for i in 0..r.len() { w[i] = max(w[i], cut(r[i]).len()) }
+        }
+        return w
+    }
+
+    private string line(List<string> cells, List<int> w, string between) {
+        List<string> out = []
+        for i in 0..cells.len() {
+            string s = cut(cells[i])
+            int room = w[i] - s.len()
+            out.push(match sides[i] {
+                Align.Left => s + " ".repeat(room),
+                Align.Right => " ".repeat(room) + s,
+                Align.Center => " ".repeat(room / 2) + s + " ".repeat(room - room / 2)
+            })
+        }
+        return out.join(between)
+    }
+}
+
+string __one_line(string s) { return s.replace("\r", "").replace("\n", " ").replace("\t", " ") }
+string __escape(string s) { return s.replace("|", "\\|") }

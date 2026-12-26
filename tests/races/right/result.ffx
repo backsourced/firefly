@@ -1,0 +1,7 @@
+class R { List<int> xs = [] }
+R build(int n) { R r = R(); for i in 0..n { r.xs.push(i) } return r }
+List<Thread<R>> ts = []
+for i in 0..3 { ts.push(spawn(() -> build(i))) }
+R all = R()
+for t in ts { R r = t.join(); r.xs.push(1); all.xs.extend(r.xs) }
+print(all.xs)

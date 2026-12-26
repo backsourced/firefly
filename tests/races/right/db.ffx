@@ -1,0 +1,5 @@
+class Store { Db db; Store(Db d) { db = d } void add(string s) throws { db.exec("INSERT INTO t VALUES (?)", [s]) } List<string> all() throws { List<string> o = []; for r in db.query("SELECT * FROM t") { o.push(r.get_string("a")) } return o } }
+Store s = Store(Db.memory())
+Server app = Server()
+app.post("/", req -> { s.add(req.body); return Response.json(to_json(s.all())) })
+app.listen(1)

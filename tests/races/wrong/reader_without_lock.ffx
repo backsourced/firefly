@@ -1,0 +1,4 @@
+class Counter { int n = 0; Mutex m = Mutex(); void inc() { with_lock(m, () -> { n += 1 }) } int get() { return n } }
+Counter c = Counter()
+for i in 0..4 { go(() -> c.inc()) }
+print(c.get())

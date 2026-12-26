@@ -1,0 +1,5 @@
+class Box2 { List<int> xs = []; Mutex m = Mutex(); List<int> all() { m.lock(); defer m.unlock(); return xs } void add(int x) { with_lock(m, () -> xs.push(x)) } }
+Box2 b = Box2()
+Thread<bool> t = go(() -> { for i in 0..9 { b.add(i) } })
+print(b.all().len())
+t.join()

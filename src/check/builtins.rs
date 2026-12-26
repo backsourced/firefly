@@ -943,3 +943,9 @@ pub(crate) fn builtin_names() -> Vec<&'static str> {
     v.retain(|n| !n.starts_with("__"));
     v
 }
+
+/// Is there a built-in function of this name, for the library or for everybody?
+#[cfg(test)]
+pub fn is_builtin(name: &str) -> bool {
+    TABLE.iter().any(|e| e.0 == name)
+}

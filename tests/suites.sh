@@ -2,7 +2,7 @@
 # The end-to-end suites that run on every system (after `cargo build --release`), one after the
 # other; lists what failed at the end. Usage: tests/suites.sh [suite...]
 cd "$(dirname "$0")/.." || exit 1
-all=(tools packages upgrade setup no_cc c_backend bundle server fullstack ui wasm web_game window fuzz security parallel_stress)
+all=(tools packages upgrade setup no_cc c_backend bundle server fullstack ui wasm web_game window fuzz security sandbox parallel_stress)
 [ $# -gt 0 ] && all=("$@")
 failed=()
 for s in "${all[@]}"; do

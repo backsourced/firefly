@@ -2,6 +2,6 @@
 // Lists are not synchronized; misuse is reported instead of corrupting memory.
 List<int> xs = []
 for round in 0..200 {
-    parallel_for(0, 200000, i -> xs.push(i))
+    parallel_for(0, 200000, i -> { unsafe { xs.push(i) } })
     xs.clear()
 }

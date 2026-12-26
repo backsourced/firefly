@@ -3,6 +3,52 @@
 All notable changes to Firefly. Versions follow the rules in
 [docs/compatibility.md](docs/compatibility.md).
 
+## 2.0.0 (2026-12-26): Threads that can't get in each other's way
+
+The compiler now refuses programs in which two threads use the same data and one of them changes it. Until now that was found while the program ran, or not
+at all. A program can also be shut in, and you see what a package can do before you use it.
+
+**Programs without threads need no change,** and neither do those that already use a `Mutex`, an `Atomic`, a `Channel` or `join()` for what they share. `firefly check` tells you
+where something is missing.
+
+### Changed: data that threads share needs a lock
+
+`firefly upgrade <folder>` can't convert this, because only you know which data belongs together. The compiler shows both places (`E0050`, and `firefly explain E0050`). A server
+answers its visitors in several threads, so this is about the handlers of a server as well.
+
+| Before | Now |
+|---|---|
+| `int visits = 0`<br>`app.get("/", req -> { visits += 1; ... })` | `Atomic visits = Atomic(0)`<br>`app.get("/", req -> { visits.add(1); ... })` |
+| `go(() -> { names.push(name) })` | `Mutex lock = Mutex()`<br>`go(() -> { with_lock(lock, () -> { names.push(name) }) })`, and the same lock wherever `names` is used |
+| `go(() -> { total += count(part) })` | `Thread<int> t = spawn(() -> count(part))`<br>`total += t.join()` |
+
+When you know that it can't happen, for a reason that the compiler does not see, put the line into `unsafe { }`. What the check does not notice is in
+[docs/limits.md](docs/limits.md). The full-stack template of `firefly new --web` had such a fault itself: two visitors at once could spoil its list of messages. If you began a
+project with it, the compiler now shows you the place.
+
+### New: limits for a program
+
+* **`firefly run --sandbox`** shuts a program in: no files, no network, no other programs, no environment variables. `--allow-read=data`, `--allow-write`, `--allow-net=example.com`,
+  `--allow-listen=8080`, `--allow-env`, `--allow-run` and `--allow-unsafe` open single doors. The same goes for `firefly test`.
+* What is refused is an exception that says which option would allow it.
+* Programs made by `firefly build` run without limits. [What the limits don't cover](docs/security.md#limits-for-a-program)
+
+### New: what a package can reach
+
+* **`firefly add` shows what a package can do** before it installs it: files, network, other programs, environment variables, `unsafe` code, each with the line. In a terminal it asks;
+  `--yes` answers. `firefly update` does so when a new version reaches more than the old one.
+* `firefly inspect NAME` shows it without installing.
+
+### Fixed
+
+* **Rows of SQLite and MySQL can fill a `bool` field.** `db.select` into a data class stopped with "expected a boolean, found int".
+* `firefly publish` now names the button that GitHub shows.
+
+### Faster
+
+* Loops inside loops check the bounds of their arrays once, before the outer loop. The program `nbody` takes about 8% less time. The other 13 programs that we measure are as
+  fast as in 1.3: [Speed](docs/performance.md)
+
 ## 1.3.0 (2026-12-25): Signed downloads and packages
 
 Until now, whoever took over the place that Firefly or a package comes from could change what you get. Now a signature shows who made it, and the keys are not

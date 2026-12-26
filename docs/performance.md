@@ -1,25 +1,26 @@
 # Speed
 
-Measured on December 23, 2026, with Firefly 1.0, on one machine: Linux on an Intel Xeon with 2.1 GHz
-and 4 processor cores, Rust 1.97 with `-C opt-level=3`, gcc 13. The fastest of 6 runs counts. Every pair of
-programs does the same work and prints the same. Differences below 10% say nothing.
+Measured on December 26, 2026, with Firefly 2.0, on one machine: Linux on an Intel Xeon with 2.1 GHz
+and 4 processor cores, Rust 1.100 with `-C opt-level=3`, gcc 13. The fastest of 10 runs counts. Every pair of
+programs does the same work and prints the same. The machine is shared, and the same program can take 15% more or less from one
+measurement to the next: smaller differences say nothing.
 
 | Program | What it does | Rust | Firefly | Firefly needs |
 |---|---|---:|---:|---:|
-| `json` | reads and writes 200,000 records | 1204 ms | 805 ms | 0.67 × |
-| `fib` | calls a function millions of times | 312 ms | 228 ms | 0.73 × |
-| `intmap` | ten million lookups with number keys | 671 ms | 564 ms | 0.84 × |
-| `sieve` | finds primes in a big array | 888 ms | 858 ms | 0.97 × |
-| `shapes` | 50 million calls through an interface | 262 ms | 260 ms | 0.99 × |
-| `mandel` | decimal arithmetic in loops | 277 ms | 275 ms | 1.00 × |
-| `sorts` | sorts numbers and objects | 178 ms | 187 ms | 1.05 × |
-| `words` | counts three million words | 457 ms | 485 ms | 1.06 × |
-| `objects` | changes the fields of 10,000 objects | 76 ms | 89 ms | 1.17 × |
-| `matmul` | multiplies two matrices | 46 ms | 59 ms | 1.30 × |
-| `trees` | makes and drops millions of small objects | 157 ms | 244 ms | 1.55 × |
-| `nbody` | planets under gravity | 200 ms | 319 ms | 1.60 × |
-| `text` | makes, joins and splits a million texts | 238 ms | 394 ms | 1.66 × |
-| `closures` | `map`, `filter` and `sum` over lists | 68 ms | 130 ms | 1.93 × |
+| `matmul` | multiplies two matrices | 104 ms | 57 ms | 0.55 × |
+| `json` | reads and writes 200,000 records | 1267 ms | 820 ms | 0.65 × |
+| `fib` | calls a function millions of times | 292 ms | 199 ms | 0.68 × |
+| `intmap` | ten million lookups with number keys | 607 ms | 430 ms | 0.71 × |
+| `shapes` | 50 million calls through an interface | 190 ms | 175 ms | 0.92 × |
+| `sieve` | finds primes in a big array | 834 ms | 764 ms | 0.92 × |
+| `sorts` | sorts numbers and objects | 162 ms | 156 ms | 0.96 × |
+| `mandel` | decimal arithmetic in loops | 265 ms | 268 ms | 1.01 × |
+| `words` | counts three million words | 392 ms | 433 ms | 1.11 × |
+| `objects` | changes the fields of 10,000 objects | 74 ms | 88 ms | 1.19 × |
+| `trees` | makes and drops millions of small objects | 143 ms | 208 ms | 1.45 × |
+| `nbody` | planets under gravity | 198 ms | 288 ms | 1.46 × |
+| `text` | makes, joins and splits a million texts | 218 ms | 347 ms | 1.59 × |
+| `closures` | `map`, `filter` and `sum` over lists | 57 ms | 96 ms | 1.69 × |
 
 The programs are in [`bench/`](https://github.com/backsourced/firefly/tree/main/bench). Measure them yourself
 with `python3 bench/compare.py`.
@@ -30,17 +31,23 @@ with `python3 bench/compare.py`.
   list also keeps its length in memory, where Rust keeps it in a register.
 * **`text` and `trees`:** Rust frees memory at a place that is known when compiling. Firefly's collector has to find
   out what is still used. In return you write no lifetimes.
-* **`nbody` and `matmul`:** Rust knows that two arrays never share memory and can work on several numbers at once.
-  In `nbody` it also knows the number of planets in advance.
+* **`nbody`:** Rust knows the number of planets in advance and writes out the loops one round after the other. It also knows that two
+  arrays never share memory.
 
 ## Where it is faster
 
 `json` reads into its own compact form, while the Rust program uses `serde_json` with its general value type; with a type
-for each record, Rust would be faster. `fib` is a matter of how gcc and LLVM arrange calls.
+for each record, Rust would be faster. `fib` and `matmul` are a matter of how gcc and LLVM arrange calls and loops. `matmul` took Rust only 46 ms with version 1.97,
+measured on December 23, so don't read an advantage of the language into it.
 
-## Compared with Firefly 0.9.0
+## Compared with Firefly 1.3
 
-Measured in the same minutes on the same machine.
+`nbody` takes about 8% less time (312 ms before): loops inside loops check the bounds of their arrays once, before the outer loop. The other 13
+programs are as fast as before; the differences lie within what the machine varies by itself.
+
+## Firefly 1.0 compared with 0.9.0
+
+Measured in December 2026, in the same minutes on the same machine.
 
 | Program | 0.9.0 | 1.0 | Faster by |
 |---|---:|---:|---:|

@@ -167,13 +167,13 @@ firefly dev                    # http://localhost:8080
 ## Speed
 
 Compiled programs run close to the speed of Rust. Of 14 measured programs, eight take about as long as in Rust or less (JSON,
-maps, sorting, plain loops), and six take 1.2 to 1.9 times as long (`map` and `filter` over lists, building text, many
+maps, sorting, plain loops), and six take 1.1 to 1.7 times as long (`map` and `filter` over lists, building text, many
 small objects, vector arithmetic). The web server answers about as many requests per second as one written in Go. All numbers, including the
 losses: [Speed](docs/performance.md).
 
 ## What is missing
 
-No phone apps, no HTTP/3, and no compile-time check for data races as in Rust; memory is cleaned up by a
+No phone apps and no HTTP/3; memory is cleaned up by a
 collector. The [full list](docs/limits.md) is kept honest.
 
 What works on which system, and what a new version may change, is in the

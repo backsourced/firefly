@@ -347,15 +347,22 @@ import shared.model.*
 
 List<Todo> todos = [Todo(1, "Try Firefly on both ends", false)]
 int next_id = 2
+Mutex lock = Mutex() // requests are answered by several threads at once
 
 Server app = Server()
 app.log_requests(env("FIREFLY_DEV") != "")
 
-app.get("/api/todos", req -> Response.json(to_json(todos)))
+app.get("/api/todos", req -> {
+    lock.lock()
+    defer lock.unlock()
+    return Response.json(to_json(todos))
+})
 
 app.post("/api/todos", req -> {
     try {
         NewTodo n = from_json(req.body)
+        lock.lock()
+        defer lock.unlock()
         Todo t = Todo(next_id, n.title, false)
         next_id += 1
         todos.push(t)
@@ -367,6 +374,8 @@ app.post("/api/todos", req -> {
 
 app.post("/api/todos/:id/toggle", req -> {
     int id = parse_int(req.param("id")).unwrap_or(-1)
+    lock.lock()
+    defer lock.unlock()
     for i in 0..todos.len() {
         if todos[i].id == id {
             todos[i] = Todo(id, todos[i].title, !todos[i].done)

@@ -1,0 +1,6 @@
+Map<string, int> hits = {}
+Mutex m = Mutex()
+Server app = Server()
+hits["a"] = 2
+app.get("/", req -> { with_lock(m, () -> { hits[req.path] = 1 }); return Response.text("x") })
+app.listen(8000)

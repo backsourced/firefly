@@ -1,0 +1,14 @@
+pairs: 85
+too long: index 5 is out of bounds for length 5
+before the start: index -1 is out of bounds for length 5
+no rounds: 0
+shifted: 35
+shifted too far: index 5 is out of bounds for length 5
+empty inside: 0
+least: integer overflow: -9223372036854775808 + (-9223372036854775808) does not fit in int (`+%` wraps around instead)
+most: integer overflow: 9223372036854775805 + 9223372036854775807 does not fit in int (`+%` wraps around instead)
+least and most: index -1 is out of bounds for length 5
+upto: 90
+upto too far: index 5 is out of bounds for length 5
+list: 17
+list too short: index 3 is out of bounds for length 3

@@ -61,8 +61,10 @@ int work(int k, int rounds) {
             Holder hi = holders[i]
             Holder hj = holders[j]
             Item x = hi.item
-            hi.item = hj.item
-            hj.item = x
+            unsafe { // (each holder belongs to one thread, which the compiler can't see)
+                hi.item = hj.item
+                hj.item = x
+            }
             // list elements
             Item p = pool[i]
             pool[i] = pool[j]

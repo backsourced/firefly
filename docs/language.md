@@ -620,13 +620,44 @@ print(tasks.map(t -> t.join()).sum())
 
 `else =>` in a `select` runs when nothing is ready, and `closed =>` when every channel is closed.
 
-* Reading data from several threads at once is safe as long as none of them changes it.
-* A `List`, `Map` or `Set` that is changed by several threads needs a `Mutex`. Firefly notices most
-  cases where one does not have it and stops with a runtime error; it does not silently corrupt
-  memory.
-* A write to a variable or field seen by another thread is safe when it happens before unlocking a
-  `Mutex`, sending on a `Channel` or ending the thread, and the other thread reads after locking,
-  receiving or joining. Without that, the other thread may see an old value.
+Data that several threads use, and that at least one of them changes, needs a lock. **The compiler checks this** and refuses the
+program otherwise (`E0050`). That goes for variables, fields, lists, maps and objects:
+
+```java
+List<string> names = []
+app.get("/join", req -> {                   // a server answers many visitors at once
+    names.push(req.query["name"])           // error[E0050]: 'names' is changed here while several threads ...
+    return Response.text("welcome")
+})
+```
+
+Any of these is right:
+
+```firefly
+Atomic visits = Atomic(0)                   // a number: no lock needed
+Mutex lock = Mutex()                        // anything else: one thread at a time
+List<int> found = []
+parallel_for(0, 100, i -> {
+    visits.add(1)
+    if i % 10 == 0 { with_lock(lock, () -> { found.push(i) }) }
+})
+int[] squares = new int[100]
+parallel_for(0, 100, i -> { squares[i] = i * i })       // each thread has places of its own
+Thread<int> part = spawn(() -> [1, 2, 3].sum())      // or data of its own, and hands back a result
+print(visits.get(), found.len(), squares[9], part.join())
+// prints:
+// 100 10 81 6
+```
+
+* Data that no thread changes any more can be read by all of them without a lock.
+* After `join()`, `join_all` or `WaitGroup.wait()` the threads are done, and their data can be used without a lock.
+* What is sent through a `Channel` belongs to the receiver: the sender must not change it afterwards.
+* The compiler looks at the whole program, also through functions, methods and stored functions, and at the library. When it can't
+  see that something is safe, it refuses. If you know better, put the line into `unsafe { }`.
+* It takes two different indexes to be two different places: `out[i]` and `out[j]` in two threads are accepted. The REPL, which gets one line after
+  the other, does not check. For these cases a running program still notices when two threads change one list or map at once, and stops with an error.
+* A write is seen by another thread when it happens before unlocking a `Mutex`, sending on a `Channel` or ending
+  the thread, and the other thread reads after locking, receiving or joining.
 * `Atomic` is a number that can be changed from several threads without a lock.
 
 ## 13. Memory

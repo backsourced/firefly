@@ -17,7 +17,7 @@ firefly remove money
 [package]
 name = "shop"
 version = "0.1.0"
-firefly = "1.0"               # the oldest Firefly it works with (may be left out)
+firefly = "2.0"               # the oldest Firefly it works with (may be left out)
 
 [dependencies]
 money = "^1.4"
@@ -29,6 +29,27 @@ fake_data = "^0.3"
 
 `firefly run`, `build`, `check` and `test` fetch what is missing by themselves. Packages need git
 to be installed.
+
+## What a package can reach
+
+Before `firefly add` installs a package, it shows what the package and everything it brings along can do:
+
+```
+$ firefly add weather
+weather 1.0.0 can reach
+  files on this computer: write_file (src/lib.ffx:5)
+  the network: http_get (src/lib.ffx:3)
+  environment variables: env (src/lib.ffx:2)
+use it? [y/N]
+```
+
+A package that needs none of this "reaches nothing outside the program". In a script, where nobody can answer, it shows the list and goes on; `--yes` does the same in a
+terminal. `firefly update` asks only when a new version reaches more than the one you have.
+`firefly inspect weather` shows the list without installing, also for a folder (`firefly inspect ../tools`).
+
+Firefly finds this out from the code, not from what the author says. It looks for the parts of the library that reach outside,
+and for `unsafe`, `extern`, `link` and `asm`, with which code can do everything. So the list may be too long: it names what the code mentions, used or not. It can't tell what
+is done with it either. To be sure that a program stays inside, run it with [limits](security.md#limits-for-a-program).
 
 ## Versions
 
@@ -101,7 +122,7 @@ checksum is, signed by you.
    letters, digits and `_`. What others import is `src/lib.ffx`.
 2. Commit and push.
 3. `firefly publish`. It checks the package, runs its tests, signs the version, and prints a link that opens the finished
-   entry on GitHub. Choose "Propose new file" there.
+   entry on GitHub. Choose "Propose new file" there ("Commit changes" if the list is your own).
 
 `firefly publish --dry-run` only checks. A published version never changes; to fix something, raise
 the version and publish again. `firefly publish --yank 1.4.2 "why"` takes a version back: it is then no

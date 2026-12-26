@@ -1,0 +1,8 @@
+int w = 100
+float[] img = new float[w * w]
+parallel_for(0, w, y -> { for x in 0..w { img[y * w + x] = float(x) * y } })
+print(img[5])
+List<List<int>> rows = []
+for i in 0..4 { rows.push([]) }
+parallel_for(0, 4, i -> { rows[i].push(i) })
+print(rows)

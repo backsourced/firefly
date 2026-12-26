@@ -32,6 +32,7 @@ firefly test [files or folders] [options]
   --coverage        say which lines of the project no test runs
   --lcov FILE       write the coverage in the LCOV format, for other tools
   --junit FILE      write the results as JUnit XML, for build servers
+  --sandbox, --allow-read=PATH ...   limit what the tests can reach, as for `firefly run`
 ";
 
 pub const BENCH_HELP: &str = "\
@@ -59,6 +60,7 @@ struct Options {
     junit: Option<PathBuf>,
     save: Option<PathBuf>,
     compare: Option<PathBuf>,
+    limits: crate::Limits,
 }
 
 fn options(args: &[String], bench: bool) -> Result<Options, String> {
@@ -67,6 +69,9 @@ fn options(args: &[String], bench: bool) -> Result<Options, String> {
     while i < args.len() {
         let a = args[i].as_str();
         i += 1;
+        if !bench && o.limits.option(a)? {
+            continue;
+        }
         let (name, inline) = match a.split_once('=') {
             Some((n, v)) if a.starts_with("--") => (n, Some(v.to_string())),
             _ => (a, None),
@@ -708,7 +713,8 @@ pub fn test(args: &[String]) -> Result<ExitCode, String> {
         print!("{HELP}");
         return Ok(ExitCode::SUCCESS);
     }
-    let o = options(args, false)?;
+    let mut o = options(args, false)?;
+    std::mem::take(&mut o.limits).set();
     let files = find(&o, false)?;
     if let Some(f) = files.first() {
         crate::packages::ensure(&f.path)?;

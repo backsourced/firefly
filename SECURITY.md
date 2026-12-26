@@ -19,13 +19,15 @@ library: build them again.
 
 Something is a security problem in Firefly when one of these does not hold:
 
-* **Memory.** A program without `unsafe`, `extern`, `link` or `asm`, whose threads don't change the same data without a lock, and that is not built with `--no-bounds-checks`, never reads or writes memory that is
+* **Memory.** A program without `unsafe`, `extern`, `link` or `asm`, whose threads don't use the same place of a list or array at once ([limits](docs/limits.md)), and that is not built with `--no-bounds-checks`, never reads or writes memory that is
   not its own. That includes casts, generic types, sizes and tasks that wait.
 * **Servers.** What a stranger sends to a server made with Firefly can't crash it, block it or make it use endless memory, within the
   limits that are set, and can't add lines to an answer or reach files outside the folder of `static_dir`.
 * **Clients.** A server, database or WebSocket partner that lies can cause an exception, never a crash or endless
   memory, and never sees a password that was meant for another server.
 * **Logins.** Sessions, CSRF tokens, password hashes, encryption, HTTPS and the rate limit can't be got around.
+* **Limits.** A program that runs with `--sandbox` or `--allow-...`, and without `--allow-run` and `--allow-unsafe`, doesn't reach files, computers or environment variables
+  that these options don't allow. What they don't cover is listed in [docs/security.md](docs/security.md#limits-for-a-program).
 * **Data stays data.** A value of a `Db` query never becomes part of the query, text in `Html` and components never becomes part of the page.
 * **Readers.** Reading JSON, YAML, TOML, XML, CSV, gzip or an upload takes time in proportion to its size and never breaks memory.
 * **Tools.** `firefly add`, `install`, `update`, `audit` and `upgrade` run no code of a package, write only to the project and to Firefly's own

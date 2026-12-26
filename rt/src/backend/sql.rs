@@ -110,7 +110,7 @@ pub(crate) struct Params {
 impl Params {
     pub(crate) fn dial(&self, what: &str) -> Res<Arc<crate::sock::Conn>> {
         let (host, port, t) = (self.host.clone(), self.port, self.connect_timeout);
-        let s = offload(move || crate::sock::dial(&host, port, Some(t))).map_err(|e| Fail { kind: "connection", code: String::new(), text: format!("no connection to {what}: {e}") })?;
+        let s = crate::allow::connect(&host, Some(port)).and_then(|()| offload(move || crate::sock::dial(&host, port, Some(t)))).map_err(|e| Fail { kind: "connection", code: String::new(), text: format!("no connection to {what}: {e}") })?;
         let c = crate::sock::Conn::new(s);
         c.set_timeout(t.as_millis() as i64);
         Ok(c)

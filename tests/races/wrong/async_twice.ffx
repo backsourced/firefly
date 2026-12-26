@@ -1,0 +1,6 @@
+async void add(List<int> xs) { xs.push(1) }
+List<int> all = []
+Thread<void> a = add(all)
+Thread<void> b = add(all)
+await a
+await b

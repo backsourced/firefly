@@ -1,0 +1,8 @@
+class Log2 { List<string> lines = [] }
+class A { Log2 log; A(Log2 l) { log = l } void go_on() { log.lines.push("a") } }
+Log2 l = Log2()
+A a = A(l)
+A b = A(l)
+Thread<bool> t = go(() -> a.go_on())
+b.go_on()
+t.join()

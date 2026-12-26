@@ -1,0 +1,5 @@
+class U { int hits = 0 }
+Map<string, U> users = {"a": U()}
+Server app = Server()
+app.get("/", req -> { U u = users["a"]; u.hits += 1; return Response.text("") })
+app.listen(1)

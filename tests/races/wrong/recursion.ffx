@@ -1,0 +1,6 @@
+class Node { int v = 0; Node? next = null }
+Node root = Node()
+void walk(Node? n) { if n != null { n.v += 1; walk(n.next) } }
+Thread<bool> t = go(() -> walk(root))
+walk(root)
+t.join()
