@@ -7,12 +7,26 @@
 |---|---|
 | `firefly run [file] [args]` | compiles in memory and runs; without a file, runs the project |
 | `firefly run -e 'print(1 + 2)'` | runs a line of code |
+| `firefly run --sandbox [file]` | runs a program that reaches only what you allow: see the options below |
 | `firefly run --target wasm file` | builds for the browser and runs it in Node.js |
 | `firefly repl` | an interactive session |
 | `firefly watch [run\|test\|build] [file]` | runs again whenever a source file is saved |
 | `firefly check [file]` | checks types without running; reports up to 20 errors |
 | `firefly test [files]` | runs the [tests](#testing); `--filter`, `--coverage`, `--junit` and more |
 | `firefly bench [files]` | measures the `bench` blocks; `--save` and `--compare` show what became faster |
+
+| Option of `run` and `test` | What it allows |
+|---|---|
+| `--sandbox` | nothing outside the program: no files, no network, no other programs, no environment variables |
+| `--allow-read[=PATHS]` | reading files; with `=data,config.toml` only these files and folders |
+| `--allow-write[=PATHS]` | changing, making and deleting files |
+| `--allow-net[=HOSTS]` | connecting to other computers, such as `example.com`, `*.example.com` or `example.com:443` |
+| `--allow-listen[=PORTS]` | waiting for connections, as a server does |
+| `--allow-env[=NAMES]` | reading environment variables |
+| `--allow-run` | starting other programs, which can then do everything |
+| `--allow-unsafe` | `unsafe`, `extern`, `link` and `asm`, which can get around the limits |
+
+One `--allow-...` alone closes everything else. A program made by `firefly build` runs without limits. More under [Limits for a program](#security--limits-for-a-program).
 
 ## Build
 
@@ -50,10 +64,11 @@ A `.ffb` file contains your source code.
 | `firefly new <name>` | a new project; add `--app`, `--game` or `--web` for a template |
 | `firefly init` | turns this folder into a project |
 | `firefly dev [--port N]` | for websites: builds the browser part, runs the server, and reloads the page at each change; compile errors show on the page |
-| `firefly add <name>[@version]` | uses a [package](#packages); also `add <name> <folder>` and `add <name> git:<url>#<tag>` |
+| `firefly add <name>[@version]` | uses a [package](#packages); also `add <name> <folder>` and `add <name> git:<url>#<tag>`. Shows [what it can reach](#packages--what-a-package-can-reach) and asks first; `--yes` does not ask |
+| `firefly inspect <name>[@version]` | shows what a package can reach, without installing it; also for a `git:` address or a folder |
 | `firefly remove <name>` | stops using it |
 | `firefly install [--locked]` | fetches what `firefly.toml` lists; `--locked` never changes `firefly.lock` |
-| `firefly update [name]` | moves packages to newer versions that you accept; `firefly update <name> --accept-key` also accepts that the author has another key |
+| `firefly update [name]` | moves packages to newer versions that you accept; `firefly update <name> --accept-key` also accepts that the author has another key. Asks when a new version reaches more than the old one |
 | `firefly outdated`, `firefly tree` | newer versions; what needs what |
 | `firefly search <word>` | searches the public package list |
 | `firefly publish [--dry-run]` | signs a version of your package and announces it; `--yank <version> "<reason>"` takes one back |
@@ -136,7 +151,7 @@ Silence one line with a comment `// lint: allow L002`, or the whole file with `/
 === platforms | Reference | Platforms and limits | What has been tested, and what Firefly cannot do yet.
 A system counts as supported only after every test has run on a real machine of that kind.
 
-| System | Status in 1.3 |
+| System | Status in 2.0 |
 |---|---|
 | Linux, x86-64 and ARM64 | supported, with glibc 2.28 (2018) or newer |
 | Windows 10 and 11, x86-64 | supported; tested on Windows Server 2025, which shares its core with Windows 11 |
@@ -154,7 +169,9 @@ On each supported system the full tests ran on a real machine: the language, `fi
 @@limits@@
 
 === versions | Reference | Versions and upgrades | What a version number promises, and how to move to a new one.
-Firefly 1.0 is the first version with this promise: a program written for 1.0 keeps working in every 1.x.
+Since Firefly 1.0 there is a promise: a program keeps working in every version with the same first number. What was written for 2.0 works in every 2.x.
+
+Firefly 2.0 changed one thing: the compiler refuses data that several threads change [without a lock](#concurrency--sharing-data). Programs without threads, and those that already use locks, need no change.
 
 Versions are written `major.minor.patch`.
 

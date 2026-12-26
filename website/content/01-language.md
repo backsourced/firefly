@@ -1232,7 +1232,28 @@ print("both arrived")
 
 ## Sharing data
 
-`List`, `Map` and your own objects are not safe to change from several threads at once. Guard them with a `Mutex`, or use an `Atomic` for a counter. When a `Mutex` is missing around a list or map, Firefly notices most cases and stops with an error.
+Data that several threads use, and that at least one of them changes, needs a lock. **The compiler checks this** and refuses the program otherwise. That goes for variables, fields, lists, maps and objects. A server answers many visitors at once, so it goes for the handlers of a server as well:
+
+```firefly norun
+List<string> names = []
+Server app = Server()
+app.get("/join", req -> {
+    names.push(req.query["name"])      // wrong: two visitors may do this at the same time
+    return Response.text("welcome")
+})
+app.listen(8080)
+```
+
+```text
+error[E0050]: 'names' is changed here while several threads can run this line
+at the same time; hold a Mutex, or give each thread its own data
+ --> app.ffx:4:5
+  |
+4 |     names.push(req.query["name"])
+  |     ^
+```
+
+Use an `Atomic` for a number and a `Mutex` for everything else:
 
 ```firefly
 List<int> shared = List<int>()
@@ -1248,6 +1269,26 @@ for i in 0..4 {
 join_all(jobs)
 print(shared.sorted(), hits.get())
 ```
+
+After `join_all` the threads are done, so the last line needs no lock.
+
+Often no lock is needed at all. Give each thread its own place in an array, or its own data, and let it hand back a result:
+
+```firefly
+int[] squares = new int[10]
+parallel_for(0, 10, i -> { squares[i] = i * i })     // each has a place of its own
+print(squares[9])
+
+Thread<int> left = spawn(() -> [1, 2, 3].sum())      // each hands back a result
+Thread<int> right = spawn(() -> [4, 5, 6].sum())
+print(left.join() + right.join())
+```
+
+- Data that no thread changes any more can be read by all of them without a lock.
+- What is sent through a `Channel` belongs to the receiver. The sender must not change it afterwards.
+- When the compiler can't see that something is safe, it refuses. If you know better, put the line into `unsafe { }`.
+
+**The check is not a proof.** It takes two different indexes to be two different places, so `out[i]` and `out[j]` in two threads are accepted even if `i` and `j` are the same number by mistake. It does not look into `unsafe` and `extern` code, and the interactive session does not check at all. A running program still notices most cases where two threads change one list or map at once, and stops with an error.
 
 | Tool | For |
 |---|---|
@@ -1311,7 +1352,7 @@ firefly add tools ../tools                            a folder on this computer
 firefly add tools git:https://host/tools.git#v1.2     a git repository, at a tag, branch or commit
 ```
 
-`firefly.toml` says which versions you accept, and `firefly.lock` records exactly what was chosen, so every computer gets the same code. More in [Packages](#packages).
+`firefly.toml` says which versions you accept, and `firefly.lock` records exactly what was chosen, so every computer gets the same code. Before a package is installed, `firefly add` shows [what it can reach](#packages--what-a-package-can-reach): files, the network, other programs. More in [Packages](#packages).
 
 === units | Language | Units of measure | Metres stay metres. Mistakes are found before the program runs.
 ```firefly
@@ -1445,6 +1486,16 @@ print(r)
 
 === old-syntax | Language | Older syntax | What earlier versions wrote, and what it is now.
 `firefly upgrade .` rewrites the code in the current folder for you, also inside Markdown files, and `firefly upgrade --check .` only lists what would change. What it cannot convert is a compile error that says what to write.
+
+## Before 2.0
+
+`firefly upgrade` can't convert these, because only you know which data belongs together. The compiler shows both places. More under [Sharing data](#concurrency--sharing-data).
+
+| Before | Now |
+|---|---|
+| `int visits = 0`, and `visits += 1` in a thread | `Atomic visits = Atomic(0)`, and `visits.add(1)` |
+| `go(() -> { names.push(name) })` | `go(() -> { with_lock(lock, () -> { names.push(name) }) })`, and the same lock wherever `names` is used |
+| `go(() -> { total += count(part) })` | `Thread<int> t = spawn(() -> count(part))`, then `total += t.join()` |
 
 ## Before 1.0
 

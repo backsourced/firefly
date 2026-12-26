@@ -1,6 +1,6 @@
 """Build the Firefly documentation site. usage: python3 build.py <firefly source dir> <firefly binary>
 Reads content/*.md, releases.json, desc.txt, builtin_desc.txt, examples.json; writes dist/."""
-import re,sys,json,os,html,subprocess,hashlib,glob,fnmatch
+import re,sys,json,os,html,subprocess,hashlib,glob,fnmatch,textwrap
 import markdown
 root,ff=sys.argv[1:3]; here=os.path.dirname(os.path.abspath(__file__))
 R=lambda p:open(os.path.join(here,p),encoding='utf8').read()
@@ -67,7 +67,7 @@ def md(txt):
     return h
 PERF=S('docs/performance.md')
 RACES=dict(json='JSON',fib='Calls',intmap='Number keys',sieve='Sorting out',shapes='Interfaces',mandel='Picture',sorts='Sorting',words='Counting words',objects='Objects',matmul='Tables',trees='Small objects',nbody='Planets',text='Text',closures='Lists')
-WHAT_RUNS=dict(json='Reads and writes a text with 200,000 records, three times.',fib='A function calls itself hundreds of millions of times.',intmap='Looks up ten million numbers in a map.',sieve='Finds the prime numbers in a big array.',shapes='Calls a method through an interface 50 million times.',mandel='Works out every dot of a detailed picture.',sorts='Sorts two million numbers and half a million objects.',words='Counts three million words in a map.',objects='Moves 10,000 objects through 5,000 steps.',matmul='Multiplies two big tables of numbers.',trees='Makes and drops millions of small objects.',nbody='Moves the planets of the solar system.',text='Makes a million short texts, joins them and splits them again.',closures='Runs `map`, `filter` and `sum` over lists of a million numbers.')
+WHAT_RUNS=dict(json='Reads and writes a text with 200,000 records, three times.',fib='A function calls itself hundreds of millions of times.',intmap='Looks up ten million numbers in a map.',sieve='Finds the prime numbers in a big array.',shapes='Calls a method through an interface 50 million times.',mandel='Works out every dot of a detailed picture.',sorts='Sorts two million numbers and half a million objects.',words='Counts three million words in a map.',objects='Moves 10,000 objects through 5,000 steps.',matmul='Multiplies two big tables of numbers. An older Rust, 1.97, was quicker at this than Firefly.',trees='Makes and drops millions of small objects.',nbody='Moves the planets of the solar system.',text='Makes a million short texts, joins them and splits them again.',closures='Runs `map`, `filter` and `sum` over lists of a million numbers.')
 def race():
     """the 14 programs of docs/performance.md, in its order (Firefly's best result first)"""
     res=re.findall(r'^\| `(\w+)` \| [^|]* \| (\d+) ms \| (\d+) ms \| [\d.]+ × \|$',PERF,re.M); assert {n for n,*_ in res}==set(RACES)==set(WHAT_RUNS),res
@@ -123,6 +123,7 @@ def fill(name):
             x=x.replace('\\n','\n').replace('\\"','"').replace('\\\\','\\')
             o+=f'\n\n## {c}: {t}\n\n'; buf=[]
             def flush(b):
+                b=textwrap.dedent('\n'.join(b)).split('\n')
                 return '\n```firefly norun\n'+'\n'.join(b).strip('\n')+'\n```\n' if any(z.strip() for z in b) else ''
             for l in x.split('\n'):
                 if l.startswith('  '): buf.append(l[2:])
@@ -140,7 +141,8 @@ def cleanmd(t):
     links={'gfx.md':('guide-gfx','Game engine'),'games.md':('guide-games','Games'),'ui.md':('guide-ui','Apps and websites'),'fullstack.md':('guide-fullstack','Full-stack websites'),'modules.md':('modules','Modules and projects'),'server.md':('guide-server','How the server works'),'wasm.md':('guide-wasm','In the browser'),'cross.md':('cross-compiling','Cross-compiling'),'ui-protocol.md':('guide-window','Simple windows'),'ui-simple.md':('guide-window','Simple windows'),
      'http.md':('guide-http','HTTP'),'databases.md':('guide-databases','Databases'),'web-service.md':('guide-service','A web service from start to server'),'testing.md':('testing','Tests and benchmarks'),'packages.md':('packages','Packages'),'performance.md':('speed','Speed'),'ffi.md':('c-interop','C libraries'),'language.md':('syntax','The language'),'library.md':('lib-builtins','The library'),'start.md':('first-program','Your first program'),'coming-from.md':('coming-from','Coming from another language'),'compatibility.md':('versions','Versions and upgrades'),'advanced.md':('syntax','The language'),'CHANGELOG.md':('timeline','Timeline'),'tools.md':('cli','Command line'),'limits.md':('platforms','Platforms and limits'),'security.md':('security','Writing secure programs')}
     # links into a section of a page that is split up here
-    parts_={'language.md#12-threads':'concurrency','language.md#11-errors':'errors','language.md#9-functions':'functions','library.md#threads-and-channels':'concurrency','library.md#programs-that-run-in-a-terminal':'lib-cli','tools.md#with-and-without-a-c-compiler':'c-compiler'}
+    parts_={'language.md#12-threads':'concurrency','language.md#11-errors':'errors','language.md#9-functions':'functions','library.md#threads-and-channels':'concurrency','library.md#programs-that-run-in-a-terminal':'lib-cli','tools.md#with-and-without-a-c-compiler':'c-compiler',
+     'security.md#limits-for-a-program':'security--limits-for-a-program','packages.md#what-a-package-can-reach':'packages--what-a-package-can-reach'}
     def ln(m):
         u=m.group(2)
         if u.startswith(('http','#')): return m.group(0)

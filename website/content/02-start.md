@@ -33,7 +33,7 @@ Open a new terminal to use the command `firefly`, or type this in the one you ha
 
 ```out route="Windows"
 Added C:\Users\you\.firefly\bin to your PATH: open a new terminal to use it.
-Installed firefly 1.3.0 in C:\Users\you\.firefly\bin\firefly.exe
+Installed firefly 2.0.0 in C:\Users\you\.firefly\bin\firefly.exe
 ```
 
 <p data-route="Linux,Mac,Windows">This downloads 34 to 44 MB and checks it before installing it. It needs no administrator rights, and there is nothing else to install.</p>
@@ -78,7 +78,7 @@ cd firefly
 ```
 
 ```out route="Build it yourself"
-Installed firefly 1.3.0 in /home/you/.firefly/bin/firefly
+Installed firefly 2.0.0 in /home/you/.firefly/bin/firefly
 Added Firefly to your PATH in /home/you/.bashrc.
 Open a new terminal to use the command `firefly`, or type this in the one you have:
     export PATH="/home/you/.firefly/bin:$PATH"
@@ -93,7 +93,7 @@ firefly --version
 ```
 
 ```out
-firefly 1.3.0
+firefly 2.0.0
 ```
 
 ## Step: Run your first program
@@ -314,7 +314,7 @@ Next: [Syntax basics](#syntax), then [Variables and types](#types). If you know 
 
 - Types are written and checked before the program runs. A list holds one type of thing.
 - A plain loop over ten million numbers is fine, because the program is compiled.
-- Threads really run at the same time. Protect what they share with a `Mutex` or an `Atomic`.
+- Threads really run at the same time. What they share needs a `Mutex` or an `Atomic`, and the compiler [says where one is missing](#concurrency--sharing-data).
 - `/` between whole numbers drops the fraction: `7 / 2` is 3 and `7 / 2.0` is 3.5.
 - Slices look like `xs[1..3]`, and `xs[-1..]` starts at the last one.
 

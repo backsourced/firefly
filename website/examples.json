@@ -284,6 +284,11 @@
   "page": "concurrency",
   "out": "[0, 1, 2, 3] 4\n"
  },
+ "02b9c22aa943": {
+  "ok": true,
+  "page": "concurrency",
+  "out": "81\n21\n"
+ },
  "07ea83719ab2": {
   "ok": true,
   "page": "units",
