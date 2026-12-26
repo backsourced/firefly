@@ -629,6 +629,109 @@ fn put(to: &Path, files: &Files, mark: Option<&str>) -> Res<()> {
     })
 }
 
+thread_local! {
+    /// Say what new packages can reach, and ask when there is somebody to ask.
+    static SHOW: std::cell::Cell<Option<Ask>> = const { std::cell::Cell::new(None) };
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Ask {
+    /// `--yes`: only say it
+    No,
+    Yes,
+}
+
+/// Before the files of a package come into the project: what can it reach that the version there
+/// before (`old`, empty for none) could not?
+fn present(name: &str, version: &str, new: &Files, old: &Files) -> Res<()> {
+    use crate::access;
+    use std::io::IsTerminal;
+    let Some(ask) = SHOW.get() else { return Ok(()) };
+    let (uses, had) = (access::of_package(new.iter()), access::kinds(&access::of_package(old.iter())));
+    let more = access::kinds(&uses) & !had;
+    let what = format!("{name} {version}");
+    if more == 0 {
+        if old.is_empty() {
+            println!("{what} reaches nothing outside the program");
+        }
+        return Ok(());
+    }
+    print!("{what} can {}reach\n{}", if had != 0 || !old.is_empty() { "now also " } else { "" }, access::show(&uses, more, false));
+    if ask == Ask::Yes && std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
+        print!("use it? [y/N] ");
+        let _ = std::io::Write::flush(&mut std::io::stdout());
+        let mut a = String::new();
+        let _ = std::io::stdin().read_line(&mut a);
+        if !matches!(a.trim().to_lowercase().as_str(), "y" | "yes") {
+            return Err(format!("{what} was not installed (`firefly inspect {name}` shows more)"));
+        }
+    }
+    Ok(())
+}
+
+/// `firefly inspect NAME[@VERSION]`, `git:URL[#REV]` or a folder: what a package can reach,
+/// without putting it into a project.
+pub fn inspect(args: &[String]) -> Res<()> {
+    use crate::access;
+    let [what] = args else { return Err("usage: firefly inspect NAME[@VERSION] | git:URL[#TAG] | FOLDER".into()) };
+    let mut files = Files::new();
+    let from;
+    if let Some((url, rev)) = git_spec(what) {
+        let commit = find_commit(url, rev)?;
+        files = fetch(url, &commit, "")?;
+        from = format!("{url} at {}", &commit[..12]);
+    } else if what.contains(['/', '\\', '.']) && !what.contains('@') {
+        let dir = Path::new(what);
+        if !dir.join("firefly.toml").is_file() {
+            return Err(format!("there is no package in '{what}' (no firefly.toml)"));
+        }
+        for part in ["src", "firefly.toml"] {
+            let p = dir.join(part);
+            if p.is_dir() {
+                read_files(&p, &format!("{part}/"), &mut files);
+            } else if let Ok(b) = std::fs::read(&p) {
+                files.insert(part.into(), b);
+            }
+        }
+        from = what.clone();
+    } else {
+        let (name, req) = what.split_once('@').map_or((what.as_str(), None), |(n, r)| (n, Some(r)));
+        let list = List::open()?;
+        let all = list.versions(name)?;
+        if all.is_empty() {
+            return Err(list.missing(name));
+        }
+        let e = match req {
+            Some(r) => {
+                let r = Req::parse(r).ok_or(format!("'{r}' is not a version (examples: 1.2, ^1.2.3, ~1.4, =2.0.1)"))?;
+                all.iter().find(|e| r.matches(&e.version)).ok_or(format!("there is no such version of '{name}'"))?
+            }
+            None => all.iter().find(|e| e.yanked.is_none() && e.version.pre.is_empty()).unwrap_or(&all[0]),
+        };
+        files = fetch(&e.url, &e.commit, &e.dir)?;
+        if checksum(&files) != e.sum {
+            return Err(format!("the package '{name}' at {} is not what was published: its files do not have the checksum in the list", e.url));
+        }
+        from = if e.key.is_empty() { format!("{}, not signed", e.url) } else { format!("{}, signed with {}", e.url, e.key) };
+        if let Some(y) = &e.yanked {
+            println!("taken back by its author: {y}");
+        }
+    }
+    let toml = files.get("firefly.toml").map(|t| String::from_utf8_lossy(t).into_owned()).ok_or("the package has no firefly.toml")?;
+    let m = project::parse_manifest(&toml)?;
+    let uses = access::of_package(files.iter());
+    println!("{} {}, from {from}", m.name, m.version);
+    if uses.is_empty() {
+        println!("reaches nothing outside the program");
+    } else {
+        print!("can reach\n{}", access::show(&uses, !0, true));
+    }
+    if !m.deps.is_empty() {
+        println!("needs {} (to look at as well)", m.deps.iter().map(|d| format!("{} {}", d.0, d.1)).collect::<Vec<_>>().join(", "));
+    }
+    Ok(())
+}
+
 /// Bring one package into the project. Kept in `~/.firefly/cache/packages` for the next project.
 fn bring(root: &Path, name: &str, l: &mut Locked) -> Res<Manifest> {
     let dir = folder(root, name);
@@ -659,6 +762,11 @@ fn bring(root: &Path, name: &str, l: &mut Locked) -> Res<Manifest> {
             let _ = std::fs::create_dir_all(c.parent().unwrap());
             let _ = put(&c, &files, None);
         }
+    }
+    if SHOW.get().is_some() {
+        let mut old = Files::new();
+        read_files(&dir, "", &mut old);
+        present(name, &l.version.as_ref().map_or(l.commit[..12].to_string(), |v| v.to_string()), &files, &old)?;
     }
     std::fs::create_dir_all(dir.parent().unwrap()).map_err(|e| format!("cannot make the folder '{}': {e}", dir.display()))?;
     put(&dir, &files, Some(&l.write()))?;
@@ -1021,7 +1129,8 @@ fn change(root: &Path, f: impl Fn(&str) -> String) -> Res<()> {
 /// `firefly add NAME[@VERSION]`, `add NAME PATH`, `add NAME git:URL[#REV]`; `--dev`.
 pub fn add(args: &[String]) -> Res<()> {
     let dev = args.iter().any(|a| a == "--dev");
-    let args: Vec<&String> = args.iter().filter(|a| *a != "--dev").collect();
+    SHOW.set(Some(if args.iter().any(|a| a == "--yes") { Ask::No } else { Ask::Yes }));
+    let args: Vec<&String> = args.iter().filter(|a| *a != "--dev" && *a != "--yes").collect();
     let section = if dev { "dev-dependencies" } else { "dependencies" };
     let (root, _) = here()?;
     let (name, spec) = match args[..] {
@@ -1058,7 +1167,7 @@ pub fn add(args: &[String]) -> Res<()> {
             };
             (name.to_string(), spec.replace('\\', "/"))
         }
-        _ => return Err("usage: firefly add NAME[@VERSION] | NAME PATH | NAME git:URL[#TAG]   [--dev]".into()),
+        _ => return Err("usage: firefly add NAME[@VERSION] | NAME PATH | NAME git:URL[#TAG]   [--dev] [--yes]".into()),
     };
     let good = name.starts_with(|c: char| c.is_ascii_alphabetic()) && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
     if !good {
@@ -1099,6 +1208,9 @@ pub fn install_command(args: &[String], update: bool) -> Res<()> {
         if !before.contains_key(n) && !m.deps.iter().chain(&m.dev_deps).any(|d| d.0 == *n) {
             return Err(format!("this project does not use '{n}'"));
         }
+    }
+    if update {
+        SHOW.set(Some(if args.iter().any(|a| a == "--yes") { Ask::No } else { Ask::Yes }));
     }
     let after = install(&root, &m, &what, locked && !update)?;
     let show = |l: &Locked| l.version.as_ref().map_or(l.commit[..12].to_string(), |v| v.to_string());

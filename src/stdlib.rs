@@ -79,7 +79,7 @@ impl<'a> Wanted<'a> {
     }
 }
 
-fn words(text: &str) -> impl Iterator<Item = &str> {
+pub fn words(text: &str) -> impl Iterator<Item = &str> {
     text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).filter(|w| w.starts_with(|c: char| !c.is_ascii_digit()))
 }
 
@@ -103,7 +103,7 @@ fn names(text: &str) -> Vec<&str> {
 
 /// `data class Point {`: Point, `int f<T>(T x) {`: f, `const int N = 1`: N, `enum E { A, B(int) }`:
 /// E, A, int, B (a word too many only loads a part too many).
-fn defined_on(line: &str) -> Vec<&str> {
+pub fn defined_on(line: &str) -> Vec<&str> {
     let mut ws = words(line);
     for w in ws.by_ref() {
         match w {

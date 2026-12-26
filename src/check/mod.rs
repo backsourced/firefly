@@ -17,6 +17,8 @@ mod boxes;
 use nulls::{cell_ty, uncell};
 mod builtins;
 pub(crate) use builtins::builtin_names;
+#[cfg(test)]
+pub(crate) use builtins::is_builtin;
 mod class;
 pub(crate) mod diag;
 mod exc;

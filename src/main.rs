@@ -116,7 +116,9 @@ projects
   new --app <name>          component UI app (desktop window; web page with --target wasm)
   new --game <name>         2D game on the GPU engine
   dev [--port N]            web project: build the client to wasm, run the server, rebuild on changes
-  add <name>[@version]      use a package (or: add <name> <path>, add <name> git:<url>[#tag])
+  add <name>[@version]      use a package (or: add <name> <path>, add <name> git:<url>[#tag]); says what it
+                            can reach, and asks first (--yes: does not ask)
+  inspect <name>[@version]  what a package can reach, without installing it (or: git:<url>[#tag], a folder)
   remove <name>             stop using it       install [--locked]   fetch what firefly.toml says
   update [name]             newer versions      outdated, tree       what is out, what needs what
   search <word>             find packages       publish [--dry-run]  announce this package's version
@@ -607,6 +609,7 @@ fn main() -> ExitCode {
             }
         }
         "add" => done(packages::add(rest)),
+        "inspect" => done(packages::inspect(rest)),
         "remove" if rest.len() == 1 => done(packages::remove(&rest[0])),
         "install" => done(packages::install_command(rest, false)),
         "update" => done(packages::install_command(rest, true)),
