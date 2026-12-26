@@ -87,6 +87,8 @@ pub(crate) mod wait;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod sock;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod allow;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod files;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod process;

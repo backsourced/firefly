@@ -371,6 +371,8 @@ pub(crate) fn check_header(name: &[u8], value: &[u8]) -> Result<(), String> {
 /// Send the head of a request. `length`: of the body; -1: not known.
 fn open(a: &Ask, url: &str, length: i64, fresh: bool) -> Result<Call, String> {
     let u = parse_url(url)?;
+    // here and not where it connects: a proxy, or a connection still open, is on the way there
+    crate::allow::connect(&u.host, Some(u.port))?;
     if a.method.is_empty() || !a.method.bytes().all(is_token) {
         return Err(format!("{:?} is not a method of HTTP", a.method));
     }

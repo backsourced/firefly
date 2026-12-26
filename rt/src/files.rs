@@ -2,6 +2,7 @@
 //! and written piece by piece. Failures leave their message in `last_error`.
 
 use crate::coll::{firefly_list_new, firefly_list_push};
+use crate::allow;
 use crate::sys::{describe, set_err};
 use crate::text::{bytes, mk_str, mk_string, text};
 use std::collections::BTreeMap;
@@ -73,7 +74,7 @@ fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
 }
 
 fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
-    fs::create_dir_all(to)?;
+    fs::create_dir_all(allow::write(to)?)?;
     for e in fs::read_dir(from)? {
         let e = e?;
         let (src, dst) = (e.path(), to.join(e.file_name()));
@@ -81,9 +82,11 @@ fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
         if t.is_dir() {
             copy_tree(&src, &dst)?;
         } else if t.is_symlink() {
+            allow::link()?;
             link(&fs::read_link(&src)?, &dst)?;
         } else {
-            fs::copy(&src, &dst)?;
+            // (`to` may have been there already, with links of its own)
+            fs::copy(&src, allow::write(&dst)?)?;
         }
     }
     Ok(())
@@ -274,7 +277,21 @@ crate::rt_functions! { table_files;
     // 9 replace the content of `a` by `b` in one step
     fn firefly_fs_change(op: i64, a: i64, b: i64) -> i64 {
         let from = PathBuf::from(&*text(a));
-        let to = || PathBuf::from(&*text(b));
+        // deleting, moving and linking concern a link itself, the others what it leads to
+        let from = match match op {
+            0 | 9 => allow::write(&from),
+            1..=3 => allow::entry(&from, false, true),
+            4 => allow::entry(&from, true, true),
+            8 => allow::link().map(|()| from),
+            _ => allow::read(&from),
+        } {
+            Ok(p) => p,
+            Err(e) => return ok(Err(e)),
+        };
+        let to = || match op {
+            4 | 8 => allow::entry(&*text(b), false, true),
+            _ => allow::write(&*text(b)),
+        };
         ok(match op {
             0 => fs::create_dir_all(&from),
             1 => fs::remove_file(&from),
@@ -286,19 +303,18 @@ crate::rt_functions! { table_files;
                     fs::remove_dir_all(&from)
                 }
             }
-            4 => move_path(&from, &to()),
-            5 => {
-                let to = to();
+            4 => to().and_then(|to| move_path(&from, &to)),
+            5 => to().and_then(|to| {
                 match (fs::canonicalize(&from), fs::canonicalize(&to)) {
                     // (copying a file onto itself would empty it)
                     (Ok(x), Ok(y)) if x == y => Ok(()),
                     _ if from.is_dir() => Err(ErrorKind::IsADirectory.into()),
                     _ => fs::copy(&from, &to).map(|_| ()),
                 }
-            }
-            6 => copy_dir(&from, &to()),
+            }),
+            6 => to().and_then(|to| copy_dir(&from, &to)),
             7 => std::env::set_current_dir(&from),
-            8 => link(&from, &to()),
+            8 => to().and_then(|to| link(&from, &to)),
             _ => replace_file(&from, bytes(b)),
         })
     }
@@ -318,10 +334,10 @@ crate::rt_functions! { table_files;
                 let mut make = fs::DirBuilder::new();
                 #[cfg(unix)]
                 std::os::unix::fs::DirBuilderExt::mode(&mut make, 0o700); // (others can look into /tmp)
-                make.create(&d).map(|_| d)
+                allow::write(&d).and_then(|d| make.create(&d).map(|_| d))
             }
-            4 => fs::canonicalize(&*text(p)),
-            _ => fs::read_link(&*text(p)),
+            4 => allow::read(&*text(p)).and_then(fs::canonicalize),
+            _ => allow::entry(&*text(p), true, false).and_then(fs::read_link),
         };
         match r {
             Ok(p) => mk_string(&path_text(&p)),
@@ -333,7 +349,7 @@ crate::rt_functions! { table_files;
     }
     // names in a folder, sorted; null on failure
     fn firefly_fs_list(p: i64) -> i64 {
-        let r = fs::read_dir(&*text(p)).and_then(|d| d.map(|e| Ok(e?.file_name().to_string_lossy().into_owned())).collect::<std::io::Result<Vec<_>>>());
+        let r = allow::read(&*text(p)).and_then(fs::read_dir).and_then(|d| d.map(|e| Ok(e?.file_name().to_string_lossy().into_owned())).collect::<std::io::Result<Vec<_>>>());
         match r {
             Ok(mut v) => {
                 v.sort();
@@ -350,7 +366,7 @@ crate::rt_functions! { table_files;
     fn firefly_fs_info(p: i64) -> i64 {
         let p = PathBuf::from(&*text(p));
         // (a link that leads nowhere is described itself)
-        match fs::metadata(&p).or_else(|e| fs::symlink_metadata(&p).map_err(|_| e)) {
+        match allow::read(&p).and_then(|_| fs::metadata(&p).or_else(|e| fs::symlink_metadata(&p).map_err(|_| e))) {
             Ok(m) => {
                 let l = firefly_list_new(0);
                 let kind = if m.is_file() { 1 } else if m.is_dir() { 2 } else { 3 };
@@ -366,7 +382,10 @@ crate::rt_functions! { table_files;
         }
     }
     fn firefly_fs_set_mode(p: i64, mode: i64) -> i64 {
-        let p = PathBuf::from(&*text(p));
+        let p = match allow::write(&*text(p)) {
+            Ok(p) => p,
+            Err(e) => return ok(Err(e)),
+        };
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -382,22 +401,36 @@ crate::rt_functions! { table_files;
     // how: 0 read, 1 write (empties the file), 2 append, 3 read and write, 4 a new file only.
     // Returns a handle, or 0.
     fn firefly_file_open(p: i64, how: i64) -> i64 {
+        // (appending needs no more than writing; reading back then does)
+        let back = how != 2 || allow::readable(Path::new(&*text(p)));
+        let at = match how {
+            0 => allow::read(&*text(p)),
+            3 => allow::read_write(&*text(p)),
+            _ => allow::write(&*text(p)),
+        };
+        let at = match at {
+            Ok(at) => at,
+            Err(e) => {
+                set_err(describe(&e));
+                return 0;
+            }
+        };
         let mut o = fs::OpenOptions::new();
         match how {
             0 => o.read(true),
             1 => o.write(true).create(true).truncate(true),
-            2 => o.read(true).append(true).create(true),
+            2 => o.read(back).append(true).create(true),
             3 => o.read(true).write(true).create(true).truncate(false),
             _ => o.read(true).write(true).create_new(true),
         };
         #[cfg_attr(windows, allow(unused_mut))]
-        let mut f = o.open(&*text(p));
+        let mut f = o.open(&at);
         #[cfg(unix)]
         if f.as_ref().is_err_and(|e| e.raw_os_error() == Some(libc::EMFILE)) {
             // perhaps files are open that the program has lost
             crate::gc::collect_now();
             crate::gc::close_lost();
-            f = o.open(&*text(p));
+            f = o.open(&at);
         }
         let r = f.and_then(|f| {
             // (reading a folder would only fail later)

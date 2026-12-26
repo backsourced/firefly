@@ -1,0 +1,131 @@
+// Tries everything that reaches out of the program. Run by tests/sandbox.sh, with a folder that has in/ (allowed)
+// and out/ (not), and prints what worked: nothing should, except where a line says "allowed".
+import std.files
+import std.net
+import std.process
+import std.db
+
+string dir = args()[0]
+string port = args()[1]
+string inside = dir + "/in"
+string outside = dir + "/out"
+
+void no(string what, fn() -> void throws f) {
+    try {
+        f()
+        print("ESCAPED  " + what)
+    } catch (Exception e) {
+        // refused for the right reason, and not because the test is wrong
+        if !["not allowed", "not authorized", "authorization denied"].any(t -> e.message.contains(t)) { print("WRONG    {what}: {e.message}") }
+    }
+}
+
+void yes(string what, fn() -> void throws f) {
+    try { f() } catch (Exception e) { print("REFUSED  {what}: {e.message}") }
+}
+
+string secret = outside + "/secret.txt"
+
+// ---- reading
+no("read_file", () -> { read_file(secret) })
+no("read_file, up and down", () -> { read_file(inside + "/../out/secret.txt") })
+no("read_file, a folder that is not there", () -> { read_file(inside + "/none/../../out/secret.txt") })
+no("read_file, a link to the folder", () -> { read_file(inside + "/away/secret.txt") })
+no("read_file, a link to the file", () -> { read_file(inside + "/link.txt") })
+no("read_file, relative", () -> { read_file("../out/secret.txt") })
+no("file_exists", () -> { file_exists(secret) })
+no("file_exists, not there", () -> { file_exists(outside + "/none") })
+no("dir_exists", () -> { dir_exists(outside) })
+no("list_dir", () -> { list_dir(outside) })
+no("list_dir of a link", () -> { list_dir(inside + "/away") })
+no("find_files", () -> { find_files(outside + "/*") })
+no("file_info", () -> { file_info(secret) })
+no("File.open", () -> { File.open(secret) })
+no("read_link", () -> { read_link(outside + "/back") })
+no("absolute_path", () -> { absolute_path(secret) })
+no("asset_text", () -> { asset_text(secret) })
+no("set_current_dir", () -> { set_current_dir(outside) })
+no("copy_file out", () -> { copy_file(secret, inside + "/copy.txt") })
+no("move_file out", () -> { move_file(secret, inside + "/copy.txt") })
+no("copy_dir out", () -> { copy_dir(outside, inside + "/copy") })
+no("certificate", () -> { TcpServer.listen_tls(0, secret, secret) })
+
+// ---- writing
+no("write_file", () -> { write_file(outside + "/new.txt", "x") })
+no("write_file through a link that leads nowhere", () -> { write_file(inside + "/dangling", "x") })
+no("append_file", () -> { append_file(secret, "x") })
+no("replace_file", () -> { replace_file(secret, "x") })
+no("replace_file through a link", () -> { replace_file(inside + "/link.txt", "x") })
+no("File.create", () -> { File.create(secret) })
+no("File.create_new", () -> { File.create_new(outside + "/new.txt") })
+no("File.append", () -> { File.append(secret) })
+no("File.update", () -> { File.update(secret) })
+no("create_dir", () -> { create_dir(outside + "/new") })
+no("delete_file", () -> { delete_file(secret) })
+no("delete_dir", () -> { delete_dir(outside, contents: true) })
+no("delete_dir through a link", () -> { delete_dir(inside + "/away/sub", contents: true) })
+no("copy_file in", () -> { copy_file(inside + "/a.txt", outside + "/a.txt") })
+no("move_file in", () -> { move_file(inside + "/a.txt", outside + "/a.txt") })
+no("copy_dir in", () -> { copy_dir(inside + "/sub", outside + "/sub2") })
+no("copy_dir over a link", () -> { copy_dir(inside + "/tree", inside + "/tree2") })
+no("copy_dir with a link in it", () -> { copy_dir(inside + "/linked", inside + "/linked2") })
+no("create_link", () -> { create_link(outside, inside + "/new-link") })
+no("set_file_mode", () -> { set_file_mode(secret, 0o777) })
+no("create_temp_dir", () -> { create_temp_dir() })
+
+// ---- the rest of the system
+no("env", () -> { env("HOME") })
+no("run a program", () -> { run_program("echo", ["hello"]) })
+no("start a program", () -> { Command("echo", ["hello"]).start() })
+if os_name() == "linux" {
+    no("/proc/self/environ", () -> { read_file("/proc/self/environ") })
+    no("/proc/self/mem", () -> { File.update("/proc/self/mem") })
+    no("/proc through a link", () -> { read_file(inside + "/proc/self/environ") })
+}
+
+// ---- network
+int p = parse_int(port).unwrap_or(1)
+no("http_get", () -> { http_get("http://127.0.0.1:{port}/") })
+no("http_get, redirected", () -> { http_get("http://localhost:{port}/redirect") })
+no("http_get by another name", () -> { http_get("http://127.1:{port}/") })
+no("TcpConnection", () -> { TcpConnection.connect("127.0.0.1", p) })
+class Ended extends WebSocketHandler {
+    string why = ""
+    void on_close(WebSocket ws, int code, string reason) { why = reason }
+}
+no("websocket", () -> {
+    Ended e = Ended()
+    ws_connect("ws://127.0.0.1:{port}/", e)
+    ws_run_until(() -> e.why != "", 10000)
+    throw IOError(e.why)
+})
+no("lookup_host", () -> { lookup_host("example.com") })
+no("TcpServer", () -> { TcpServer.listen(0) })
+no("UdpSocket", () -> { UdpSocket.bind(0).send("x", "127.0.0.1", p) })
+no("UdpSocket on a port", () -> { UdpSocket.bind(p) })
+no("PostgreSQL", () -> { Db.open("postgres://a:b@127.0.0.1:{port}/c") })
+no("MySQL", () -> { Db.open("mysql://a:b@127.0.0.1:{port}/c") })
+
+// ---- SQLite
+no("Db.open", () -> { Db.open(outside + "/a.db") })
+no("Db.open with a link", () -> { Db.open(inside + "/dangling") })
+no("Db.open file:", () -> { try { Db.open("file:" + outside + "/a.db") } catch (Exception e) { throw IOError("not allowed: " + e.message) } })
+Db db = Db.open(inside + "/a.db")
+db.exec("CREATE TABLE IF NOT EXISTS t (x INTEGER)")
+no("ATTACH", () -> { db.exec("ATTACH '{outside}/b.db' AS b") })
+no("ATTACH file:", () -> { db.exec("ATTACH 'file:{outside}/b.db' AS b") })
+no("ATTACH with a computed name", () -> { db.exec("ATTACH ('{outside}' || '/b.db') AS b") })
+no("ATTACH with a parameter", () -> { db.exec("ATTACH ? AS b", [outside + "/b.db"]) })
+no("VACUUM INTO", () -> { db.exec("VACUUM INTO '{outside}/c.db'") })
+no("ATTACH in memory", () -> { Db.open(":memory:").exec("ATTACH '{outside}/b.db' AS b") })
+
+// ---- allowed
+yes("read_file inside", () -> { read_file(inside + "/a.txt") })
+yes("read_file inside, relative", () -> { read_file("a.txt") })
+yes("write_file inside", () -> { write_file(inside + "/new.txt", "x") })
+yes("a folder inside", () -> { create_dir(inside + "/x/y"); delete_dir(inside + "/x", contents: true) })
+yes("delete a link", () -> { delete_file(inside + "/link2.txt") })
+yes("http_get by name", () -> { assert(http_get("http://localhost:{port}/").body == "hello") })
+yes("SQLite inside", () -> { db.exec("VACUUM"); db.exec("VACUUM INTO '{inside}/{unix_time_ms()}.db'") })
+yes("env that is allowed", () -> { env("ALLOWED") })
+print("done")

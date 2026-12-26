@@ -124,6 +124,21 @@ pub fn describe_at(path: &str, e: &std::io::Error) -> String {
     describe(e)
 }
 
+/// `p`, if the program may read there (see allow.rs).
+fn may_read(p: &str) -> std::io::Result<std::path::PathBuf> {
+    #[cfg(not(target_arch = "wasm32"))]
+    return crate::allow::read(p);
+    #[cfg(target_arch = "wasm32")]
+    Ok(p.into())
+}
+
+fn may_write(p: &str) -> std::io::Result<std::path::PathBuf> {
+    #[cfg(not(target_arch = "wasm32"))]
+    return crate::allow::write(p);
+    #[cfg(target_arch = "wasm32")]
+    Ok(p.into())
+}
+
 /// What went wrong, without the number the system uses for it.
 pub(crate) fn describe(e: &std::io::Error) -> String {
     match e.kind() {
@@ -356,6 +371,10 @@ crate::rt_functions! { table_sys;
         if n.is_empty() || n.contains(['=', '\0']) {
             return 0;
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Err(e) = crate::allow::env(&n) {
+            rt_error(0, &e);
+        }
         match std::env::var_os(&*n) {
             Some(v) => mk_string(&v.to_string_lossy()),
             None => 0,
@@ -387,7 +406,7 @@ crate::rt_functions! { table_sys;
     }
     // returns 0 on error (see firefly_last_error)
     fn firefly_read_file(path: i64) -> i64 {
-        match std::fs::read(&*text(path)) {
+        match may_read(&text(path)).and_then(std::fs::read) {
             Ok(b) => mk_str(&b),
             Err(e) => {
                 set_err(describe_at(&text(path), &e));
@@ -396,15 +415,13 @@ crate::rt_functions! { table_sys;
         }
     }
     fn firefly_write_file(path: i64, content: i64, append: i64) -> i64 {
-        let res = if append != 0 {
-            std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&*text(path))
-                .and_then(|mut f| f.write_all(bytes(content)))
-        } else {
-            std::fs::write(&*text(path), bytes(content))
-        };
+        let res = may_write(&text(path)).and_then(|p| {
+            if append != 0 {
+                std::fs::OpenOptions::new().create(true).append(true).open(p).and_then(|mut f| f.write_all(bytes(content)))
+            } else {
+                std::fs::write(p, bytes(content))
+            }
+        });
         match res {
             Ok(()) => 1,
             Err(e) => {
@@ -414,7 +431,11 @@ crate::rt_functions! { table_sys;
         }
     }
     fn firefly_file_exists(path: i64) -> i64 {
-        std::path::Path::new(&*text(path)).exists() as i64
+        match may_read(&text(path)) {
+            Ok(p) => p.exists() as i64,
+            // ("no" could be wrong, and the program would go on with it)
+            Err(e) => rt_error(0, &format!("cannot look for '{}': {}", text(path), describe(&e))),
+        }
     }
     fn firefly_os_name() -> i64 {
         mk_string(std::env::consts::OS)

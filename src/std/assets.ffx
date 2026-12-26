@@ -97,7 +97,10 @@ class assets { // lint: allow L006 (used like a namespace: assets.texture(...))
 // The bytes of an asset file (panics with the path if it cannot be found).
 string asset_bytes(string path) {
     string b = __asset_read(path)
-    if __is_null(b) { panic("cannot load asset '{path}': not found (looked in the working directory, the program's directory and embedded assets)") }
+    if __is_null(b) {
+        if last_error().contains("not allowed") { panic(last_error()) }
+        panic("cannot load asset '{path}': not found (looked in the working directory, the program's directory and embedded assets)")
+    }
     return b
 }
 string asset_text(string path) { return asset_bytes(path) }

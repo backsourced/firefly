@@ -22,6 +22,7 @@ mod macros;
 mod parser;
 mod project;
 mod prune;
+mod access;
 mod races;
 mod repl;
 mod packages;
@@ -67,6 +68,15 @@ usage: firefly <command> [options]
 running
   run [file] [args...]      compile in memory (JIT) and run; without a file, runs the project's main
   run -e 'code' [args...]   run a line of code
+        --sandbox               no files, network, other programs or environment, except
+                                what these allow; one of them alone limits everything else
+        --allow-read[=PATHS]    read files; only in these files and folders (a,b,c)
+        --allow-write[=PATHS]   change, create and delete files
+        --allow-net[=HOSTS]     connect to other computers (example.com, *.example.com, host:443)
+        --allow-listen[=PORTS]  wait for connections, as a server does
+        --allow-env[=NAMES]     read environment variables
+        --allow-run             start other programs (which can then do everything)
+        --allow-unsafe          `unsafe`, `extern`, `link` and `asm` (which can get around this)
         --target wasm           build for WebAssembly and run it under Node.js
   <file.ffx|.ffb> ...       same as `run` (.ffx = source, .ffb = bundle)
   repl                      interactive session
@@ -186,6 +196,27 @@ fn run_file(path: &Path, args: Vec<String>, timing: bool) -> ExitCode {
             ExitCode::from(code as u8)
         }
         Err(e) => fail(format!("error: {e}")),
+    }
+}
+
+/// The options `--sandbox` and `--allow-…` of `run` and `test`.
+#[derive(Default)]
+pub struct Limits(Option<firefly_rt::allow::Rules>);
+
+impl Limits {
+    /// Is `a` one of them?
+    pub fn option(&mut self, a: &str) -> Result<bool, String> {
+        let mut r = self.0.clone().unwrap_or_default();
+        let known = r.option(a)?;
+        if known {
+            self.0 = Some(r);
+        }
+        Ok(known)
+    }
+    pub fn set(self) {
+        if let Some(r) = self.0 {
+            firefly_rt::allow::set(r);
+        }
     }
 }
 
@@ -365,13 +396,22 @@ fn main() -> ExitCode {
         }
         "debug" => tools::debug(rest),
         "run" => {
-            let timing = rest.first().map(|a| a == "--time").unwrap_or(false);
-            let rest = if timing { &rest[1..] } else { rest };
-            let no_trace = rest.first().map(|a| a == "--no-trace").unwrap_or(false);
-            if no_trace {
-                crate::debuginfo::TRACE.store(false, std::sync::atomic::Ordering::Relaxed);
+            let mut timing = false;
+            let mut limits = Limits::default();
+            let mut rest = rest;
+            while let Some(a) = rest.first() {
+                match a.as_str() {
+                    "--time" => timing = true,
+                    "--no-trace" => crate::debuginfo::TRACE.store(false, std::sync::atomic::Ordering::Relaxed),
+                    _ => match limits.option(a) {
+                        Ok(true) => {}
+                        Ok(false) => break,
+                        Err(e) => return fail(format!("error: {e}")),
+                    },
+                }
+                rest = &rest[1..];
             }
-            let rest = if no_trace { &rest[1..] } else { rest };
+            limits.set();
             // `firefly run -e 'print(1 + 2)' [args]`
             if rest.first().is_some_and(|a| a == "-e") {
                 let Some(code) = rest.get(1) else { return fail("usage: firefly run -e 'print(1 + 2)' [arguments]".to_string()) };

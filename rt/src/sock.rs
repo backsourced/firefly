@@ -484,6 +484,10 @@ crate::rt_functions! { table_sock;
     fn firefly_net_listen(host: i64, port: i64) -> i64 {
         let Some(p) = port_of(port) else { return -1 };
         let h = text(host).into_owned();
+        if let Err(e) = crate::allow::listen(p, false) {
+            set_err(format!("cannot listen on {h}:{port}: {e}"));
+            return -1;
+        }
         match offload(move || TcpListener::bind((h.as_str(), p))) {
             Ok(l) => insert(Sock::Listener(Arc::new(Listener { l, closed: AtomicBool::new(false), waiting: AtomicUsize::new(0) }))),
             Err(e) => {
@@ -518,6 +522,10 @@ crate::rt_functions! { table_sock;
     fn firefly_net_connect(host: i64, port: i64, timeout_ms: i64) -> i64 {
         let Some(p) = port_of(port) else { return -1 };
         let h = text(host).into_owned();
+        if let Err(e) = crate::allow::connect(&h, Some(p)) {
+            set_err(e);
+            return -1;
+        }
         let t = (timeout_ms > 0).then(|| Duration::from_millis(timeout_ms as u64));
         match offload(move || dial(&h, p, t)) {
             Ok(s) => insert(Sock::Stream(Conn::new(s))),
@@ -631,6 +639,10 @@ crate::rt_functions! { table_sock;
     }
     fn firefly_net_lookup(host: i64) -> i64 {
         let h = text(host).into_owned();
+        if let Err(e) = crate::allow::connect(&h, None) {
+            set_err(e);
+            return 0;
+        }
         let r = offload(move || (h.as_str(), 0u16).to_socket_addrs().map(|a| a.map(|a| a.ip().to_string()).collect::<Vec<_>>()));
         match r {
             Ok(mut v) => {
@@ -646,6 +658,10 @@ crate::rt_functions! { table_sock;
     fn firefly_net_udp_bind(host: i64, port: i64) -> i64 {
         let Some(p) = port_of(port) else { return -1 };
         let h = text(host).into_owned();
+        if let Err(e) = crate::allow::listen(p, true) {
+            set_err(format!("cannot listen on {h}:{port}: {e}"));
+            return -1;
+        }
         let r = UdpSocket::bind((h.as_str(), p)).and_then(|s| {
             s.set_broadcast(true)?;
             s.set_read_timeout(Some(Duration::from_millis(200)))?;
@@ -663,6 +679,9 @@ crate::rt_functions! { table_sock;
         let Some(u) = udp(h) else { return 0 };
         let Some(p) = port_of(port) else { return 0 };
         let (to, d) = (text(host).into_owned(), bytes(data).to_vec());
+        if let Err(e) = crate::allow::connect(&to, Some(p)) {
+            return ok(Err(Error::other(e)));
+        }
         ok(offload(move || {
             // an address of the same kind as the socket's own
             let v4 = u.s.local_addr()?.is_ipv4();

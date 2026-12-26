@@ -1025,7 +1025,7 @@ crate::rt_functions! { table_gfx;
     }
     fn firefly_gfx_font_load(path: i64) -> i64 {
         let p = s(path);
-        let bytes = std::fs::read(&p).unwrap_or_else(|e| rt_error(0, &format!("cannot load font '{p}': {e}")));
+        let bytes = crate::allow::read(&p).and_then(std::fs::read).unwrap_or_else(|e| rt_error(0, &format!("cannot load font '{p}': {e}")));
         with(|g| match g.res.fonts.load(&bytes) {
             Ok(i) => i as i64,
             Err(e) => rt_error(0, &format!("cannot load font '{p}': {e}")),

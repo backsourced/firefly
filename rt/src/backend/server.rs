@@ -2064,14 +2064,16 @@ pub(crate) fn tls_server_config(handle: i64) -> Option<Arc<rustls::ServerConfig>
 fn load_tls(cert: &str, key: &str) -> Result<rustls::ServerConfig, String> {
     use rustls::pki_types::pem::PemObject;
     use rustls::pki_types::{CertificateDer, PrivateKeyDer};
-    let certs: Vec<CertificateDer<'static>> = CertificateDer::pem_file_iter(cert)
+    let may = |what: &str, p: &str| crate::allow::read(p).map_err(|e| format!("cannot read {what} file '{p}': {}", crate::sys::describe(&e)));
+    let (cert_at, key_at) = (may("certificate", cert)?, may("key", key)?);
+    let certs: Vec<CertificateDer<'static>> = CertificateDer::pem_file_iter(cert_at)
         .map_err(|e| format!("cannot read certificate file '{cert}': {e}"))?
         .collect::<Result<_, _>>()
         .map_err(|e| format!("bad certificate file '{cert}': {e}"))?;
     if certs.is_empty() {
         return Err(format!("no certificate in '{cert}'"));
     }
-    let key = PrivateKeyDer::from_pem_file(key).map_err(|e| format!("cannot read private key file '{key}': {e}"))?;
+    let key = PrivateKeyDer::from_pem_file(key_at).map_err(|e| format!("cannot read private key file '{key}': {e}"))?;
     #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let mut cfg = rustls::ServerConfig::builder_with_provider(provider)

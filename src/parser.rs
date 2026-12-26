@@ -390,6 +390,7 @@ impl Parser {
             if matches!(&self.peek().tok, Tok::Ident(w) if w == "link") && matches!(self.peek_at(1), Tok::Str(_)) {
                 self.next();
                 let Token { tok: Tok::Str(lib), line, col, .. } = self.next() else { unreachable!() };
+                crate::access::raw_code(line, col, "`link`")?;
                 // (the C compiler would take it for one of its options, and some of them run programs)
                 if lib.is_empty() || lib.starts_with(['-', '@']) || lib.contains(|c: char| c.is_control()) {
                     return Err(FireflyError::new(line, col, format!("{lib:?} is not the name of a library or its file")));
@@ -459,7 +460,8 @@ impl Parser {
             if matches!(&self.peek().tok, Tok::Ident(w) if w == "extern")
                 && !matches!(self.peek_at(1), Tok::Assign | Tok::Dot | Tok::LParen | Tok::Comma)
             {
-                self.next();
+                let at = self.next();
+                crate::access::raw_code(at.line, at.col, "`extern`")?;
                 let variadic = self.strip_c_variadic();
                 let f = self.parse_fn_item()?;
                 if f.body.is_some() {
@@ -1695,7 +1697,8 @@ impl Parser {
             }
             Tok::Ident(ref w) if w == "select" && matches!(self.peek_at(1), Tok::LBrace) => self.parse_select(),
             Tok::Ident(ref w) if w == "unsafe" && matches!(self.peek_at(1), Tok::LBrace) => {
-                self.next();
+                let at = self.next();
+                crate::access::raw_code(at.line, at.col, "`unsafe`")?;
                 let body = self.parse_block()?;
                 Ok(mk(StmtKind::Unsafe(body)))
             }

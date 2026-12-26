@@ -123,6 +123,35 @@ fn run_query(c: &Connection, sql: &str, ps: &[Value]) -> rusqlite::Result<Rows> 
     Ok(Rows { cols, cells })
 }
 
+/// Open the database at `p`, or refuse to (see allow.rs).
+fn open(p: &str) -> rusqlite::Result<Connection> {
+    use rusqlite::{ffi, OpenFlags};
+    if !crate::allow::limited() {
+        return if p == ":memory:" { Connection::open_in_memory() } else { Connection::open(p) };
+    }
+    // a statement can name another file as well: ATTACH, VACUUM INTO
+    unsafe extern "C" fn check(_: *mut std::ffi::c_void, what: i32, name: *const std::ffi::c_char, _: *const std::ffi::c_char, _: *const std::ffi::c_char, _: *const std::ffi::c_char) -> i32 {
+        if what != ffi::SQLITE_ATTACH {
+            return ffi::SQLITE_OK;
+        }
+        // (null: the name is only known later)
+        let ok = !name.is_null() && std::ffi::CStr::from_ptr(name).to_str().is_ok_and(|n| matches!(n, "" | ":memory:") || (!n.starts_with("file:") && crate::allow::read_write(n).is_ok_and(|at| at == std::path::Path::new(n))));
+        if ok { ffi::SQLITE_OK } else { ffi::SQLITE_DENY }
+    }
+    let c = if p == ":memory:" {
+        Connection::open_in_memory()?
+    } else {
+        let fail = |e: std::io::Error| rusqlite::Error::SqliteFailure(ffi::Error::new(ffi::SQLITE_CANTOPEN), Some(crate::sys::describe(&e)));
+        let may = crate::allow::read(p).map_err(fail)?;
+        let how = if crate::allow::write(p).is_ok() { OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE } else { OpenFlags::SQLITE_OPEN_READ_ONLY };
+        // (without SQLITE_OPEN_URI: "file:..." is no way around the check)
+        Connection::open_with_flags(may, how | OpenFlags::SQLITE_OPEN_NO_MUTEX)?
+    };
+    // SAFETY: `check` needs no data of its own, and the connection is open
+    unsafe { ffi::sqlite3_set_authorizer(c.handle(), Some(check), std::ptr::null_mut()) };
+    Ok(c)
+}
+
 crate::rt_functions! { table_db;
     fn firefly_db_error() -> i64 {
         DB_ERR.with(|e| mk_string(&e.borrow()))
@@ -131,7 +160,7 @@ crate::rt_functions! { table_db;
     fn firefly_db_open(path: i64) -> i64 {
         let p = text(path).into_owned();
         let r = offload(move || {
-            let c = if p == ":memory:" { Connection::open_in_memory() } else { Connection::open(&p) }?;
+            let c = open(&p)?;
             c.busy_timeout(std::time::Duration::from_secs(5))?;
             c.execute_batch("PRAGMA foreign_keys = ON")?;
             Ok::<_, rusqlite::Error>(c)
