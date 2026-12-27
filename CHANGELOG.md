@@ -9,6 +9,8 @@ Everything that was missing to write Firefly's own compiler in Firefly, and a go
 too, and give the same result as those in Rust for every program that comes with Firefly. Programs written for 2.0 need no change,
 unless they hold a mistake that 2.0 overlooked (see "Fixed").
 
+**Please upgrade if your programs take elements out of long lists,** for example a list used as a queue: a serious fault in `list.remove` is fixed.
+
 ### New
 
 * **`Bytes`**: a row of bytes for file formats and network protocols, with `read_bytes`, `write_bytes` and `append_bytes`. [library.md](docs/library.md#bytes)
@@ -34,21 +36,15 @@ Compared with 2.0, on 4 processor cores:
 
 ### Fixed
 
+* `list.remove(i)` could make the program lose other elements of the same list. It happened with lists of more than about 2,000 texts, objects or other lists,
+  while the garbage collector was at work: the elements move one place down, and the collector missed those that moved to a part of the list it had already looked at.
+  Their memory was used for something else, so the list showed wrong texts, or the program crashed. Lists of numbers were never affected. Every version since 0.5.0 has
+  this fault.
 * Two imported files that each have an enum with a value of the same name: the name alone was "undefined", even in the file of the enum. Now it means the enum of the same
   file, and the message for an unclear one names the enums to choose from.
 * A mistake in a block inside of a text, as in `"{xs.map(x -> { int y = ; y })}"`, was swallowed: the statement was left out, or a message about the library came up.
 * `Set` and `List` methods of your own `impl` now win over later ones of the library with the same name.
 * Numbers in messages look as they do in Firefly: `8.4e16` and not `84000000000000000`.
-
-## 2.0.1 (2026-12-27): Long lists keep their elements
-
-**Please upgrade if your programs take elements out of long lists,** for example a list used as a queue.
-
-* Fixed: `list.remove(i)` could make the program lose other elements of the same list. It happened with lists of more than about 2,000 texts, objects or other lists,
-  while the garbage collector was at work: the elements move one place down, and the collector missed those that moved to a part of the list it had already looked at.
-  Their memory was used for something else, so the list showed wrong texts, or the program crashed. Lists of numbers were never affected. Every version since 0.5.0 has
-  this fault.
-* Also contains what the trial version 2.0.1-rc.1 changed, below.
 
 ## 2.0.1-rc.1 (2026-12-27): Trial of automatic releases
 
