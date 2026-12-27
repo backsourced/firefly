@@ -22,7 +22,7 @@ PIECES = re.compile(r'\s+|\w+|"(?:\\.|[^"\\\n])*"|[^\w\s]')
 STRAY = """{ } ( ) [ ] < > , ; : . ? ?? -> => = == " ' \\ $ é “ # throws async yield defer using select match if while let
 try catch finally for in int float void fn macro import struct class enum private extern link data value test bench
 measure unit 1 2.5 0x 1e r" /* @ @json(camel) unsafe .. ..= is as ++ :: await - ! static abstract switch do else return
-throw super this new""".split() + ["if let", "while let", "throw x", "\n"]
+throw super this new""".split() + ["type T =", "type T<A>=", "if let", "while let", "throw x", "\n"]
 
 
 def damaged(text):

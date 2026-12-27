@@ -620,6 +620,7 @@ impl Checker {
             _ => {}
         }
         if let Some((en, vi)) = self.bare_variant(name, e.line) {
+            crate::index::member((e.line, e.col), &en, name);
             return self.make_variant(&en, vi, None, hint, e.line, e.col);
         }
         if let Some(ds) = self.fn_overloads.get(name).cloned() {
@@ -698,6 +699,7 @@ impl Checker {
         }
         if let Ty::Adt(n, _) = &ty {
             if let Some(vi) = self.variant_index(n, &p[1]) {
+                crate::index::member_after((e.line, e.col), n, &p[1]);
                 return self.make_variant(&n.clone(), vi, None, hint, e.line, e.col);
             }
         }
@@ -737,7 +739,6 @@ impl Checker {
         }
         let AdtInfo::Enum { variants, .. } = self.adt_info(&ty)? else { unreachable!() };
         let (vname, ftys) = variants[vi].clone();
-        crate::index::member_after((line, col), en, &vname);
         let given = args.map(|a| a.len()).unwrap_or(0);
         if given != ftys.len() {
             return match args {
@@ -747,8 +748,20 @@ impl Checker {
         }
         let mut fields = Vec::new();
         if let Some(args) = args {
-            for (a, t) in args.iter().zip(&ftys) {
-                fields.push(self.check_to(&a.value, t)?);
+            let names = self.field_names(en, vi);
+            if let Some(a) = args.iter().find(|a| a.name.is_some()) {
+                if names.is_empty() {
+                    return err(a.value.line, a.value.col, format!("the values of '{vname}' have no names; write them in order, or name them in the enum: `{vname}(int first, ...)`"));
+                }
+            }
+            for a in args {
+                if let Some(n) = &a.name {
+                    crate::index::named_field(&a.value, &format!("{en}.{vname}"), n);
+                }
+            }
+            let names = if names.is_empty() { vec![String::new(); ftys.len()] } else { names };
+            for (x, t) in self.order_args(&names, args, line, col, &format!("'{vname}'"))?.into_iter().zip(&ftys) {
+                fields.push(self.check_to(x, t)?);
             }
         }
         Ok(mk(TK::EnumNew { variant: vi, fields }, ty, line))
@@ -963,6 +976,7 @@ impl Checker {
                     };
                 }
                 if let Some((en, vi)) = self.bare_variant(name, e.line) {
+                    crate::index::member((callee.line, callee.col), &en, name);
                     return self.make_variant(&en, vi, Some(args), hint, e.line, e.col);
                 }
                 if let Some(r) = self.check_asm_call(name, args, e.line, e.col)? {
@@ -994,6 +1008,7 @@ impl Checker {
                 let ty = self.resolve_head(&p[0], callee.line, callee.col)?;
                 if let Ty::Adt(n, _) = &ty {
                     if let Some(vi) = self.variant_index(n, &p[1]) {
+                        crate::index::member_after((callee.line, callee.col), n, &p[1]);
                         return self.make_variant(&n.clone(), vi, Some(args), hint, e.line, e.col);
                     }
                 }
@@ -1478,6 +1493,7 @@ impl Checker {
                     None => err(e.line, e.col, format!("type '{n}' has no field '{name}'{}", self.hint_field(&t, name))),
                 }
             }
+            Ty::Adt(n, _) if matches!(self.adts.get(n).map(|d| &d.kind), Some(AdtKind::Enum(_))) => self.common_field(o, n, name, e),
             Ty::Tuple(ts) => match name.parse::<usize>() {
                 Ok(i) if i < ts.len() => Ok(mk(TK::Field(bx(o), i), ts[i].clone(), e.line)),
                 _ => err(e.line, e.col, format!("tuple {} has no element '{name}'", self.show(&t))),
@@ -1485,6 +1501,33 @@ impl Checker {
             Ty::Var(_) => err(obj.line, obj.col, format!("the type of this value is not known yet, so '.{name}' cannot be resolved")),
             _ => err(e.line, e.col, format!("type '{}' has no field '{name}'", self.show(&t))),
         }
+    }
+
+    /// `node.line` on an enum: a field that all its values have, under one name and with one type.
+    fn common_field(&mut self, o: TExpr, en: &str, name: &str, e: &Expr) -> Result<TExpr> {
+        let shown = self.show(&o.ty);
+        let AdtInfo::Enum { variants, .. } = self.adt_info(&o.ty)? else { unreachable!() };
+        let at: Vec<Option<usize>> = (0..variants.len()).map(|vi| self.field_names(en, vi).iter().position(|n| n == name)).collect();
+        let Some(first) = at.iter().position(|x| x.is_some()) else {
+            return err(e.line, e.col, format!("type '{shown}' has no field '{name}'"));
+        };
+        if let Some(without) = at.iter().position(|x| x.is_none()) {
+            return err(e.line, e.col, format!("not every '{shown}' has a '{name}': '{}' has none; use `match`", variants[without].0));
+        }
+        crate::index::member((e.line, e.col), &format!("{en}.{}", variants[first].0), name);
+        let ty = variants[first].1[at[first].unwrap()].clone();
+        let mut arms = Vec::new();
+        for ((vname, tys), k) in variants.iter().zip(at) {
+            let k = k.unwrap();
+            if self.deep(&tys[k]) != self.deep(&ty) {
+                let (a, b) = (self.show(&ty), self.show(&tys[k]));
+                return err(e.line, e.col, format!("'{name}' is {a} in '{}' and {b} in '{vname}'; use `match`", variants[first].0));
+            }
+            let v = self.new_var(ty.clone());
+            let fields = tys.iter().enumerate().map(|(i, t)| TPatN { pat: if i == k { TPat::Bind(v) } else { TPat::Wild }, ty: t.clone() }).collect();
+            arms.push(TArm { pat: TPatN { pat: TPat::Variant { idx: arms.len(), fields }, ty: o.ty.clone() }, guard: None, body: mk(TK::Var(v), ty.clone(), e.line) });
+        }
+        Ok(mk(TK::Match { scrut: bx(o), arms }, ty, e.line))
     }
 
     fn check_index(&mut self, a: &Expr, i: &Expr, e: &Expr) -> Result<TExpr> {

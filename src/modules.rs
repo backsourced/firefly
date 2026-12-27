@@ -52,9 +52,130 @@ struct Globals {
     defs: Vec<HashMap<String, Def>>,
     /// internal type name -> (member names, parent type's internal name)
     members: HashMap<String, (HashSet<String>, Option<String>)>,
+    /// short names for types (`type NodeId = int`), by internal name
+    aliases: HashMap<String, Alias>,
+}
+
+struct Alias {
+    params: Vec<String>,
+    /// with every name resolved, and no short names left in it
+    ty: TypeExpr,
+}
+
+/// Puts `args` in the place of `params`, and everything at the place where the name is used.
+fn fill(t: &TypeExpr, params: &[String], args: &[TypeExpr], line: u32, col: u32) -> TypeExpr {
+    let all = |ts: &[TypeExpr]| ts.iter().map(|t| fill(t, params, args, line, col)).collect::<Vec<_>>();
+    let one = |t: &TypeExpr| Box::new(fill(t, params, args, line, col));
+    let kind = match &t.kind {
+        TyKind::Named(n, a) => match params.iter().position(|p| p == n) {
+            Some(i) if a.is_empty() => return args[i].clone(),
+            _ => TyKind::Named(n.clone(), all(a)),
+        },
+        TyKind::Array(e) => TyKind::Array(one(e)),
+        TyKind::Fn(ps, r) => TyKind::Fn(all(ps), one(r)),
+        TyKind::Tuple(ts) => TyKind::Tuple(all(ts)),
+        other => other.clone(),
+    };
+    TypeExpr { kind, line, col }
+}
+
+/// How many names a type is made of, up to `limit`.
+fn size(t: &TypeExpr, limit: usize) -> usize {
+    let mut n = 1;
+    let parts: Vec<&TypeExpr> = match &t.kind {
+        TyKind::Named(_, a) | TyKind::Tuple(a) => a.iter().collect(),
+        TyKind::Array(e) => vec![e],
+        TyKind::Fn(ps, r) => ps.iter().chain([&**r]).collect(),
+        _ => vec![],
+    };
+    for p in parts {
+        if n < limit {
+            n += size(p, limit - n);
+        }
+    }
+    n
+}
+
+/// A type longer than this comes from short names that double it again and again.
+const LONGEST: usize = 10_000;
+
+/// Resolves the short names of all modules, also those made of others.
+fn link_aliases(g: &mut Globals, scopes: &[ModScope], mods: &mut [ModFile], errors: &mut Vec<FireflyError>) {
+    let mut open: HashMap<String, AliasItem> = HashMap::new();
+    for (mi, m) in mods.iter_mut().enumerate() {
+        let tops = top_names(&m.items);
+        for mut a in std::mem::take(&mut m.items.aliases) {
+            if crate::check::BUILTIN_TYPE_NAMES.contains(&a.name.as_str()) {
+                errors.push(FireflyError::new(a.line, a.col, format!("'{}' is a built-in type name", a.name)));
+                continue;
+            }
+            if tops.iter().filter(|t| t.0 == a.name).count() > 1 {
+                errors.push(FireflyError::new(a.line, a.col, format!("'{}' is defined twice", a.name)));
+                continue;
+            }
+            let mut rw = Rw::new(g, &scopes[mi]);
+            rw.rename(&mut a.name);
+            rw.generics(&mut a.generics, a.line, a.col);
+            rw.ty(&mut a.ty);
+            errors.extend(rw.errors);
+            index::alias(&a.name, (a.line, a.col));
+            open.insert(a.name.clone(), a);
+        }
+    }
+    fn uses(t: &TypeExpr, out: &mut Vec<String>) {
+        match &t.kind {
+            TyKind::Named(n, a) => {
+                out.push(n.clone());
+                a.iter().for_each(|x| uses(x, out));
+            }
+            TyKind::Array(e) => uses(e, out),
+            TyKind::Fn(ps, r) => ps.iter().chain([&**r]).for_each(|x| uses(x, out)),
+            TyKind::Tuple(ts) => ts.iter().for_each(|x| uses(x, out)),
+            TyKind::Unit(_) | TyKind::Infer => {}
+        }
+    }
+    // those made of finished ones only, until none is left
+    let mut names: Vec<String> = open.keys().cloned().collect();
+    names.sort();
+    loop {
+        let before = names.len();
+        names.retain(|n| {
+            let mut us = Vec::new();
+            uses(&open[n].ty, &mut us);
+            if us.iter().any(|u| open.contains_key(u)) {
+                return true;
+            }
+            let mut a = open.remove(n).unwrap();
+            let scope = ModScope::default();
+            let mut rw = Rw::new(g, &scope);
+            rw.short_names(&mut a.ty);
+            errors.extend(rw.errors);
+            if size(&a.ty, LONGEST) >= LONGEST {
+                errors.push(FireflyError::new(a.line, a.col, format!("the type behind '{}' is too long", crate::hir::shown_name(&a.name))));
+                a.ty.kind = TyKind::Infer;
+            }
+            g.aliases.insert(a.name, Alias { params: a.generics.into_iter().map(|p| p.name).collect(), ty: a.ty });
+            false
+        });
+        if names.len() == before {
+            break;
+        }
+    }
+    for n in names {
+        let a = &open[&n];
+        errors.push(FireflyError::new(a.line, a.col, format!("the short name '{}' is made of itself; a type that holds itself needs a class or an enum", crate::hir::shown_name(&n))));
+    }
 }
 
 impl Globals {
+    /// The class or enum that a short name stands for; other names are themselves.
+    fn behind(&self, n: &str) -> String {
+        match self.aliases.get(n).map(|a| &a.ty.kind) {
+            Some(TyKind::Named(t, _)) => t.clone(),
+            _ => n.to_string(),
+        }
+    }
+
     fn members_of(&self, ty: &str) -> HashSet<String> {
         let mut out = HashSet::new();
         let mut cur = Some(ty.to_string());
@@ -101,6 +222,7 @@ fn top_names(items: &Items) -> Vec<(String, bool)> {
     v.extend(items.interfaces.iter().map(|x| (x.name.clone(), false)));
     v.extend(items.enums.iter().map(|x| (x.name.clone(), false)));
     v.extend(items.consts.iter().map(|x| (x.name.clone(), false)));
+    v.extend(items.aliases.iter().map(|x| (x.name.clone(), false)));
     v
 }
 
@@ -147,7 +269,7 @@ pub fn link(prelude: Items, mut mods: Vec<ModFile>, main: &mut Vec<Stmt>) -> Res
         defs.push(d);
     }
     let names: Vec<String> = mods.iter().map(|m| m.name.clone()).collect();
-    let mut g = Globals { names, defs, members: HashMap::new() };
+    let mut g = Globals { names, defs, members: HashMap::new(), aliases: HashMap::new() };
 
     // ---- each module's import scope
     let mut errors: Vec<FireflyError> = Vec::new();
@@ -192,6 +314,8 @@ pub fn link(prelude: Items, mut mods: Vec<ModFile>, main: &mut Vec<Stmt>) -> Res
         scopes.push(sc);
     }
 
+    link_aliases(&mut g, &scopes, &mut mods, &mut errors);
+
     // ---- member names of every class/struct/interface (they shadow top-level names in methods)
     for c in &prelude.classes {
         let parent = c.parent.as_ref().and_then(|p| if let TyKind::Named(n, _) = &p.kind { Some(n.clone()) } else { None });
@@ -203,7 +327,7 @@ pub fn link(prelude: Items, mut mods: Vec<ModFile>, main: &mut Vec<Stmt>) -> Res
         rw.quiet = true;
         for c in &m.items.classes {
             let me = rw.resolve(&c.name, 0, 0).unwrap_or(c.name.clone());
-            let parent = c.parent.as_ref().and_then(|p| if let TyKind::Named(n, _) = &p.kind { rw.resolve_ty_name(n, 0, 0) } else { None });
+            let parent = c.parent.as_ref().and_then(|p| if let TyKind::Named(n, _) = &p.kind { rw.resolve_ty_name(n, 0, 0) } else { None }).map(|p| g.behind(&p));
             let ms = c.fields.iter().map(|f| f.name.clone()).chain(c.methods.iter().map(|f| f.name.clone())).collect();
             rw.new_members.push((me, ms, parent));
         }
@@ -217,7 +341,7 @@ pub fn link(prelude: Items, mut mods: Vec<ModFile>, main: &mut Vec<Stmt>) -> Res
         }
         for im in &m.items.impls {
             if let TyKind::Named(n, _) = &im.self_ty.kind {
-                let me = rw.resolve_ty_name(n, 0, 0).unwrap_or(n.clone());
+                let me = g.behind(&rw.resolve_ty_name(n, 0, 0).unwrap_or(n.clone()));
                 rw.new_members.push((me, im.methods.iter().map(|f| f.name.clone()).collect(), None));
             }
         }
@@ -279,6 +403,7 @@ fn bind_names(p: &Pattern, out: &mut Scope) {
             out.insert(n.clone(), (p.line, p.col));
         }
         PatKind::Variant(_, ps) | PatKind::Tuple(ps) | PatKind::Or(ps) => ps.iter().for_each(|x| bind_names(x, out)),
+        PatKind::Field(_, p) => bind_names(p, out),
         _ => {}
     }
 }
@@ -294,6 +419,12 @@ struct ModScope {
     wild: Vec<usize>,
     /// module aliases (`physics`, `phys`, and the full path `game.physics`) -> module
     aliases: HashMap<String, usize>,
+}
+
+/// A call of a type is `new`.
+fn new_obj(ty: ExprKind, args: Vec<Arg>) -> ExprKind {
+    let ExprKind::TypeName(ty) = ty else { unreachable!("a type is called") };
+    ExprKind::NewObj { ty, args }
 }
 
 struct Rw<'a> {
@@ -442,6 +573,7 @@ impl<'a> Rw<'a> {
                 self.note_ty((line, col), n, &i);
                 if let Some(i) = i {
                     *n = i;
+                    self.short_name(t);
                 }
             }
             TyKind::Array(e) => self.ty(e),
@@ -460,9 +592,62 @@ impl<'a> Rw<'a> {
         }
     }
 
+    /// `t`, whose name is resolved, may be a short name: puts the type in its place.
+    fn short_name(&mut self, t: &mut TypeExpr) {
+        let (line, col) = (t.line, t.col);
+        let TyKind::Named(n, args) = &t.kind else { return };
+        let Some(a) = self.g.aliases.get(n) else { return };
+        if a.params.len() != args.len() {
+            let shown = crate::hir::shown_name(n);
+            let msg = match a.params.len() {
+                0 => format!("'{shown}' takes no types"),
+                k => format!("'{shown}' needs {k} type(s): `{shown}<{}>`", a.params.join(", ")),
+            };
+            self.error(line, col, msg);
+            t.kind = TyKind::Infer;
+            return;
+        }
+        *t = fill(&a.ty, &a.params, args, line, col);
+    }
+
+    /// The same for all names in `t`.
+    fn short_names(&mut self, t: &mut TypeExpr) {
+        match &mut t.kind {
+            TyKind::Named(_, args) => {
+                args.iter_mut().for_each(|a| self.short_names(a));
+                self.short_name(t);
+            }
+            TyKind::Array(e) => self.short_names(e),
+            TyKind::Fn(ps, r) => {
+                ps.iter_mut().for_each(|p| self.short_names(p));
+                self.short_names(r);
+            }
+            TyKind::Tuple(ts) => ts.iter_mut().for_each(|x| self.short_names(x)),
+            TyKind::Unit(_) | TyKind::Infer => {}
+        }
+    }
+
+    /// What the resolved name `n` is in an expression: a short name becomes its type.
+    fn name_expr(&mut self, n: String, line: u32, col: u32) -> ExprKind {
+        let Some(a) = self.g.aliases.get(&n) else { return ExprKind::Ident(n) };
+        let shown = crate::hir::shown_name(&n);
+        if !a.params.is_empty() {
+            self.error(line, col, format!("'{shown}' needs {} type(s): `{shown}<{}>`", a.params.len(), a.params.join(", ")));
+            return ExprKind::Ident(n);
+        }
+        match &a.ty.kind {
+            TyKind::Named(t, args) if args.is_empty() => ExprKind::Ident(t.clone()),
+            TyKind::Named(..) => ExprKind::TypeName(TypeExpr { kind: a.ty.kind.clone(), line, col }),
+            _ => {
+                self.error(line, col, format!("'{shown}' is a short name for a type, and not a value"));
+                ExprKind::Ident(n)
+            }
+        }
+    }
+
     fn bound(&mut self, b: &mut String, line: u32, col: u32) {
         if let Some(i) = self.resolve_ty_name(&b.clone(), line, col) {
-            *b = i;
+            *b = self.g.behind(&i);
         }
     }
 
@@ -473,9 +658,8 @@ impl<'a> Rw<'a> {
             for b in g.bounds.iter_mut() {
                 self.bound(b, line, col);
             }
-            for t in &g.bound_types {
-                // only for the editor: the checker reads the bound's name above
-                self.ty(&mut t.clone());
+            for t in g.bound_types.iter_mut() {
+                self.ty(t);
             }
         }
     }
@@ -725,13 +909,14 @@ impl<'a> Rw<'a> {
                     let i = self.resolve_ty_name(&path[0].clone(), line, col);
                     self.note_ty((line, col), &path[0], &i);
                     if let Some(i) = i {
-                        path[0] = i;
+                        path[0] = self.g.behind(&i);
                     }
                 }
                 for s in subs.iter_mut() {
                     self.pat(s, binds);
                 }
             }
+            PatKind::Field(_, p) => self.pat(p, binds),
             PatKind::Tuple(ps) | PatKind::Or(ps) => {
                 for s in ps.iter_mut() {
                     self.pat(s, binds);
@@ -760,13 +945,14 @@ impl<'a> Rw<'a> {
                 index::global((line, col), &n, i);
             }
             let internal = internal.unwrap_or(n);
-            let ident = Expr { kind: ExprKind::Ident(internal), line, col };
+            let ident = Expr { kind: self.name_expr(internal, line, col), line, col };
             let old = std::mem::replace(&mut e.kind, ExprKind::Bool(false));
             e.kind = match old {
+                ExprKind::MethodCall { args, .. } if matches!(ident.kind, ExprKind::TypeName(_)) => new_obj(ident.kind, args),
                 ExprKind::MethodCall { args, .. } => ExprKind::Call { callee: Box::new(ident), args },
                 _ => ident.kind,
             };
-            if let ExprKind::Call { args, .. } = &mut e.kind {
+            if let ExprKind::Call { args, .. } | ExprKind::NewObj { args, .. } = &mut e.kind {
                 self.args(args);
             }
             return;
@@ -777,7 +963,7 @@ impl<'a> Rw<'a> {
                     index::local((line, col), *d);
                 } else if let Some(i) = self.resolve(&n.clone(), line, col) {
                     self.note_name((line, col), n, &i);
-                    *n = i;
+                    e.kind = self.name_expr(i, line, col);
                 }
             }
             ExprKind::Path(segs) => {
@@ -785,7 +971,7 @@ impl<'a> Rw<'a> {
                     let i = self.resolve_ty_name(&segs[0].clone(), line, col);
                     self.note_ty((line, col), &segs[0], &i);
                     if let Some(i) = i {
-                        segs[0] = i;
+                        segs[0] = self.g.behind(&i);
                     }
                 }
             }
@@ -804,7 +990,7 @@ impl<'a> Rw<'a> {
                 let (p, m) = n.rsplit_once('.').map(|(p, m)| (p.to_string(), m.to_string())).unwrap();
                 let i = self.resolve_ty_name(&p, *line, *col);
                 self.note_ty((*line, *col), &p, &i);
-                *n = format!("{}.{m}", i.unwrap_or(p));
+                *n = format!("{}.{m}", self.g.behind(&i.unwrap_or(p)));
             }
             ExprKind::Is(x, t) | ExprKind::As(x, t) => {
                 self.expr(x);
@@ -817,6 +1003,11 @@ impl<'a> Rw<'a> {
             ExprKind::Call { callee, args } => {
                 self.expr(callee);
                 self.args(args);
+                if matches!(callee.kind, ExprKind::TypeName(_)) {
+                    // `Names()` for `type Names = List<string>`
+                    let ty = std::mem::replace(&mut callee.kind, ExprKind::Super);
+                    e.kind = new_obj(ty, std::mem::take(args));
+                }
             }
             ExprKind::MethodCall { recv, args, .. } => {
                 self.expr(recv);

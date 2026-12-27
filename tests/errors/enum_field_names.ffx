@@ -1,0 +1,25 @@
+// expect: 'A' has no parameter named 'w'
+// expect: 'A' has no value named 'z'; it has x, y
+// expect: values without a name come before those with one
+// expect: 'x' is given twice
+// expect: variant 'A' has 2 value(s), but the pattern has 1
+// expect: not every 'S' has a 'x': 'B' has none; use `match`
+// expect: what an enum value holds can't be changed; make a new value
+// expect: the values of 'P' have no names; write them in order
+// expect: 'n' is int in 'M' and bool in 'N'; use `match`
+enum S { A(int x, int y), B }
+enum Q { P(int), Z }
+enum U { M(int n), N(bool n) }
+S s = A(x: 1, y: 2)
+S s2 = A(1, w: 3)
+S s3 = A(x: 1, y: 2, y: 3)
+print(match s { A(z: 1) => 1, _ => 2 })
+print(match s { A(x: 1, 3) => 1, _ => 2 })
+print(match s { A(1, x: 2) => 1, _ => 2 })
+print(match s { A(1) => 1, _ => 2 })
+print(s.x)
+Q q = P(first: 1)
+print(match q { P(first: 1) => 1, _ => 2 })
+U u = M(1)
+print(u.n)
+s.x = 3

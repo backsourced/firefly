@@ -1,0 +1,2 @@
+// expect: a short name asks nothing of its types; write `extends` where the class or function is defined
+type A<T extends Ordered> = List<T>

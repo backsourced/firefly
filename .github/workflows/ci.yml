@@ -59,6 +59,7 @@ jobs:
           bash tests/c_parts.sh
           python3 tests/selfhost.py
           python3 tests/steps.py
+          python3 tests/limits.py
           bash tests/bootstrap.sh
           bash tests/last_release.sh
           bash tests/tools.sh

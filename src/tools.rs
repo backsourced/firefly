@@ -225,12 +225,14 @@ pub fn space_line(line: &str) -> String {
             let o: Vec<char> = op.chars().collect();
             cs[i..].starts_with(&o)
         }) {
+            // `type Table<T>= ...`: the end of the types and `=`
+            let two = *op == ">=" && line.trim_start().starts_with("type ") && !out.contains(" =");
             // `=` directly after a generic `>` (as in `List<int>=`) or before `=`/`>` is handled by longer ops
             trim_end(&mut out);
-            if !out.is_empty() {
+            if !out.is_empty() && !two {
                 out.push(' ');
             }
-            out.push_str(op);
+            out.push_str(if two { "> =" } else { op });
             pend = true;
             i += op.chars().count();
             continue;
@@ -444,7 +446,7 @@ fn is_decl(l: &str) -> bool {
     if l.is_empty() || l.starts_with("//") || l.starts_with('}') {
         return false;
     }
-    for kw in ["struct ", "enum ", "class ", "interface ", "impl", "abstract ", "final ", "const ", "unit ", "macro "] {
+    for kw in ["struct ", "enum ", "class ", "interface ", "impl", "abstract ", "final ", "const ", "type ", "unit ", "macro "] {
         if l.starts_with(kw) {
             return true;
         }

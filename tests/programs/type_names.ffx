@@ -1,0 +1,43 @@
+// `type A = B`: another name for the same type
+import "mods/short_names"
+import mods.short_names as s
+
+enum Shape { Circle(float), Unit }
+type NodeId = int
+type Table<T> = Map<string, List<T>>
+type Row = (NodeId, string)
+type Rows = Table<Row>
+type Test = fn(NodeId) -> bool
+type Fig = Shape
+type Names = List<Key>
+type Pairs<A, B>= Map<A, B>
+type Area = HasArea
+type Base = Square
+class Tall extends Base { int more() { return side + area() } }
+class Flat implements Area { int area() { return 1 } }
+
+Table<NodeId> t = {"a": [1, 2]}
+Row r = (NodeId.MAX, "x")
+Test big = x -> x > 1
+print(t, r, big(2), type_name(r))
+Names names = Names()
+names.push("q")
+Grid g = [[1], [2, 3]]
+s.Key k = "z"
+print(names, g, k, k.to_upper())
+IntBox a = IntBox(4)
+s.IntBox b = s.IntBox(5)
+print(a.v + b.v, IntBox.made(), secret())
+Fig f = Fig.Circle(1)
+print(f is Fig.Circle, match f { Fig.Circle(_) => 1, _ => 2 })
+Rows rows = Rows()
+rows["one"] = [(1, "a")]
+Pairs<int, int> ps = {1: 2}
+print(rows, ps)
+// the limits of a type parameter may be of another file, and short names too
+int total<T extends Area, U extends s.HasArea>(T x, U y) { return x.area() + y.area() }
+print(total(Tall(), Flat()), s.twice(Tall()), Tall().more())
+// `type` is still a name like any other
+string type = "still"
+type = type + " a name"
+print(type)

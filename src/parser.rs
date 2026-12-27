@@ -499,6 +499,7 @@ impl Parser {
                     items.interfaces.push(self.parse_interface()?)
                 }
                 Tok::KwConst => items.consts.push(self.parse_const()?),
+                Tok::Ident(ref w) if w == "type" && matches!(self.peek_at(1), Tok::Ident(_)) && matches!(self.peek_at(2), Tok::Assign | Tok::Lt) => items.aliases.push(self.parse_alias()?),
                 Tok::KwImport => {
                     let imp = self.parse_import()?;
                     items.imports.push(imp);
@@ -1108,10 +1109,23 @@ impl Parser {
             let (vname, vline, vcol) = self.expect_ident("variant name")?;
             let json = Self::json_name(note, style, &vname);
             let mut fields = Vec::new();
+            let mut names: Vec<(String, u32, u32)> = Vec::new();
             if self.eat(&Tok::LParen) {
                 if !self.at(&Tok::RParen) {
                     loop {
                         fields.push(self.parse_type()?);
+                        if matches!(self.peek().tok, Tok::Ident(_)) {
+                            names.push(self.expect_ident("a name")?);
+                        }
+                        if !names.is_empty() && names.len() != fields.len() {
+                            let t = &fields[fields.len() - 1];
+                            return Err(FireflyError::new(t.line, t.col, format!("give all values of '{vname}' a name, or none of them")));
+                        }
+                        if let Some(((n, l, c), before)) = names.split_last() {
+                            if before.iter().any(|b| b.0 == *n) {
+                                return Err(FireflyError::new(*l, *c, format!("'{vname}' has two values named '{n}'")));
+                            }
+                        }
                         if !self.eat(&Tok::Comma) {
                             break;
                         }
@@ -1119,7 +1133,7 @@ impl Parser {
                 }
                 self.expect(Tok::RParen, "')'")?;
             }
-            variants.push(VariantItem { name: vname, line: vline, col: vcol, json, fields });
+            variants.push(VariantItem { name: vname, line: vline, col: vcol, json, fields, names });
             if !self.eat(&Tok::Comma) {
                 self.eat(&Tok::Semi);
             }
@@ -1337,6 +1351,28 @@ impl Parser {
         }
         self.expect(Tok::RBrace, "'}'")?;
         Ok(ImplItem { generics, self_ty: first, methods, line: t.line, col: t.col })
+    }
+
+    /// `type NodeId = int`, `type Table<T> = Map<string, List<T>>`
+    fn parse_alias(&mut self) -> Result<AliasItem> {
+        let t = self.next();
+        let (name, _, _) = self.expect_ident("a name")?;
+        if let Some(k) = (self.pos..self.toks.len()).find(|k| !matches!(self.toks[*k].tok, Tok::Ident(_) | Tok::Lt | Tok::Comma)).filter(|k| self.toks[*k].tok == Tok::Ge) {
+            // `type Table<T>= ...`: two signs, not one
+            self.toks[k].tok = Tok::Gt;
+            let mut eq = self.toks[k].clone();
+            eq.tok = Tok::Assign;
+            eq.col += 1;
+            self.toks.insert(k + 1, eq);
+        }
+        let generics = if self.at(&Tok::Lt) { self.parse_generics()? } else { vec![] };
+        if let Some(b) = generics.iter().flat_map(|g| &g.bound_types).next() {
+            return Err(FireflyError::new(b.line, b.col, "a short name asks nothing of its types; write `extends` where the class or function is defined"));
+        }
+        self.expect(Tok::Assign, "'='")?;
+        let ty = self.parse_type()?;
+        self.eat(&Tok::Semi);
+        Ok(AliasItem { name, generics, ty, line: t.line, col: t.col })
     }
 
     fn parse_const(&mut self) -> Result<ConstItem> {
@@ -2012,7 +2048,7 @@ impl Parser {
                     let mut subs = Vec::new();
                     if !self.at(&Tok::RParen) {
                         loop {
-                            subs.push(self.parse_pattern()?);
+                            subs.push(self.parse_value_pattern()?);
                             if !self.eat(&Tok::Comma) {
                                 break;
                             }
@@ -2028,6 +2064,16 @@ impl Parser {
             }
             other => Err(FireflyError::new(line, col, format!("expected a pattern, found {}", describe(&other)))),
         }
+    }
+
+    /// A pattern in the brackets of an enum value: `w` or `width: w`.
+    fn parse_value_pattern(&mut self) -> Result<Pattern> {
+        if !matches!((&self.peek().tok, self.peek_at(1)), (Tok::Ident(_), Tok::Colon)) {
+            return self.parse_pattern();
+        }
+        let (name, line, col) = self.expect_ident("a name")?;
+        self.next();
+        Ok(Pattern { kind: PatKind::Field(name, Box::new(self.parse_pattern()?)), line, col })
     }
 
     // ------------------------------------------------------------ expressions
@@ -2767,6 +2813,7 @@ fn item_names(items: &Items) -> Vec<String> {
     v.extend(items.interfaces.iter().map(|x| x.name.clone()));
     v.extend(items.enums.iter().map(|x| x.name.clone()));
     v.extend(items.consts.iter().map(|x| x.name.clone()));
+    v.extend(items.aliases.iter().map(|x| x.name.clone()));
     v.extend(items.externs.iter().map(|x| x.item.name.clone()));
     v
 }

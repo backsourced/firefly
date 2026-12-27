@@ -117,6 +117,8 @@ data class Pattern { PatKind kind, int line, int col }
 
 enum PatKind {
     Wild, Ident(string), Int(int), Float(float), Bool(bool), Str(string), Variant(List<string>, List<Pattern>),
+    // `width: w`, only inside the brackets of `Rect(width: w)`
+    Field(string, Pattern),
     Tuple(List<Pattern>), Range(int, int), Or(List<Pattern>)
 }
 
@@ -166,7 +168,11 @@ data class StructItem {
 
 data class FieldNote { Option<Expr> init, Option<string> json }
 
-data class VariantItem { string name, int line, int col, Option<string> json, List<TypeExpr> fields }
+data class VariantItem {
+    string name, int line, int col, Option<string> json, List<TypeExpr> fields
+    // names of the fields with line and column; empty: they have none
+    List<(string, int, int)> names
+}
 
 data class FieldItem {
     bool is_static, string name, TypeExpr ty, Vis vis, Option<Expr> init, Option<string> json, int line, int col
@@ -188,6 +194,9 @@ data class EnumItem {
 data class ImplItem { List<GenericParam> generics, TypeExpr self_ty, List<FnItem> methods, int line, int col }
 
 data class ConstItem { string name, Option<TypeExpr> ty, Expr init, int line, int col }
+
+/// `type Table<T> = Map<string, List<T>>`
+data class AliasItem { string name, List<GenericParam> generics, TypeExpr ty, int line, int col }
 
 data class ImportItem { string path, int line, int col, ImportForm form }
 
@@ -218,6 +227,7 @@ data class Items {
     List<EnumItem> enums = []
     List<ImplItem> impls = []
     List<ConstItem> consts = []
+    List<AliasItem> aliases = []
     List<ImportItem> imports = []
     // names of the items that only their own file sees
     List<string> hidden = []

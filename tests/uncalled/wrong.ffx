@@ -1,0 +1,21 @@
+// expect: undefined variable 'y'
+// expect: expected int, found string (in 'text_for_number', which nothing calls yet)
+// expect: undefined variable 'nope' (in 'Box.wrong', which nothing calls yet)
+// expect: expected int, found bool (in 'named', which nothing calls yet)
+// expect: function 'no_result' may reach its end without returning a int value
+// expect: undefined function 'grown'
+interface HasArea { int area() }
+T unknown_name<T>(T x) { return y }
+int text_for_number<T>(T x) { return "a" }
+class Box<T> {
+    T v
+    Box(T v) { this.v = v }
+    T wrong() { return nope }
+}
+int named<T>(List<T> xs) {
+    for x in xs { print(x.name) }
+    int n = true
+    return n
+}
+int no_result<T>(T x) { print(x) }
+int limited<T extends HasArea>(T x) { return grown(x.area()) }

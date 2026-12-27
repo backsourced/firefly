@@ -31,7 +31,7 @@ const KEYWORDS: &[&str] = &[
     "await", "unsafe", "extern", "link", "macro", "unit", "try", "catch", "finally", "throw", "throws",
 ];
 /// Words with a meaning in some places only.
-const SOFT: &[&str] = &["test", "bench", "before", "after", "measure", "null", "None", "yield", "using", "defer", "select", "case", "default", "data", "value", "get", "set", "let", "do", "switch", "where", "sizeof", "when", "assert"];
+const SOFT: &[&str] = &["type", "test", "bench", "before", "after", "measure", "null", "None", "yield", "using", "defer", "select", "case", "default", "data", "value", "get", "set", "let", "do", "switch", "where", "sizeof", "when", "assert"];
 const TYPES: &[&str] = &[
     "int", "float", "bool", "string", "void", "char", "byte", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64",
     "f32", "f64", "List", "Map", "Set", "Option", "Result",
@@ -290,6 +290,9 @@ fn index_text(uri: &str, text: &str, units: &HashSet<String>) -> Vec<Sym> {
         for m in &im.methods {
             add(&m.name, K_METHOD, m.line, m.col, Some(owner.clone()));
         }
+    }
+    for a in &it.aliases {
+        add(&a.name, K_STRUCT, a.line, a.col, None);
     }
     for c in &it.consts {
         add(&c.name, K_CONSTANT, c.line, c.col, None);

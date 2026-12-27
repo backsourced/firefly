@@ -1,0 +1,18 @@
+// expect: the short name 'Loop' is made of itself; a type that holds itself needs a class or an enum
+// expect: 'Twice' is defined twice
+// expect: 'List' is a built-in type name
+// expect: 'Pairs' needs 1 type(s): `Pairs<T>`
+// expect: 'Id' takes no types
+// expect: 'Both' is a short name for a type, and not a value
+type Loop = List<Again>
+type Again = Loop
+type Twice = int
+class Twice { }
+type List = int
+type Pairs<T> = Map<T, T>
+type Id = int
+type Both = (int, int)
+Pairs a = {}
+Pairs<int, int> b = {}
+Id<int> c = 1
+print(Both)
