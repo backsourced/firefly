@@ -120,7 +120,9 @@ pub fn portable_flags(tmp: &Path) -> Vec<String> {
         return Vec::new();
     }
     let here = std::env::current_dir().ok();
-    [Some(tmp.to_path_buf()), here].into_iter().flatten().map(|d| format!("-fdebug-prefix-map={}=.", d.display())).collect()
+    // (a compiler takes the name in PWD, which can lead there through links)
+    let written = std::env::var_os("PWD").map(std::path::PathBuf::from).filter(|p| p.is_absolute() && Some(p) != here.as_ref());
+    [Some(tmp.to_path_buf()), here, written].into_iter().flatten().map(|d| format!("-fdebug-prefix-map={}=.", d.display())).collect()
 }
 
 #[cfg(test)]

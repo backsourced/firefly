@@ -1862,7 +1862,11 @@ pub fn build_c(prog: &Program, out: &Path, native: bool, emit_c: Option<&Path>) 
             return Ok(());
         }
     }
-    let tmp = crate::scratch::folder("build-c")?;
+    let mut tmp = crate::scratch::folder("build-c")?;
+    if cfg!(target_os = "macos") {
+        // `/var` is a link there, and the linker writes down where it leads
+        tmp = tmp.canonicalize().unwrap_or(tmp);
+    }
     let lib_path = crate::driver::rt_lib(&tmp, build_cache_dir().map(|d| d.with_file_name("runtime")), &cc)?;
     // next to the library may be others that it needs (Windows)
     let lib_dir = lib_path.parent().unwrap_or(&tmp);

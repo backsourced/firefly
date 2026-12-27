@@ -71,6 +71,13 @@ jobs:
     with:
       ref: ${{ github.event.workflow_run.head_sha }}
 
+  source:
+    needs: check
+    if: needs.check.outputs.publish == 'true'
+    uses: ./.github/workflows/source.yml
+    with:
+      ref: ${{ github.event.workflow_run.head_sha }}
+
   extension:
     needs: check
     if: needs.check.outputs.publish == 'true'
@@ -107,7 +114,7 @@ jobs:
           overwrite: true
 
   publish:
-    needs: [check, packages, extension]
+    needs: [check, packages, source, extension]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -124,10 +131,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.check.outputs.version }}
         run: |
-          for f in linux-x64.tar.gz linux-arm64.tar.gz macos-arm64.tar.gz macos-x64.tar.gz windows-x64.tar.gz windows-x64.zip; do
+          for f in linux-x64.tar.gz linux-arm64.tar.gz macos-arm64.tar.gz macos-x64.tar.gz windows-x64.tar.gz windows-x64.zip source.tar.xz; do
             (cd release && sha256sum -c "firefly-$f.sha256") || { echo "missing or damaged: $f"; exit 1; }
           done
-          { echo "firefly $VERSION"; echo "commit $SHA"; (cd release && sha256sum *.tar.gz *.zip *.vsix); } > release.txt
+          { echo "firefly $VERSION"; echo "commit $SHA"; (cd release && sha256sum *.tar.gz *.tar.xz *.zip *.vsix); } > release.txt
           mv release.txt release/
           # (this token sees drafts: one of an earlier commit makes room, a published release stays)
           gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name == \"v$VERSION\") | \"\(.id) \(.draft)\"" | while read -r id draft; do
