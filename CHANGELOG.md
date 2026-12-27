@@ -6,7 +6,8 @@ All notable changes to Firefly. Versions follow the rules in
 ## 2.1.0 (2026-12-27): What a compiler needs
 
 Everything that was missing to write Firefly's own compiler in Firefly, and a good deal more speed. The first two steps of the compiler now exist in Firefly
-too, and give the same result as those in Rust for every program that comes with Firefly. Programs written for 2.0 need no change.
+too, and give the same result as those in Rust for every program that comes with Firefly. Programs written for 2.0 need no change,
+unless they hold a mistake that 2.0 overlooked (see "Fixed").
 
 ### New
 
@@ -22,7 +23,14 @@ too, and give the same result as those in Rust for every program that comes with
 
 Compared with 2.0, on 4 processor cores:
 
-@@SPEED@@
+* Programs that make many small objects are up to 1.3 times as fast, and those that work with text about 1.1 times: memory for a small object is taken without a call, and
+  the garbage collector adapts to the program.
+* A list of a `value class` holds the values themselves and no longer an object for each.
+* Comparing with a text in the program, a `match` on texts and `byte_at` need no call.
+* `firefly check` on a program of 29,400 lines: 0.8 seconds, before 4.1.
+* `firefly build` with a C compiler on the same program: 16 seconds, before 49, and 2.7 seconds after a small change. Large programs are compiled in parts on all processors, and
+  finished parts are used again.
+* Slower: `map`, `filter` and `sum` over very long lists of numbers, by about 5%. [All measurements](docs/performance.md)
 
 ### Fixed
 
