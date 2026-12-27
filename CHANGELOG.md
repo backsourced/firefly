@@ -3,6 +3,45 @@
 All notable changes to Firefly. Versions follow the rules in
 [docs/compatibility.md](docs/compatibility.md).
 
+## 2.1.0 (2026-12-27): What a compiler needs
+
+Everything that was missing to write Firefly's own compiler in Firefly, and a good deal more speed. The first two steps of the compiler now exist in Firefly
+too, and give the same result as those in Rust for every program that comes with Firefly. Programs written for 2.0 need no change.
+
+### New
+
+* **`Bytes`**: a row of bytes for file formats and network protocols, with `read_bytes`, `write_bytes` and `append_bytes`. [library.md](docs/library.md#bytes)
+* **`embed("logo.svg")`**: the contents of a file, read while compiling, as a part of the program. [language.md](docs/language.md#1-programs-and-files)
+* **`program_path()`**: the file of the running program.
+* **`x.to_bits()`** and **`float.from_bits(n)`**: the bits a decimal number is stored in, also for `f32`.
+* **`make_code` and `call_code`**: machine code made while the program runs. [ffi.md](docs/ffi.md#machine-code-made-while-the-program-runs)
+* **`firefly check` also looks at code that never runs,** for data that threads share without a lock: a handler of a server that does not `listen` yet, or a
+  function that nobody calls. It is a warning for now and will be an error in 3.0.
+
+### Faster
+
+Compared with 2.0, on 4 processor cores:
+
+@@SPEED@@
+
+### Fixed
+
+* Two imported files that each have an enum with a value of the same name: the name alone was "undefined", even in the file of the enum. Now it means the enum of the same
+  file, and the message for an unclear one names the enums to choose from.
+* A mistake in a block inside of a text, as in `"{xs.map(x -> { int y = ; y })}"`, was swallowed: the statement was left out, or a message about the library came up.
+* `Set` and `List` methods of your own `impl` now win over later ones of the library with the same name.
+* Numbers in messages look as they do in Firefly: `8.4e16` and not `84000000000000000`.
+
+## 2.0.1 (2026-12-27): Long lists keep their elements
+
+**Please upgrade if your programs take elements out of long lists,** for example a list used as a queue.
+
+* Fixed: `list.remove(i)` could make the program lose other elements of the same list. It happened with lists of more than about 2,000 texts, objects or other lists,
+  while the garbage collector was at work: the elements move one place down, and the collector missed those that moved to a part of the list it had already looked at.
+  Their memory was used for something else, so the list showed wrong texts, or the program crashed. Lists of numbers were never affected. Every version since 0.5.0 has
+  this fault.
+* Also contains what the trial version 2.0.1-rc.1 changed, below.
+
 ## 2.0.1-rc.1 (2026-12-27): Trial of automatic releases
 
 To try out how releases are made. `firefly upgrade` does not install it.
