@@ -3,7 +3,9 @@
 All notable changes to Firefly. Versions follow the rules in
 [docs/compatibility.md](docs/compatibility.md).
 
-## Unreleased
+## 2.0.1-rc.1 (2026-12-27): Trial of automatic releases
+
+The same Firefly as 2.0.0, to try out how releases are made. `firefly upgrade` does not install it.
 
 * **Releases are signed and published by GitHub's machines** once all tests have passed on all systems. The key is a secret of the repository now, no longer only on the
   maintainer's computer. So the signature protects against exchanged files, but not against someone who takes over the repository.
