@@ -3,6 +3,37 @@
 All notable changes to Firefly. Versions follow the rules in
 [docs/compatibility.md](docs/compatibility.md).
 
+## 2.2.0 (2026-12-28): Ready to build itself
+
+Everything that has to be in place before Firefly's compiler is written in Firefly: a way for a compiler in Firefly to make machine code, a written form of checked
+programs, the same executable from every folder, and an archive to build this version from even if everything else is gone. Along with it come features that
+large programs profit from. Programs written for 2.1 need no change.
+
+### New
+
+* **Names for what an enum value holds:** `enum Shape { Rect(float width, float height) }`. Give and match it by name, `Rect(height: h)`, and read a name that all values
+  have without `match`: `node.line`. [language.md](docs/language.md#enums)
+* **Short names for types:** `type NodeId = int`, `type Table<T> = Map<string, List<T>>`. [language.md](docs/language.md#3-types)
+* **`firefly check` looks at generic functions that nobody calls,** and warns about what is wrong with them for every type. The warnings will be errors in 3.0.
+* **The same executable from every folder.** Building a program twice gives the same file, byte for byte, and it no longer holds the folder it was built in. Before, it held that folder, and
+  differed from build to build.
+* **`firefly emit-ir`** writes a checked program to an `.ffir` file that `run`, `build` and `emit-c` accept. [ir.md](docs/ir.md)
+* **`firefly build --with-backend`** for compilers written in Firefly: they can make executables and run programs themselves. [bootstrap.md](docs/bootstrap.md)
+* **`firefly-source.tar.xz`** in every release: Firefly and all libraries it uses, to build it without the internet. [bootstrap.md](docs/bootstrap.md#the-way-back)
+
+### Fixed
+
+* A generic function or class with limits, such as `T extends Shape`, could not be used from another file when the limit was defined in a file that is not the main one: "unknown bound".
+* Renaming an enum value in the editor missed the places where it is made without the name of its enum, or was refused.
+
+### Changed
+
+* In stack traces of executables, files are named from the folder of the project, no longer with the whole path of the computer they were built on.
+
+### Upgrading from 2.1
+
+Nothing to do. `firefly check` may show new warnings for generic functions that nobody calls.
+
 ## 2.1.0 (2026-12-27): What a compiler needs
 
 Everything that was missing to write Firefly's own compiler in Firefly, and a good deal more speed. The first two steps of the compiler now exist in Firefly

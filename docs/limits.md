@@ -14,8 +14,8 @@ gaps.
   small object of its own. In arrays and lists it doesn't.
 * A list uses 8 bytes for each element, or for each field of a `value class`, whatever the type. An array of bytes uses one, and so does `Bytes`.
 * The limits of a generic type (`T extends Number`) are checked where it is used, not where it is written.
-* A generic function that nobody calls is not checked.
-* The fields of an enum value have no names.
+* A generic function that nobody calls is only checked for mistakes that don't depend on its types.
+* What an enum value holds can be read by name, not changed.
 * Macros work on words of code, not on its meaning.
 * The check for data that threads share ([language.md](language.md#12-threads)) is not a proof, as Rust's is. It does not notice two threads that use the same
   index of a list by mistake, a sender that changes what it has sent through a `Channel` in a roundabout way, and code in `unsafe`, `extern` or the REPL.
@@ -30,8 +30,7 @@ gaps.
 
 ## Programs and systems
 
-* The compiler is written in Rust. Its first two steps also exist in Firefly ([`selfhost/`](https://github.com/backsourced/firefly/tree/main/selfhost)) and give the same
-  results, but are not used yet.
+* The compiler is written in Rust. Its first two steps also exist in Firefly and give the same results, but are not used yet: [bootstrap.md](bootstrap.md).
 * WebAssembly and cross-compiled programs have no threads, sockets, databases, regular expressions or
   compression; the compiler says so. [wasm.md](wasm.md), [cross.md](cross.md)
 * There are no phone apps, no code for the graphics card other than drawing, and no 32-bit systems.

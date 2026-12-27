@@ -86,6 +86,22 @@ print(x)
 Your own types are declared with `class`, `data class`, `value class`, `interface` and `enum`
 (section 8).
 
+**Short names.** `type` gives a type another name. It is the same type, so both can be used for each other, and messages show the long one:
+
+```firefly
+type NodeId = int
+type Table<T> = Map<string, List<T>>
+type Test = fn(NodeId) -> bool
+Table<NodeId> uses = {"x": [1, 5]}
+Test large = id -> id > 3
+print(uses["x"].filter(large))
+// prints:
+// [5]
+```
+
+It stands at the top level of a file and can be imported and `private` like a class. A short name for a class or an enum also works in front of a dot, as a
+constructor and after `extends`.
+
 **Literals.** `[1, 2]` is a list, `{1, 2}` a set and `{"a": 1}` a map; where a `Json` is expected,
 `{"name": "Ada", "tags": [1, true, null]}` is a JSON value. `1_000_000`, `0xFF` and `0b1010` are whole
 numbers and `'a'` is a character. In text, `\n` is a new line, `\{` a brace and `\u{e9}` an é;
@@ -389,6 +405,25 @@ in front when two enums share a value name: a name alone means the enum of the s
 one and there are several. `e is Event.Key` tests for one value without looking
 inside it.
 
+What a value holds can have names, all of it or nothing. Then it can be given and matched by name, in any order; a pattern with names may leave some out:
+
+```firefly
+enum Node { Number(int line, int value), Sum(int line, Node left, Node right) }
+int result(Node n) {
+    return match n {
+        Number(value: v) => v,
+        Sum(_, a, b) => result(a) + result(b)
+    }
+}
+Node n = Sum(2, left: Number(line: 1, value: 3), right: Number(2, 4))
+print(result(n), n.line)
+// prints:
+// 7 2
+```
+
+A name that every value of the enum has, with the same type, can be read without a `match`, like `n.line`. What a value holds never changes. The names make no difference
+for `print`, JSON and comparing.
+
 After its values an enum can have methods, static methods and `implements`, like a class:
 
 ```firefly
@@ -453,7 +488,7 @@ print(count)
 * Several functions may share a name when their parameter types differ. A call takes the one with
   the right number of arguments whose types match best; a tie is an error.
 * A generic function is compiled once for each set of type arguments, which are worked out from
-  the call. `T extends A & B` limits them to types that fit all of the bounds.
+  the call. One that nobody calls is tried with some types by `firefly check` and the editor, and what is wrong with it for all of them is a warning. It will be an error in Firefly 3.0. `T extends A & B` limits them to types that fit all of the bounds.
 * A lambda can use the variables around it. It shares variables declared with a type or `var`;
   parameters, loop variables and names from patterns are copied when the lambda is made.
 * `async T f(...)` starts a thread and returns a `Thread<T>`; `await` waits for its value.
