@@ -1,11 +1,14 @@
-# Prepares a release when a new version reaches main. It runs after the ci workflow: if the tests
+# Makes a release when a new version reaches main. It runs after the ci workflow: if the tests
 # passed on every system and the version in Cargo.toml has no release yet, it builds the ready-to-run
 # downloads (packages.yml, which also installs each one on fresh machines) and the VS Code extension,
-# lists them all in release.txt, and puts them into a draft that only maintainers see.
-# Nothing here can publish it for `firefly upgrade`: that takes the signature of release.txt, whose
-# key is not on GitHub. A maintainer runs packaging/sign.sh VERSION, which signs and publishes, and
-# then installed.yml tries the published files. The installers, `firefly upgrade` and
-# `releases/latest` depend on the file names.
+# lists them all in release.txt, and puts them into a draft that only maintainers see. Then
+# packaging/sign.sh checks the draft, signs release.txt and publishes, and installed.yml tries the
+# published files. The installers, `firefly upgrade` and `releases/latest` depend on the file names.
+#
+# The key for the signature is a secret of the environment `release`, which only the branch main can
+# use. packaging/automatic.sh puts it there. Without it the draft waits, and a maintainer runs
+# packaging/sign.sh VERSION on their own computer. Only the job `sign` sees the key: keep code of
+# others out of it. Nothing here makes a commit.
 name: release
 
 on:
@@ -135,4 +138,41 @@ jobs:
           case "$VERSION" in *-*) pre=--prerelease ;; *) pre= ;; esac
           gh release create "v$VERSION" release/* --draft --repo "$GITHUB_REPOSITORY" --target "$SHA" \
             --title "Firefly $VERSION${title:+: $title}" --notes-file notes.md $pre
-          echo "Firefly $VERSION waits for its signature: bash packaging/sign.sh $VERSION" >> "$GITHUB_STEP_SUMMARY"
+
+  sign:
+    needs: [check, publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SHA }}
+          sparse-checkout: packaging
+          persist-credentials: false
+      - run: sudo apt-get update -q && sudo apt-get install -y -q minisign
+      - name: sign and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
+          KEY: ${{ secrets.FIREFLY_SIGN_KEY }}
+          FIREFLY_SIGN_PASSWORD: ${{ secrets.FIREFLY_SIGN_PASSWORD }}
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "::error::Firefly $VERSION waits as a draft, because GitHub has no key to sign it. Run 'bash packaging/automatic.sh' once on your computer and start this job again, or sign it yourself: bash packaging/sign.sh $VERSION"
+            exit 1
+          fi
+          export FIREFLY_REPO=$GITHUB_REPOSITORY FIREFLY_SIGN_KEY=$RUNNER_TEMP/firefly.key
+          trap 'rm -f "$FIREFLY_SIGN_KEY"' EXIT
+          (umask 077; printf '%s\n' "$KEY" > "$FIREFLY_SIGN_KEY")
+          unset KEY
+          bash packaging/sign.sh "$VERSION" --yes
+
+  # (GitHub starts no workflow for a release that a workflow has published)
+  installed:
+    needs: [check, sign]
+    uses: ./.github/workflows/installed.yml
+    with:
+      tag: v${{ needs.check.outputs.version }}

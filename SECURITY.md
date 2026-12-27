@@ -31,7 +31,7 @@ Something is a security problem in Firefly when one of these does not hold:
 * **Data stays data.** A value of a `Db` query never becomes part of the query, text in `Html` and components never becomes part of the page.
 * **Readers.** Reading JSON, YAML, TOML, XML, CSV, gzip or an upload takes time in proportion to its size and never breaks memory.
 * **Tools.** `firefly add`, `install`, `update`, `audit` and `upgrade` run no code of a package, write only to the project and to Firefly's own
-  folder, and install only what was published. `upgrade` installs only what the maintainer signed, never an older version. A project
+  folder, and install only what was published. `upgrade` installs only what has Firefly's signature, never an older version. A project
   that already uses a package gets new versions only from the holder of the same key, or of one that this key has signed. `firefly playground` and `dev` don't let other websites run programs.
 
 Not a security problem: a program you run can do what you can do. `firefly run`, `test` and `.ffb` files are programs like
@@ -57,8 +57,12 @@ Ed25519, by ring.
 
 ## Who can publish Firefly
 
-GitHub's machines build and test each version and put it into a draft. The maintainer then signs the list of its files on their own computer with
-`packaging/sign.sh`; the key is never on GitHub. `firefly upgrade` accepts either of the two public keys in
+GitHub's machines build and test each version and put it into a draft. Then `packaging/sign.sh` signs the list of its files and publishes it: by itself in
+the `release` workflow, or on the maintainer's own computer. For the first, the key is a secret of the repository's environment `release`, which only workflows of the
+branch `main` can read. `firefly upgrade` accepts either of the two public keys in
 [src/release-keys.txt](src/release-keys.txt): one in use and a spare kept offline, for when the first is lost or stolen. A new version can bring
-new keys, signed by an old one. Someone who takes over the repository can show a bad file to new users, whose installer checks only a checksum, but can't send one
-to those who have Firefly 1.3 or newer. [How to check a download by hand](docs/security.md#check-a-download-by-hand)
+new keys, signed by an old one.
+
+The signature protects against files that were exchanged after the release: on the releases page, on a mirror, or on the way. It does **not** protect against
+someone who can change `main`, because such a person can let the workflow sign. Until 2.0.0 the key was only on the maintainer's computer, and that was not possible;
+automatic releases gave this up. [How to check a download by hand](docs/security.md#check-a-download-by-hand)

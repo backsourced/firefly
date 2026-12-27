@@ -3,6 +3,14 @@
 name: installed
 
 on:
+  # signed and published by release.yml
+  workflow_call:
+    inputs:
+      tag:
+        description: the tag of the release
+        required: true
+        type: string
+  # by a maintainer with packaging/sign.sh
   release:
     types: [published]
 
@@ -19,11 +27,11 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
-      FIREFLY_VERSION: ${{ github.event.release.tag_name }}
+      FIREFLY_VERSION: ${{ inputs.tag || github.event.release.tag_name }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.release.tag_name }}
+          ref: ${{ inputs.tag || github.event.release.tag_name }}
           sparse-checkout: packaging
       - name: install (Linux, macOS)
         if: runner.os != 'Windows'
@@ -36,7 +44,7 @@ jobs:
         shell: bash
         run: EXPECT=${FIREFLY_VERSION#v} bash packaging/try.sh
       - name: the signature
-        if: ${{ !github.event.release.prerelease }}
+        if: ${{ !contains(inputs.tag || github.event.release.tag_name, '-') }}
         shell: bash
         run: |
           out=$(~/.firefly/bin/firefly upgrade --check 2>&1) || true

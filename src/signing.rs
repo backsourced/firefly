@@ -1,8 +1,8 @@
 //! Who made this? Signatures of Firefly's own downloads and of packages.
 //!
 //! A release holds `release.txt`, with the version and the checksum of every file, and its signature
-//! `release.txt.minisig`. The secret key never is where the files are, so whoever takes over that
-//! place can't make a release that `firefly upgrade` accepts. The format is minisign's, so that
+//! `release.txt.minisig`. The secret key is not among the files, so whoever can only exchange those
+//! can't make a release that `firefly upgrade` accepts (SECURITY.md says who holds the key). The format is minisign's, so that
 //! everyone can check a download without Firefly (docs/security.md says how).
 //!
 //! Each author of packages has a key of their own, see `packages.rs`.

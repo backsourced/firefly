@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # packaging/sign.sh with a pretended GitHub: it signs and publishes a good draft, and nothing else.
+# And packaging/automatic.sh, which gives GitHub the key for that.
 # Needs minisign and jq (Linux and macOS). Usage: tests/release.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
@@ -13,6 +14,8 @@ mkdir "$T/bin"
 cat > "$T/bin/gh" <<'E2'
 #!/usr/bin/env bash
 if [ "$1 $2" = "release upload" ]; then cp "$4" "$GH/files/"; exit; fi
+if [ "$1 $2 $4 $5 $6 $7" = "secret set --env release --repo me/x" ]; then echo "set $3" >> "$GH/log"; cat > "$GH/$3"; exit; fi
+if [ "$1 $2 $4 $5 $6 $7" = "secret delete --env release --repo me/x" ]; then rm "$GH/$3"; exit; fi
 shift; method=GET; jq=; args=()
 while [ $# -gt 0 ]; do case $1 in -X) method=$2; shift ;; -H | -F | -f) shift ;; --jq) jq=$2; shift ;; *) args+=("$1") ;; esac; shift; done
 url=${args[0]#repos/me/x/}
@@ -30,6 +33,10 @@ case "$method $url" in
   "GET contents/src/release-keys.txt?ref=v1.2.0") [ -f "$GH/oldkeys" ] && cat "$GH/oldkeys" || { echo '{"message": "Not Found"}'; exit 1; } ;;
   "GET contents/src/release-keys.txt?ref="*) cat "$GH/keys" ;;
   "GET git/ref/tags/"*) [ -f "$GH/tag" ] || { echo "Not Found" >&2; exit 1; } ;;
+  "GET repos/me/x") jq -n --argjson a "$(cat "$GH/admin")" '{permissions: {admin: $a}}' | say ;;
+  "PUT environments/release") cat > "$GH/environment" ;;
+  "GET environments/release/deployment-branch-policies") jq -R -n '{branch_policies: [inputs | {name: .}]}' < "$GH/branches" | say ;;
+  "POST environments/release/deployment-branch-policies") echo main > "$GH/branches" ;;
   "PATCH releases/7") touch "$GH/published"; echo '{"html_url": "https://example.com/v9.9.9", "immutable": true}' | say ;;
   *) echo "the pretended GitHub does not know: $method $url" >&2; exit 1 ;;
 esac
@@ -39,6 +46,7 @@ C=0123456789012345678901234567890123456789
 for k in mine other; do # (minisign 2 makes another kind of key without -E, which older ones don't know)
   minisign -G -E -W -p "$T/$k.pub" -s "$T/$k.key" > /dev/null 2>&1 || minisign -G -W -p "$T/$k.pub" -s "$T/$k.key" > /dev/null || exit 1
 done
+minisign -G -E -p "$T/locked.pub" -s "$T/locked.key" > /dev/null 2>&1 <<< $'secret 1\nsecret 1' || minisign -G -p "$T/locked.pub" -s "$T/locked.key" > /dev/null 2>&1 <<< $'secret 1\nsecret 1' || exit 1
 list() { (cd "$GH/files" && { echo "firefly 9.9.9"; echo "commit $C"; sum *.tar.gz *.zip *.vsix; } > release.txt); }
 fresh() {
   export GH=$T/github; rm -rf "$GH"; mkdir -p "$GH/files"
@@ -48,9 +56,10 @@ fresh() {
   echo vsix > "$GH/files/firefly-lang-9.9.9.vsix"; echo 9.9.9 > "$GH/files/version.txt"; list
   echo "[{\"id\": 7, \"tag_name\": \"v9.9.9\", \"draft\": true, \"target_commitish\": \"$C\"}, {\"id\": 6, \"tag_name\": \"v1.2.0\", \"draft\": false, \"target_commitish\": \"main\"}]" > "$GH/releases"
   echo "github-actions[bot]" > "$GH/by"; echo behind > "$GH/status"
-  { echo "# keys"; tail -1 "$T/other.pub"; tail -1 "$T/mine.pub"; } > "$GH/keys"
+  echo true > "$GH/admin"; : > "$GH/branches"
+  { echo "# keys"; tail -1 "$T/other.pub"; tail -1 "$T/mine.pub"; tail -1 "$T/locked.pub"; } > "$GH/keys"
 }
-run() { echo "${answer:-yes}" | PATH="$T/bin:$PATH" FIREFLY_REPO=me/x FIREFLY_SIGN_KEY=${key:-$T/mine.key} bash "$SIGN" "${1:-9.9.9}" > "$T/out" 2>&1; }
+run() { echo "${answer:-yes}" | PATH="$T/bin:$PATH" FIREFLY_REPO=me/x FIREFLY_SIGN_KEY=${key:-$T/mine.key} bash "$SIGN" "${1:-9.9.9}" ${more:-} > "$T/out" 2>&1; }
 refuses() { # name, text; the pretended GitHub was changed before
   if run "${3:-}"; then echo "FAIL $1: it was published"; fails=1
   elif [ -e "$GH/published" ] || ! grep -qF -- "$2" "$T/out"; then echo "FAIL $1, looked for: $2"; cat "$T/out"; fails=1
@@ -87,4 +96,33 @@ key=$T/other.key; echo "$(tail -1 "$T/mine.pub")" > "$GH/keys"; refuses "a key t
 tail -1 "$T/other.pub" > "$GH/oldkeys"; refuses "a key that the last release does not know" "of v1.2.0, so"
 key=$T/none; refuses "no key" "there is no key at"; key=
 refuses "no version" "is not a version" "../x"
+
+# as the release workflow does it: nobody to ask, and the password from a secret
+export key=$T/locked.key more=--yes answer=no FIREFLY_SIGN_PASSWORD="secret 1"
+if run && [ -e "$GH/published" ] && minisign -V -q -P "$(tail -1 "$T/locked.pub")" -m "$GH/files/release.txt"; then echo "ok   it signs without asking"; else echo "FAIL without asking"; cat "$T/out"; fails=1; fi
+fresh
+FIREFLY_SIGN_PASSWORD=wrong; refuses "a wrong password" "it could not be signed"
+FIREFLY_SIGN_PASSWORD=; refuses "no password" "it could not be signed"
+FIREFLY_SIGN_PASSWORD="secret 1"
+echo x >> "$GH/files/firefly-linux-x64.tar.gz"; refuses "a changed file, without asking" "are not the ones in release.txt"
+more=--no; refuses "an unknown option" "usage:"
+unset FIREFLY_SIGN_PASSWORD more answer
+
+auto() { PATH="$T/bin:$PATH" FIREFLY_REPO=me/x FIREFLY_SIGN_KEY=$key bash "$PWD/packaging/automatic.sh" "$@" > "$T/out" 2>&1 <<< "$password"; }
+keeps() { # name, text
+  if auto || [ -e "$GH/FIREFLY_SIGN_KEY" ] || [ -e "$GH/FIREFLY_SIGN_PASSWORD" ] || ! grep -qF -- "$2" "$T/out"; then echo "FAIL $1, looked for: $2"; cat "$T/out"; fails=1; else echo "ok   $1"; fi
+  fresh
+}
+password="secret 1"; cp "$GH/keys" "$GH/oldkeys"
+if auto && cmp -s "$GH/FIREFLY_SIGN_KEY" "$key" && [ "$(cat "$GH/FIREFLY_SIGN_PASSWORD")" = "secret 1" ] && [ "$(cat "$GH/branches")" = main ] &&
+   jq -e .deployment_branch_policy.custom_branch_policies "$GH/environment" > /dev/null &&
+   [ "$(grep -nE '^(POST|set) ' "$GH/log" | cut -d: -f2 | head -1)" = "POST environments/release/deployment-branch-policies" ] && ! grep -qF "secret 1" "$T/out"; then echo "ok   GitHub gets the key, for main only"; else echo "FAIL automatic.sh"; cat "$T/out"; fails=1; fi
+auto && echo "ok   a second time" || { echo "FAIL a second time"; cat "$T/out"; fails=1; }
+auto --off && [ ! -e "$GH/FIREFLY_SIGN_KEY" ] && [ ! -e "$GH/FIREFLY_SIGN_PASSWORD" ] && echo "ok   and takes it away again" || { echo "FAIL --off"; cat "$T/out"; fails=1; }
+fresh
+password=wrong; keeps "GitHub gets no key with a wrong password" "is the password right"
+password=; keeps "nor without one" "a password is needed"; password="secret 1"
+cp "$GH/keys" "$GH/oldkeys"; echo "*" > "$GH/branches"; keeps "nor when other branches can use it" "for main only"
+tail -1 "$T/mine.pub" > "$GH/oldkeys"; keeps "nor one that the last release does not know" "none of those"
+echo false > "$GH/admin"; keeps "nor from a stranger" "only an owner"
 [ $fails = 0 ] && echo "release: all passed" || { echo "release: FAILED"; exit 1; }

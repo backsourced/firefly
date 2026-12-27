@@ -16,7 +16,7 @@ What Firefly takes care of, what is up to you, and what it does not protect agai
 | Files of a server | `static_dir` serves nothing outside its folder. |
 | Commands | `run_program("git", ["log", name])` starts a program without a shell, so `name` is always one argument. |
 | Packages | A package can't run code while it is installed. `firefly.lock` holds a checksum of each one and the key of its author: new versions by somebody else are refused. [packages.md](packages.md#who-made-it) |
-| Firefly itself | `firefly upgrade` installs only what Firefly's maintainer has signed, and never an older version. |
+| Firefly itself | `firefly upgrade` installs only what has Firefly's signature, and never an older version. |
 
 The rules for memory end where you write one of these words, so they are the lines to look at first in code of somebody else:
 
@@ -125,8 +125,8 @@ Db db = Db.open("postgres://me:{env("DB_PASSWORD")}@db.example.com/shop?sslmode=
   uses. The limits are for the program as a whole; a package can't have fewer rights than the program.
 * **The first download** can't be checked by a program that you don't have yet: the installer checks a checksum from the same place. See
   below how to check it by hand. The same goes for the first version of a package that you add.
-* **A signature says who, not how good.** An author with bad intentions can sign, too, and the programs are built on GitHub's
-  machines before the maintainer signs them.
+* **A signature says who, not how good.** An author with bad intentions can sign, too, and Firefly itself is built
+  and signed on GitHub's machines: who can change the branch `main` of its repository can also release a version.
 * **No signatures of Apple or Microsoft.** The systems may warn about a download that came through a browser.
 * **Building** a program from strangers is safer than running it, but not safe: `asm` can copy files of your computer into the result.
 * **Files from strangers for games:** a damaged picture, sound or font can stop the program: the libraries that read them are made to keep out of
@@ -135,12 +135,12 @@ Db db = Db.open("postgres://me:{env("DB_PASSWORD")}@db.example.com/shop?sslmode=
 ## Check a download by hand
 
 Each release since 1.3 has a list of its files with their checksums, `release.txt`, and the signature of that list, `release.txt.minisig`. The
-key that signs is not on GitHub, but on the maintainer's own computer. `firefly upgrade` checks all this by itself. For the first
+key that signs is a secret of Firefly's repository and not among the files. `firefly upgrade` checks all this by itself. For the first
 download, get both files and the download from the [releases page](https://github.com/backsourced/firefly/releases), install
 [minisign](https://jedisct1.github.io/minisign/), and run
 
 ```
-minisign -V -P KEY -m release.txt                          # was this list made by Firefly's maintainer?
+minisign -V -P KEY -m release.txt                          # does this list have Firefly's signature?
 grep firefly-linux-x64.tar.gz release.txt | sha256sum -c   # is the file the one in the list?
 ```
 

@@ -75,16 +75,25 @@ runtime:
 
 ## Release a version
 
-For the maintainer. A new version number on `main` with a section in `CHANGELOG.md` makes the `release` workflow build a draft, once all tests pass.
+For the maintainer. A new version number on `main` with a section in `CHANGELOG.md` makes the `release` workflow build, sign and publish it, once all tests pass on all systems. There is nothing else to do.
+
+For this, GitHub needs your key once:
+
+```
+bash packaging/automatic.sh
+```
+
+tries the key (`~/.minisign/firefly.key`) and its password, and stores both as secrets of the environment `release`, which only `main` can use. `--off` takes them away again.
+Without them, each version waits as a draft for
 
 ```
 bash packaging/sign.sh 1.3.0
 ```
 
-checks the draft, shows what changed since the last release, asks, signs with your key (`~/.minisign/firefly.key`) and publishes. It needs
+on your own computer, which checks the draft, shows what changed since the last release, asks, signs and publishes. Both need
 [minisign](https://jedisct1.github.io/minisign/) and [gh](https://cli.github.com). A key is made with `minisign -G -E -s FILE.key -p FILE.pub` (leave out `-E` before minisign 2);
-its public half begins with `RW`. To replace a key, put the new public key into `src/release-keys.txt` and sign that version with
-a key that the last release knows: the spare one, if the other is lost.
+its public half begins with `RW`. To replace a key, put the new public key into `src/release-keys.txt`, sign that version with
+a key that the last release knows (the spare one, if the other is lost), and then run `automatic.sh` with the new key.
 
 ## Where things are
 

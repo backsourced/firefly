@@ -3,6 +3,12 @@
 All notable changes to Firefly. Versions follow the rules in
 [docs/compatibility.md](docs/compatibility.md).
 
+## Unreleased
+
+* **Releases are signed and published by GitHub's machines** once all tests have passed on all systems. The key is a secret of the repository now, no longer only on the
+  maintainer's computer. So the signature protects against exchanged files, but not against someone who takes over the repository.
+  [SECURITY.md](SECURITY.md#who-can-publish-firefly)
+
 ## 2.0.0 (2026-12-26): Threads that can't get in each other's way
 
 The compiler now refuses programs in which two threads use the same data and one of them changes it. Until now that was found while the program ran, or not

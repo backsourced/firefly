@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # Signs a release that GitHub's machines have built and tested, and publishes it.
-#   bash packaging/sign.sh 1.3.0
-# This runs on the maintainer's own computer, because the secret key must never be on GitHub: whoever
-# takes over the repository then still can't make a release that `firefly upgrade` installs. Needs
-# `minisign`, and `gh` that is logged in. The key is ~/.minisign/firefly.key, or $FIREFLY_SIGN_KEY.
+#   bash packaging/sign.sh 1.3.0          shows what is new, asks, and lets minisign ask for the password
+#   bash packaging/sign.sh 1.3.0 --yes    asks nothing: this is how the `release` workflow calls it
+# The workflow has the key since packaging/automatic.sh was run; without it, this runs on the
+# maintainer's own computer. Needs `minisign`, and `gh` that is logged in. The key is
+# ~/.minisign/firefly.key, or $FIREFLY_SIGN_KEY; its password can be in $FIREFLY_SIGN_PASSWORD.
 set -euo pipefail
 repo=${FIREFLY_REPO:-backsourced/firefly}
 key=${FIREFLY_SIGN_KEY:-$HOME/.minisign/firefly.key}
 stop() { echo "sign: $*" >&2; echo "Nothing was published." >&2; exit 1; }
-[ $# = 1 ] || { echo "usage: bash packaging/sign.sh VERSION" >&2; exit 2; }
+yes=; [ "${2:-}" != --yes ] || yes=1
+[ $# = $((1 + ${yes:-0})) ] || { echo "usage: bash packaging/sign.sh VERSION [--yes]" >&2; exit 2; }
 version=${1#v}
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || stop "'$1' is not a version like 1.3.0"
 for tool in gh minisign; do command -v $tool > /dev/null || stop "this needs the program '$tool'"; done
@@ -60,11 +62,14 @@ if [ -n "$last" ]; then
   gh api "repos/$repo/compare/$last...$commit" --jq '.commits[] | "  \(.sha[0:8])  \(.commit.author.date[0:10])  \(.author.login // .commit.author.name)  \(.commit.message | split("\n")[0])"' || stop "cannot list the changes"
 fi
 echo
-read -r -p "Do you know all of these changes, and should $version go out to everybody? Type yes: " answer
-[ "$answer" = yes ] || stop "you did not say yes"
+if [ -z "$yes" ]; then
+  read -r -p "Do you know all of these changes, and should $version go out to everybody? Type yes: " answer
+  [ "$answer" = yes ] || stop "you did not say yes"
+fi
 
 # the plain form of the signature (-l): the one that Firefly reads
-minisign -S -l -s "$key" -m release.txt -x release.txt.minisig -c "Firefly $version" -t "firefly $version" || stop "it could not be signed (Firefly needs an Ed25519 key; minisign 2 makes one only with \`minisign -G -E\`)"
+sign() { minisign -S -l -s "$key" -m release.txt -x release.txt.minisig -c "Firefly $version" -t "firefly $version"; }
+if [ -n "${FIREFLY_SIGN_PASSWORD:-}" ]; then sign <<< "$FIREFLY_SIGN_PASSWORD"; else sign; fi || stop "it could not be signed (Firefly needs an Ed25519 key; minisign 2 makes one only with \`minisign -G -E\`)"
 # would those who have Firefly accept it? They have the keys of the last release, new users those of this one
 for at in "$commit" $last; do
   keys=$(gh api -H "Accept: application/vnd.github.raw+json" "repos/$repo/contents/src/release-keys.txt?ref=$at" 2> /dev/null) || { [ "$at" = "$last" ] && continue; stop "cannot read the keys of $at"; }
