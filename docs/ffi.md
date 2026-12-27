@@ -48,6 +48,27 @@ extern i32 snprintf(ptr buf, int n, string fmt, ...)       // variadic: C backen
 * **WebAssembly**: only numeric externs (JS imports or libm); pointer-carrying or variadic externs
   are refused with a clear error. The raw-memory helpers work.
 
+## Machine code made while the program runs
+
+For a compiler of your own, an emulator or a pattern matcher: fill a `Bytes` with machine code, and call it.
+
+```java
+Bytes code = Bytes()
+for b in [0x48, 0x8D, 0x04, 0x37, 0xC3] { code.push(b) }    // x86-64, Linux and macOS: lea rax, [rdi + rsi]; ret
+unsafe {
+    ptr add = make_code(code)
+    print(call_code(add, 40, 2))                             // 42
+    free_code(add)
+}
+```
+
+* `make_code(bytes)` copies the code into memory of its own, which is then executable and can no longer be written. `free_code(p)` gives it back.
+* `call_code(p, ...)` calls it as a C function, with up to eight whole numbers, `bool`, `char` or `ptr`, and gives the `int` it returns. `p` may
+  point into the code, so one `make_code` can hold many functions. No `float` can be passed: pass `x.to_bits()`.
+* An address that is not inside code made by `make_code` is an error. What the code itself does is up to you: a mistake in it can crash the program.
+* It needs `unsafe { }`, and `--allow-unsafe` in a program run with limits. `cpu_arch()` and `os_name()` say what to generate.
+* Not in WebAssembly, which can't do this.
+
 ## Inline assembly (C backend, x86-64 examples)
 
 ```firefly

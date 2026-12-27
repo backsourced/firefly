@@ -36,6 +36,10 @@ operand.
 
 [modules.md](modules.md) defines how files are found.
 
+`embed("logo.svg")` is the contents of a file as a text, read while compiling, so the program needs no such file when it runs. The path
+is a plain text, relative to the folder of the source file, and can't lead out of the project. `Bytes.from_text(embed("photo.png"))` gives the
+bytes of a file that holds no text.
+
 ## 2. Names and scope
 
 A name is a letter or `_` followed by letters, digits and `_`. These words are reserved:
@@ -381,7 +385,8 @@ print(show(Move(3, 4)), show(Quit), Key('a'))
 ```
 
 `Event.Quit` and `Event.Move(3, 4)` work too, in a `match` as well. Write the name of the enum
-in front when two enums share a value name. `e is Event.Key` tests for one value without looking
+in front when two enums share a value name: a name alone means the enum of the same file, and is an error when only imported files have
+one and there are several. `e is Event.Key` tests for one value without looking
 inside it.
 
 After its values an enum can have methods, static methods and `implements`, like a class:
@@ -654,6 +659,8 @@ print(visits.get(), found.len(), squares[9], part.join())
 * What is sent through a `Channel` belongs to the receiver: the sender must not change it afterwards.
 * The compiler looks at the whole program, also through functions, methods and stored functions, and at the library. When it can't
   see that something is safe, it refuses. If you know better, put the line into `unsafe { }`.
+* Code that never runs is looked at too, such as a handler of a server that does not `listen` yet, or a function that nobody calls. What is
+  wrong there is a warning for now, and will be an error in Firefly 3.0.
 * It takes two different indexes to be two different places: `out[i]` and `out[j]` in two threads are accepted. The REPL, which gets one line after
   the other, does not check. For these cases a running program still notices when two threads change one list or map at once, and stops with an error.
 * A write is seen by another thread when it happens before unlocking a `Mutex`, sending on a `Channel` or ending

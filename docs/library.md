@@ -181,9 +181,39 @@ try { read_file(dir + "/none") } catch (IOError e) { print(e.message.contains("n
   `File.open`, `create`, `create_new`, `append` or `update`.
 * **Folders:** `list_dir`, `walk_dir`, `find_files`, `create_dir`, `delete_dir`, `copy_dir`,
   `current_dir`, `home_dir`, `create_temp_dir`.
+* `program_path()` is the file of the running program, and `embed("file")` the contents of a file that was read
+  [while compiling](language.md#1-programs-and-files).
 * **Names:** `join_path`, `file_name`, `file_stem`, `file_extension`, `parent_dir`, `absolute_path`.
 * `copy_file`, `move_file`, `delete_file`, `file_exists`, `dir_exists`, `file_info`, `create_link`,
   `set_file_mode`.
+
+## Bytes
+
+`Bytes` is a row of bytes that grows: for file formats, network protocols, or anything else that is no text.
+
+```firefly
+Bytes b = Bytes()
+b.append_text("FFX1")
+b.put_u16(300)
+b.put_u32(0xCAFE, big: true)
+b.put_f64(1.5)
+print(b.len(), b[0], b.slice(4, 10))
+print(b.get_u16(4), b.get_u32(6, big: true), b.get_f64(10), b.to_text(0, 4))
+b.set_u16(4, 7)
+b.align(8)
+print(b.len(), b.get_u16(4), Bytes.of([1, 2]) == Bytes.of([1, 2]), b.find(Bytes.from_text("X1")))
+// prints:
+// 18 70 [2c 01 00 00 ca fe]
+// 300 51966 1.5 FFX1
+// 24 7 true 2
+```
+
+* `read_bytes(path)`, `write_bytes(path, b)` and `append_bytes(path, b)` read and write files.
+* `put_...` adds a number at the end, `get_...(at)` reads one and `set_...(at, v)` writes over one: `u8 i8 u16 i16 u32 i32 u64 i64 f32 f64`.
+  The lowest byte comes first, with `big: true` the highest.
+* `push append append_text append_fill align reserve truncate clear slice copy set_bytes to_text to_list find`
+* A byte is an `int` from 0 to 255. A number that does not fit, or a position outside of the bytes, is an error.
+* `x.to_bits()` is the bit pattern of a `float` as an `int`, and `float.from_bits(n)` the way back; `f32` has the same with 32 bits.
 
 ## JSON, TOML, YAML, XML and CSV
 

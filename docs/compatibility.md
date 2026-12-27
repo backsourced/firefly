@@ -20,6 +20,8 @@ Firefly versions are `major.minor.patch`.
 4. An error message or its wording may change in any version. Error codes (`E0004`) keep their
    meaning.
 
+**New names in the library** don't get in your way: your own functions, classes and methods win over those of the library with the same name.
+
 ## What the promise covers
 
 * The language as defined in [language.md](language.md).
@@ -34,7 +36,7 @@ program, or code in `unsafe` and `asm` blocks that depends on those.
 
 A platform is **supported** only after the full test suite has run on a real machine of that kind.
 
-| Platform | Status in 2.0 |
+| Platform | Status in 2.1 |
 | --- | --- |
 | Linux, x86-64 | **Supported.** Needs glibc 2.28 (2018) or newer. |
 | Linux, ARM64 | **Supported.** Needs glibc 2.28 or newer. |
