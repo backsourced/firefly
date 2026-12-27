@@ -241,7 +241,7 @@ class Lexer {
         while i < n {
             char now = at(i)
             if is_letter(now) || is_digit(now) { skip(1) }
-            else if is_other_letter(wide(i).0) { read() }
+            else if now >= '\u{80}' && is_other_letter(wide(i).0) { read() }
             else { break }
         }
         push(word_token(text_from(from)), line, c)

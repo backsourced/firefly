@@ -782,6 +782,17 @@ impl<'s, 'a> FnGen<'s, 'a> {
         format!("((i64)&{name})")
     }
 
+    /// Is `v`, a variable, the text `s`? The length says no most of the time, and gcc and clang turn a
+    /// `memcmp` of a known, small size into a few comparisons of whole words.
+    fn is_text(&mut self, v: &str, s: &str) -> String {
+        let l = self.str_lit(s);
+        match s.len() {
+            0 => format!("(ff_byte_len({v}) == 0)"),
+            n @ 1..=32 => format!("({v} && FF_TEXT_LEN({v}) == {n} && memcmp((char *){v} + 8, (char *){l} + 8, {n}) == 0)"),
+            _ => format!("ff_str_eq({v}, {l})"),
+        }
+    }
+
     // ------------------------------------------------------------ operands
 
     fn val(&mut self, e: &TExpr) -> String {
@@ -1224,8 +1235,8 @@ impl<'s, 'a> FnGen<'s, 'a> {
             TPat::Float(x) => self.line(format!("if (!({v} == {})) goto L{fail};", flit(*x))),
             TPat::Bool(x) => self.line(format!("if ({v} != {}) goto L{fail};", *x as i64)),
             TPat::Str(s) => {
-                let l = self.str_lit(s);
-                self.line(format!("if (ff_str_eq({v}, {l}) == 0) goto L{fail};"));
+                let same = self.is_text(&v, s);
+                self.line(format!("if (!{same}) goto L{fail};"));
             }
             TPat::Variant { idx, fields } => {
                 self.line(format!("if (LDI({v}, 0) != {idx}) goto L{fail};"));
@@ -1499,6 +1510,13 @@ impl<'s, 'a> FnGen<'s, 'a> {
             Intr::Rt("firefly_list_push", _) if self.sh.prog.vl.flat_list(&args[1].ty) => {
                 self.list_push_value(&args[0], &args[1]);
                 None
+            }
+            Intr::Rt("firefly_str_eq", _) if matches!(args[1].kind, TK::Str(_)) => {
+                let TK::Str(s) = &args[1].kind else { unreachable!() };
+                let v = self.val(&args[0]);
+                let v = self.tmp("i64", v);
+                let same = self.is_text(&v, s);
+                Some(self.tmp("i64", same))
             }
             Intr::Rt(name, with_line) => {
                 let name = &self.sh.prog.vl.list_fn(name, &e.ty);

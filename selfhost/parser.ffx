@@ -1809,9 +1809,9 @@ class Parser {
             Tok.Int(n) => "{n}",
             Tok.Float(v) => {
                 // `t.0.1` comes as `t` `.` `0.1`
-                List<string> two = "{v}".split(".")
-                e = Expr(ExprKind.Field(e, two[0]), t.line, t.col)
-                two[two.len() - 1]
+                (string, string) two = "{v}".split_once(".") ?? ("{v}", "0")
+                e = Expr(ExprKind.Field(e, two.0), t.line, t.col)
+                two.1
             }
             _ => throw SyntaxError(t.line, t.col, "expected a field or method name after '.', found {describe(t.tok)}")
         }

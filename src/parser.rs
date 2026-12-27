@@ -2267,13 +2267,10 @@ impl Parser {
                         Tok::Int(n) => n.to_string(),
                         Tok::Float(v) => {
                             // `t.0.1` lexes as `t` `.` `0.1`: split it into two field accesses
-                            let txt = format!("{v}");
-                            let (a, b) = match txt.split_once('.') {
-                                Some((a, b)) => (a.to_string(), b.to_string()),
-                                None => (txt.clone(), "0".to_string()),
-                            };
-                            e = Expr { kind: ExprKind::Field(Box::new(e), a), line: nt.line, col: nt.col };
-                            b
+                            let txt = format!("{v:?}");
+                            let (a, b) = txt.split_once('.').unwrap_or((&txt, "0"));
+                            e = Expr { kind: ExprKind::Field(Box::new(e), a.to_string()), line: nt.line, col: nt.col };
+                            b.to_string()
                         }
                         other => {
                             return Err(FireflyError::new(
@@ -2697,7 +2694,10 @@ pub fn describe(t: &Tok) -> String {
     match t {
         Tok::Int(v) => format!("number {v}"),
         Tok::Char(_) => "a char literal".into(),
-        Tok::Float(v) => format!("number {v}"),
+        Tok::Float(v) => {
+            let s = format!("{v:?}");
+            format!("number {}", s.strip_suffix(".0").unwrap_or(&s))
+        }
         Tok::Str(_) | Tok::Interp(_) => "a string".into(),
         Tok::Ident(s) => format!("'{s}'"),
         Tok::Eof => "end of file".into(),

@@ -46,6 +46,7 @@ For the browser and cross-compiling targets, also run `pip install ziglang`.
 | `(cd rt && cargo test --release)` | the runtime | after a change in `rt/` |
 | `bash tests/c_backend.sh` | programs made with `firefly build` | after a change in `src/cgen*.rs` or `rt-c/` |
 | `bash tests/c_parts.sh` | the same programs, compiled in small parts as large ones are | after a change in `src/cparts.rs` or `src/cgen*.rs` |
+| `python3 tests/selfhost.py` | the first two steps of the compiler written in Firefly (`selfhost/`) against those in Rust | after a change in `src/lexer.rs`, `src/macros.rs`, `src/parser.rs` or `src/ast.rs`: make the same one in `selfhost/` |
 | `bash tests/wasm.sh`, `tests/ui.sh`, `tests/server.sh`, ... | one area each | after a change in that area |
 | `bash tests/gc_stress.sh`, `tests/parallel_stress.sh` | memory and threads, about 20 minutes each | after a change to either |
 | `bash tests/security.sh`, `tests/fuzz.sh` | attacks, random and damaged input | after a change to anything that reads what comes from outside |
