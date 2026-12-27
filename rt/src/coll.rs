@@ -1113,7 +1113,12 @@ crate::rt_functions! { table_coll;
             }
             let d = rd(l, 2) as *mut i64;
             let v = *d.add(i as usize);
-            wb(d.add(i as usize));
+            if rd(l, 3) & 1 != 0 {
+                wb(d.add(i as usize));
+                if i + 1 < len {
+                    crate::gc::moves_down(d as i64, len as usize);
+                }
+            }
             for k in i as usize..len as usize - 1 {
                 *d.add(k) = *d.add(k + 1);
             }

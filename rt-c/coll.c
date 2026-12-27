@@ -277,7 +277,13 @@ i64 firefly_list_remove(i64 l, i64 i, i64 line) {
     }
     i64 *d = (i64 *)P(RD(l, 2));
     i64 v = d[i];
-    ff_wb(&d[i]);
+    if (RD(l, 3) & 1) {
+        ff_wb(&d[i]);
+        /* the collector looks at 2048 words at a time (PIECE in gc.c): these move from a piece it may not
+         * have seen yet to one it has */
+        for (i64 b = 2048; b < len; b += 2048)
+            if (b >= i) ff_wb(&d[b]);
+    }
     for (i64 k = i; k < len - 1; k++) d[k] = d[k + 1];
     d[len - 1] = 0;
     RD(l, 0) = len - 1;

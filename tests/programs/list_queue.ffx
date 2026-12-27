@@ -1,0 +1,11 @@
+// Taking the first element out moves all others, also while the collector is part of the way
+// through the list: none of them may get lost.
+List<string> queue = List<string>()
+for i in 0..20000 { queue.push("text {i}") }
+int wrong = 0
+for round in 0..200000 {
+    if queue.remove(0) != "text {round}" { wrong += 1 }
+    queue.push("text {round + 20000}")
+}
+for i, s in queue { if s != "text {i + 200000}" { wrong += 1 } }
+print("wrong:", wrong)

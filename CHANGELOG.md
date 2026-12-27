@@ -3,6 +3,16 @@
 All notable changes to Firefly. Versions follow the rules in
 [docs/compatibility.md](docs/compatibility.md).
 
+## 2.0.1 (2026-12-27): Long lists keep their elements
+
+**Please upgrade if your programs take elements out of long lists,** for example a list used as a queue.
+
+* Fixed: `list.remove(i)` could make the program lose other elements of the same list. It happened with lists of more than about 2,000 texts, objects or other lists,
+  while the garbage collector was at work: the elements move one place down, and the collector missed those that moved to a part of the list it had already looked at.
+  Their memory was used for something else, so the list showed wrong texts, or the program crashed. Lists of numbers were never affected. Every version since 0.5.0 has
+  this fault.
+* Also contains what the trial version 2.0.1-rc.1 changed, below.
+
 ## 2.0.1-rc.1 (2026-12-27): Trial of automatic releases
 
 To try out how releases are made. `firefly upgrade` does not install it.
