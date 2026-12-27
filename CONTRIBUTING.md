@@ -45,6 +45,7 @@ For the browser and cross-compiling targets, also run `pip install ziglang`.
 | `cargo test --release` | the language, error messages and documentation examples | before every pull request |
 | `(cd rt && cargo test --release)` | the runtime | after a change in `rt/` |
 | `bash tests/c_backend.sh` | programs made with `firefly build` | after a change in `src/cgen*.rs` or `rt-c/` |
+| `bash tests/c_parts.sh` | the same programs, compiled in small parts as large ones are | after a change in `src/cparts.rs` or `src/cgen*.rs` |
 | `bash tests/wasm.sh`, `tests/ui.sh`, `tests/server.sh`, ... | one area each | after a change in that area |
 | `bash tests/gc_stress.sh`, `tests/parallel_stress.sh` | memory and threads, about 20 minutes each | after a change to either |
 | `bash tests/security.sh`, `tests/fuzz.sh` | attacks, random and damaged input | after a change to anything that reads what comes from outside |

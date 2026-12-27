@@ -8,6 +8,7 @@ mod bundle;
 mod cgen;
 mod check;
 mod codegen;
+mod cparts;
 mod debuginfo;
 mod driver;
 mod error;

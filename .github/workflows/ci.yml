@@ -56,6 +56,7 @@ jobs:
         run: |
           bash tests/no_cc.sh
           bash tests/c_backend.sh
+          bash tests/c_parts.sh
           bash tests/tools.sh
           bash tests/packages.sh
           bash tests/fuzz.sh
