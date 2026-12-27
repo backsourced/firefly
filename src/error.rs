@@ -38,6 +38,17 @@ pub fn line_of(line: u32) -> u32 {
 /// Render an error with the offending source line and a caret.
 /// `sources[i]` is (path, text) for file id `i`.
 pub fn render(sources: &[(String, String)], e: &FireflyError) -> String {
+    render_as("error", sources, e)
+}
+
+/// Warnings, rendered like errors.
+pub fn render_warnings(sources: &[(String, String)], mut es: Vec<FireflyError>) -> String {
+    es.sort_by_key(|e| (e.line, e.col));
+    es.dedup_by(|a, b| a.line == b.line && a.col == b.col && a.msg == b.msg);
+    es.iter().map(|e| render_as("warning", sources, e) + "\n").collect()
+}
+
+fn render_as(kind: &str, sources: &[(String, String)], e: &FireflyError) -> String {
     let (name, src) = match sources.get(file_of(e.line)) {
         Some((n, s)) => (n.as_str(), s.as_str()),
         None => ("<unknown>", ""),
@@ -50,10 +61,10 @@ pub fn render(sources: &[(String, String)], e: &FireflyError) -> String {
     let caret_pad = " ".repeat(col as usize - 1);
     match crate::explain::code_for(&e.msg) {
         Some(code) => format!(
-            "error[{code}]: {}\n{pad}--> {}:{}:{}\n{pad} |\n{num} | {}\n{pad} | {}^\n{pad} = help: `firefly explain {code}` explains this error\n",
+            "{kind}[{code}]: {}\n{pad}--> {}:{}:{}\n{pad} |\n{num} | {}\n{pad} | {}^\n{pad} = help: `firefly explain {code}` explains this error\n",
             e.msg, name, ln, col, line_text, caret_pad
         ),
-        None => format!("error: {}\n{pad}--> {}:{}:{}\n{pad} |\n{num} | {}\n{pad} | {}^\n", e.msg, name, ln, col, line_text, caret_pad),
+        None => format!("{kind}: {}\n{pad}--> {}:{}:{}\n{pad} |\n{num} | {}\n{pad} | {}^\n", e.msg, name, ln, col, line_text, caret_pad),
     }
 }
 

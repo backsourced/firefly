@@ -1,0 +1,7 @@
+// expect: 'names' is changed here while several threads can run this line at the same time
+List<string> names = []
+Server app = Server()
+app.get("/join", req -> {
+    names.push(req.query["name"])
+    return Response.text("welcome")
+})

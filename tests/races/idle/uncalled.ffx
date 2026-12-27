@@ -1,0 +1,7 @@
+// expect: 'names' is changed here while another thread changes it in line 4
+List<string> names = []
+void add() {
+    go(() -> { names.push("x") })
+    names.push("y")
+}
+print("nobody calls add")

@@ -251,6 +251,10 @@ struct Walk<'a> {
     /// closures that were stored somewhere, by their type
     stored: HashMap<Ty, Vec<usize>>,
     made: u32,
+    /// functions that were looked at
+    visited: HashSet<usize>,
+    /// looking at code that does not run: a function whose servers count as started at its end
+    root: Option<usize>,
     /// functions within the summary being worked out
     depth: usize,
     /// calls of kept functions that are being followed
@@ -300,16 +304,20 @@ fn plain(t: &Ty) -> bool {
 }
 
 /// The mistakes in `prog`.
-pub fn check(prog: &Program, globals: HashMap<u32, String>, parents: &HashMap<String, String>, free: &HashSet<u32>, own: &HashSet<String>) -> Vec<FireflyError> {
+/// `idle`: also look at code that nothing runs yet. The second list has what is wrong there, unless the first has something.
+pub fn check(prog: &Program, globals: HashMap<u32, String>, parents: &HashMap<String, String>, free: &HashSet<u32>, own: &HashSet<String>, idle: bool) -> (Vec<FireflyError>, Vec<FireflyError>) {
     // (on a stack of its own: calls are followed into each other)
-    std::thread::scope(|s| std::thread::Builder::new().stack_size(512 << 20).spawn_scoped(s, || look(prog, globals, parents, free, own)).ok()?.join().ok()).unwrap_or_default()
+    std::thread::scope(|s| std::thread::Builder::new().stack_size(512 << 20).spawn_scoped(s, || look(prog, globals, parents, free, own, idle)).ok()?.join().ok()).unwrap_or_default()
 }
 
-fn look(prog: &Program, globals: HashMap<u32, String>, parents: &HashMap<String, String>, free: &HashSet<u32>, own: &HashSet<String>) -> Vec<FireflyError> {
+fn look(prog: &Program, globals: HashMap<u32, String>, parents: &HashMap<String, String>, free: &HashSet<u32>, own: &HashSet<String>, idle: bool) -> (Vec<FireflyError>, Vec<FireflyError>) {
     let known: Vec<Option<Known>> = prog.dbg.fn_names.iter().enumerate().map(|(i, n)| if prog.dbg.fn_lines.get(i).is_some_and(|&l| library(l)) { known(n) } else { None }).collect();
-    let starts = starters(prog, &known);
-    if !starts[prog.main] {
-        return Vec::new();
+    let starts = starters(prog, &known, |k| matches!(k, Known::Start | Known::ForEach | Known::MapEach | Known::Serve));
+    // functions that give a server something to do, but maybe do not start it
+    let registers = if idle { starters(prog, &known, |k| k == Known::Register) } else { Vec::new() };
+    let runs = starts[prog.main];
+    if !runs && !idle {
+        return Default::default();
     }
     let mut std_globals = vec![false; prog.globals.len()];
     let mut written = HashSet::new();
@@ -330,6 +338,8 @@ fn look(prog: &Program, globals: HashMap<u32, String>, parents: &HashMap<String,
         going: HashSet::new(),
         stored: HashMap::new(),
         made: 0,
+        visited: HashSet::new(),
+        root: None,
         depth: 0,
         kept: 0,
         found: Vec::new(),
@@ -360,9 +370,53 @@ fn look(prog: &Program, globals: HashMap<u32, String>, parents: &HashMap<String,
         if round > 0 {
             w.done.clear();
         }
-        w.summary(prog.main, Vec::new());
+        if runs {
+            w.summary(prog.main, Vec::new());
+        }
     }
-    std::mem::take(&mut w.found)
+    let found = std::mem::take(&mut w.found);
+    if !idle || !found.is_empty() {
+        return (found, Vec::new());
+    }
+    // what would happen if the servers that are set up here were started, and if somebody called the functions that nobody calls
+    let mut roots = Vec::new();
+    if registers[prog.main] {
+        roots.push(prog.main);
+    }
+    let inner = lambdas(prog);
+    roots.extend((0..prog.funcs.len()).filter(|&i| i != prog.main && !w.visited.contains(&i) && !inner.contains(&i) && !prog.dbg.fn_lines.get(i).is_none_or(|&l| library(l)) && (w.starts[i] || registers[i])));
+    for r in roots {
+        w.done.clear();
+        w.root = Some(r);
+        w.summary(r, Vec::new());
+    }
+    (found, std::mem::take(&mut w.found))
+}
+
+/// Functions that are written inside others: they are looked at where they are made.
+fn lambdas(prog: &Program) -> HashSet<usize> {
+    fn look(e: &TExpr, out: &mut HashSet<usize>) {
+        if let TK::MakeClosure { func, .. } = &e.kind {
+            out.insert(*func);
+        }
+        if let TK::Block(ss, _) = &e.kind {
+            look_all(ss, out);
+        }
+        for k in crate::gpromote::kids(e) {
+            look(k, out);
+        }
+    }
+    fn look_all(ss: &[TStmt], out: &mut HashSet<usize>) {
+        for s in ss {
+            exprs(s).into_iter().for_each(|e| look(e, out));
+            if let TStmt::While(_, b) | TStmt::For { body: b, .. } = s {
+                look_all(b, out);
+            }
+        }
+    }
+    let mut out = HashSet::new();
+    prog.funcs.iter().for_each(|f| look_all(&f.body, &mut out));
+    out
 }
 
 fn known(name: &str) -> Option<Known> {
@@ -400,12 +454,12 @@ fn known(name: &str) -> Option<Known> {
     })
 }
 
-/// Which functions can start a task, by themselves or through others.
-fn starters(prog: &Program, known: &[Option<Known>]) -> Vec<bool> {
+/// Which functions call one of those that `which` picks, by themselves or through others.
+fn starters(prog: &Program, known: &[Option<Known>], which: impl Fn(Known) -> bool) -> Vec<bool> {
     let n = prog.funcs.len();
     let mut callers: Vec<Vec<usize>> = vec![Vec::new(); n];
     let mut slot_callers: Vec<Vec<usize>> = vec![Vec::new(); prog.n_slots];
-    let mut yes: Vec<bool> = known.iter().map(|k| matches!(k, Some(Known::Start | Known::ForEach | Known::MapEach | Known::Serve))).collect();
+    let mut yes: Vec<bool> = known.iter().map(|k| k.is_some_and(&which)).collect();
     yes.resize(n, false);
     fn look(e: &TExpr, f: usize, callers: &mut [Vec<usize>], slots: &mut [Vec<usize>]) {
         match &e.kind {
@@ -557,9 +611,14 @@ impl Walk<'_> {
             Rc::make_mut(&mut st.vars).insert(*p, v);
         }
         let mut fun = Fun { id, does: Vec::new(), seen: HashSet::new(), ret: Val::default(), stores: Vec::new(), gives: Vec::new(), joins: Vec::new(), signals: Vec::new(), waits: Vec::new(), later: Vec::new(), ends: Vec::new(), out: HashMap::new(), first: self.made, loops: 0 };
+        self.visited.insert(id);
         self.block(&f.body, &mut st, &mut fun);
         for e in std::mem::take(&mut fun.ends) {
             join_states(&mut st, e);
+        }
+        if self.root == Some(id) && !st.serves {
+            let line = f.body.iter().rev().flat_map(exprs).map(|e| e.line).find(|&l| l != 0 && !library(l)).unwrap_or(0);
+            self.serve_all(line, &mut st, &mut fun);
         }
         let first = fun.first;
         let mine = |b: Base| matches!(b, Base::Made(n) if n > first);

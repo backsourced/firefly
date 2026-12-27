@@ -1,0 +1,6 @@
+// expect: 'Jobs.done' is changed here
+class Jobs {
+    int done = 0
+    void run() { for i in 0..4 { go(() -> { done += 1 }) } }
+}
+print("nobody runs it")

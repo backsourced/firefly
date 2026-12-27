@@ -877,14 +877,14 @@ impl Checker {
         Ok(TArm { pat, guard, body })
     }
 
-    fn unit_variant_of(&mut self, name: &str, ty: &Ty) -> Option<(String, usize)> {
+    fn unit_variant_of(&mut self, name: &str, ty: &Ty, line: u32) -> Option<(String, usize)> {
         if let Ty::Adt(en, _) = self.shallow(ty) {
             if let Some(vi) = self.variant_index(&en, name) {
                 return Some((en, vi));
             }
         }
         if matches!(self.shallow(ty), Ty::Var(_)) {
-            return self.global_variants.get(name).cloned();
+            return self.bare_variant(name, line);
         }
         None
     }
@@ -906,7 +906,7 @@ impl Checker {
                 }
                 TPat::Range(*lo, *hi)
             }
-            PatKind::Ident(name) => match self.unit_variant_of(name, ty) {
+            PatKind::Ident(name) => match self.unit_variant_of(name, ty, line) {
                 Some((en, vi)) => {
                     crate::index::member((line, col), &en, name);
                     let aty = self.fresh_adt(&en);
@@ -950,9 +950,9 @@ impl Checker {
             }
             PatKind::Variant(path, subs) => {
                 let (en, vi) = match path.len() {
-                    1 => match self.unit_variant_of(&path[0], ty) {
+                    1 => match self.unit_variant_of(&path[0], ty, line) {
                         Some(x) => x,
-                        None => match self.global_variants.get(&path[0]).cloned() {
+                        None => match self.bare_variant(&path[0], line) {
                             Some(x) => x,
                             None => return err(line, col, format!("unknown variant '{}'", path[0])),
                         },

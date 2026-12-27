@@ -1,0 +1,12 @@
+// Nothing here runs yet, and nothing in it would go wrong.
+Mutex lock = Mutex()
+List<string> names = []
+Server app = Server()
+app.get("/join", req -> {
+    with_lock(lock, () -> { names.push(req.query["name"]) })
+    return Response.text("welcome")
+})
+int later(List<int> xs) {
+    Thread<int> t = spawn(() -> xs.sum())
+    return t.join() + xs.len()
+}

@@ -24,6 +24,18 @@ impl Checker {
         self.deep(t).display()
     }
 
+    /// The enum value that `name` alone means in the file of `line`.
+    pub fn bare_variant(&self, name: &str, line: u32) -> Option<(String, usize)> {
+        self.global_variants.get(name).or_else(|| self.near_variants.get(&(crate::error::file_of(line), name.to_string()))).cloned()
+    }
+
+    /// Where a name alone could be a value of several enums: what to write instead.
+    fn which_variant(&self, name: &str) -> Option<String> {
+        let of: Vec<String> = self.unclear_variants.get(name)?.iter().map(|e| format!("'{}'", e.rsplit(crate::hir::MAIN_PREFIX).next().unwrap_or(e))).collect();
+        let first = of[0].trim_matches('\'');
+        Some(format!("'{name}' is a value of {} and {}; write the enum in front, like `{}.{name}`", of[..of.len() - 1].join(", "), of[of.len() - 1], first.rsplit('.').next().unwrap_or(first)))
+    }
+
     pub fn variant_index(&self, en: &str, v: &str) -> Option<usize> {
         match &self.adts.get(en)?.kind {
             AdtKind::Enum(vs) => vs.iter().position(|x| x.name == v),
@@ -607,7 +619,7 @@ impl Checker {
             "INT_MIN" => return Ok(mk(TK::Int(i64::MIN), Ty::Int, line)),
             _ => {}
         }
-        if let Some((en, vi)) = self.global_variants.get(name).cloned() {
+        if let Some((en, vi)) = self.bare_variant(name, e.line) {
             return self.make_variant(&en, vi, None, hint, e.line, e.col);
         }
         if let Some(ds) = self.fn_overloads.get(name).cloned() {
@@ -622,6 +634,9 @@ impl Checker {
         }
         if let Some(c) = self.unit_const(name, line) {
             return Ok(c);
+        }
+        if let Some(m) = self.which_variant(name) {
+            return err(e.line, e.col, m);
         }
         err(e.line, e.col, format!("undefined variable '{name}'{}", self.hint_name(name)))
     }
@@ -947,7 +962,7 @@ impl Checker {
                         AdtKind::Enum(_) => err(callee.line, callee.col, format!("'{name}' is an enum; write one of its values, `{name}.Value(...)`")),
                     };
                 }
-                if let Some((en, vi)) = self.global_variants.get(name).cloned() {
+                if let Some((en, vi)) = self.bare_variant(name, e.line) {
                     return self.make_variant(&en, vi, Some(args), hint, e.line, e.col);
                 }
                 if let Some(r) = self.check_asm_call(name, args, e.line, e.col)? {
@@ -968,6 +983,9 @@ impl Checker {
                         return self.check_call(&callee, args, e, hint);
                     }
                     return err(callee.line, callee.col, format!("undefined function '{name}'; since 1.0 it is called '{new}' (`firefly upgrade` converts old code)"));
+                }
+                if let Some(m) = self.which_variant(name) {
+                    return err(callee.line, callee.col, m);
                 }
                 err(callee.line, callee.col, format!("undefined function '{name}'{}", self.hint_called(name)))
             }

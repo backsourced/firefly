@@ -23,6 +23,29 @@ struct Diags {
 }
 
 thread_local! {
+    /// Mistakes in code that nothing runs yet; None when nobody asked for them (`firefly check` and the editor do).
+    static WARNINGS: RefCell<Option<Vec<FireflyError>>> = const { RefCell::new(None) };
+}
+
+/// From now on, collect warnings.
+pub fn want_warnings() {
+    WARNINGS.with(|w| *w.borrow_mut() = Some(Vec::new()));
+}
+
+pub fn wants_warnings() -> bool {
+    WARNINGS.with(|w| w.borrow().is_some())
+}
+
+pub fn warn(e: FireflyError) {
+    WARNINGS.with(|w| w.borrow_mut().as_mut().map(|w| w.push(e)));
+}
+
+/// The warnings so far; the list starts anew.
+pub fn take_warnings() -> Vec<FireflyError> {
+    WARNINGS.with(|w| w.borrow_mut().as_mut().map(std::mem::take)).unwrap_or_default()
+}
+
+thread_local! {
     static D: RefCell<Diags> = RefCell::new(Diags::default());
 }
 

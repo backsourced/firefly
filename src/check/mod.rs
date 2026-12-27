@@ -202,6 +202,10 @@ pub struct Checker {
     pub repl: bool,
     /// unqualified variants (`Some`, `None`, `Ok`, `Err`): name -> (enum, index)
     pub global_variants: HashMap<String, (String, usize)>,
+    /// a name that several enums have, in a file with one of them
+    pub near_variants: HashMap<(usize, String), (String, usize)>,
+    /// a name that several enums have: the enums
+    pub unclear_variants: HashMap<String, Vec<String>>,
     pub funcs: Vec<Option<TFunc>>,
     pub inst: HashMap<(usize, Vec<Ty>), usize>,
     pub queue: Vec<(usize, Vec<Ty>, usize)>,
@@ -292,6 +296,8 @@ impl Checker {
             ffi_callbacks: HashMap::new(),
             repl: false,
             global_variants: HashMap::new(),
+            near_variants: HashMap::new(),
+            unclear_variants: HashMap::new(),
             funcs: Vec::new(),
             inst: HashMap::new(),
             queue: Vec::new(),
@@ -353,6 +359,7 @@ impl Checker {
                 Rc::new(AdtDecl { name: s.name, generics: s.generics, kind: AdtKind::Struct(s.fields) }),
             );
         }
+        let enum_files: HashMap<String, usize> = items.enums.iter().map(|e| (e.name.clone(), crate::error::file_of(e.line))).collect();
         for e in items.enums {
             if let Err(err) = ck.check_type_name_free(&e.name, e.line, e.col) {
                 diag::report(err);
@@ -371,7 +378,8 @@ impl Checker {
                 Rc::new(AdtDecl { name: e.name, generics: e.generics, kind: AdtKind::Enum(e.variants) }),
             );
         }
-        // variants with a unique name can be used without their enum prefix
+        // a value whose name is unique can be used without its enum, and in the file of its enum
+        // also when other files have one of that name
         let mut seen: HashMap<String, Vec<(String, usize)>> = HashMap::new();
         for (en, d) in &ck.adts {
             if let AdtKind::Enum(vs) = &d.kind {
@@ -380,10 +388,25 @@ impl Checker {
                 }
             }
         }
-        for (name, v) in seen {
-            if v.len() == 1 && !ck.global_variants.contains_key(&name) {
-                ck.global_variants.insert(name, v[0].clone());
+        for (name, mut v) in seen {
+            if ck.global_variants.contains_key(&name) {
+                continue;
             }
+            if v.len() == 1 {
+                ck.global_variants.insert(name, v.remove(0));
+                continue;
+            }
+            v.sort();
+            let mut near: HashMap<usize, Vec<usize>> = HashMap::new();
+            for (k, x) in v.iter().enumerate() {
+                near.entry(enum_files[&x.0]).or_default().push(k);
+            }
+            for (file, ks) in near {
+                if let [k] = ks[..] {
+                    ck.near_variants.insert((file, name.clone()), v[k].clone());
+                }
+            }
+            ck.unclear_variants.insert(name, v.into_iter().map(|x| x.0).collect());
         }
         for i in items.interfaces {
             if let Err(e) = ck.add_interface(i) {
@@ -1359,6 +1382,11 @@ fn check_program_with(mut prog: Program_, prior: Option<&[(String, Ty)]>, rs: Op
         diag::report(e);
     }
 
+    if diag::wants_warnings() && ck.adts.contains_key("Server") {
+        // `firefly check` also looks at functions that are given a server which nobody makes here
+        ck.live_classes.push(Ty::Adt("Server".into(), vec![]));
+    }
+
     // check every non-generic user function eagerly so errors in unused code surface
     for d in 0..ck.fns.len() {
         let decl = &ck.fns[d];
@@ -1428,7 +1456,8 @@ fn check_program_with(mut prog: Program_, prior: Option<&[(String, Ty)]>, rs: Op
     }
     if !repl {
         crate::prune::prune(&mut prog);
-        let clashes = crate::races::check(&prog, names.iter().map(|(n, g)| (*g as u32, n.clone())).collect(), &parents, &free, &own);
+        let (clashes, idle) = crate::races::check(&prog, names.iter().map(|(n, g)| (*g as u32, n.clone())).collect(), &parents, &free, &own, diag::wants_warnings());
+        idle.into_iter().for_each(diag::warn);
         if !clashes.is_empty() {
             clashes.into_iter().for_each(diag::report);
             return Err(FireflyError::new(0, 0, ""));

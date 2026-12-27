@@ -662,7 +662,12 @@ pub fn check_loaded(l: Loaded) -> Result<hir::Program, String> {
     let Loaded { program, sources } = l;
     let mut prog = check::check_program_all(program).map_err(|es| error::render_all(&sources, es))?;
     prog.dbg.files = sources.iter().map(|(n, _)| n.clone()).collect();
+    show_warnings(&sources);
     Ok(prog)
+}
+
+fn show_warnings(sources: &[(String, String)]) {
+    eprint!("{}", error::render_warnings(sources, check::diag::take_warnings()));
 }
 
 /// Load and check a program. It gets the parts of the standard library whose names occur in it;
@@ -673,6 +678,7 @@ pub fn compile(entry_key: &str, entry_src: String, fs: &dyn Source) -> Result<hi
         match quietly(|| check::check_program_all(program)) {
             Ok(Ok(mut prog)) => {
                 prog.dbg.files = sources.iter().map(|(n, _)| n.clone()).collect();
+                show_warnings(&sources);
                 return Ok(prog);
             }
             Ok(Err(e)) if std::env::var_os("FIREFLY_DEV_PARTS").is_some() => {

@@ -373,6 +373,7 @@ fn main() -> ExitCode {
         }
         "check" => match entry(rest.first()).and_then(|p| {
             driver::set_blocks(driver::Blocks::Check);
+            check::diag::want_warnings();
             driver::compile_file(&p)
         }) {
             Ok(_) => {
