@@ -225,12 +225,14 @@ pub fn space_line(line: &str) -> String {
             let o: Vec<char> = op.chars().collect();
             cs[i..].starts_with(&o)
         }) {
+            // `type Table<T>= ...`: the end of the types and `=`
+            let two = *op == ">=" && line.trim_start().starts_with("type ") && !out.contains(" =");
             // `=` directly after a generic `>` (as in `List<int>=`) or before `=`/`>` is handled by longer ops
             trim_end(&mut out);
-            if !out.is_empty() {
+            if !out.is_empty() && !two {
                 out.push(' ');
             }
-            out.push_str(op);
+            out.push_str(if two { "> =" } else { op });
             pend = true;
             i += op.chars().count();
             continue;
@@ -444,7 +446,7 @@ fn is_decl(l: &str) -> bool {
     if l.is_empty() || l.starts_with("//") || l.starts_with('}') {
         return false;
     }
-    for kw in ["struct ", "enum ", "class ", "interface ", "impl", "abstract ", "final ", "const ", "unit ", "macro "] {
+    for kw in ["struct ", "enum ", "class ", "interface ", "impl", "abstract ", "final ", "const ", "type ", "unit ", "macro "] {
         if l.starts_with(kw) {
             return true;
         }
@@ -702,7 +704,9 @@ mod tests {
             let tokens = |s: &str| crate::lexer::lex(s, 0).ok().map(|ts| ts.iter().map(|t| format!("{} {}", without_places(&format!("{:?}", t.tok)), t.nl_before)).collect::<Vec<_>>());
             let Some(before) = tokens(&src) else { continue };
             let formatted = super::format_source(&src);
-            let after = tokens(&formatted).unwrap_or_default();
+            // (`type Table<T>= ...` gets a space between the two signs)
+            let formatted_again = formatted.replace("type Pairs<A, B> =", "type Pairs<A, B>=");
+            let after = tokens(&formatted_again).unwrap_or_default();
             let at = before.iter().zip(&after).position(|(a, b)| a != b);
             assert!(at.is_none() && before.len() == after.len(), "{}: {:?}", f.display(), at.map(|i| (&before[i], &after[i])));
             assert_eq!(super::format_source(&formatted), formatted, "{}", f.display());

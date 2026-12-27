@@ -47,10 +47,10 @@ for k in mine other; do # (minisign 2 makes another kind of key without -E, whic
   minisign -G -E -W -p "$T/$k.pub" -s "$T/$k.key" > /dev/null 2>&1 || minisign -G -W -p "$T/$k.pub" -s "$T/$k.key" > /dev/null || exit 1
 done
 minisign -G -E -p "$T/locked.pub" -s "$T/locked.key" > /dev/null 2>&1 <<< $'secret 1\nsecret 1' || minisign -G -p "$T/locked.pub" -s "$T/locked.key" > /dev/null 2>&1 <<< $'secret 1\nsecret 1' || exit 1
-list() { (cd "$GH/files" && { echo "firefly 9.9.9"; echo "commit $C"; sum *.tar.gz *.zip *.vsix; } > release.txt); }
+list() { (cd "$GH/files" && { echo "firefly 9.9.9"; echo "commit $C"; sum *.tar.gz *.tar.xz *.zip *.vsix; } > release.txt); }
 fresh() {
   export GH=$T/github; rm -rf "$GH"; mkdir -p "$GH/files"
-  for f in linux-x64.tar.gz linux-arm64.tar.gz macos-arm64.tar.gz macos-x64.tar.gz windows-x64.tar.gz windows-x64.zip; do
+  for f in linux-x64.tar.gz linux-arm64.tar.gz macos-arm64.tar.gz macos-x64.tar.gz windows-x64.tar.gz windows-x64.zip source.tar.xz; do
     echo "$f" > "$GH/files/firefly-$f"; (cd "$GH/files" && sum "firefly-$f" > "firefly-$f.sha256")
   done
   echo vsix > "$GH/files/firefly-lang-9.9.9.vsix"; echo 9.9.9 > "$GH/files/version.txt"; list

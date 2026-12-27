@@ -76,8 +76,8 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// The program behind this executable. (An asset pack may follow it, see assets.rs.)
-fn attached() -> Result<Image, String> {
+/// The program behind this executable, if there is one. (An asset pack may follow it, see assets.rs.)
+fn attached() -> Result<Option<Image>, String> {
     use std::io::{Read, Seek, SeekFrom};
     let path = if cfg!(target_os = "linux") { "/proc/self/exe".into() } else { std::env::current_exe().map_err(|e| e.to_string())? };
     let mut f = std::fs::File::open(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
@@ -101,7 +101,17 @@ fn attached() -> Result<Image, String> {
         }
         Ok(Image::unpack(&read(end - 16 - n, n as usize)?))
     };
-    find().map_err(|e| format!("cannot read {}: {e}", path.display()))?.ok_or_else(|| "this executable is damaged: it holds no program".into())
+    find().map_err(|e| format!("cannot read {}: {e}", path.display()))
+}
+
+/// The length of an executable without the program behind it.
+pub fn bare_length(exe: &[u8]) -> usize {
+    let n = exe.len();
+    if n < 16 || &exe[n - 8..] != MAGIC {
+        return n;
+    }
+    let size = u64::from_le_bytes(exe[n - 16..n - 8].try_into().unwrap());
+    usize::try_from(size).ok().and_then(|s| (n - 16).checked_sub(s)).unwrap_or(n)
 }
 
 /// The addresses compiled code asks for, other than C functions.
@@ -116,13 +126,14 @@ fn symbols() -> std::collections::HashMap<&'static str, usize> {
     m
 }
 
-fn prepare() -> Result<extern "C" fn(), String> {
-    let image = attached()?;
+type Finder = fn(&str) -> Option<*const u8>;
+
+fn prepare(image: Image, more: Finder) -> Result<extern "C" fn(), String> {
     crate::dl::load_links(&image.links)?;
     let known = symbols();
     let mut at = Vec::with_capacity(image.names.len());
     for n in &image.names {
-        let a = known.get(n.as_str()).copied().or_else(|| crate::dl::find(n).map(|p| p as usize));
+        let a = known.get(n.as_str()).copied().or_else(|| more(n).or_else(|| crate::dl::find(n)).map(|p| p as usize));
         at.push(a.ok_or_else(|| format!("the C function '{n}' is not in the C library or in a library named with `link \"...\"`"))?);
     }
     let base = crate::code::load(image.bytes.len(), image.split as usize, |mem, base| {
@@ -135,17 +146,22 @@ fn prepare() -> Result<extern "C" fn(), String> {
     Ok(unsafe { std::mem::transmute::<usize, extern "C" fn()>(base + image.main as usize) })
 }
 
+/// Runs the program behind this executable. False: there is none. `more` finds functions that this
+/// executable has beyond those of the runtime.
+pub fn run_attached(more: Finder) -> Result<bool, String> {
+    let Some(image) = attached()? else { return Ok(false) };
+    let entry = prepare(image, more)?;
+    crate::sys::set_args(std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect());
+    crate::run_big_stack(entry);
+    Ok(true)
+}
+
 /// The `main` of the ready-made executable.
 pub fn start() {
-    match prepare() {
-        Ok(entry) => {
-            crate::sys::set_args(std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect());
-            crate::run_big_stack(entry);
-        }
-        Err(e) => {
-            eprintln!("error: {e}");
-            std::process::exit(1);
-        }
+    let r = run_attached(|_| None).and_then(|ran| if ran { Ok(()) } else { Err("this executable is damaged: it holds no program".into()) });
+    if let Err(e) = r {
+        eprintln!("error: {e}");
+        std::process::exit(1);
     }
 }
 
@@ -160,6 +176,7 @@ mod tests {
         let p = i.pack();
         assert_eq!(&p[p.len() - 8..], MAGIC);
         let body = &p[..p.len() - 16];
+        assert_eq!((bare_length(&[&[1, 2, 3], &p[..]].concat()), bare_length(&[1; 40]), bare_length(b"x")), (3, 40, 1));
         let u = Image::unpack(body).unwrap();
         assert_eq!((u.bytes, u.split, u.main, u.names, u.links), (i.bytes, i.split, i.main, i.names, i.links));
         assert_eq!((u.fixups[0].at, u.fixups[0].symbol, u.fixups[0].add), (8, 2, -4));

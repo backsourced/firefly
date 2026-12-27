@@ -322,6 +322,10 @@ class Parser {
                     return true
                 }
             }
+            "type" => if is_name(1) && (tok_at(2) == Tok.Assign || tok_at(2) == Tok.Lt) {
+                items.aliases.push(parse_alias())
+                return true
+            }
             "class" => if is_name(1) {
                 items.classes.push(parse_class())
                 return true
@@ -893,11 +897,12 @@ class Parser {
             Option<JsonNote> note = parse_json_note()
             (string, int, int) v = expect_ident("variant name")
             List<TypeExpr> fields = []
+            List<(string, int, int)> names = []
             if eat(Tok.LParen) {
-                if !at(Tok.RParen) { fields = parse_types() }
+                if !at(Tok.RParen) { parse_values(v.0, fields, names) }
                 expect(Tok.RParen, "')'")
             }
-            variants.push(VariantItem(v.0, v.1, v.2, json_name(note, style, v.0), fields))
+            variants.push(VariantItem(v.0, v.1, v.2, json_name(note, style, v.0), fields, names))
             end_item()
         }
         (List<FieldItem>, List<FnItem>, List<FnItem>) members = parse_members(name, None)
@@ -910,6 +915,23 @@ class Parser {
         if members.1.len() > 0 {
             TypeExpr self_ty = named(name, generics.map(g -> named(g.name, [], t)), t)
             items.impls.push(ImplItem(generics, self_ty, members.1, t.line, t.col))
+        }
+    }
+
+    /// `float width, float height`: what a value of an enum holds, all with a name or none.
+    void parse_values(string value, List<TypeExpr> fields, List<(string, int, int)> names) throws {
+        while true {
+            TypeExpr t = parse_type()
+            fields.push(t)
+            if is_name(0) { names.push(expect_ident("a name")) }
+            if names.len() > 0 && names.len() != fields.len() {
+                throw SyntaxError(t.line, t.col, "give all values of '{value}' a name, or none of them")
+            }
+            if names.len() > 0 {
+                (string, int, int) last = names[names.len() - 1]
+                if names[..names.len() - 1].any(n -> n.0 == last.0) { throw SyntaxError(last.1, last.2, "'{value}' has two values named '{last.0}'") }
+            }
+            if !eat(Tok.Comma) { return }
         }
     }
 
@@ -1061,6 +1083,31 @@ class Parser {
         }
         expect(Tok.RBrace, "'}'")
         return ImplItem(generics, self_ty, methods, t.line, t.col)
+    }
+
+    /// `type NodeId = int`, `type Table<T> = Map<string, List<T>>`
+    AliasItem parse_alias() throws {
+        Token t = next()
+        string name = expect_ident("a name").0
+        int k = pos
+        while match toks[k].tok { Tok.Ident(_) | Tok.Lt | Tok.Comma => true, _ => false } { k += 1 }
+        if toks[k].tok == Tok.Ge {
+            // `type Table<T>= ...`: two signs, not one
+            Token both = toks[k]
+            toks[k] = both.with(tok: Tok.Gt)
+            toks.insert(k + 1, both.with(tok: Tok.Assign, col: both.col + 1))
+            last += 1
+        }
+        List<GenericParam> generics = parse_generics()
+        for g in generics {
+            for b in g.bound_types {
+                throw SyntaxError(b.line, b.col, "a short name asks nothing of its types; write `extends` where the class or function is defined")
+            }
+        }
+        expect(Tok.Assign, "'='")
+        TypeExpr ty = parse_type()
+        eat(Tok.Semi)
+        return AliasItem(name, generics, ty, t.line, t.col)
     }
 
     ConstItem parse_const() throws {
@@ -1615,7 +1662,10 @@ class Parser {
                 bool open = eat(Tok.LParen)
                 List<Pattern> parts = []
                 if open {
-                    if !at(Tok.RParen) { parts = parse_patterns() }
+                    if !at(Tok.RParen) {
+                        parts.push(parse_value_pattern())
+                        while eat(Tok.Comma) { parts.push(parse_value_pattern()) }
+                    }
                     expect(Tok.RParen, "')'")
                 }
                 if open || path.len() > 1 { PatKind.Variant(path, parts) } else { PatKind.Ident(name) }
@@ -1626,6 +1676,14 @@ class Parser {
             }
         }
         return Pattern(kind, t.line, t.col)
+    }
+
+    /// A pattern in the brackets of an enum value: `w` or `width: w`.
+    Pattern parse_value_pattern() throws {
+        if !is_name(0) || tok_at(1) != Tok.Colon { return parse_pattern() }
+        (string, int, int) name = expect_ident("a name")
+        next()
+        return Pattern(PatKind.Field(name.0, parse_pattern()), name.1, name.2)
     }
 
     List<Pattern> parse_patterns() throws {
@@ -2150,6 +2208,7 @@ List<string> item_names(Items items) {
     for x in items.interfaces { out.push(x.name) }
     for x in items.enums { out.push(x.name) }
     for x in items.consts { out.push(x.name) }
+    for x in items.aliases { out.push(x.name) }
     for x in items.externs { out.push(x.item.name) }
     return out
 }

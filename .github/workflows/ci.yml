@@ -58,6 +58,10 @@ jobs:
           bash tests/c_backend.sh
           bash tests/c_parts.sh
           python3 tests/selfhost.py
+          python3 tests/steps.py
+          python3 tests/limits.py
+          bash tests/bootstrap.sh
+          bash tests/last_release.sh
           bash tests/tools.sh
           bash tests/packages.sh
           bash tests/fuzz.sh
@@ -215,5 +219,12 @@ jobs:
   packages:
     if: github.event_name == 'workflow_dispatch'
     uses: ./.github/workflows/packages.yml
+    with:
+      ref: ${{ github.sha }}
+
+  # everything that Firefly is built from, and a build of it without the internet, also when started by hand only
+  source:
+    if: github.event_name == 'workflow_dispatch'
+    uses: ./.github/workflows/source.yml
     with:
       ref: ${{ github.sha }}

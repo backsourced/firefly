@@ -1,0 +1,23 @@
+// Compiled by tests/bridge/tiny.ffx
+int fib(int n) {
+    if n < 2 { return n }
+    return fib(n - 1) + fib(n - 2)
+}
+
+bool prime(int n) {
+    int d = 2
+    while d * d <= n {
+        if n % d == 0 { return false }
+        d += 1
+    }
+    return n > 1
+}
+
+int i = 0
+int found = 0
+while i < 1000 {
+    if prime(i) && i != 2 { found += 1 }
+    i += 1
+}
+print("odd primes below 1000:", found)
+print(fib(30))

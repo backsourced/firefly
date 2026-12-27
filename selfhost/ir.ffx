@@ -1,0 +1,791 @@
+// The written-down form of a checked program: docs/ir.md. The same as src/ir.rs, which it is compared with by
+// tests/steps.py: what one writes, the other reads, and the other way round.
+import "ast"
+import "hir"
+
+const int IR_VERSION = 1
+
+const List<string> OPS = ["add", "sub", "mul", "addw", "subw", "mulw", "div", "rem", "pow", "and", "or", "xor", "shl", "shr", "lt", "le", "gt", "ge", "eq", "ne"]
+const List<BinOp> OP_VALUES = [BinOp.Add, BinOp.Sub, BinOp.Mul, BinOp.AddW, BinOp.SubW, BinOp.MulW, BinOp.Div, BinOp.Rem, BinOp.Pow, BinOp.BitAnd, BinOp.BitOr, BinOp.BitXor, BinOp.Shl, BinOp.Shr, BinOp.Lt, BinOp.Le, BinOp.Gt, BinOp.Ge, BinOp.Eq, BinOp.Ne]
+/// Operations of the machine or the runtime that need no more than their arguments.
+const List<string> PLAIN = ["sqrt", "floor", "ceil", "abs", "min", "max", "arr_len", "list_len", "str_len", "list_get", "list_set", "list_sort", "arr_new", "list_new", "map_new", "is_null", "try_mark", "yield", "panic", "hash"]
+
+string write_ir(Checked p) { return IrWriter().program(p) }
+
+string op_name(BinOp op) { return OPS[OP_VALUES.index_of(op)] }
+
+string quote(string s) {
+    List<string> out = ["\""]
+    int n = s.byte_len()
+    int from = 0
+    for i in 0..n {
+        int b = s.byte_at(i)
+        if b >= 32 && b != 34 && b != 92 && b != 127 { continue }
+        out.push(s.byte_slice(from, i))
+        out.push(if b == 34 { "\\\"" } else if b == 92 { "\\\\" } else if b == 10 { "\\n" } else { "\\{b:02x}" })
+        from = i + 1
+    }
+    out.push(s.byte_slice(from, n))
+    out.push("\"")
+    return out.join("")
+}
+
+/// `file:line`; the number of the file is in the high bits.
+string place(int line) {
+    int file = line >> 20
+    return if file == 0 { "{line}" } else { "{file}:{line & 0xfffff}" }
+}
+
+string flag(bool b) { return if b { "1" } else { "0" } }
+
+class IrWriter {
+    List<string> out = []
+    Map<Ty, int> numbers = {}
+    // the written form of each type, by number
+    List<string> types = []
+    int depth = 0
+
+    string program(Checked p) {
+        for f in p.files { out.push("(file {quote(f)})\n") }
+        out.push("(main {p.main})\n")
+        for (t, info) in p.adts { adt(ty(t), info) }
+        for v in p.values { out.push("(value {quote(v)})\n") }
+        for g in p.globals { out.push("(global {ty(g)})\n") }
+        for x in p.externs {
+            out.push("(extern {quote(x.sym)} {ty(x.ret)} {flag(x.variadic)} {x.named}")
+            for t in x.params { out.push(" {ty(t)}") }
+            out.push(")\n")
+        }
+        for l in p.links { out.push("(link {quote(l)})\n") }
+        if p.uses_asm { out.push("(asm)\n") }
+        out.push("(slots {p.slot_single.len()}")
+        slots(p.slot_single)
+        for v in p.vtables {
+            out.push("(vtable {ty(v.ty)} ({v.ids.map(i -> "{i}").join(" ")})")
+            slots(v.slots)
+        }
+        for i, f in p.funcs { func(i, f) }
+        // the types were numbered while the rest was written, and come first
+        List<string> head = ["firefly-ir {IR_VERSION}\n"]
+        for i, t in types { head.push("(type {i} {t})\n") }
+        return head.join("") + out.join("")
+    }
+
+    void slots(List<Option<int>> all) {
+        for s in all { out.push(if let Some(n) = s { " {n}" } else { " _" }) }
+        out.push(")\n")
+    }
+
+    void adt(int t, AdtInfo info) {
+        match info {
+            Struct(name, fields) => {
+                out.push("(struct {t} {quote(name)}")
+                for (n, f) in fields { out.push(" ({quote(n)} {ty(f)})") }
+            }
+            Enum(name, variants) => {
+                out.push("(enum {t} {quote(name)}")
+                for (n, held) in variants { out.push(" ({quote(n)}{all(held)})") }
+            }
+        }
+        out.push(")\n")
+    }
+
+    string all(List<Ty> ts) { return ts.map(t -> " {ty(t)}").join("") }
+
+    /// The number of a type. Its parts come first, so that each type only refers to earlier ones.
+    int ty(Ty t) {
+        if numbers.has(t) { return numbers[t] }
+        string s = match t {
+            Ty.Int => "int", Ty.Float => "float", Ty.Char => "char", Ty.Sized(name) => name, Ty.F32 => "f32",
+            Ty.Unit(dims) => "(unit" + dims.map(d -> " {quote(d.0)} {d.1}").join("") + ")",
+            Ty.Bool => "bool", Ty.Str => "string", Ty.Void => "void", Ty.Never => "never",
+            Ty.Array(x) => "(array {ty(x)})",
+            Ty.List(x) => "(list {ty(x)})",
+            Ty.Map(k, v) => "(map {ty(k)} {ty(v)})",
+            Ty.Tuple(ts) => "(tuple{all(ts)})",
+            Ty.Fn(ps, r) => "(fn {ty(r)}{all(ps)})",
+            Ty.Named(name, args) => "(named {quote(name)}{all(args)})",
+            Ty.Nullable(x) => "(nullable {ty(x)})"
+        }
+        types.push(s)
+        numbers[t] = types.len() - 1
+        return types.len() - 1
+    }
+
+    void line() { out.push("\n" + " ".repeat(depth)) }
+
+    void func(int i, TFunc f) {
+        out.push("(func {i} {quote(f.name)} {quote(f.shown)} {place(f.line)} {ty(f.ret)} ({f.params.map(p -> "{p}").join(" ")}) (")
+        for k, t in f.var_tys { out.push("{if k == 0 { "" } else { " " }}({ty(t)} {quote(f.var_names[k])})") }
+        out.push(")")
+        depth = 1
+        stmts(f.body)
+        depth = 0
+        out.push(")\n")
+    }
+
+    void stmts(List<TStmt> ss) {
+        out.push(" (")
+        depth += 1
+        for s in ss {
+            line()
+            stmt(s)
+        }
+        depth -= 1
+        out.push(")")
+    }
+
+    void stmt(TStmt s) {
+        match s {
+            Let(v, e) => {
+                out.push("(let {v}")
+                if let Some(x) = e { expr(x) }
+            }
+            Set(v, e) => {
+                out.push("(set {v}")
+                expr(e)
+            }
+            SetGlobal(g, e) => {
+                out.push("(set_global {g}")
+                expr(e)
+            }
+            SetIndex(a, i, op, v, at) => {
+                out.push("(set_index {place(at)} {if let Some(o) = op { op_name(o) } else { "_" }}")
+                exprs([a, i, v])
+            }
+            SetField(a, i, v) => {
+                out.push("(set_field {i}")
+                exprs([a, v])
+            }
+            Do(e) => {
+                out.push("(do")
+                expr(e)
+            }
+            While(c, body) => {
+                out.push("(while")
+                expr(c)
+                stmts(body)
+            }
+            For(v, from, to, last, step, body) => {
+                out.push("(for {v} {flag(last)} {step}")
+                exprs([from, to])
+                stmts(body)
+            }
+            Break(n) => out.push("(break {n}"),
+            Continue(n) => out.push("(continue {n}"),
+            Return(e) => {
+                out.push("(return")
+                if let Some(x) = e { expr(x) }
+            }
+        }
+        out.push(")")
+    }
+
+    void exprs(List<TExpr> es) { for e in es { expr(e) } }
+
+    void tag(string name, TExpr e, string more = "") {
+        out.push(" ({name} {ty(e.ty)} {place(e.line)}{if more == "" { "" } else { " " }}{more}")
+    }
+
+    void expr(TExpr e) {
+        match e.kind {
+            TK.Int(n) => tag("int", e, "{n}"),
+            TK.Float(x) => tag("float", e, bits(x)),
+            TK.Bool(b) => tag("bool", e, flag(b)),
+            TK.Str(s) => tag("text", e, quote(s)),
+            TK.Unit => tag("nothing", e),
+            TK.Var(v) => tag("var", e, "{v}"),
+            TK.Global(g) => tag("global", e, "{g}"),
+            TK.Neg(a) => with("neg", e, [a]),
+            TK.Not(a) => with("not", e, [a]),
+            TK.Bin(op, a, b) => with(op_name(op), e, [a, b]),
+            TK.ArrBin(op, shape, a, b) => with("arrays", e, [a, b], op_name(op) + match shape { ArrArr => " aa", ArrOne => " as", OneArr => " sa" }),
+            TK.And(a, b) => with("both", e, [a, b]),
+            TK.Or(a, b) => with("either", e, [a, b]),
+            TK.Call(f, args) => with("call", e, args, "{f}"),
+            TK.CallClosure(f, args) => {
+                tag("call_closure", e)
+                expr(f)
+                exprs(args)
+            }
+            TK.CallVirtual(slot, args) => with("call_virtual", e, args, "{slot}"),
+            TK.ClassAlloc => tag("alloc", e),
+            TK.FuncValue(f) => tag("function", e, "{f}"),
+            TK.MakeClosure(f, captures) => with("closure", e, captures, "{f}"),
+            TK.Intr(i, args) => {
+                match i {
+                    Intr.Print(newline) => tag("print", e, flag(newline)),
+                    Intr.Rt(name, with_line) => tag("rt", e, "{name} {flag(with_line)}"),
+                    Intr.Extern(n) => tag("extern", e, "{n}"),
+                    Intr.FnAddr(n) => tag("address", e, "{n}"),
+                    Intr.Plain(name) => tag(name, e),
+                    Intr.EnvLoad(n) => tag("captured", e, "{n}"),
+                    Intr.ToStr(quoted) => tag("to_text", e, flag(quoted)),
+                    Intr.EqOp(negated) => tag("equal", e, flag(negated)),
+                    Intr.Asm(text, result, ins, clobbers) => {
+                        string r = if let Some(x) = result { quote(x) } else { "_" }
+                        tag("asm", e, "{quote(text)} {r} ({ins.map(x -> quote(x)).join(" ")}) ({clobbers.map(x -> quote(x)).join(" ")})")
+                    }
+                }
+                exprs(args)
+            }
+            TK.Index(a, i) => with("index", e, [a, i]),
+            TK.ArrLit(es) => with("array", e, es),
+            TK.StructNew(es) => with("new", e, es),
+            TK.TupleNew(es) => with("tuple", e, es),
+            TK.EnumNew(v, es) => with("variant", e, es, "{v}"),
+            TK.Field(a, i) => with("field", e, [a], "{i}"),
+            TK.Match(x, arms) => {
+                tag("match", e)
+                expr(x)
+                depth += 1
+                for a in arms {
+                    line()
+                    out.push("(")
+                    pat(a.pat)
+                    if let Some(g) = a.guard { expr(g) } else { out.push(" _") }
+                    expr(a.body)
+                    out.push(")")
+                }
+                depth -= 1
+            }
+            TK.If(c, a, b) => {
+                tag("if", e)
+                expr(c)
+                depth += 1
+                line()
+                expr(a)
+                line()
+                expr(b)
+                depth -= 1
+            }
+            TK.Block(ss, r) => {
+                tag("block", e)
+                stmts(ss)
+                expr(r)
+            }
+            TK.IntToFloat(a) => with("to_float", e, [a]),
+            TK.Conv(a) => with("convert", e, [a]),
+            TK.Wrap(a) => with("wrap", e, [a]),
+            TK.FloatToInt(a) => with("to_int", e, [a]),
+            TK.InBounds(a) => with("in_bounds", e, [a])
+        }
+        out.push(")")
+    }
+
+    void with(string name, TExpr e, List<TExpr> parts, string more = "") {
+        tag(name, e, more)
+        exprs(parts)
+    }
+
+    void pat(TPatN p) {
+        int t = ty(p.ty)
+        match p.pat {
+            TPat.Wild => out.push("(any {t}"),
+            TPat.Bind(v) => out.push("(bind {t} {v}"),
+            TPat.Int(n) => out.push("(int {t} {n}"),
+            TPat.Float(x) => out.push("(float {t} {bits(x)}"),
+            TPat.Bool(b) => out.push("(bool {t} {flag(b)}"),
+            TPat.Str(s) => out.push("(text {t} {quote(s)}"),
+            TPat.Range(a, b) => out.push("(range {t} {a} {b}"),
+            TPat.Variant(i, fields) => {
+                out.push("(variant {t} {i}")
+                pats(fields)
+            }
+            TPat.Tuple(ps) => {
+                out.push("(tuple {t}")
+                pats(ps)
+            }
+        }
+        out.push(")")
+    }
+
+    void pats(List<TPatN> ps) {
+        for p in ps {
+            out.push(" ")
+            pat(p)
+        }
+    }
+}
+
+string bits(float x) {
+    int b = x.to_bits()
+    return "{(b >> 32) & 0xffffffff:08x}{b & 0xffffffff:08x}"
+}
+
+/// Reads a program that `write_ir` or `firefly emit-ir` wrote. The back end checks it, this does not.
+class IrReader {
+    string s
+    int n
+    int i = 0
+    List<Ty> types = []
+
+    IrReader(string s) {
+        this.s = s
+        n = s.byte_len()
+    }
+
+    Exception wrong(string what) {
+        int line = 1
+        for k in 0..min(i, n) { if s.byte_at(k) == 10 { line += 1 } }
+        return Exception("line {line}: {what}")
+    }
+
+    /// The next character that is no space; 0 at the end.
+    char peek() {
+        while i < n && s.byte_at(i) <= 32 { i += 1 }
+        return if i < n { s.byte_at(i) as char } else { '\0' }
+    }
+
+    void expect(char c) throws {
+        if peek() != c { throw wrong("expected `{c}`") }
+        i += 1
+    }
+
+    bool more() {
+        char c = peek()
+        return c != ')' && c != '\0'
+    }
+
+    string word() throws {
+        peek()
+        int from = i
+        while i < n {
+            int c = s.byte_at(i)
+            if c <= 32 || c == 40 || c == 41 || c == 34 { break }
+            i += 1
+        }
+        if i == from { throw wrong("expected a word or a number") }
+        return s.byte_slice(from, i)
+    }
+
+    int num() throws { return word().to_int() }
+    bool yes() throws { return word() == "1" }
+    float float_bits() throws { return float.from_bits(parse_hex(word())) }
+
+    int line() throws {
+        string w = word()
+        int k = w.find(":")
+        return if k < 0 { w.to_int() } else { (w[..k].to_int() << 20) | w[k + 1..].to_int() }
+    }
+
+    string text() throws {
+        expect('"')
+        List<string> out = []
+        int from = i
+        while true {
+            if i >= n { throw wrong("a text without its closing quote") }
+            int c = s.byte_at(i)
+            if c == 34 { break }
+            i += 1
+            if c != 92 { continue }
+            out.push(s.byte_slice(from, i - 1))
+            char e = s.byte_at(i) as char
+            if e == 'n' { out.push("\n") }
+            else if e == '"' || e == '\\' { out.push("{e}") }
+            else {
+                out.push("{parse_hex(s.byte_slice(i, i + 2)) as char}")
+                i += 1
+            }
+            i += 1
+            from = i
+        }
+        out.push(s.byte_slice(from, i))
+        i += 1
+        return out.join("")
+    }
+
+    Ty ty() throws { return types[num()] }
+
+    List<Ty> tys() throws {
+        List<Ty> out = []
+        while more() { out.push(ty()) }
+        return out
+    }
+
+    Ty type_def() throws {
+        if peek() != '(' {
+            string w = word()
+            return match w {
+                "int" => Ty.Int, "float" => Ty.Float, "char" => Ty.Char, "f32" => Ty.F32, "bool" => Ty.Bool,
+                "string" => Ty.Str, "void" => Ty.Void, "never" => Ty.Never,
+                _ => Ty.Sized(w)
+            }
+        }
+        expect('(')
+        string w = word()
+        Ty t = Ty.Void
+        if w == "unit" {
+            List<(string, int)> dims = []
+            while more() {
+                string name = text()
+                dims.push((name, num()))
+            }
+            t = Ty.Unit(dims)
+        } else if w == "array" { t = Ty.Array(ty()) }
+        else if w == "list" { t = Ty.List(ty()) }
+        else if w == "map" {
+            Ty k = ty()
+            t = Ty.Map(k, ty())
+        } else if w == "tuple" { t = Ty.Tuple(tys()) }
+        else if w == "fn" {
+            Ty r = ty()
+            t = Ty.Fn(tys(), r)
+        } else if w == "named" {
+            string name = text()
+            t = Ty.Named(name, tys())
+        } else if w == "nullable" { t = Ty.Nullable(ty()) }
+        else { throw wrong("unknown type `{w}`") }
+        expect(')')
+        return t
+    }
+
+    Option<int> maybe_num() throws {
+        string w = word()
+        return if w == "_" { None } else { Some(w.to_int()) }
+    }
+
+    Checked program() throws {
+        if word() != "firefly-ir" { throw wrong("this is not a program written by `firefly emit-ir`") }
+        int v = num()
+        if v != IR_VERSION { throw wrong("version {v} of the format, but this reads version {IR_VERSION}") }
+        Checked p = Checked()
+        while peek() != '\0' {
+            expect('(')
+            string w = word()
+            match w {
+                "type" => {
+                    num()
+                    types.push(type_def())
+                }
+                "file" => p.files.push(text()),
+                "main" => { p.main = num() }
+                "struct" => {
+                    Ty t = ty()
+                    string name = text()
+                    List<(string, Ty)> fields = []
+                    while more() {
+                        expect('(')
+                        string f = text()
+                        fields.push((f, ty()))
+                        expect(')')
+                    }
+                    p.adts.push((t, AdtInfo.Struct(name, fields)))
+                }
+                "enum" => {
+                    Ty t = ty()
+                    string name = text()
+                    List<(string, List<Ty>)> variants = []
+                    while more() {
+                        expect('(')
+                        string f = text()
+                        variants.push((f, tys()))
+                        expect(')')
+                    }
+                    p.adts.push((t, AdtInfo.Enum(name, variants)))
+                }
+                "value" => p.values.push(text()),
+                "global" => p.globals.push(ty()),
+                "extern" => {
+                    string sym = text()
+                    Ty ret = ty()
+                    bool variadic = yes()
+                    int named = num()
+                    p.externs.push(ExternSig(sym, tys(), ret, variadic, named))
+                }
+                "link" => p.links.push(text()),
+                "asm" => { p.uses_asm = true }
+                "slots" => {
+                    num()
+                    while more() { p.slot_single.push(maybe_num()) }
+                }
+                "vtable" => {
+                    Ty t = ty()
+                    List<int> ids = numbers()
+                    List<Option<int>> slots = []
+                    while more() { slots.push(maybe_num()) }
+                    p.vtables.push(VTable(t, ids, slots))
+                }
+                "func" => p.funcs.push(func()),
+                _ => throw wrong("unknown entry `{w}`")
+            }
+            expect(')')
+        }
+        return p
+    }
+
+    List<int> numbers() throws {
+        List<int> out = []
+        expect('(')
+        while more() { out.push(num()) }
+        expect(')')
+        return out
+    }
+
+    TFunc func() throws {
+        num()
+        string name = text()
+        string shown = text()
+        int at = line()
+        Ty ret = ty()
+        List<int> params = numbers()
+        List<Ty> var_tys = []
+        List<string> var_names = []
+        expect('(')
+        while more() {
+            expect('(')
+            var_tys.push(ty())
+            var_names.push(text())
+            expect(')')
+        }
+        expect(')')
+        return TFunc(name, shown, at, params, ret, stmts(), var_tys, var_names)
+    }
+
+    List<TStmt> stmts() throws {
+        List<TStmt> out = []
+        expect('(')
+        while more() { out.push(stmt()) }
+        expect(')')
+        return out
+    }
+
+    Option<BinOp> op(string w) {
+        int k = OPS.index_of(w)
+        return if k < 0 { None } else { Some(OP_VALUES[k]) }
+    }
+
+    TStmt stmt() throws {
+        expect('(')
+        string w = word()
+        TStmt s = TStmt.Break(0)
+        match w {
+            "let" => {
+                int v = num()
+                s = TStmt.Let(v, if more() { Some(expr()) } else { None })
+            }
+            "set" => {
+                int v = num()
+                s = TStmt.Set(v, expr())
+            }
+            "set_global" => {
+                int g = num()
+                s = TStmt.SetGlobal(g, expr())
+            }
+            "set_index" => {
+                int at = line()
+                Option<BinOp> o = op(word())
+                TExpr a = expr()
+                TExpr k = expr()
+                s = TStmt.SetIndex(a, k, o, expr(), at)
+            }
+            "set_field" => {
+                int k = num()
+                TExpr a = expr()
+                s = TStmt.SetField(a, k, expr())
+            }
+            "do" => { s = TStmt.Do(expr()) }
+            "while" => {
+                TExpr c = expr()
+                s = TStmt.While(c, stmts())
+            }
+            "for" => {
+                int v = num()
+                bool last = yes()
+                int step = num()
+                TExpr from = expr()
+                TExpr to = expr()
+                s = TStmt.For(v, from, to, last, step, stmts())
+            }
+            "break" => { s = TStmt.Break(num()) }
+            "continue" => { s = TStmt.Continue(num()) }
+            "return" => { s = TStmt.Return(if more() { Some(expr()) } else { None }) }
+            _ => throw wrong("unknown statement `{w}`")
+        }
+        expect(')')
+        return s
+    }
+
+    List<TExpr> exprs() throws {
+        List<TExpr> out = []
+        while more() { out.push(expr()) }
+        return out
+    }
+
+    TExpr expr() throws {
+        expect('(')
+        string w = word()
+        Ty t = ty()
+        int at = line()
+        TK k = kind(w)
+        expect(')')
+        return TExpr(k, t, at)
+    }
+
+    List<string> texts() throws {
+        List<string> out = []
+        expect('(')
+        while more() { out.push(text()) }
+        expect(')')
+        return out
+    }
+
+    TK kind(string w) throws {
+        match w {
+            "int" => return TK.Int(num()),
+            "float" => return TK.Float(float_bits()),
+            "bool" => return TK.Bool(yes()),
+            "text" => return TK.Str(text()),
+            "nothing" => return TK.Unit,
+            "var" => return TK.Var(num()),
+            "global" => return TK.Global(num()),
+            "neg" => return TK.Neg(expr()),
+            "not" => return TK.Not(expr()),
+            "both" => {
+                TExpr a = expr()
+                return TK.And(a, expr())
+            }
+            "either" => {
+                TExpr a = expr()
+                return TK.Or(a, expr())
+            }
+            "arrays" => {
+                BinOp o = op(word()) ?? throw wrong("unknown operator")
+                string s = word()
+                TExpr a = expr()
+                return TK.ArrBin(o, if s == "aa" { Shape.ArrArr } else if s == "as" { Shape.ArrOne } else { Shape.OneArr }, a, expr())
+            }
+            "call" => {
+                int f = num()
+                return TK.Call(f, exprs())
+            }
+            "call_closure" => {
+                TExpr f = expr()
+                return TK.CallClosure(f, exprs())
+            }
+            "call_virtual" => {
+                int slot = num()
+                return TK.CallVirtual(slot, exprs())
+            }
+            "alloc" => return TK.ClassAlloc,
+            "function" => return TK.FuncValue(num()),
+            "closure" => {
+                int f = num()
+                return TK.MakeClosure(f, exprs())
+            }
+            "print" => return intr(Intr.Print(yes())),
+            "rt" => {
+                string name = word()
+                return intr(Intr.Rt(name, yes()))
+            }
+            "extern" => return intr(Intr.Extern(num())),
+            "address" => return intr(Intr.FnAddr(num())),
+            "captured" => return intr(Intr.EnvLoad(num())),
+            "to_text" => return intr(Intr.ToStr(yes())),
+            "equal" => return intr(Intr.EqOp(yes())),
+            "asm" => {
+                string template = text()
+                Option<string> result = None
+                if peek() == '_' { word() } else { result = Some(text()) }
+                List<string> ins = texts()
+                return intr(Intr.Asm(template, result, ins, texts()))
+            }
+            "index" => {
+                TExpr a = expr()
+                return TK.Index(a, expr())
+            }
+            "array" => return TK.ArrLit(exprs()),
+            "new" => return TK.StructNew(exprs()),
+            "tuple" => return TK.TupleNew(exprs()),
+            "variant" => {
+                int v = num()
+                return TK.EnumNew(v, exprs())
+            }
+            "field" => {
+                int f = num()
+                return TK.Field(expr(), f)
+            }
+            "match" => {
+                TExpr x = expr()
+                List<TArm> arms = []
+                while more() {
+                    expect('(')
+                    TPatN p = pat()
+                    Option<TExpr> guard = None
+                    if peek() == '_' { word() } else { guard = Some(expr()) }
+                    arms.push(TArm(p, guard, expr()))
+                    expect(')')
+                }
+                return TK.Match(x, arms)
+            }
+            "if" => {
+                TExpr c = expr()
+                TExpr a = expr()
+                return TK.If(c, a, expr())
+            }
+            "block" => {
+                List<TStmt> ss = stmts()
+                return TK.Block(ss, expr())
+            }
+            "to_float" => return TK.IntToFloat(expr()),
+            "convert" => return TK.Conv(expr()),
+            "wrap" => return TK.Wrap(expr()),
+            "to_int" => return TK.FloatToInt(expr()),
+            "in_bounds" => return TK.InBounds(expr()),
+            _ => {}
+        }
+        if let Some(o) = op(w) {
+            TExpr a = expr()
+            return TK.Bin(o, a, expr())
+        }
+        if !PLAIN.contains(w) { throw wrong("unknown operation `{w}`") }
+        return intr(Intr.Plain(w))
+    }
+
+    TK intr(Intr i) throws { return TK.Intr(i, exprs()) }
+
+    TPatN pat() throws {
+        expect('(')
+        string w = word()
+        Ty t = ty()
+        TPat p = TPat.Wild
+        match w {
+            "any" => {}
+            "bind" => { p = TPat.Bind(num()) }
+            "int" => { p = TPat.Int(num()) }
+            "float" => { p = TPat.Float(float_bits()) }
+            "bool" => { p = TPat.Bool(yes()) }
+            "text" => { p = TPat.Str(text()) }
+            "range" => {
+                int a = num()
+                p = TPat.Range(a, num())
+            }
+            "variant" => {
+                int k = num()
+                p = TPat.Variant(k, pats())
+            }
+            "tuple" => { p = TPat.Tuple(pats()) }
+            _ => throw wrong("unknown pattern `{w}`")
+        }
+        expect(')')
+        return TPatN(p, t)
+    }
+
+    List<TPatN> pats() throws {
+        List<TPatN> out = []
+        while more() { out.push(pat()) }
+        return out
+    }
+}
+
+/// Up to 16 digits: all 64 bits.
+int parse_hex(string s) throws {
+    int v = 0
+    for i in 0..s.byte_len() {
+        int c = s.byte_at(i)
+        int d = if c >= 48 && c <= 57 { c - 48 } else if c >= 97 && c <= 102 { c - 87 } else { -1 }
+        if d < 0 { throw Exception("`{s}` is not a number in base 16") }
+        v = (v << 4) | d
+    }
+    return v
+}

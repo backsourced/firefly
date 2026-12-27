@@ -438,6 +438,9 @@ impl Checker {
                 if matches!(ot, Ty::Tuple(_)) {
                     return err(target.line, target.col, "tuples are immutable");
                 }
+                if matches!(&ot, Ty::Adt(n, _) if matches!(self.adts.get(n).map(|d| &d.kind), Some(AdtKind::Enum(_)))) {
+                    return err(target.line, target.col, "what an enum value holds can't be changed; make a new value");
+                }
                 if !is_struct {
                     return err(target.line, target.col, format!("type '{}' has no assignable field '{name}'", self.show(&ot)));
                 }
@@ -889,12 +892,56 @@ impl Checker {
         None
     }
 
+    /// The names of the fields of an enum's value `Rect(float width, float height)`; empty: it gives none.
+    pub fn field_names(&self, en: &str, vi: usize) -> Vec<String> {
+        match self.adts.get(en).map(|d| &d.kind) {
+            Some(AdtKind::Enum(vs)) => vs[vi].names.iter().map(|n| n.0.clone()).collect(),
+            _ => vec![],
+        }
+    }
+
+    /// The parts of `Rect(height: h)` in the order of the fields; None: left out.
+    fn order_patterns<'p>(&self, en: &str, vi: usize, subs: &'p [Pattern]) -> Result<Vec<Option<&'p Pattern>>> {
+        let Some(first) = subs.iter().find(|s| matches!(s.kind, PatKind::Field(..))) else {
+            return Ok(subs.iter().map(Some).collect());
+        };
+        let names = self.field_names(en, vi);
+        let Some(AdtKind::Enum(vs)) = self.adts.get(en).map(|d| &d.kind) else { unreachable!() };
+        let vname = &vs[vi].name;
+        if names.is_empty() {
+            return err(first.line, first.col, format!("the values of '{vname}' have no names; write them in order, or name them in the enum: `{vname}(int first, ...)`"));
+        }
+        let mut out = vec![None; names.len()];
+        let mut named = false;
+        for (i, s) in subs.iter().enumerate() {
+            let (slot, p) = match &s.kind {
+                PatKind::Field(n, p) => {
+                    named = true;
+                    let Some(k) = names.iter().position(|x| x == n) else {
+                        return err(s.line, s.col, format!("'{vname}' has no value named '{n}'; it has {}", names.join(", ")));
+                    };
+                    crate::index::member((s.line, s.col), &format!("{en}.{vname}"), n);
+                    (k, &**p)
+                }
+                _ if named => return err(s.line, s.col, "values without a name come before those with one"),
+                _ if i >= names.len() => return err(s.line, s.col, format!("'{vname}' has only {} value(s)", names.len())),
+                _ => (i, s),
+            };
+            if out[slot].is_some() {
+                return err(s.line, s.col, format!("'{}' is given twice", names[slot]));
+            }
+            out[slot] = Some(p);
+        }
+        Ok(out)
+    }
+
     pub fn check_pattern(&mut self, p: &Pattern, ty: &Ty) -> Result<TPatN> {
         let (line, col) = (p.line, p.col);
         let mismatch = |s: &Self, what: &str| -> Result<TPatN> {
             err(line, col, format!("this {what} pattern does not match a value of type {}", s.show(ty)))
         };
         let pat = match &p.kind {
+            PatKind::Field(_, p) => return self.check_pattern(p, ty), // (order_patterns takes them out)
             PatKind::Wild => TPat::Wild,
             PatKind::Or(_) => return err(line, col, "or-patterns are only allowed in match arms and `if let`"),
             PatKind::Range(lo, hi) => {
@@ -974,12 +1021,16 @@ impl Checker {
                 }
                 let AdtInfo::Enum { variants, .. } = self.adt_info(&aty)? else { unreachable!() };
                 let (vname, ftys) = variants[vi].clone();
-                if ftys.len() != subs.len() {
+                let ordered = self.order_patterns(&en, vi, subs)?;
+                if ftys.len() != ordered.len() {
                     return err(line, col, format!("variant '{vname}' has {} value(s), but the pattern has {}", ftys.len(), subs.len()));
                 }
                 let mut fields = Vec::new();
-                for (sp, ft) in subs.iter().zip(&ftys) {
-                    fields.push(self.check_pattern(sp, ft)?);
+                for (sp, ft) in ordered.iter().zip(&ftys) {
+                    fields.push(match sp {
+                        Some(sp) => self.check_pattern(sp, ft)?,
+                        None => TPatN { pat: TPat::Wild, ty: ft.clone() },
+                    });
                 }
                 TPat::Variant { idx: vi, fields }
             }
@@ -1117,6 +1168,7 @@ pub fn expand_alts(p: &Pattern) -> Vec<Pattern> {
     }
     match &p.kind {
         PatKind::Or(ps) => ps.iter().flat_map(expand_alts).collect(),
+        PatKind::Field(n, x) => expand_alts(x).into_iter().map(|v| Pattern { kind: PatKind::Field(n.clone(), Box::new(v)), line: p.line, col: p.col }).collect(),
         PatKind::Variant(path, subs) => product(subs)
             .into_iter()
             .map(|v| Pattern { kind: PatKind::Variant(path.clone(), v), line: p.line, col: p.col })

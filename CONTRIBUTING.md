@@ -47,6 +47,10 @@ For the browser and cross-compiling targets, also run `pip install ziglang`.
 | `bash tests/c_backend.sh` | programs made with `firefly build` | after a change in `src/cgen*.rs` or `rt-c/` |
 | `bash tests/c_parts.sh` | the same programs, compiled in small parts as large ones are | after a change in `src/cparts.rs` or `src/cgen*.rs` |
 | `python3 tests/selfhost.py` | the first two steps of the compiler written in Firefly (`selfhost/`) against those in Rust | after a change in `src/lexer.rs`, `src/macros.rs`, `src/parser.rs` or `src/ast.rs`: make the same one in `selfhost/` |
+| `python3 tests/steps.py` | every step of the compiler gives the same each time, and the written-down form loses nothing | after a change in the checker, `src/hir.rs` or `src/ir.rs`: make the same one in `selfhost/`, and raise the version of the form |
+| `bash tests/bootstrap.sh` | the same file from every folder, and a compiler in Firefly that builds programs and itself | after a change in `src/backend.rs`, `src/image.rs`, `src/cgen.rs` or `src/debuginfo.rs` |
+| `bash tests/last_release.sh` | the newest release can still compile `selfhost/` | after a change in `selfhost/`: new features of the language have to wait one release |
+| `python3 tests/limits.py` | time and memory for a program of 30,900 lines | after a change that could make the compiler slower |
 | `bash tests/wasm.sh`, `tests/ui.sh`, `tests/server.sh`, ... | one area each | after a change in that area |
 | `bash tests/gc_stress.sh`, `tests/parallel_stress.sh` | memory and threads, about 20 minutes each | after a change to either |
 | `bash tests/security.sh`, `tests/fuzz.sh` | attacks, random and damaged input | after a change to anything that reads what comes from outside |
@@ -101,7 +105,7 @@ a key that the last release knows (the spare one, if the other is lost), and the
 
 The compiler is in `src/`, the standard library in `src/std/` (written in Firefly), the runtime in
 `rt/` (Rust) and `rt-c/` (C, for the browser and cross-compiling). There is a
-[full layout](docs/internals.md#repository-layout).
+[full layout](docs/internals.md#repository-layout). [bootstrap.md](docs/bootstrap.md) says how the compiler is being moved to Firefly.
 
 ## Send a pull request
 

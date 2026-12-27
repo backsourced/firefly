@@ -19,6 +19,7 @@ impl Scan {
                 self.declared.insert(n.clone());
             }
             PatKind::Variant(_, ps) | PatKind::Tuple(ps) | PatKind::Or(ps) => ps.iter().for_each(|x| self.pat(x)),
+            PatKind::Field(_, p) => self.pat(p),
             _ => {}
         }
     }
@@ -233,6 +234,7 @@ impl Shared {
         match &p.kind {
             PatKind::Ident(n) => self.declare(n, None),
             PatKind::Variant(_, ps) | PatKind::Tuple(ps) | PatKind::Or(ps) => ps.iter().for_each(|x| self.pat(x)),
+            PatKind::Field(_, p) => self.pat(p),
             _ => {}
         }
     }

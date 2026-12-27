@@ -52,13 +52,15 @@ firefly run --allow-listen=8080 --allow-env=PORT server.ffx    # a server
 | `--allow-listen[=PORTS]` | waiting for connections |
 | `--allow-env[=NAMES]` | reading environment variables |
 | `--allow-run` | starting other programs. **These can do everything** |
-| `--allow-unsafe` | `unsafe`, `extern`, `link` and `asm`. **Such code can get around the limits** |
+| `--allow-unsafe` | `unsafe`, `extern`, `link` and `asm`, and programs from an `.ffir` file. **Such code can get around the limits** |
 
 Without `=`, an option allows all of its kind. What is refused is an exception that says which option would allow it:
 
 ```
 cannot read '/etc/hostname': not allowed; `firefly run --allow-read=/etc/hostname` would allow it
 ```
+
+An [`.ffir` file](ir.md) holds a program that is checked already, so nothing in it can be looked at again: with limits it is refused as a whole, unless `--allow-unsafe` is given.
 
 A link in an allowed folder that leads out of it is refused, too. A Firefly program that the program starts gets the same limits.
 

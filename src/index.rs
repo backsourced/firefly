@@ -134,6 +134,13 @@ fn start(e: &Expr) -> Pos {
     }
 }
 
+/// `type name = ...` at `at`.
+pub fn alias(name: &str, at: Pos) {
+    if ON.with(|o| o.get()) {
+        NOTES.with(|n| n.borrow_mut().others.entry(name.to_string()).or_default().push(at));
+    }
+}
+
 /// Where the linked program declares its items (called once every name is final).
 pub fn items(it: &Items) {
     if !ON.with(|o| o.get()) {
@@ -179,6 +186,14 @@ pub fn items(it: &Items) {
             t.at = (e.line, e.col);
             t.ups.extend(e.interfaces.iter().filter_map(name_of));
             t.members.extend(e.variants.iter().map(|v| (v.name.clone(), (v.line, v.col))));
+            let named: Vec<_> = e.variants.iter().filter(|v| !v.names.is_empty()).collect();
+            for v in &named {
+                n.types.entry(format!("{}.{}", e.name, v.name)).or_default().members.extend(v.names.iter().map(|(f, l, c)| (f.clone(), (*l, *c))));
+            }
+            // `shape.width`: what all values have must keep the same name in all of them
+            if named.len() == e.variants.len() && named[0].names.iter().any(|x| named.iter().all(|v| v.names.iter().any(|y| y.0 == x.0))) {
+                n.types.entry(format!("{}.*", e.name)).or_default().ups = named.iter().map(|v| format!("{}.{}", e.name, v.name)).collect();
+            }
         }
         for im in &it.impls {
             let Some(me) = name_of(&im.self_ty) else { continue };

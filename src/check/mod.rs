@@ -35,6 +35,7 @@ mod units;
 mod values;
 mod zonk;
 mod suggest;
+mod uncalled;
 
 pub struct FnDecl {
     pub item: Rc<FnItem>,
@@ -290,7 +291,7 @@ pub fn err<T>(line: u32, col: u32, msg: impl Into<String>) -> Result<T> {
     Err(FireflyError::new(line, col, msg))
 }
 
-pub(super) const BUILTIN_TYPE_NAMES: &[&str] = &["int", "float", "bool", "string", "void", "List", "Map", "Self", "char", "f32", "f64", "i64", "i8", "i16", "i32", "u8", "u16", "u32", "u64", "byte", "ptr"];
+pub(crate) const BUILTIN_TYPE_NAMES: &[&str] = &["int", "float", "bool", "string", "void", "List", "Map", "Self", "char", "f32", "f64", "i64", "i8", "i16", "i32", "u8", "u16", "u32", "u64", "byte", "ptr"];
 
 impl Checker {
     // ------------------------------------------------------------ set-up
@@ -1487,7 +1488,7 @@ fn check_program_with(mut prog: Program_, prior: Option<&[(String, Ty)]>, rs: Op
     let n_slots = ck.slots.len();
     let mut vtables = Vec::new();
     let mut live = ck.live_classes.clone();
-    live.sort_by_key(|t| t.display());
+    live.sort_by_cached_key(|t| (t.display(), format!("{t:?}")));
     for ty in live {
         let mut slots = ck.vtables.get(&ty).cloned().unwrap_or_default();
         slots.resize(n_slots, None);
@@ -1506,16 +1507,26 @@ fn check_program_with(mut prog: Program_, prior: Option<&[(String, Ty)]>, rs: Op
     let globals: Vec<Ty> = ck.global_tys.clone().iter().map(|t| ck.deep(t)).collect();
     let (free, own) = (std::mem::take(&mut ck.unsafe_lines), std::mem::take(&mut ck.own_classes));
     let parents: HashMap<String, String> = ck.adts.keys().filter_map(|n| Some((n.clone(), ck.parent_name(n)?))).collect();
-    let funcs: Vec<TFunc> = ck.funcs.into_iter().map(|f| f.expect("every function body is checked")).collect();
+    let funcs: Vec<TFunc> = std::mem::take(&mut ck.funcs).into_iter().map(|f| f.expect("every function body is checked")).collect();
     let dbg = diag::debug_info(&funcs);
-    let names = std::mem::take(&mut ck.globals);
+    let names = ck.globals.clone();
     let repl = rs.is_some();
     if let Some(rs) = rs {
         rs.slots = ck.slots.clone();
         rs.class_ids = ck.class_ids.clone();
     }
-    let mut prog = crate::hir::Program { funcs, main: main_idx, adts: ck.adt_cache, vtables, n_slots, slot_single, globals, externs: ck.extern_sigs, links: ck.links, uses_asm: ck.uses_asm, dbg, vl: Default::default() };
-    prog.vl = crate::vlayout::Layout::new(&prog.adts, &ck.values);
+    let vl = crate::vlayout::Layout::new(&ck.adt_cache, &ck.values);
+    let links = std::mem::take(&mut ck.links);
+    let mut prog = crate::hir::Program { funcs, main: main_idx, adts: ck.adt_cache.clone(), vtables, n_slots, slot_single, globals, externs: ck.extern_sigs.clone(), links, uses_asm: ck.uses_asm, dbg, vl };
+    if diag::wants_warnings() && !repl {
+        let decls = ck.uncalled();
+        if !decls.is_empty() {
+            ck.funcs = (0..prog.funcs.len()).map(|_| None).collect();
+            ck.try_uncalled(decls);
+        }
+    }
+    drop(ck);
+    crate::dump::checked(&prog);
     crate::generators::lower(&mut prog)?;
     if let Some(to) = crate::driver::coverage_file() {
         crate::coverage::instrument(&mut prog, &to);

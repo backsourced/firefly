@@ -1,0 +1,14 @@
+// short names for types and limits of types, used from another file (see ../type_names.ffx)
+type Key = string
+type Grid = List<List<int>>
+private type Hidden = int
+interface HasArea { int area() }
+class Square implements HasArea { int side = 2  int area() { return side * side } }
+class Box<T> {
+    T v
+    Box(T v) { this.v = v }
+    static int made() { return 7 }
+}
+type IntBox = Box<int>
+Hidden secret() { return 3 }
+int twice<T extends HasArea>(T x) { return x.area() * 2 }

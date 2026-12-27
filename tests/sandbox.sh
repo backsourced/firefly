@@ -70,6 +70,28 @@ for code in 'extern int abs(int x)' 'link "m"' 'asm("nop")'; do
   "$FF" run --sandbox "$work/raw.ffx" 2>&1 | grep -q -- --allow-unsafe && ok "refused: $code" || no "not refused: $code"
 done
 
+# a checked program (docs/ir.md) can hold raw code without a word that says so: refused as a whole
+printf 'extern int abs(int x)\nunsafe { print("raw {abs(-7)}") }\n' > "$work/raw.ffx"
+echo 'print("harmless")' > "$work/plain.ffx"
+printf 'extern int abs(int x)\ntest "raw" { unsafe { print("raw {abs(-7)}") } }\n' > "$work/rawtest.ffx"
+for f in raw plain rawtest; do "$FF" emit-ir "$work/$f.ffx" -o "$work/$f.ffir" || no "emit-ir $f"; done
+"$FF" run "$work/raw.ffir" 2>&1 | grep -q "raw 7" && ok "a checked program without limits" || no "a checked program without limits"
+"$FF" run --sandbox --allow-unsafe "$work/raw.ffir" 2>&1 | grep -q "raw 7" && ok "a checked program with --allow-unsafe" || no "a checked program with --allow-unsafe"
+refused() { # NAME, command...
+  local name=$1 got code=0; shift
+  got=$("$@" 2>&1) || code=$?
+  if [ $code != 0 ] && grep -q -- --allow-unsafe <<< "$got" && ! grep -q "raw 7\|harmless" <<< "$got"; then ok "refused: $name"; else no "not refused: $name (exit $code): $got"; fi
+}
+for f in raw plain; do
+  refused "$f.ffir" "$FF" run --sandbox "$work/$f.ffir"
+  refused "$f.ffir with --allow-read" "$FF" run --allow-read "$work/$f.ffir"
+done
+got=$("$FF" test --sandbox "$work/rawtest.ffir" 2>&1) && no "firefly test takes .ffir: $got"
+grep -q "raw 7" <<< "$got" && no "firefly test with .ffir: $got" || ok "firefly test does not run .ffir"
+self=$FF; command -v cygpath > /dev/null && self=$(cygpath -m "$FF")
+got=$("$FF" run --allow-run -e "import std.process; ProcessResult r = run_program(\"$self\", [\"run\", \"$work/raw.ffir\"]); print(r.output + r.errors)" 2>&1)
+grep -q -- --allow-unsafe <<< "$got" && ! grep -q "raw 7" <<< "$got" && ok "refused: a checked program that a limited one starts" || no "a checked program that a limited one starts: $got"
+
 # a bundle, also when it has been run without limits before
 echo "print(read_file(\"$t\"))" > "$work/b.ffx"
 "$FF" bundle "$work/b.ffx" -o "$work/b.ffb" > /dev/null 2>&1

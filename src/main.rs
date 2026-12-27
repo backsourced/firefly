@@ -57,6 +57,8 @@ mod site;
 mod cross;
 mod webproj;
 mod vlayout;
+mod ir;
+mod backend;
 
 use driver::{Backend, VERSION};
 use std::path::{Path, PathBuf};
@@ -79,13 +81,14 @@ running
         --allow-listen[=PORTS]  wait for connections, as a server does
         --allow-env[=NAMES]     read environment variables
         --allow-run             start other programs (which can then do everything)
-        --allow-unsafe          `unsafe`, `extern`, `link` and `asm` (which can get around this)
+        --allow-unsafe          `unsafe`, `extern`, `link`, `asm` and .ffir files (which can get around this)
         --target wasm           build for WebAssembly and run it under Node.js
   <file.ffx|.ffb> ...       same as `run` (.ffx = source, .ffb = bundle)
   repl                      interactive session
 building
   build [file] [-o out]     native executable (default backend: C via gcc/clang -O3)
         --backend c|cranelift   choose the code generator
+        --with-backend          for a compiler written in Firefly: Firefly's back end goes into the executable
         --native                tune for this CPU (C: -march=native; Cranelift: AVX/BMI/FMA... as detected)
         --no-bounds-checks      drop array/list bounds checks in hot code (faster, unsafe)
         --debug                 for gdb/lldb: -O0, full debug info mapped to .ffx lines (C backend)
@@ -281,6 +284,10 @@ fn parse_opts(args: &[String]) -> Result<BuildOpts, String> {
                 o.strip = true;
                 i += 1;
             }
+            "--with-backend" => {
+                o.backend = Backend::Host;
+                i += 1;
+            }
             "--embed-compiler" => {
                 o.exe = true;
                 o.embed_compiler = true;
@@ -324,6 +331,12 @@ fn default_out(input: &Path, ext: &str) -> PathBuf {
 }
 
 fn main() -> ExitCode {
+    // a compiler built with `--with-backend`: machine code behind this executable
+    match firefly_rt::program::run_attached(backend::find).and_then(|ran| if ran { driver::run_next().map(Some) } else { Ok(None) }) {
+        Ok(None) => {}
+        Ok(Some(code)) => return ExitCode::from(code as u8),
+        Err(e) => return fail(format!("error: {e}")),
+    }
     // a program bundled into this very executable
     if let Some(payload) = bundle::embedded() {
         let args: Vec<String> = std::env::args().skip(1).collect();
@@ -339,7 +352,7 @@ fn main() -> ExitCode {
     let rest = &args[2..];
     // commands that only print stop quietly when their reader does (`firefly info | head -1`)
     #[cfg(unix)]
-    if matches!(args[1].as_str(), "--version" | "-V" | "version" | "--help" | "-h" | "help" | "info" | "explain" | "emit-c" | "check" | "lint" | "doc" | "search") {
+    if matches!(args[1].as_str(), "--version" | "-V" | "version" | "--help" | "-h" | "help" | "info" | "explain" | "emit-c" | "emit-ir" | "check" | "lint" | "doc" | "search") {
         extern "C" {
             fn signal(signal: i32, handler: usize) -> usize;
         }
@@ -432,6 +445,13 @@ fn main() -> ExitCode {
             }
         }
         "emit-tokens" | "emit-syntax" | "time-syntax" => match if args[1] == "time-syntax" { dump::time(&args[2..]) } else { dump::run(args[1] == "emit-syntax", &args[2..]) } {
+            Ok(s) => {
+                print!("{s}");
+                ExitCode::SUCCESS
+            }
+            Err(e) => fail(e),
+        },
+        "emit-ir" | "emit-linked" | "emit-checked" | "emit-messages" => match dump::step(&args[1], rest) {
             Ok(s) => {
                 print!("{s}");
                 ExitCode::SUCCESS

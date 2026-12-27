@@ -71,6 +71,7 @@ fn no_items(i: &ast::Items) -> bool {
         && i.enums.is_empty()
         && i.impls.is_empty()
         && i.consts.is_empty()
+        && i.aliases.is_empty()
         && i.units.is_empty()
         && i.externs.is_empty()
         && i.links.is_empty()
@@ -95,6 +96,9 @@ fn def_names(src: &str, items: &ast::Items) -> (Vec<String>, Vec<String>) {
     }
     for e in &items.enums {
         types.push(e.name.clone());
+    }
+    for a in &items.aliases {
+        types.push(a.name.clone());
     }
     for c in &items.consts {
         names.push(c.name.clone());

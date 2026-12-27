@@ -13,7 +13,7 @@ use cranelift_codegen::ir::{LibCall, Signature};
 use cranelift_codegen::isa::{OwnedTargetIsa, TargetIsa};
 use cranelift_module::{DataDescription, DataId, FuncId, Init, Linkage, Module, ModuleDeclarations, ModuleError, ModuleReloc, ModuleRelocTarget, ModuleResult};
 use firefly_rt::program::{Fixup, Image, PAGE};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 pub struct ImageModule {
     isa: OwnedTargetIsa,
@@ -61,7 +61,7 @@ impl ImageModule {
         let mut fixups: Vec<Fixup> = Vec::new();
         let mut jumps: HashMap<String, usize> = HashMap::new();
         // (by the printed form: the targets themselves can't be keys)
-        let mut slots: HashMap<String, (ModuleRelocTarget, usize)> = HashMap::new();
+        let mut slots: BTreeMap<String, (ModuleRelocTarget, usize)> = BTreeMap::new();
         let mut code = std::mem::take(&mut self.code);
         align(&mut code, 16);
         let inside = |s: &Self, t: &ModuleRelocTarget| match t {

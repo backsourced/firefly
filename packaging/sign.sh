@@ -41,8 +41,9 @@ cd "$work/files"
 commit=$(sed -n '2s/^commit //p' release.txt)
 [[ $commit =~ ^[0-9a-f]{40}$ ]] || stop "release.txt names no commit"
 [ "$commit" = "$target" ] || stop "the draft is for commit $target, but release.txt says $commit"
-{ sed -n 1,2p release.txt; sum *.tar.gz *.zip *.vsix; } > "$work/again"
+{ sed -n 1,2p release.txt; sum *.tar.gz *.tar.xz *.zip *.vsix; } > "$work/again"
 cmp -s "$work/again" release.txt || stop "the files of the draft are not the ones in release.txt"
+[ -f firefly-source.tar.xz ] || stop "firefly-source.tar.xz is missing"
 for f in linux-x64 linux-arm64 macos-arm64 macos-x64 windows-x64; do [ -f "firefly-$f.tar.gz" ] || stop "firefly-$f.tar.gz is missing"; done
 # (these two are not signed, but the installers and older versions of Firefly read them)
 [ "$(cat version.txt)" = "$version" ] || stop "version.txt says something else"

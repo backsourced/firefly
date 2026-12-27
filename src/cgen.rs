@@ -1841,6 +1841,10 @@ pub fn build_c(prog: &Program, out: &Path, native: bool, emit_c: Option<&Path>) 
     links.extend(crate::driver::link_libs());
     if cfg!(target_env = "msvc") && flags.iter().any(|f| f.starts_with("-g")) {
         links.push("-Wl,/debug".into()); // keep the line tables, in a .pdb file next to the program
+        links.push("-Wl,/pdbaltpath:%_PDB%".into()); // and only its name in the program
+    }
+    if cfg!(target_env = "msvc") {
+        links.push("-Wl,/Brepro".into()); // no time of building in the program
     }
     // build cache: same C, flags, C compiler and Firefly (runtime) -> same executable
     let cached = build_cache_dir().map(|d| {
@@ -1858,14 +1862,22 @@ pub fn build_c(prog: &Program, out: &Path, native: bool, emit_c: Option<&Path>) 
             return Ok(());
         }
     }
-    let tmp = crate::scratch::folder("build-c")?;
+    let mut tmp = crate::scratch::folder("build-c")?;
+    if cfg!(target_os = "macos") {
+        // `/var` is a link there, and the linker writes down where it leads
+        tmp = tmp.canonicalize().unwrap_or(tmp);
+    }
     let lib_path = crate::driver::rt_lib(&tmp, build_cache_dir().map(|d| d.with_file_name("runtime")), &cc)?;
     // next to the library may be others that it needs (Windows)
     let lib_dir = lib_path.parent().unwrap_or(&tmp);
     let make = |inputs: &[std::path::PathBuf]| {
         let mut cmd = Command::new(&cc);
-        cmd.args(&flags).args(inputs).arg(&lib_path).arg(format!("-L{}", lib_dir.display())).arg("-o").arg(out);
+        cmd.args(&flags).args(crate::debuginfo::portable_flags(&tmp)).args(inputs).arg(&lib_path).arg(format!("-L{}", lib_dir.display())).arg("-o").arg(out);
         cmd.args(&links);
+        if cfg!(target_os = "macos") {
+            // the names of the object files, without their folder and time
+            cmd.env("ZERO_AR_DATE", "1").arg(format!("-Wl,-oso_prefix,{}/", tmp.display()));
+        }
         // a faster linker, if there is one; the usual one has the last word (and prints the errors)
         if let Some(ld) = crate::driver::fast_linker().filter(|_| !flags.iter().any(|f| f.starts_with("-fuse-ld"))) {
             let mut quick = Command::new(&cc);
@@ -1879,7 +1891,9 @@ pub fn build_c(prog: &Program, out: &Path, native: bool, emit_c: Option<&Path>) 
     // a large program in parts, on all processors (see cparts.rs); if that fails, in one piece
     let plain = !crate::debuginfo::debug_on() && !crate::debuginfo::profile_on();
     let mut status = None;
-    if let Some(parts) = unit.parts().filter(|_| plain) {
+    // (on a Mac always from object files with fixed names: the program mentions them)
+    let parts = unit.parts().or_else(|| cfg!(target_os = "macos").then(|| vec![src.clone()]));
+    if let Some(parts) = parts.filter(|_| plain) {
         let kept = build_cache_dir().map(|d| d.with_file_name("parts"));
         let objects = crate::cparts::build(&cc, &flags, &parts, &tmp, kept.as_deref());
         if let Some(d) = &kept {
@@ -1888,7 +1902,7 @@ pub fn build_c(prog: &Program, out: &Path, native: bool, emit_c: Option<&Path>) 
         status = objects.map(|o| make(&o)).filter(|r| matches!(r, Ok(s) if s.success()));
         if cfg!(target_os = "macos") && status.is_some() && crate::debuginfo::trace_on() {
             // (`cc` does this by itself only when it compiles and links in one go)
-            let r = Command::new("dsymutil").arg(out).output();
+            let r = Command::new("dsymutil").arg("--oso-prepend-path").arg(&tmp).arg(out).output();
             status = status.filter(|_| r.is_ok_and(|o| o.status.success()));
         }
     }

@@ -7,6 +7,7 @@
 
 use crate::hir::Program;
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Record what runtime stack traces need (`--no-trace` clears it).
@@ -80,10 +81,59 @@ pub fn display_name(prog: &Program, i: usize) -> String {
 }
 
 /// Source file of an encoded line, for `#line` directives ("<std>" for the standard library).
+/// A debugger opens the file, so it gets the whole path; for others see `portable_files`.
 pub fn file_of(prog: &Program, line: u32) -> String {
-    match prog.dbg.files.get(crate::error::file_of(line)) {
+    let names = if debug_on() { &prog.dbg.files } else { portable_files(prog) };
+    match names.get(crate::error::file_of(line)) {
         Some(f) if f == "<prelude>" => "<std>".into(),
         Some(f) => f.clone(),
         None => "<unknown>".into(),
+    }
+}
+
+/// The names of the source files in a built program: as seen from the folder of the project (or of
+/// the first file, without a project), and of files elsewhere the name and the folder. So a program
+/// is the same whatever folder it is built in, and does not tell where that was.
+pub fn portable_files(prog: &Program) -> &[String] {
+    prog.dbg.portable.get_or_init(|| {
+        let entry = prog.dbg.files.first().map_or("", |f| f.as_str());
+        let root = Path::new(entry).parent().map(|d| crate::project::find_project(d).map_or(d.to_path_buf(), |(r, _)| r));
+        let root = root.map(|r| crate::driver::display_path(&r)).unwrap_or_default();
+        prog.dbg.files.iter().map(|f| portable(&root, f)).collect()
+    })
+}
+
+fn portable(root: &str, file: &str) -> String {
+    match file.strip_prefix(root).filter(|_| !root.is_empty()) {
+        Some(rest) if root.ends_with('/') || rest.starts_with('/') => rest.trim_start_matches('/').to_string(),
+        _ => {
+            let from = file.rmatch_indices('/').nth(1).map_or(0, |(i, _)| i + 1);
+            file[from..].to_string()
+        }
+    }
+}
+
+/// Options for the C compiler that keep the folders of this build out of the program: `tmp`, where
+/// the C code is, and the one Firefly was started in.
+pub fn portable_flags(tmp: &Path) -> Vec<String> {
+    if debug_on() {
+        return Vec::new();
+    }
+    let here = std::env::current_dir().ok();
+    // (a compiler takes the name in PWD, which can lead there through links)
+    let written = std::env::var_os("PWD").map(std::path::PathBuf::from).filter(|p| p.is_absolute() && Some(p) != here.as_ref());
+    [Some(tmp.to_path_buf()), here, written].into_iter().flatten().map(|d| format!("-fdebug-prefix-map={}=.", d.display())).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn names_without_the_folder_of_the_build() {
+        let p = super::portable;
+        assert_eq!(p("/home/a/app", "/home/a/app/src/main.ffx"), "src/main.ffx");
+        assert_eq!(p("/home/a/app", "/home/a/application/main.ffx"), "application/main.ffx");
+        assert_eq!(p("C:/", "C:/main.ffx"), "main.ffx");
+        assert_eq!(p("/app", "/lib/tools/src/text.ffx"), "src/text.ffx");
+        assert_eq!(p("", "main.ffx"), "main.ffx");
     }
 }

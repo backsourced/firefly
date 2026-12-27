@@ -1,0 +1,32 @@
+// names for what the values of an enum hold
+enum Shape {
+    Circle(float radius), Rect(float width, float height), Unit
+    float area() {
+        return match this {
+            Circle(r) => PI * r ** 2
+            Rect(height: h, width: w) => w * h
+            Unit => 1.0
+        }
+    }
+}
+Shape s = Shape.Rect(height: 2, width: 3.5)
+print(s, s.area(), Rect(1, height: 9))
+if let Rect(width: 3.0 | 3.5) = s { print("that wide") }
+print(match s { Rect(height: 1.0) => "flat", Rect(w, height: h) if w > h => "wide", _ => "other" })
+
+// a field that all values have can be read without `match`
+enum Node<T> {
+    Leaf(int line, T value)
+    Pair(int line, Node<T> left, Node<T> right)
+    List<T> all() {
+        return match this { Leaf(value: v) => [v], Pair(_, left: a, right: b) => a.all() + b.all() }
+    }
+}
+Node<string> n = Pair(4, left: Leaf(line: 1, value: "a"), right: Leaf(2, "b"))
+print(n.line, n.all(), n)
+print(match n { Pair(left: Leaf(value: "a" | "b"), right: Leaf(line: l)) => l, _ => 0 })
+int lines = 0
+for x in [n, Leaf(7, "c")] { lines += x.line }
+print(lines)
+// the names change nothing for text, JSON and comparing
+print(to_json(Shape.Rect(1, 2)), Shape.Circle(radius: 1) == Shape.Circle(1))

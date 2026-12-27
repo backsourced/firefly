@@ -102,6 +102,28 @@ fn shared_data_needs_a_lock() {
     });
 }
 
+/// Generic functions that nothing calls: what is wrong with them for every type is a warning.
+#[test]
+fn uncalled_generics_are_looked_at() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let check = |name: &str| Command::new(env!("CARGO_BIN_EXE_firefly")).arg("check").arg(dir.join("tests/uncalled").join(name)).output().unwrap();
+    let out = check("wrong.ffx");
+    let (e, src) = (text(&out.stderr), fs::read_to_string(dir.join("tests/uncalled/wrong.ffx")).unwrap());
+    let wants: Vec<&str> = src.lines().filter_map(|l| l.strip_prefix("// expect: ")).collect();
+    assert!(out.status.success(), "a warning is no error: {e}");
+    for want in &wants {
+        assert!(e.contains(want), "expected '{want}', got:\n{e}");
+    }
+    assert_eq!(e.matches("warning").count(), wants.len(), "{e}");
+    let out = check("right.ffx");
+    assert!(out.status.success() && out.stderr.is_empty(), "nothing is wrong there, but: {}", text(&out.stderr));
+    // and no false alarms in any program here
+    each_program("tests/programs", 10, |p| {
+        let out = Command::new(env!("CARGO_BIN_EXE_firefly")).arg("check").arg(p).output().unwrap();
+        if text(&out.stderr).contains("which nothing calls yet") { Err(text(&out.stderr)) } else { Ok(()) }
+    });
+}
+
 #[test]
 fn compiled_executables_match_expected_output() {
     let tmp = std::env::temp_dir().join(format!("firefly-aot-test-{}", std::process::id()));

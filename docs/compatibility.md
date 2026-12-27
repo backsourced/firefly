@@ -29,14 +29,14 @@ Firefly versions are `major.minor.patch`.
 * The commands and options of `firefly` that `firefly --help` shows.
 * The `.ffb` format: a newer Firefly runs files made by an older one.
 
-It does not cover the generated C, the layout of objects in memory, the speed of a particular
+It does not cover the generated C, the `.ffir` form ([ir.md](ir.md)), the layout of objects in memory, the speed of a particular
 program, or code in `unsafe` and `asm` blocks that depends on those.
 
 ## Platforms
 
 A platform is **supported** only after the full test suite has run on a real machine of that kind.
 
-| Platform | Status in 2.1 |
+| Platform | Status in 2.2 |
 | --- | --- |
 | Linux, x86-64 | **Supported.** Needs glibc 2.28 (2018) or newer. |
 | Linux, ARM64 | **Supported.** Needs glibc 2.28 or newer. |

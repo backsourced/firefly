@@ -239,7 +239,7 @@ pub fn build(cc: &str, flags: &[String], parts: &[String], tmp: &Path, cache: Op
         let (c, o) = (tmp.join(format!("part{n}.c")), tmp.join(format!("part{n}.o")));
         std::fs::write(&c, &parts[n]).ok()?;
         // (errors show when the program is compiled in one piece after this)
-        let r = Command::new(cc).args(flags).arg("-c").arg(&c).arg("-o").arg(&o).output().ok()?;
+        let r = Command::new(cc).args(flags).args(crate::debuginfo::portable_flags(tmp)).arg("-c").arg(&c).arg("-o").arg(&o).output().ok()?;
         if !r.status.success() {
             if std::env::var_os("FIREFLY_KEEP_C").is_some() {
                 eprintln!("{}", String::from_utf8_lossy(&r.stderr));

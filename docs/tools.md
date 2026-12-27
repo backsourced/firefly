@@ -17,6 +17,8 @@
 | `firefly setup [--vscode]` | make the command `firefly` work in every new terminal (the installer does this); `--vscode`: install the extension for VS Code |
 | `firefly upgrade [--check] <paths>` | rewrite code (and Markdown code blocks) written for older Firefly versions |
 | `firefly profile [file]` | run at normal speed and show which functions and lines take the time; `--flame page.html` |
+| `firefly emit-ir file.ffx -o file.ffir`, `emit-tokens`, `emit-syntax`, ... | what each step of the compiler makes of a program, for work on compilers: see [ir.md](ir.md) |
+| `firefly build --with-backend file.ffx` | an executable that can make machine code itself, for a compiler written in Firefly: see [bootstrap.md](bootstrap.md) |
 | `firefly package [--targets host,web,ffb,windows-x64]` | ready-to-ship files: Linux `.tar.gz` + `.deb`, macOS `.app` (zipped), Windows zip, a web zip, the `.ffb` |
 | `firefly bundle app.ffx -o app.ffb` | one portable file; the first run builds a native copy into the cache, later runs start it directly |
 | `firefly docs-site -o site` | this documentation as a static website with search (for GitHub Pages or any host) |

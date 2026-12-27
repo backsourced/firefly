@@ -1,0 +1,39 @@
+// generic functions that nothing calls and that are right for some type: no warnings
+interface HasArea { int area() }
+class Square implements HasArea {
+    int side = 2
+    int area() { return side * side }
+}
+int method<T>(T x) { return x.area() }
+int field<T>(T x) { return x.side + x.unheard_of }
+T sum<T>(T x, T y) { return x + y }
+int more_than_the_limit<T extends HasArea>(T x) { return x.area() + x.more() }
+V swap<K, V>(Map<K, V> m, K k, V v) {
+    V old = m[k]
+    m[k] = v
+    return old
+}
+class Box<T> {
+    T v
+    Box(T v) { this.v = v }
+    T get() { return v }
+    bool less(Box<T> o) { return v < o.v }
+    Box<U> map<U>(fn(T) -> U f) { return Box<U>(f(v)) }
+}
+U convert<T, U>(T x, fn(T) -> U f) { return f(x) }
+int number<T extends Integer>(T x) { return int(x) + 1 }
+T first<T>(List<T> xs) throws {
+    if xs.is_empty() { throw Exception("empty") }
+    return xs[0]
+}
+string kind<T>(T x) {
+    if x is Square { return "square" }
+    return "{x}"
+}
+void each<T>(T xs) { for x in xs { print(x[0], x.0) } }
+List<T> sorted_copy<T extends Ordered>(List<T> xs) {
+    List<T> out = xs.copy()
+    out.sort()
+    return out
+}
+int called<T>(T f) { return f(3) }

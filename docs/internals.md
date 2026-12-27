@@ -34,6 +34,8 @@ monomorphization) → typed IR (HIR) → { Cranelift JIT | Cranelift object | C 
   behind a ready-made executable that holds the runtime (`src/image.rs`, `rt/src/program.rs`). At start-up that
   executable brings the code into memory and fills in the addresses of the runtime's functions, in about a millisecond. No
   linker takes part, so it is the same on every system.
+* Between the checker and the code generators, a program can be written to a file and read again ([ir.md](ir.md)). The same source always gives
+  the same executable, whatever folder it is in ([bootstrap.md](bootstrap.md#the-rules)).
 
 ## Speed techniques
 
@@ -161,8 +163,8 @@ in exactly the pattern that loses objects without a barrier. It crashes with
 ## Repository layout
 
 ```
-selfhost/         the first two steps of the compiler in Firefly: lexer, macros, parser. tests/selfhost.py compares them with
-                  those in src/, on every program here and on thousands of damaged ones
+selfhost/         parts of the compiler in Firefly: lexer, macros, parser, the form of checked programs (ir.md) and the
+                  way to the back end. bootstrap.md says how they are kept equal to those in src/
 src/              compiler: lexer, macros, parser, modules.rs, checker (src/check/), HIR, bce.rs,
                   codegen.rs (Cranelift), cgen.rs (C), wasm.rs, cross.rs, lsp.rs, webproj.rs
 src/std/*.ffx     standard library in Firefly: core, collections, units, autodiff, math3d, JSON,

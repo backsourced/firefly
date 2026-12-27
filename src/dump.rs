@@ -1,3 +1,12 @@
+//! What each step of the compiler makes of a file, to compare the steps written in Firefly (selfhost/)
+//! with those written in Rust. In the order of the steps:
+//!
+//! * `emit-tokens FILES`, `emit-syntax FILES`: words and syntax tree of single files, see below
+//! * `emit-linked FILE`: the syntax tree of the whole program, every name resolved, one item a line
+//! * `emit-checked FILE`: the program with all types, in the format of ir.rs, before anything is simplified
+//! * `emit-ir FILE [-o OUT]`: the same when it goes to the back end; `firefly run` and `build` accept it
+//! * `emit-messages FILES`: all errors and warnings, as `firefly check` shows them
+//!
 //! `firefly emit-tokens FILES` / `firefly emit-syntax FILES`: what the first two steps of the compiler
 //! make of a file, to compare them with those written in Firefly (selfhost/, tests/selfhost.sh).
 //!
@@ -5,8 +14,10 @@
 //! have in Firefly: `Call { callee: x, args: [] }` is `Call(x, [])`.
 
 use crate::error::FireflyError;
-use crate::{lexer, macros, parser};
+use crate::{driver, lexer, macros, parser};
 use std::fmt::Write as _;
+use std::path::Path;
+use std::sync::Mutex;
 
 /// `firefly time-syntax ROUNDS FILES`: how long the two steps take, as `selfhost/main.ffx time` says it.
 pub fn time(args: &[String]) -> Result<String, String> {
@@ -27,6 +38,67 @@ pub fn time(args: &[String]) -> Result<String, String> {
         best = [best[0].min(ms(middle - start)), best[1].min(ms(middle.elapsed()))];
     }
     Ok(format!("{n} tokens: {:.2} ms to read them, {:.2} ms for the syntax tree\n", best[0], best[1]))
+}
+
+static CHECKED: Mutex<Option<String>> = Mutex::new(None);
+
+/// Called by the checker with its result, for `emit-checked`.
+pub fn checked(prog: &crate::hir::Program) {
+    if let Some(s) = CHECKED.lock().unwrap().as_mut() {
+        *s = crate::ir::write(prog);
+    }
+}
+
+static WARNINGS: Mutex<Option<String>> = Mutex::new(None);
+
+/// Keeps rendered warnings for `emit-messages`. False: nobody wants them, so they are to be shown.
+pub fn warnings(text: &str) -> bool {
+    WARNINGS.lock().unwrap().as_mut().map(|w| w.push_str(text)).is_some()
+}
+
+/// The commands that need a whole program.
+pub fn step(command: &str, args: &[String]) -> Result<String, String> {
+    let file = Path::new(args.first().ok_or_else(|| format!("use: {command} FILE"))?);
+    match command {
+        "emit-linked" => {
+            let p = driver::load_file(file)?.program;
+            let mut out = String::new();
+            let i = &p.items;
+            macro_rules! lines {
+                ($($part:ident)*) => { $(i.$part.iter().for_each(|x| { let _ = writeln!(out, "{} {}", stringify!($part), plain(&format!("{x:?}"))); });)* };
+            }
+            lines!(externs links c_structs units fns structs classes interfaces enums impls consts private tests);
+            p.main.iter().for_each(|s| {
+                let _ = writeln!(out, "main {}", plain(&format!("{s:?}")));
+            });
+            Ok(out)
+        }
+        "emit-checked" => {
+            *CHECKED.lock().unwrap() = Some(String::new());
+            driver::compile_file(file)?;
+            Ok(CHECKED.lock().unwrap().take().unwrap_or_default())
+        }
+        "emit-messages" => {
+            let mut out = String::new();
+            driver::set_blocks(driver::Blocks::Check);
+            for f in args {
+                crate::check::diag::want_warnings();
+                *WARNINGS.lock().unwrap() = Some(String::new());
+                let errors = driver::compile_file(Path::new(f)).err().unwrap_or_default();
+                let warnings = WARNINGS.lock().unwrap().take().unwrap_or_default();
+                let _ = write!(out, "== {f}\n{warnings}{errors}");
+            }
+            Ok(out)
+        }
+        _ => {
+            let text = crate::ir::write(&driver::compile_file(file)?);
+            match args.get(1).map(|a| (a.as_str(), args.get(2))) {
+                None => Ok(text),
+                Some(("-o", Some(to))) => std::fs::write(to, text).map(|()| String::new()).map_err(|e| format!("cannot write '{to}': {e}")),
+                _ => Err("use: emit-ir FILE [-o OUT.ffir]".into()),
+            }
+        }
+    }
 }
 
 pub fn run(syntax: bool, files: &[String]) -> Result<String, String> {

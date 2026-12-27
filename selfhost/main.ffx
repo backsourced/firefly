@@ -1,9 +1,11 @@
-// What the first two steps of the compiler, written in Firefly, make of source files:
+// What the steps of the compiler written in Firefly make of source files:
 //
 //     firefly run selfhost/main.ffx tokens FILES        the same text as `firefly emit-tokens FILES`
 //     firefly run selfhost/main.ffx syntax FILES        ... `firefly emit-syntax FILES`
 //     firefly run selfhost/main.ffx time ROUNDS FILES   how long the steps take, at best
+//     firefly run selfhost/main.ffx ir FILES            reads what `firefly emit-ir` wrote, and writes it again
 import "ast"
+import "ir"
 import "lexer"
 import "macros"
 import "parser"
@@ -78,12 +80,16 @@ void time(int rounds, List<string> files) throws {
 }
 
 List<string> given = args()
-if given.len() < 2 || !["tokens", "syntax", "time"].contains(given[0]) {
-    eprint("use: tokens FILES, syntax FILES or time ROUNDS FILES")
+if given.len() < 2 || !["tokens", "syntax", "time", "ir"].contains(given[0]) {
+    eprint("use: tokens FILES, syntax FILES, ir FILES or time ROUNDS FILES")
     exit(2)
 }
 if given[0] == "time" {
     time(given[1].to_int(), given[2..])
+    exit(0)
+}
+if given[0] == "ir" {
+    for f in given[1..] { write(write_ir(IrReader(read_file(f)).program())) }
     exit(0)
 }
 Expander macros = Expander("")

@@ -1,0 +1,31 @@
+// The way from a compiler written in Firefly to the machine code: src/backend.rs, the part in Rust that knows
+// Cranelift and the C compiler. It is there when Firefly runs this program (`firefly run`), and in an executable
+// made with `firefly build --with-backend`.
+import "hir"
+import "ir"
+
+extern int backend_format() = "firefly_backend_format"
+extern string backend_build(string ir, string out, string options) = "firefly_backend_build"
+extern string backend_run_next(string ir, string args) = "firefly_backend_run_next"
+
+/// Makes an executable. `options`: `cranelift` (without a C compiler), `native` (for this processor only),
+/// `with-backend` (the program is a compiler itself).
+void build(Checked prog, string out, string options = "") throws {
+    same_format()
+    string wrong = backend_build(write_ir(prog), out, options)
+    if wrong != "" { throw Exception(wrong) }
+}
+
+/// Runs the program as soon as this one has ended.
+void run_next(Checked prog, List<string> args = []) throws {
+    same_format()
+    string wrong = backend_run_next(write_ir(prog), args.join("\n"))
+    if wrong != "" { throw Exception(wrong) }
+}
+
+void same_format() throws {
+    int theirs = backend_format()
+    if theirs != IR_VERSION {
+        throw Exception("this compiler writes version {IR_VERSION} of the program format, and this Firefly reads version {theirs}")
+    }
+}

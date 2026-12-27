@@ -1,0 +1,4 @@
+// expect: give all values of 'A' a name, or none of them
+// expect: 'C' has two values named 'x'
+enum S { A(int x, int), B }
+enum R { C(int x, int x), D }

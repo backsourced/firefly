@@ -230,6 +230,8 @@ pub enum PatKind {
     Str(String),
     /// `Some(x)`, `Shape::Circle(r)`
     Variant(Vec<String>, Vec<Pattern>),
+    /// `width: w`, only inside the brackets of `Rect(width: w)`
+    Field(String, Box<Pattern>),
     Tuple(Vec<Pattern>),
     /// inclusive integer range `lo..=hi` (`lo..hi` is normalised)
     Range(i64, i64),
@@ -363,6 +365,8 @@ pub struct VariantItem {
     pub col: u32,
     pub json: Option<String>,
     pub fields: Vec<TypeExpr>,
+    /// names of the fields with their places, `Rect(float width, float height)`; empty: they have none
+    pub names: Vec<(String, u32, u32)>,
 }
 
 #[derive(Clone, Debug)]
@@ -433,6 +437,16 @@ pub struct ConstItem {
     pub col: u32,
 }
 
+/// `type Table<T> = Map<string, List<T>>`: another name for the same type; gone after `modules::link`.
+#[derive(Clone, Debug)]
+pub struct AliasItem {
+    pub name: String,
+    pub generics: Vec<GenericParam>,
+    pub ty: TypeExpr,
+    pub line: u32,
+    pub col: u32,
+}
+
 #[derive(Clone, Debug)]
 pub struct ImportItem {
     /// `import "lib/x"`: the file path as written; `import game.physics`: the dotted module path
@@ -469,6 +483,7 @@ pub struct Items {
     pub enums: Vec<EnumItem>,
     pub impls: Vec<ImplItem>,
     pub consts: Vec<ConstItem>,
+    pub aliases: Vec<AliasItem>,
     pub imports: Vec<ImportItem>,
     /// top-level items marked `private`: visible only inside their own file (module)
     pub private: Vec<String>,

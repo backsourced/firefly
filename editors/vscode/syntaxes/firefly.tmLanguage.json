@@ -140,6 +140,17 @@
           }
         },
         {
+          "match": "^\\s*(?:private\\s+)?(type)\\s+([A-Za-z_][A-Za-z0-9_]*)(?=\\s*[<=])",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.ffx"
+            },
+            "2": {
+              "name": "entity.name.type.ffx"
+            }
+          }
+        },
+        {
           "match": "\\b(unit)\\s+([A-Za-z_][A-Za-z0-9_]*)",
           "captures": {
             "1": {
