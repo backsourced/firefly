@@ -37,7 +37,7 @@ mod zonk;
 mod suggest;
 
 pub struct FnDecl {
-    pub item: FnItem,
+    pub item: Rc<FnItem>,
     pub impl_id: Option<usize>,
     pub n_impl_generics: usize,
     /// impl generics followed by the function's own generics
@@ -184,13 +184,23 @@ pub enum Want {
     Value(Option<Ty>),
 }
 
+/// Numbers of impls, in order.
+#[derive(Default)]
+pub struct Impls {
+    all: Vec<usize>,
+    /// by the name of the type they are for
+    named: HashMap<String, Vec<usize>>,
+    /// for arrays, tuples and every type (`impl<T> T`)
+    other: Vec<usize>,
+}
+
 pub struct Checker {
     pub fns: Vec<FnDecl>,
     pub free_fns: HashMap<String, usize>,
     pub adts: HashMap<String, Rc<AdtDecl>>,
     pub impls: Vec<ImplDecl>,
-    /// the impls with a method of a name, in the order of `impls`: those of the library, others
-    pub impls_with: HashMap<String, [Vec<usize>; 2]>,
+    /// the impls that have a method, by its name: those of the library, others
+    pub impls_with: HashMap<String, [Impls; 2]>,
     pub consts: HashMap<String, ConstItem>,
     pub units: HashMap<String, (f64, Vec<(String, i32)>)>,
     pub unit_offsets: HashMap<String, f64>,
@@ -231,8 +241,10 @@ pub struct Checker {
     pub slots: Vec<(String, String)>,
     pub slot_ids: HashMap<(String, String), usize>,
     pub live_classes: Vec<Ty>,
+    pub live_set: HashSet<Ty>,
     pub vtables: HashMap<Ty, Vec<Option<usize>>>,
-    pub vt_done: HashSet<(Ty, usize)>,
+    /// up to which slot the vtable of a class is filled in
+    pub vt_done: HashMap<Ty, usize>,
     pub global_names: HashSet<String>,
     /// `static` class fields: (class, field) -> name of the global variable holding it
     pub statics: HashMap<(String, String), String>,
@@ -321,7 +333,8 @@ impl Checker {
             slot_ids: HashMap::new(),
             live_classes: Vec::new(),
             vtables: HashMap::new(),
-            vt_done: HashSet::new(),
+            vt_done: HashMap::new(),
+            live_set: HashSet::new(),
             global_names: HashSet::new(),
             statics: HashMap::new(),
             gstatics: HashMap::new(),
@@ -445,14 +458,14 @@ impl Checker {
                 ck.fn_overloads.insert(f.name.clone(), all);
                 let generics = f.generics.clone();
                 let is_prelude = (f.line >> 20) == 1;
-                ck.fns.push(FnDecl { item: f, impl_id: None, n_impl_generics: 0, generics, is_prelude });
+                ck.fns.push(FnDecl { item: Rc::new(f), impl_id: None, n_impl_generics: 0, generics, is_prelude });
                 continue;
             }
             let id = ck.fns.len();
             ck.free_fns.insert(f.name.clone(), id);
             let generics = f.generics.clone();
             let is_prelude = (f.line >> 20) == 1;
-            ck.fns.push(FnDecl { item: f, impl_id: None, n_impl_generics: 0, generics, is_prelude });
+            ck.fns.push(FnDecl { item: Rc::new(f), impl_id: None, n_impl_generics: 0, generics, is_prelude });
         }
         for im in items.impls {
             if let Err(e) = ck.add_impl(im) {
@@ -619,15 +632,24 @@ impl Checker {
             generics.extend(m.generics.iter().cloned());
             methods.insert(m.name.clone(), id);
             self.fns.push(FnDecl {
-                item: m,
+                item: Rc::new(m),
                 impl_id: Some(impl_id),
                 n_impl_generics: im.generics.len(),
                 generics,
                 is_prelude,
             });
         }
+        let of = match &im.self_ty.kind {
+            TyKind::Named(n, _) if !im.generics.iter().any(|g| g.name == *n) => Some(n),
+            _ => None,
+        };
         for name in methods.keys() {
-            self.impls_with.entry(name.clone()).or_default()[!is_prelude as usize].push(impl_id);
+            let v = &mut self.impls_with.entry(name.clone()).or_default()[!is_prelude as usize];
+            v.all.push(impl_id);
+            match of {
+                Some(n) => v.named.entry(n.clone()).or_default().push(impl_id),
+                None => v.other.push(impl_id),
+            }
         }
         self.impls.push(ImplDecl {
             generics: im.generics,
@@ -914,17 +936,6 @@ impl Checker {
 
     /// Try to match impl `impl_id` against `ty`; on success returns the impl's type arguments.
     fn match_impl(&mut self, impl_id: usize, ty: &Ty) -> Option<Vec<Ty>> {
-        // most are for another type altogether, which their names tell
-        let im = &self.impls[impl_id];
-        if let TyKind::Named(n, _) = &im.self_ty.kind {
-            if self.adts.contains_key(n) && !im.generics.iter().any(|g| g.name == *n) {
-                match self.shallow(ty) {
-                    Ty::Adt(m, _) if m == *n => {}
-                    Ty::Var(_) | Ty::Never => {}
-                    _ => return None,
-                }
-            }
-        }
         let mark = self.mark();
         let generics = self.impls[impl_id].generics.clone();
         let vars: Vec<Ty> = generics.iter().map(|_| self.fresh()).collect();
@@ -972,14 +983,26 @@ impl Checker {
     /// The method `name` of an `impl` for `ty` itself. When the library and the program both have
     /// one, each uses its own.
     pub fn own_method(&mut self, ty: &Ty, name: &str) -> Option<(usize, Vec<Ty>)> {
+        let ty = self.shallow(ty);
+        let head = match &ty {
+            Ty::Adt(n, _) => Some(n.as_str()),
+            Ty::List(_) => Some("List"),
+            Ty::Map(..) => Some("Map"),
+            Ty::Str => Some("string"),
+            _ => None,
+        };
         let first = !self.st.in_std as usize;
         for which in [first, 1 - first] {
-            let mut k = 0;
-            while let Some(&i) = self.impls_with.get(name).and_then(|v| v[which].get(k)) {
-                if let Some(vars) = self.match_impl(i, ty) {
+            let Some(v) = self.impls_with.get(name).map(|v| &v[which]) else { return None };
+            let mut found = match head {
+                Some(h) => v.named.get(h).into_iter().flatten().chain(&v.other).copied().collect(),
+                None => v.all.clone(),
+            };
+            found.sort();
+            for i in found {
+                if let Some(vars) = self.match_impl(i, &ty) {
                     return Some((self.impls[i].methods[name], vars));
                 }
-                k += 1;
             }
         }
         None
@@ -1427,7 +1450,7 @@ fn check_program_with(mut prog: Program_, prior: Option<&[(String, Ty)]>, rs: Op
 
     if diag::wants_warnings() && ck.adts.contains_key("Server") {
         // `firefly check` also looks at functions that are given a server which nobody makes here
-        ck.live_classes.push(Ty::Adt("Server".into(), vec![]));
+        ck.register_live(&Ty::Adt("Server".into(), vec![]));
     }
 
     // check every non-generic user function eagerly so errors in unused code surface
