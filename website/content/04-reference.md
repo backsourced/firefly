@@ -11,7 +11,7 @@
 | `firefly run --target wasm file` | builds for the browser and runs it in Node.js |
 | `firefly repl` | an interactive session |
 | `firefly watch [run\|test\|build] [file]` | runs again whenever a source file is saved |
-| `firefly check [file]` | checks types without running; reports up to 20 errors |
+| `firefly check [file]` | checks types without running; reports up to 20 errors, and warns about [shared data](#concurrency--sharing-data) in code that never runs |
 | `firefly test [files]` | runs the [tests](#testing); `--filter`, `--coverage`, `--junit` and more |
 | `firefly bench [files]` | measures the `bench` blocks; `--save` and `--compare` show what became faster |
 
@@ -151,7 +151,7 @@ Silence one line with a comment `// lint: allow L002`, or the whole file with `/
 === platforms | Reference | Platforms and limits | What has been tested, and what Firefly cannot do yet.
 A system counts as supported only after every test has run on a real machine of that kind.
 
-| System | Status in 2.0 |
+| System | Status in 2.1 |
 |---|---|
 | Linux, x86-64 and ARM64 | supported, with glibc 2.28 (2018) or newer |
 | Windows 10 and 11, x86-64 | supported; tested on Windows Server 2025, which shares its core with Windows 11 |
@@ -210,5 +210,7 @@ Before 0.8.0 this command took no path. Now it needs one: a file or a folder.
 - the commands and options that `firefly --help` shows
 - the meaning of error codes, though the wording of a message may change
 - `.ffb` files: a newer Firefly runs files made by an older one
+
+New names in the library don't get in your way: your own functions, classes and methods win over those of the library with the same name.
 
 It does not cover the C code Firefly generates, how objects are laid out in memory, how fast a program runs, or `unsafe` and `asm` code that depends on those.

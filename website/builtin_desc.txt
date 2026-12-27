@@ -129,3 +129,8 @@ List<T>.extend|void extend(List<T> other)|Adds all elements of `other` to the en
 stop_requested|bool stop_requested()|True once the program was asked to end, by Ctrl+C or by the system. A loop that runs forever can check it.|program
 os_name|string os_name()|The system: `linux`, `windows` or `macos`.|program
 join_url|string join_url(string base, string link)|The full address of a link found on the page `base`.|text
+embed|string embed("file")|The contents of a file, read while compiling, so the program needs no such file when it runs. The path is a plain text, relative to the source file.|program
+cpu_arch|string cpu_arch()|The processor the program runs on: `x64` or `arm64`, and `wasm32` in the browser.|program
+make_code|ptr make_code(Bytes code)|Copies machine code into memory from which it can run.|raw memory
+call_code|int call_code(ptr p, ...)|Calls machine code made by `make_code`, with up to eight whole numbers, `bool`, `char` or `ptr`.|raw memory
+free_code|void free_code(ptr p)|Gives back the memory of `make_code`.|raw memory

@@ -141,7 +141,7 @@ def cleanmd(t):
     links={'gfx.md':('guide-gfx','Game engine'),'games.md':('guide-games','Games'),'ui.md':('guide-ui','Apps and websites'),'fullstack.md':('guide-fullstack','Full-stack websites'),'modules.md':('modules','Modules and projects'),'server.md':('guide-server','How the server works'),'wasm.md':('guide-wasm','In the browser'),'cross.md':('cross-compiling','Cross-compiling'),'ui-protocol.md':('guide-window','Simple windows'),'ui-simple.md':('guide-window','Simple windows'),
      'http.md':('guide-http','HTTP'),'databases.md':('guide-databases','Databases'),'web-service.md':('guide-service','A web service from start to server'),'testing.md':('testing','Tests and benchmarks'),'packages.md':('packages','Packages'),'performance.md':('speed','Speed'),'ffi.md':('c-interop','C libraries'),'language.md':('syntax','The language'),'library.md':('lib-builtins','The library'),'start.md':('first-program','Your first program'),'coming-from.md':('coming-from','Coming from another language'),'compatibility.md':('versions','Versions and upgrades'),'advanced.md':('syntax','The language'),'CHANGELOG.md':('timeline','Timeline'),'tools.md':('cli','Command line'),'limits.md':('platforms','Platforms and limits'),'security.md':('security','Writing secure programs')}
     # links into a section of a page that is split up here
-    parts_={'language.md#12-threads':'concurrency','language.md#11-errors':'errors','language.md#9-functions':'functions','library.md#threads-and-channels':'concurrency','library.md#programs-that-run-in-a-terminal':'lib-cli','tools.md#with-and-without-a-c-compiler':'c-compiler',
+    parts_={'language.md#12-threads':'concurrency','language.md#11-errors':'errors','language.md#9-functions':'functions','library.md#threads-and-channels':'concurrency','library.md#programs-that-run-in-a-terminal':'lib-cli','tools.md#with-and-without-a-c-compiler':'c-compiler','library.md#bytes':'lib-bytes',
      'security.md#limits-for-a-program':'security--limits-for-a-program','packages.md#what-a-package-can-reach':'packages--what-a-package-can-reach'}
     def ln(m):
         u=m.group(2)
@@ -315,6 +315,7 @@ libpage('lib-core','Text, lists and maps','Strings, collections, Option and Resu
 libpage('lib-collections','More collections','Double-ended queues, priority queues, sorted maps, and more methods for lists and maps.',['collections'])
 libpage('lib-numbers','Exact numbers','Decimal for money, BigInt for numbers without a limit.',['numbers'])
 libpage('lib-files','Files and folders','Folders, file information, and files read piece by piece.',['files'])
+libpage('lib-bytes','Bytes','Rows of bytes, for file formats and network protocols.',['bytes'])
 libpage('lib-process','Other programs','Starting programs and talking to them.',['process'])
 libpage('lib-exceptions','Exceptions','The built-in kinds of exception.',['exceptions'],intro=False)
 libpage('lib-time','Dates and times','Moments, durations and calendars.',['time'])
@@ -354,7 +355,9 @@ rich=lambda s:re.sub(r'\[([^\]]+)\]\((#[\w-]+)\)',r'<a href="\2">\1</a>',re.sub(
 o='<ol class="tl">'
 for r in rel['releases']:
     o+=f'<li{" class=next" if r.get("next") else ""}><div class="when"><strong>{r["v"]}</strong><span>{r["date"]}</span></div><div class="what"><h2>{esc(r["title"])}</h2><p>{rich(r["text"])}</p>'
-    for k,l in (('added','Planned' if r.get('next') else 'New'),('changed','Changed'),('fixed','Fixes' if not r.get('next') else 'Being fixed'),('removed','Removed')):
+    parts=(('added','Planned' if r.get('next') else 'New'),('changed','Changed'),('fixed','Fixes' if not r.get('next') else 'Being fixed'),('removed','Removed'))
+    if r.get('fixes_first'): parts=parts[2:3]+parts[:2]+parts[3:]
+    for k,l in parts:
         if r.get(k): o+=f'<h3>{l}</h3><ul>'+''.join(f'<li>{rich(x)}</li>' for x in r[k])+'</ul>'
     if r.get('upgrade'): o+=f'<h3>Upgrading</h3><p>{rich(r["upgrade"])}</p>'
     o+='</div></li>'
