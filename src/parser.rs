@@ -2495,6 +2495,10 @@ impl Parser {
                     let mut sub = Parser::new(toks);
                     sub.depth = self.depth;
                     let e = sub.parse_expr()?;
+                    // (a mistake in a block, which the parser has gone on after)
+                    if !sub.errors.is_empty() {
+                        return Err(sub.errors.swap_remove(0));
+                    }
                     if !sub.at(&Tok::Eof) {
                         return sub.err("unexpected tokens in string interpolation");
                     }

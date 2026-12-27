@@ -8,6 +8,27 @@ use crate::error::FireflyError;
 use crate::{lexer, macros, parser};
 use std::fmt::Write as _;
 
+/// `firefly time-syntax ROUNDS FILES`: how long the two steps take, as `selfhost/main.ffx time` says it.
+pub fn time(args: &[String]) -> Result<String, String> {
+    let rounds: usize = args.first().and_then(|n| n.parse().ok()).ok_or("use: time-syntax ROUNDS FILES")?;
+    let read = |f: &String| std::fs::read_to_string(f).map_err(|e| format!("cannot read '{f}': {e}"));
+    let texts = args[1..].iter().map(read).collect::<Result<Vec<_>, _>>()?;
+    let mut best = [f64::MAX; 2];
+    let mut n = 0;
+    for _ in 0..rounds {
+        let start = std::time::Instant::now();
+        let toks: Vec<_> = texts.iter().map(|t| lexer::lex(t, 0).map_err(|e| e.msg)).collect::<Result<_, _>>()?;
+        let middle = std::time::Instant::now();
+        n = toks.iter().map(|t| t.len()).sum();
+        for t in toks {
+            parser::Parser::new(macros::expand(t).map_err(|e| e.msg)?).parse_program().map_err(|e| e.msg)?;
+        }
+        let ms = |d: std::time::Duration| d.as_secs_f64() * 1000.0;
+        best = [best[0].min(ms(middle - start)), best[1].min(ms(middle.elapsed()))];
+    }
+    Ok(format!("{n} tokens: {:.2} ms to read them, {:.2} ms for the syntax tree\n", best[0], best[1]))
+}
+
 pub fn run(syntax: bool, files: &[String]) -> Result<String, String> {
     let mut out = String::new();
     for f in files {

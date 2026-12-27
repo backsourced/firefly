@@ -431,7 +431,7 @@ fn main() -> ExitCode {
                 Err(e) => fail(e),
             }
         }
-        "emit-tokens" | "emit-syntax" => match dump::run(args[1] == "emit-syntax", &args[2..]) {
+        "emit-tokens" | "emit-syntax" | "time-syntax" => match if args[1] == "time-syntax" { dump::time(&args[2..]) } else { dump::run(args[1] == "emit-syntax", &args[2..]) } {
             Ok(s) => {
                 print!("{s}");
                 ExitCode::SUCCESS

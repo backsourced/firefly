@@ -1,0 +1,2244 @@
+// The second step of the compiler: tokens -> syntax tree. The same as src/parser.rs, which it is compared with by
+// tests/selfhost.sh. What is only another way to write something else becomes that here: `defer`, `select`, `yield`,
+// `async`, `if let`, `a ?? b`, ...
+import "ast"
+import "lexer"
+
+/// Deeper code than this is refused, so that it can't exhaust the stack.
+const MAX_DEPTH = 256
+/// The same for `a + b + c ...` and `a.b().c() ...`.
+const MAX_CHAIN = 2000
+/// After so many mistakes the rest of a file isn't looked at.
+const MAX_ERRORS = 50
+const LINE = 0xF_FFFF
+
+/// Words that may follow a number without being its unit.
+const NOT_UNITS = ["step", "if", "as", "is", "in", "else", "where", "throws", "catch", "finally", "with", "then", "until", "by", "and", "or", "to"]
+
+const NOTE_WORDS = "expected a name in quotes, `skip`, or for all names of a class `camel`, `pascal`, `kebab` or `snake`"
+
+enum JsonNote { Name(string), Style(string) }
+
+class Parser {
+    List<Token> toks
+    int last
+    int pos = 0
+    // names of declared units (they may follow a number: `9.8 m/s**2`)
+    Set<string> units = Set<string>()
+    // the mistakes found so far
+    List<SyntaxError> errors = []
+    // where the function being parsed has its first `yield`
+    Option<(int, int)> yields = None
+    // `@json(camel)` before the class or enum that comes next
+    Option<string> json_style = None
+    // in a `bench` block: has there been a `measure { }`?
+    Option<bool> measure = None
+    // how many levels of the code are open here
+    int depth = 0
+    // was the type that `skip_type` went over a name with a dot?
+    bool dotted = false
+
+    Parser(List<Token> toks) {
+        this.toks = toks
+        last = toks.len() - 1
+    }
+
+    // ------------------------------------------------------------------ tokens
+
+    Token peek() { return toks[pos] }
+    Tok tok_at(int k) { return toks[min(pos + k, last)].tok }
+    /// Does token `k` from here start a line?
+    bool nl_at(int k) { return toks[min(pos + k, last)].nl_before }
+    Token next() {
+        Token t = toks[pos]
+        if pos < last { pos += 1 }
+        return t
+    }
+    bool at(Tok t) { return toks[pos].tok == t }
+    bool eat(Tok t) {
+        bool yes = at(t)
+        if yes { next() }
+        return yes
+    }
+    /// Is token `k` from here the word `w`, which is not a keyword?
+    bool is_word(int k, string w) { return match tok_at(k) { Tok.Ident(n) => n == w, _ => false } }
+    bool is_name(int k) { return tok_at(k) is Tok.Ident }
+
+    SyntaxError err(string message) {
+        Token t = peek()
+        return SyntaxError(t.line, t.col, message)
+    }
+    Token expect(Tok t, string what) throws {
+        if at(t) { return next() }
+        throw err("expected {what}, found {describe(peek().tok)}")
+    }
+    (string, int, int) expect_ident(string what) throws {
+        Token t = peek()
+        if let Tok.Ident(name) = t.tok {
+            next()
+            return (name, t.line, t.col)
+        }
+        throw err("expected {what}, found {describe(t.tok)}")
+    }
+    /// ... which may be `new` too.
+    (string, int, int) expect_ident_or_new(string what) throws {
+        if at(Tok.KwNew) {
+            Token t = next()
+            return ("new", t.line, t.col)
+        }
+        return expect_ident(what)
+    }
+
+    /// One level deeper; whoever calls this takes it back. (After an error, whoever catches it does.)
+    void deeper() throws {
+        if depth >= MAX_DEPTH { throw err("this code is nested too deeply: move a part of it into a function or variable") }
+        depth += 1
+    }
+
+    SyntaxError too_long() {
+        return err("this expression has more than {MAX_CHAIN} parts: build it in several steps, or with a list and `join`")
+    }
+
+    // ------------------------------------------------------------------ units
+
+    bool is_unit_decl() {
+        return is_word(0, "unit") && is_name(1)
+            && (nl_at(2) || match tok_at(2) { Tok.Assign | Tok.Comma | Tok.Semi | Tok.Eof => true, _ => false })
+    }
+
+    void parse_unit_decl(Items items) throws {
+        next()
+        while true {
+            (string, int, int) name = expect_ident("unit name")
+            if eat(Tok.Assign) {
+                items.units.push(UnitItem(name.0, Some(parse_expr()), name.1, name.2))
+                break
+            }
+            items.units.push(UnitItem(name.0, None, name.1, name.2))
+            if !eat(Tok.Comma) { break }
+        }
+        eat(Tok.Semi)
+    }
+
+    /// `m`, `s**2`, `m/s`, `kg*m/s^2` right after a number.
+    Expr parse_unit_group() throws {
+        Expr e = parse_unit_atom()
+        while true {
+            BinOp op = BinOp.Div
+            if at(Tok.Star) { op = BinOp.Mul } else if !at(Tok.Slash) { break }
+            bool unit = match tok_at(1) { Tok.Ident(n) => units.has(n), _ => false }
+            if !unit || nl_at(1) { break }
+            Token t = next()
+            e = Expr(ExprKind.Binary(op, e, parse_unit_atom()), t.line, t.col)
+        }
+        return e
+    }
+
+    Expr parse_unit_atom() throws {
+        (string, int, int) name = expect_ident("a unit")
+        Expr e = Expr(ExprKind.UnitRef(name.0), name.1, name.2)
+        if at(Tok.StarStar) || at(Tok.Caret) {
+            if let Tok.Int(n) = tok_at(1) {
+                next()
+                next()
+                e = Expr(ExprKind.Binary(BinOp.Pow, e, Expr(ExprKind.Int(n), name.1, name.2)), name.1, name.2)
+            }
+        }
+        return e
+    }
+
+    /// After a number: an optional unit (`5 km`, `9.8 m/s**2`). A name on the same line is one, even if it is not
+    /// known here (it may come from an imported file), except for a few words.
+    Expr with_unit(Expr number) throws {
+        bool unit = match peek().tok { Tok.Ident(n) => units.has(n) || !NOT_UNITS.contains(n), _ => false }
+        if !unit || nl_at(0) || match tok_at(1) { Tok.LParen | Tok.Assign | Tok.Dot | Tok.LBrace | Tok.Colon => true, _ => false } {
+            return number
+        }
+        return Expr(ExprKind.UnitLit(number, parse_unit_group()), number.line, number.col)
+    }
+
+    /// `<m/s^2>` after `float`: units and their exponents.
+    List<(string, int)> parse_unit_type() throws {
+        expect(Tok.Lt, "'<'")
+        List<(string, int)> out = []
+        if at(Tok.Int(1)) {
+            next()
+            if !at(Tok.Slash) {
+                expect(Tok.Gt, "'>'")
+                return out
+            }
+        } else { out.push(parse_unit_factor()) }
+        while true {
+            if eat(Tok.Slash) {
+                (string, int) f = parse_unit_factor()
+                out.push((f.0, -f.1))
+            } else if eat(Tok.Star) { out.push(parse_unit_factor()) }
+            else { break }
+        }
+        expect(Tok.Gt, "'>' to close the unit")
+        return out
+    }
+
+    (string, int) parse_unit_factor() throws {
+        string name = expect_ident("a unit name").0
+        if !at(Tok.StarStar) && !at(Tok.Caret) { return (name, 1) }
+        next()
+        bool neg = eat(Tok.Minus)
+        if let Tok.Int(k) = next().tok { return (name, if neg { -k } else { k }) }
+        throw err("expected an integer exponent")
+    }
+
+    // ---------------------------------------------------------------- program
+
+    Program parse_program() throws {
+        Items items = Items()
+        List<Stmt> main = []
+        // the units of this file first, so that `5 km` can stand anywhere in it
+        for i in 0..last {
+            if toks[i].tok != Tok.Ident("unit") { continue }
+            int j = i + 1
+            while true {
+                if let Tok.Ident(n) = toks[j].tok { units.add(n) } else { break }
+                if toks[j + 1].tok != Tok.Comma { break }
+                j += 2
+            }
+        }
+        while !at(Tok.Eof) {
+            int start = pos
+            try { parse_top(items, main) }
+            catch (SyntaxError e) {
+                // go on at the next line that starts in column 1
+                depth = 0
+                errors.push(e)
+                if errors.len() >= MAX_ERRORS || at(Tok.Eof) { break }
+                recover_to(start, e.at, 1)
+            }
+        }
+        if errors.len() > 0 { throw errors[0] }
+        return Program(items, main)
+    }
+
+    /// After a mistake: goes to the next token that begins a line after `err_line` at a column up to `col`, outside of
+    /// any braces opened since `start`, or to a `}` that closes the block.
+    void recover_to(int start, int err_line, int col) {
+        int open = 0
+        for t in toks[start..pos] {
+            if t.tok == Tok.LBrace { open += 1 }
+            if t.tok == Tok.RBrace { open -= 1 }
+        }
+        open = max(open, 0)
+        bool first = pos == start
+        while !at(Tok.Eof) {
+            Token t = peek()
+            bool closes = t.tok == Tok.RBrace
+            if open == 0 && !first {
+                if closes && col > 1 { break }
+                if (t.line > err_line || pos > start) && t.col <= col && t.nl_before && !closes { break }
+            }
+            first = false
+            if t.tok == Tok.LBrace { open += 1 }
+            if closes { open = max(open - 1, 0) }
+            next()
+        }
+    }
+
+    /// One definition or statement of a file.
+    void parse_top(Items items, List<Stmt> main) throws {
+        check_habits()
+        Token t = peek()
+        match t.tok {
+            Tok.At => {
+                json_style = match parse_json_note() {
+                    Some(JsonNote.Style(s)) => Some(s),
+                    _ => throw SyntaxError(t.line, t.col, "before a class or an enum, say how all its names look in JSON: `@json(camel)`, `pascal`, `kebab` or `snake`")
+                }
+                bool fits = match peek().tok {
+                    Tok.Ident("class") | Tok.Ident("data") | Tok.Ident("value") | Tok.Ident("abstract") | Tok.Ident("final") | Tok.KwEnum => true,
+                    _ => false
+                }
+                if !fits { throw SyntaxError(t.line, t.col, "`@json(..)` belongs before a class, an enum or a field") }
+                parse_top(items, main)
+            }
+            Tok.KwStruct => items.structs.push(parse_struct()),
+            Tok.KwEnum => parse_enum(items),
+            Tok.KwTrait => throw err("`trait` is `interface` now, and its methods take no `self` (`firefly upgrade` converts code from before 1.0)"),
+            Tok.KwImpl => items.impls.push(parse_impl()),
+            Tok.KwConst => items.consts.push(parse_const()),
+            Tok.KwImport => {
+                items.imports.push(parse_import())
+                eat(Tok.Semi)
+            }
+            Tok.Ident(w) => { if !parse_top_word(w, items, main) { parse_fn_or_stmt(items, main) } }
+            _ => parse_fn_or_stmt(items, main)
+        }
+    }
+
+    void parse_fn_or_stmt(Items items, List<Stmt> main) throws {
+        if at_defer() {
+            // at the top level: when the program ends
+            Token t = peek()
+            (List<Stmt>, List<Stmt>) parts = parse_defer()
+            main.extend(parts.0)
+            Expr lambda = Expr(ExprKind.Lambda([], LambdaBody.Block(parts.1)), t.line, t.col)
+            main.push(Stmt(StmtKind.Expr(call_ident("at_exit", [lambda], t.line, t.col)), t.line, t.col))
+        } else if is_fn_header() { items.fns.push(parse_fn_item()) }
+        else { main.push(parse_stmt()) }
+    }
+
+    /// What starts with a word that is no keyword. false: nothing of the kind.
+    bool parse_top_word(string w, Items items, List<Stmt> main) throws {
+        Token t = peek()
+        if w == "unit" && is_unit_decl() {
+            parse_unit_decl(items)
+            return true
+        }
+        if let Some(kind) = test_block_kind(w) {
+            items.tests.push(parse_test_block(kind))
+            return true
+        }
+        match w {
+            "link" => if let Tok.Str(lib) = tok_at(1) {
+                next()
+                Token at = next()
+                // (the C compiler would take it for one of its options, and some of them run programs)
+                if lib == "" || lib.starts_with("-") || lib.starts_with("@") || lib.char_list().any(c -> c < ' ' || c >= '\u{7f}' && c <= '\u{9f}') {
+                    throw SyntaxError(at.line, at.col, "{repr(lib)} is not the name of a library or its file")
+                }
+                items.links.push(lib)
+                eat(Tok.Semi)
+                return true
+            }
+            "extern" => return parse_extern(items),
+            "data" | "value" => {
+                if is_word(1, "class") && is_name(2) {
+                    parse_data_class(items)
+                    return true
+                }
+                if w == "value" && tok_at(1) == Tok.KwStruct {
+                    next()
+                    StructItem s = parse_struct()
+                    s.is_value = true
+                    items.structs.push(s)
+                    return true
+                }
+            }
+            "class" => if is_name(1) {
+                items.classes.push(parse_class())
+                return true
+            }
+            "abstract" | "final" => if is_word(1, "class") && is_name(2) {
+                items.classes.push(parse_class())
+                return true
+            }
+            "interface" => if is_name(1) {
+                items.interfaces.push(parse_interface())
+                return true
+            }
+            "private" => {
+                bool other = match tok_at(1) { Tok.Assign | Tok.Dot | Tok.LParen | Tok.Comma | Tok.Semi | Tok.ColonColon => true, _ => false }
+                if !other && !nl_at(1) {
+                    // only this file sees the definition that follows
+                    next()
+                    List<string> before = item_names(items)
+                    int n = main.len()
+                    parse_top(items, main)
+                    if main.len() != n {
+                        throw SyntaxError(t.line, t.col, "`private` applies to top-level definitions (functions, classes, structs, enums, interfaces, constants), not statements")
+                    }
+                    for name in item_names(items) {
+                        if !before.contains(name) { items.hidden.push(name) }
+                    }
+                    return true
+                }
+            }
+            _ => {}
+        }
+        return false
+    }
+
+    bool parse_extern(Items items) throws {
+        if tok_at(1) == Tok.KwStruct {
+            // `extern struct Name { ... }`: laid out as in C
+            next()
+            StructItem s = parse_struct()
+            items.c_structs.push(s.name)
+            items.structs.push(s)
+            return true
+        }
+        if match tok_at(1) { Tok.Assign | Tok.Dot | Tok.LParen | Tok.Comma => true, _ => false } { return false }
+        next()
+        bool variadic = strip_c_variadic()
+        FnItem f = parse_fn_item()
+        if f.body != None { throw SyntaxError(f.line, f.col, "an extern function has no body") }
+        string symbol = f.name
+        if eat(Tok.Assign) {
+            Token t = next()
+            symbol = match t.tok { Tok.Str(s) => s, _ => throw err("expected the C symbol name as a string after `=`") }
+            // (it is written into the C program as it is)
+            if symbol == "" || !symbol.char_list().all(c -> c.is_alnum() || "_$.@?".contains("{c}")) {
+                throw SyntaxError(t.line, t.col, "{repr(symbol)} is not the name of a C function")
+            }
+        }
+        eat(Tok.Semi)
+        items.externs.push(ExternItem(f, symbol, variadic))
+        return true
+    }
+
+    /// `data class` / `value class`: a struct, and an `impl` with the methods.
+    void parse_data_class(Items items) throws {
+        bool is_value = next().tok == Tok.Ident("value")
+        ClassItem c = parse_class()
+        string what = if is_value { "value class" } else { "data class" }
+        if c.parent != None || c.is_abstract {
+            throw SyntaxError(c.line, c.col, "a {what} cannot extend another class or be abstract (use a plain `class`)")
+        }
+        if c.ctors.len() > 0 {
+            throw SyntaxError(c.ctors[0].line, c.ctors[0].col, "a {what} gets its constructor automatically: `{c.name}(field1, field2, ...)` in field order; for other ways to create one, write a static method")
+        }
+        List<(string, TypeExpr)> fields = []
+        List<FieldNote> notes = []
+        for f in c.fields {
+            if f.is_static { throw SyntaxError(f.line, f.col, "a {what} cannot have static fields yet") }
+            notes.push(FieldNote(f.init, f.json))
+            fields.push((f.name, f.ty))
+        }
+        if c.methods.len() > 0 {
+            List<TypeExpr> args = c.generics.map(g -> TypeExpr(TyKind.Named(g.name, []), c.line, c.col))
+            for m in c.methods { add_self(m, m.mods.is_static) }
+            items.impls.push(ImplItem(c.generics, TypeExpr(TyKind.Named(c.name, args), c.line, c.col), c.methods, c.line, c.col))
+        }
+        items.structs.push(StructItem(c.name, c.generics, fields, notes, c.interfaces, is_value, c.line, c.col))
+    }
+
+    /// Is this `test "name" {`, `bench "name" {`, `before {` or `after {`?
+    Option<TestKind> test_block_kind(string w) {
+        bool named = (tok_at(1) is Tok.Str || tok_at(1) is Tok.Interp) && tok_at(2) == Tok.LBrace
+        bool plain = tok_at(1) == Tok.LBrace
+        return match w {
+            "test" if named => Some(TestKind.Test),
+            "bench" if named => Some(TestKind.Bench),
+            "before" if plain => Some(TestKind.Before),
+            "after" if plain => Some(TestKind.After),
+            _ => None
+        }
+    }
+
+    /// The block becomes a function `void __test_LINE_COLUMN() throws`. A `bench` block is
+    /// `void __bench_LINE_COLUMN(int __n) throws`, which does its work `__n` times; with a `measure { }` in it, only that
+    /// part is repeated and timed.
+    TestItem parse_test_block(TestKind kind) throws {
+        Token t = next()
+        string what = "{kind}".to_lower()
+        string name = what
+        if kind == TestKind.Test || kind == TestKind.Bench {
+            name = match peek().tok {
+                Tok.Str(s) => s,
+                _ => throw err("the name of a {what} is plain text, without values in it (write `\\\{` for a brace)")
+            }
+            next()
+        }
+        if name.trim() == "" || name.contains("\n") {
+            throw SyntaxError(t.line, t.col, "a {what} needs a name of one line, like `{what} \"adds two numbers\" \{ ... }`")
+        }
+        List<ParamItem> params = []
+        List<Stmt> body = []
+        if kind == TestKind.Bench {
+            params.push(ParamItem("__n", Some(TypeExpr(TyKind.Named("int", []), t.line, t.col)), None, false, t.line, t.col))
+            measure = Some(false)
+            bool found = false
+            try { body = parse_block() }
+            finally {
+                found = measure == Some(true)
+                measure = None
+            }
+            if !found { body = [repeated(body, t.line, t.col)] }
+        } else { body = parse_block() }
+        TypeExpr ret = throwing(TypeExpr(TyKind.Named("void", []), t.line, t.col), t.line, t.col)
+        FnItem func = FnItem(Mods(), "__{what}_{t.line & LINE}_{t.col}", [], params, ret, Some(body), t.line, t.col)
+        return TestItem(kind, name, func)
+    }
+
+    /// `import "path"`, `import a.b`, `import a.b as c`, `import a.b.{X, Y as Z}`, `import a.b.*`
+    ImportItem parse_import() throws {
+        Token t = next()
+        if let Tok.Str(path) = peek().tok {
+            next()
+            return ImportItem(path, t.line, t.col, ImportForm.File)
+        }
+        List<string> path = [expect_ident("a module path (`import game.physics`) or a file path string after `import`").0]
+        ImportForm form = ImportForm.Module(None)
+        while at(Tok.Dot) && !nl_at(0) {
+            next()
+            match peek().tok {
+                Tok.Ident(n) => {
+                    next()
+                    path.push(n)
+                }
+                Tok.Star => {
+                    next()
+                    form = ImportForm.All
+                    break
+                }
+                Tok.LBrace => {
+                    next()
+                    List<(string, Option<string>, int, int)> names = []
+                    while !at(Tok.RBrace) {
+                        (string, int, int) n = expect_ident("a name to import")
+                        names.push((n.0, parse_as(), n.1, n.2))
+                        if !eat(Tok.Comma) { break }
+                    }
+                    expect(Tok.RBrace, "'}'")
+                    form = ImportForm.Select(names)
+                    break
+                }
+                _ => throw err("expected a name, `*` or `\{` after `.` in an import")
+            }
+        }
+        if form == ImportForm.Module(None) && !nl_at(0) { form = ImportForm.Module(parse_as()) }
+        return ImportItem(path.join("."), t.line, t.col, form)
+    }
+
+    /// `as name` or nothing.
+    Option<string> parse_as() throws {
+        if !is_word(0, "as") { return None }
+        next()
+        return Some(expect_ident("a name after `as`").0)
+    }
+
+    // ------------------------------------------------------------------ types
+
+    /// Does a function start here: `Type name [<T>] (`?
+    bool is_fn_header() {
+        if is_word(0, "await") && !nl_at(1) || at_try_expr() { return false }
+        int save = pos
+        eat_async()
+        bool yes = skip_type() && (is_name(0) || at(Tok.KwNew))
+        if yes {
+            next()
+            yes = (!at(Tok.Lt) || skip_generics()) && at(Tok.LParen)
+        }
+        pos = save
+        return yes
+    }
+
+    bool at_try_expr() {
+        return is_word(0, "try") && !nl_at(1) && match tok_at(1) { Tok.Ident(_) | Tok.LParen | Tok.Str(_) | Tok.Interp(_) => true, _ => false }
+    }
+
+    /// Goes over `async`, which is a plain name in other places.
+    bool eat_async() {
+        bool yes = is_word(0, "async")
+            && !match tok_at(1) { Tok.LParen | Tok.Assign | Tok.Dot | Tok.Semi | Tok.Comma | Tok.Colon | Tok.RParen => true, _ => false }
+        if yes { next() }
+        return yes
+    }
+
+    bool eat_throws() {
+        bool yes = is_word(0, "throws")
+        if yes { next() }
+        return yes
+    }
+
+    /// Goes over a type, if there is one. (What `parse_type` accepts, without making anything of it: most statements are
+    /// looked at like this first.)
+    bool skip_type() {
+        if depth >= MAX_DEPTH { return false }
+        depth += 1
+        bool ok = skip_type_in()
+        depth -= 1
+        return ok
+    }
+
+    bool skip_type_in() {
+        bool dots = false
+        match next().tok {
+            Tok.KwFloat => { if at(Tok.Lt) && !skip_unit_type() { return false } }
+            Tok.KwInt | Tok.KwBool | Tok.KwVoid | Tok.KwVar => {}
+            Tok.Ident(_) => {
+                while at_type_dot() {
+                    next()
+                    next()
+                    dots = true
+                }
+                if eat(Tok.Lt) && !(skip_types() && eat(Tok.Gt)) { return false }
+            }
+            Tok.KwFn => {
+                if !eat(Tok.LParen) || !at(Tok.RParen) && !skip_types() || !eat(Tok.RParen) || !eat(Tok.Arrow) || !skip_type() { return false }
+                if !nl_at(0) { eat_throws() }
+            }
+            Tok.LParen => {
+                int from = pos
+                if !skip_type() || !at(Tok.Comma) { return false }
+                pos = from
+                if !skip_types() || !eat(Tok.RParen) { return false }
+            }
+            _ => return false
+        }
+        while true {
+            if at(Tok.LBracket) && tok_at(1) == Tok.RBracket { next() }
+            else if !at_null_mark() { break }
+            next()
+            dots = false
+        }
+        dotted = dots
+        return true
+    }
+
+    /// At the dot of `physics.Body`?
+    bool at_type_dot() { return at(Tok.Dot) && !nl_at(0) && is_name(1) && !nl_at(1) }
+    /// At the `?` of `Player?`?
+    bool at_null_mark() { return at(Tok.Question) && !nl_at(0) && tok_at(1) != Tok.Question && tok_at(1) != Tok.Dot }
+
+    bool skip_types() {
+        while skip_type() {
+            if !eat(Tok.Comma) { return true }
+        }
+        return false
+    }
+
+    bool skip_unit_type() {
+        next()
+        bool factor = true
+        if at(Tok.Int(1)) {
+            next()
+            factor = eat(Tok.Slash)
+        }
+        while factor {
+            if !is_name(0) { return false }
+            next()
+            if at(Tok.StarStar) || at(Tok.Caret) {
+                next()
+                eat(Tok.Minus)
+                if !(next().tok is Tok.Int) { return false }
+            }
+            factor = eat(Tok.Slash) || eat(Tok.Star)
+        }
+        return eat(Tok.Gt)
+    }
+
+    bool skip_generics() {
+        next()
+        while true {
+            if !is_name(0) { return false }
+            next()
+            if is_word(0, "extends") || is_word(0, "implements") || at(Tok.Colon) {
+                next()
+                while true {
+                    if !skip_type() { return false }
+                    if !eat(Tok.Amp) && !eat(Tok.Plus) { break }
+                }
+            }
+            if !eat(Tok.Comma) { return eat(Tok.Gt) }
+        }
+        return false
+    }
+
+    TypeExpr parse_type() throws {
+        deeper()
+        TypeExpr t = parse_type_in()
+        depth -= 1
+        return t
+    }
+
+    TypeExpr named(string name, List<TypeExpr> args, Token at) { return TypeExpr(TyKind.Named(name, args), at.line, at.col) }
+
+    TypeExpr parse_type_in() throws {
+        Token t = peek()
+        TypeExpr ty = match t.tok {
+            Tok.KwInt => parse_simple_type("int"),
+            Tok.KwFloat => if tok_at(1) == Tok.Lt {
+                next()
+                TypeExpr(TyKind.Unit(parse_unit_type()), t.line, t.col)
+            } else { parse_simple_type("float") },
+            Tok.KwBool => parse_simple_type("bool"),
+            Tok.KwVoid => parse_simple_type("void"),
+            Tok.KwVar => {
+                next()
+                TypeExpr(TyKind.Infer, t.line, t.col)
+            }
+            Tok.Ident(first) => {
+                next()
+                string name = first
+                // from a module: `physics.Body`, `game.physics.Body`
+                while at_type_dot() {
+                    next()
+                    name = "{name}.{expect_ident("a name").0}"
+                }
+                List<TypeExpr> args = []
+                if eat(Tok.Lt) {
+                    args = parse_types()
+                    expect(Tok.Gt, "'>'")
+                }
+                named(name, args, t)
+            }
+            Tok.KwFn => {
+                next()
+                expect(Tok.LParen, "'('")
+                List<TypeExpr> params = if at(Tok.RParen) { [] } else { parse_types() }
+                expect(Tok.RParen, "')'")
+                expect(Tok.Arrow, "'->' in a function type")
+                TypeExpr ret = parse_type()
+                if !nl_at(0) && eat_throws() { ret = throwing(ret, t.line, t.col) }
+                TypeExpr(TyKind.Fn(params, ret), t.line, t.col)
+            }
+            Tok.LParen => {
+                next()
+                List<TypeExpr> parts = parse_types()
+                expect(Tok.RParen, "')'")
+                if parts.len() < 2 { throw SyntaxError(t.line, t.col, "a tuple type needs at least two element types") }
+                TypeExpr(TyKind.Tuple(parts), t.line, t.col)
+            }
+            _ => throw SyntaxError(t.line, t.col, "expected a type, found {describe(t.tok)}")
+        }
+        while true {
+            if at(Tok.LBracket) && tok_at(1) == Tok.RBracket {
+                next()
+                next()
+                ty = TypeExpr(TyKind.Array(ty), t.line, t.col)
+            } else if at_null_mark() {
+                next()
+                ty = named("?", [ty], t)
+            } else { return ty }
+        }
+        return ty
+    }
+
+    TypeExpr parse_simple_type(string name) { return named(name, [], next()) }
+
+    /// One type or several, with commas.
+    List<TypeExpr> parse_types() throws {
+        List<TypeExpr> out = [parse_type()]
+        while eat(Tok.Comma) { out.push(parse_type()) }
+        return out
+    }
+
+    /// `<T, K extends Comparable<K>>`, or nothing.
+    List<GenericParam> parse_generics() throws {
+        List<GenericParam> out = []
+        if !eat(Tok.Lt) { return out }
+        while true {
+            (string, int, int) name = expect_ident("a type parameter name")
+            List<TypeExpr> types = []
+            // `T extends A & B` and `T implements A`, or `T: A + B`
+            if is_word(0, "extends") || is_word(0, "implements") || at(Tok.Colon) {
+                next()
+                types.push(parse_type())
+                while eat(Tok.Amp) || eat(Tok.Plus) { types.push(parse_type()) }
+            }
+            List<string> bounds = types.map(t -> match t.kind { TyKind.Named(n, _) => n, _ => "" })
+            out.push(GenericParam(name.0, name.1, name.2, bounds, types))
+            if !eat(Tok.Comma) { break }
+        }
+        expect(Tok.Gt, "'>'")
+        return out
+    }
+
+    // ------------------------------------------------------------------ definitions
+
+    ParamItem parse_param() throws {
+        TypeExpr ty = parse_type()
+        bool variadic = at(Tok.DotDot) && tok_at(1) == Tok.Dot
+        if variadic {
+            next()
+            next()
+            ty = TypeExpr(TyKind.Named("List", [ty]), ty.line, ty.col)
+        }
+        (string, int, int) name = expect_ident("parameter name")
+        Option<Expr> init = if eat(Tok.Assign) { Some(parse_expr()) } else { None }
+        return ParamItem(name.0, Some(ty), init, variadic, name.1, name.2)
+    }
+
+    /// Takes the `, ...` of a C function out of the parameters ahead, and says if it was there.
+    bool strip_c_variadic() {
+        int i = pos
+        while i <= last && !match toks[i].tok { Tok.LParen | Tok.LBrace | Tok.Eof => true, _ => false } { i += 1 }
+        int open = 0
+        while i <= last {
+            Tok t = toks[i].tok
+            if t == Tok.LParen { open += 1 }
+            if t == Tok.RParen {
+                open -= 1
+                if open == 0 { break }
+            }
+            if t == Tok.Eof { return false }
+            i += 1
+        }
+        if i < 3 || toks[i - 1].tok != Tok.Dot || toks[i - 2].tok != Tok.DotDot || toks[i - 3].tok != Tok.Comma { return false }
+        for k in 0..3 { toks.remove(i - 3) }
+        last -= 3
+        return true
+    }
+
+    FnItem parse_fn_item() throws {
+        bool is_async = eat_async()
+        TypeExpr ret = parse_type()
+        (string, int, int) head = expect_ident_or_new("function name")
+        int line = head.1
+        int col = head.2
+        List<GenericParam> generics = parse_generics()
+        expect(Tok.LParen, "'('")
+        List<ParamItem> params = []
+        if !at(Tok.RParen) {
+            while true {
+                Token t = peek()
+                if t.tok == Tok.Ident("self") && (tok_at(1) == Tok.Comma || tok_at(1) == Tok.RParen) {
+                    next()
+                    params.push(self_param(t.line, t.col))
+                } else { params.push(parse_param()) }
+                if !eat(Tok.Comma) { break }
+            }
+        }
+        expect(Tok.RParen, "')'")
+        if eat_throws() { ret = throwing(ret, ret.line, ret.col) }
+        Option<(int, int)> outer = yields
+        yields = None
+        Option<List<Stmt>> body = if at(Tok.LBrace) { Some(parse_block()) } else { None }
+        Option<(int, int)> own = yields
+        yields = outer
+        if let Some(place) = own {
+            // `Iterator<T> f(..) { .. yield x .. }`  ==>
+            // `Iterator<T> f(..) { return __generator((__Generator<T> __g) -> { ..; return false }) }`
+            TypeExpr item = match ret.kind {
+                TyKind.Named("Iterator", args) if args.len() == 1 && !is_async => args[0],
+                _ => throw SyntaxError(place.0, place.1, "a function with `yield` returns an `Iterator<T>`: write `Iterator<int> {head.0}(...)` if it yields ints")
+            }
+            // copies of the parameters, which the generator may assign
+            List<Stmt> stmts = []
+            for p in params {
+                if p.name != "self" { stmts.push(declare(p.name, ident(p.name, line, col), line, col)) }
+            }
+            stmts.extend(body ?? [])
+            stmts.push(Stmt(StmtKind.Return(Some(Expr(ExprKind.Bool(false), line, col))), line, col))
+            TypeExpr gen = TypeExpr(TyKind.Named("__Generator", [item]), line, col)
+            Expr lambda = Expr(ExprKind.Lambda([LParam("__g", line, col, Some(gen))], LambdaBody.Block(stmts)), line, col)
+            body = Some([Stmt(StmtKind.Return(Some(call_ident("__generator", [lambda], line, col))), line, col)])
+        }
+        if is_async {
+            // `async T f(..) { body }`  ==>  `Thread<T> f(..) { return spawn(() -> { body }) }`
+            List<Stmt> stmts = body ?? throw SyntaxError(line, col, "an async function needs a body")
+            bool is_void = match ret.kind { TyKind.Named("void", _) => true, _ => false }
+            TypeExpr inner = if is_void { TypeExpr(TyKind.Named("bool", []), ret.line, ret.col) } else { ret }
+            ret = TypeExpr(TyKind.Named("Thread", [inner]), ret.line, ret.col)
+            Expr lambda = Expr(ExprKind.Lambda([], LambdaBody.Block(stmts)), line, col)
+            Expr call = call_ident(if is_void { "go" } else { "spawn" }, [lambda], line, col)
+            body = Some([Stmt(StmtKind.Return(Some(call)), line, col)])
+        }
+        return FnItem(Mods(), head.0, generics, params, ret, body, line, col)
+    }
+
+    /// `@json("name")`, `@json(skip)` before a field, or `@json(camel)` before a class.
+    Option<JsonNote> parse_json_note() throws {
+        Option<JsonNote> note = None
+        while eat(Tok.At) {
+            (string, int, int) name = expect_ident("the name of a note, for example `@json(\"name\")`")
+            if name.0 != "json" { throw SyntaxError(name.1, name.2, "unknown note '@{name.0}': the only one is `@json`") }
+            expect(Tok.LParen, "'('")
+            Token t = next()
+            note = Some(match t.tok {
+                Tok.Str(s) if s != "" => JsonNote.Name(s),
+                Tok.Ident("skip") => JsonNote.Name(""),
+                Tok.Ident(w) if w == "camel" || w == "pascal" || w == "kebab" || w == "snake" => JsonNote.Style(w),
+                _ => throw SyntaxError(t.line, t.col, NOTE_WORDS)
+            })
+            expect(Tok.RParen, "')'")
+        }
+        return note
+    }
+
+    Option<string> take_style() {
+        Option<string> s = json_style
+        json_style = None
+        return s
+    }
+
+    StructItem parse_struct() throws {
+        Token t = next()
+        string name = expect_ident("struct name").0
+        List<GenericParam> generics = parse_generics()
+        expect(Tok.LBrace, "'\{'")
+        List<(string, TypeExpr)> fields = []
+        List<FieldNote> notes = []
+        while !at(Tok.RBrace) {
+            if at(Tok.Eof) { throw err("unexpected end of file in struct") }
+            TypeExpr ty = parse_type()
+            fields.push((expect_ident("field name").0, ty))
+            notes.push(FieldNote(None, None))
+            end_item()
+        }
+        expect(Tok.RBrace, "'}'")
+        return StructItem(name, generics, fields, notes, [], false, t.line, t.col)
+    }
+
+    /// An optional `,` or `;`.
+    void end_item() { if !eat(Tok.Comma) { eat(Tok.Semi) } }
+
+    void parse_enum(Items items) throws {
+        Option<string> style = take_style()
+        Token t = next()
+        string name = expect_ident("enum name").0
+        List<GenericParam> generics = parse_generics()
+        List<TypeExpr> interfaces = []
+        if is_word(0, "implements") {
+            next()
+            interfaces = parse_types()
+        }
+        expect(Tok.LBrace, "'\{'")
+        List<VariantItem> variants = []
+        while !at(Tok.RBrace) {
+            // the values come first, then methods as in a class
+            bool value = at(Tok.At) || is_name(0)
+                && (nl_at(1) || match tok_at(1) { Tok.Comma | Tok.Semi | Tok.RBrace | Tok.LParen | Tok.Eof => true, _ => false })
+            if !value && variants.len() > 0 { break }
+            if at(Tok.Eof) { throw err("unexpected end of file in enum") }
+            Option<JsonNote> note = parse_json_note()
+            (string, int, int) v = expect_ident("variant name")
+            List<TypeExpr> fields = []
+            if eat(Tok.LParen) {
+                if !at(Tok.RParen) { fields = parse_types() }
+                expect(Tok.RParen, "')'")
+            }
+            variants.push(VariantItem(v.0, v.1, v.2, json_name(note, style, v.0), fields))
+            end_item()
+        }
+        (List<FieldItem>, List<FnItem>, List<FnItem>) members = parse_members(name, None)
+        if members.0.len() + members.2.len() > 0 {
+            (int, int) place = if members.0.len() > 0 { (members.0[0].line, members.0[0].col) } else { (members.2[0].line, members.2[0].col) }
+            throw SyntaxError(place.0, place.1, "an enum holds values and methods; data belongs to a value: `Circle(float)`")
+        }
+        if variants.len() == 0 { throw SyntaxError(t.line, t.col, "an enum needs at least one variant") }
+        items.enums.push(EnumItem(name, generics, variants, interfaces, t.line, t.col))
+        if members.1.len() > 0 {
+            TypeExpr self_ty = named(name, generics.map(g -> named(g.name, [], t)), t)
+            items.impls.push(ImplItem(generics, self_ty, members.1, t.line, t.col))
+        }
+    }
+
+    ParamItem self_param(int line, int col) { return ParamItem("self", None, None, false, line, col) }
+
+    void add_self(FnItem f, bool is_static) {
+        if !is_static && (f.params.len() == 0 || f.params[0].name != "self") { f.params.insert(0, self_param(f.line, f.col)) }
+    }
+
+    ClassItem parse_class() throws {
+        Option<string> style = take_style()
+        bool is_abstract = false
+        bool is_final = false
+        while true {
+            if is_word(0, "abstract") { is_abstract = true } else if is_word(0, "final") { is_final = true } else { break }
+            next()
+        }
+        Token t = next()
+        string name = expect_ident("class name").0
+        List<GenericParam> generics = parse_generics()
+        Option<TypeExpr> parent = None
+        List<TypeExpr> interfaces = []
+        while true {
+            if is_word(0, "extends") {
+                next()
+                if parent != None { throw err("a class can extend only one class (use `implements` for interfaces)") }
+                parent = Some(parse_type())
+            } else if is_word(0, "implements") {
+                next()
+                interfaces.extend(parse_types())
+            } else { break }
+        }
+        expect(Tok.LBrace, "'\{'")
+        (List<FieldItem>, List<FnItem>, List<FnItem>) m = parse_members(name, style)
+        return ClassItem(name, generics, parent, interfaces, is_abstract, is_final, m.0, m.1, m.2, t.line, t.col)
+    }
+
+    /// The words before a member.
+    Mods parse_mods() {
+        Mods m = Mods()
+        while true {
+            string w = match peek().tok { Tok.Ident(n) => n, _ => return m }
+            if match tok_at(1) { Tok.LParen | Tok.Assign | Tok.Semi | Tok.Comma | Tok.Dot => true, _ => false } { return m }
+            match w {
+                "public" => { m.vis = Vis.Public }
+                "private" => { m.vis = Vis.Private }
+                "protected" => { m.vis = Vis.Protected }
+                "static" => { m.is_static = true }
+                "abstract" => { m.is_abstract = true }
+                "final" => { m.is_final = true }
+                "override" => { m.is_override = true }
+                _ => return m
+            }
+            next()
+        }
+        return m
+    }
+
+    /// The fields, methods and constructors of class `name`, up to and with the `}`.
+    (List<FieldItem>, List<FnItem>, List<FnItem>) parse_members(string name, Option<string> style) throws {
+        List<FieldItem> fields = []
+        List<FnItem> methods = []
+        List<FnItem> ctors = []
+        while !at(Tok.RBrace) {
+            if at(Tok.Eof) { throw err("unexpected end of file in class") }
+            if eat(Tok.Semi) { continue }
+            Option<JsonNote> note = parse_json_note()
+            Mods mods = parse_mods()
+            Token t = peek()
+            if t.tok == Tok.Ident(name) && tok_at(1) == Tok.LParen {
+                next()
+                next()
+                List<ParamItem> params = [self_param(t.line, t.col)]
+                if !at(Tok.RParen) {
+                    params.push(parse_param())
+                    while eat(Tok.Comma) { params.push(parse_param()) }
+                }
+                expect(Tok.RParen, "')'")
+                bool throws_too = eat_throws()
+                List<Stmt> body = parse_block()
+                TypeExpr ret = named("void", [], t)
+                if throws_too { ret = throwing(ret, t.line, t.col) }
+                ctors.push(FnItem(mods, "__init", [], params, ret, Some(body), t.line, t.col))
+                continue
+            }
+            if is_fn_header() {
+                FnItem f = parse_fn_item()
+                f.mods = mods
+                if mods.is_abstract && f.body != None { throw SyntaxError(f.line, f.col, "abstract method '{f.name}' cannot have a body") }
+                if !mods.is_abstract && f.body == None { throw SyntaxError(f.line, f.col, "method '{f.name}' needs a body (or mark it `abstract`)") }
+                add_self(f, mods.is_static)
+                methods.push(f)
+                continue
+            }
+            // fields: one in each line, or several with commas (`float x, float y`)
+            while true {
+                if note == None { note = parse_json_note() }
+                TypeExpr ty = parse_type()
+                (string, int, int) f = expect_ident("field name")
+                Option<string> json = json_name(note, style, f.0)
+                note = None
+                Option<Expr> init = if eat(Tok.Assign) { Some(parse_expr()) } else { None }
+                fields.push(FieldItem(mods.is_static, f.0, ty, mods.vis, init, json, f.1, f.2))
+                if !eat(Tok.Comma) || at(Tok.RBrace) { break }
+            }
+            eat(Tok.Semi)
+        }
+        expect(Tok.RBrace, "'}'")
+        return (fields, methods, ctors)
+    }
+
+    InterfaceItem parse_interface() throws {
+        Token t = next()
+        string name = expect_ident("interface name").0
+        List<GenericParam> generics = parse_generics()
+        List<TypeExpr> parents = []
+        if is_word(0, "extends") {
+            next()
+            parents = parse_types()
+        }
+        expect(Tok.LBrace, "'\{'")
+        List<FnItem> methods = []
+        while !at(Tok.RBrace) {
+            if at(Tok.Eof) { throw err("unexpected end of file in interface") }
+            if eat(Tok.Semi) { continue }
+            FnItem f = parse_fn_item()
+            add_self(f, false)
+            methods.push(f)
+        }
+        expect(Tok.RBrace, "'}'")
+        return InterfaceItem(name, generics, parents, methods, t.line, t.col)
+    }
+
+    ImplItem parse_impl() throws {
+        Token t = next()
+        List<GenericParam> generics = parse_generics()
+        TypeExpr self_ty = parse_type()
+        if at(Tok.KwFor) {
+            throw SyntaxError(t.line, t.col, "say what a class implements at the class: `class Dog implements Speaker \{ ... }` (`firefly upgrade` converts code from before 1.0)")
+        }
+        expect(Tok.LBrace, "'\{'")
+        List<FnItem> methods = []
+        while !at(Tok.RBrace) {
+            if at(Tok.Eof) { throw err("unexpected end of file in impl") }
+            FnItem m = parse_fn_item()
+            if m.body == None { throw SyntaxError(m.line, m.col, "method '{m.name}' needs a body") }
+            methods.push(m)
+            eat(Tok.Semi)
+        }
+        expect(Tok.RBrace, "'}'")
+        return ImplItem(generics, self_ty, methods, t.line, t.col)
+    }
+
+    ConstItem parse_const() throws {
+        Token t = next()
+        Option<TypeExpr> ty = if is_name(0) && tok_at(1) == Tok.Assign { None } else { Some(parse_type()) }
+        string name = expect_ident("constant name").0
+        expect(Tok.Assign, "'='")
+        Expr init = parse_expr()
+        eat(Tok.Semi)
+        return ConstItem(name, ty, init, t.line, t.col)
+    }
+
+    // ------------------------------------------------------------- statements
+
+    /// `defer ...` or `using Type name = ...` / `using name = ...`
+    bool at_defer() {
+        return (is_word(0, "defer") || is_word(0, "using")) && !nl_at(1) && match tok_at(1) {
+            Tok.Assign | Tok.Dot | Tok.Comma | Tok.LParen | Tok.RParen | Tok.LBracket | Tok.Semi | Tok.Eof | Tok.RBrace | Tok.Colon | Tok.Arrow => false,
+            _ => binop_level(tok_at(1)) == 0
+        }
+    }
+
+    /// Waits for the first of several channels. Becomes calls of `__Selection` and a chain of `if`s.
+    Stmt parse_select() throws {
+        Token t = next()
+        int line = t.line
+        int col = t.col
+        expect(Tok.LBrace, "'\{'")
+        List<Stmt> before = [declare("__select", call_ident("__Selection", [], line, col), line, col)]
+        // the number of the channel (-1: `after`, -2: `else`), and what to do
+        List<(int, List<Stmt>)> arms = []
+        int channels = 0
+        Option<Expr> after = None
+        Option<List<Stmt>> closed = None
+        bool may_wait = true
+        while !at(Tok.RBrace) {
+            if at(Tok.Eof) { throw err("unexpected end of file in select") }
+            Token at = peek()
+            string word = match at.tok { Tok.Ident(w) => w, Tok.KwElse => "else", _ => "" }
+            bool takes = is_word(1, "from")
+            if !takes && (word == "else" && !may_wait || word == "after" && after != None || word == "closed" && closed != None) {
+                throw err("a select has at most one `{word}`")
+            }
+            if word == "else" {
+                next()
+                arms.push((-2, select_body()))
+                may_wait = false
+                continue
+            }
+            if word == "closed" && tok_at(1) == Tok.FatArrow {
+                next()
+                closed = Some(select_body())
+                continue
+            }
+            if word == "after" && !takes {
+                next()
+                after = Some(parse_expr())
+                arms.push((-1, select_body()))
+                continue
+            }
+            TypeExpr ty = if takes { TypeExpr(TyKind.Infer, at.line, at.col) } else { parse_type() }
+            string name = expect_ident("a name for the value (`int n from numbers => ...`)").0
+            if !is_word(0, "from") { throw err("expected `from` and a channel (`int n from numbers => ...`)") }
+            next()
+            Expr channel = parse_expr()
+            List<Stmt> body = select_body()
+            string choice = "__choice{channels}"
+            before.push(declare(choice, call_ident("__select_on", [ident("__select", line, col), channel], at.line, at.col), line, col))
+            if name != "_" {
+                Expr taken = Expr(ExprKind.Field(ident(choice, line, col), "taken"), at.line, at.col)
+                Expr value = Expr(ExprKind.Index(taken, Expr(ExprKind.Int(0), line, col)), at.line, at.col)
+                body.insert(0, Stmt(StmtKind.Decl(ty, name, Some(value)), at.line, at.col))
+            }
+            arms.push((channels, body))
+            channels += 1
+        }
+        next()
+        if channels == 0 { throw SyntaxError(line, col, "a select needs at least one channel (`int n from numbers => ...`)") }
+        if after != None && !may_wait {
+            throw SyntaxError(line, col, "a select has either `after` or `else`: `else` runs at once when no channel has a value")
+        }
+        List<Arg> args = [Arg(None, after ?? Expr(ExprKind.Int(-1), line, col)), Arg(None, Expr(ExprKind.Bool(may_wait), line, col))]
+        before.push(declare("__picked", Expr(ExprKind.MethodCall(ident("__select", line, col), "pick", args), line, col), line, col))
+        List<Stmt> chain = closed ?? [fail_with("select: all channels are closed (say what to do with `closed => ...`)", line, col)]
+        for arm in arms.reversed() {
+            Expr cond = Expr(ExprKind.Binary(BinOp.Eq, ident("__picked", line, col), Expr(ExprKind.Int(arm.0), line, col)), line, col)
+            chain = [Stmt(StmtKind.Expr(Expr(ExprKind.If(cond, arm.1, Some(chain)), line, col)), line, col)]
+        }
+        before.extend(chain)
+        // a block of its own (the `else` tells the checker that it always runs)
+        Expr always = Expr(ExprKind.Bool(true), line, col)
+        return Stmt(StmtKind.Expr(Expr(ExprKind.If(always, before, Some([fail_with("", line, col)])), line, col)), line, col)
+    }
+
+    /// `=> expression` or `=> { ... }` of a select, and an optional comma.
+    List<Stmt> select_body() throws {
+        expect(Tok.FatArrow, "'=>'")
+        List<Stmt> body = if at(Tok.LBrace) && !is_map_lit() { parse_block() } else { [parse_stmt()] }
+        end_item()
+        return body
+    }
+
+    /// After `at_defer`: the statements that come first, and the ones for the end of the block.
+    (List<Stmt>, List<Stmt>) parse_defer() throws {
+        Token t = next()
+        if t.tok == Tok.Ident("defer") {
+            List<Stmt> end = if at(Tok.LBrace) { parse_block() } else { [parse_stmt()] }
+            if end.len() == 1 && end[0].kind is StmtKind.Decl {
+                throw SyntaxError(end[0].line, end[0].col, "`defer` needs something to do at the end of the block, like `defer file.close()`")
+            }
+            return ([], end)
+        }
+        Stmt decl = if is_name(0) && tok_at(1) == Tok.Assign {
+            // `using x = open()` is `using var x = open()`
+            (string, int, int) name = expect_ident("variable name")
+            next()
+            Expr init = parse_expr()
+            eat(Tok.Semi)
+            declare(name.0, init, name.1, name.2)
+        } else { parse_stmt() }
+        string name = match decl.kind {
+            StmtKind.Decl(_, n, Some(_)) => n,
+            _ => throw SyntaxError(t.line, t.col, "`using` declares a variable that is closed at the end of the block: `using File f = open(path)`")
+        }
+        Expr close = Expr(ExprKind.MethodCall(ident(name, t.line, t.col), "close", []), t.line, t.col)
+        return ([decl], [Stmt(StmtKind.Expr(close), t.line, t.col)])
+    }
+
+    /// `try { } catch (T e) { } ... finally { }`, after the `try`
+    Stmt parse_try(int line, int col) throws {
+        List<Stmt> body = parse_block()
+        List<CatchClause> catches = []
+        Option<List<Stmt>> end = None
+        while is_word(0, "catch") {
+            Token t = next()
+            List<Option<TypeExpr>> types = []
+            string name = "_"
+            if eat(Tok.LParen) {
+                if is_name(0) && tok_at(1) == Tok.RParen { types.push(None) }
+                else {
+                    // `catch (ValueError | IOError e)`
+                    types.push(Some(parse_type()))
+                    while eat(Tok.Pipe) { types.push(Some(parse_type())) }
+                }
+                name = expect_ident("exception variable").0
+                expect(Tok.RParen, "')'")
+            } else {
+                types.push(None)
+                if is_name(0) { name = expect_ident("exception variable").0 }
+            }
+            List<Stmt> block = parse_block()
+            for ty in types { catches.push(CatchClause(ty, name, block, t.line, t.col)) }
+        }
+        if is_word(0, "finally") {
+            next()
+            end = Some(parse_block())
+        }
+        if catches.len() == 0 && end == None { throw SyntaxError(line, col, "`try` needs at least one `catch` or a `finally` block") }
+        return Stmt(StmtKind.Try(body, catches, end), line, col)
+    }
+
+    List<Stmt> parse_block() throws {
+        if !at(Tok.LBrace) {
+            throw err("expected '\{', found {describe(peek().tok)}; a block always stands in curly brackets")
+        }
+        next()
+        return parse_rest()
+    }
+
+    /// The statements up to the closing brace of a block, and the brace.
+    List<Stmt> parse_rest() throws {
+        List<Stmt> stmts = []
+        int level = depth
+        while !at(Tok.RBrace) {
+            if at(Tok.Eof) { throw err("unexpected end of file: missing '}'") }
+            int start = pos
+            Token first = peek()
+            Option<List<Stmt>> deferred = None
+            try {
+                if at_defer() {
+                    (List<Stmt>, List<Stmt>) parts = parse_defer()
+                    stmts.extend(parts.0)
+                    deferred = Some(parts.1)
+                } else { stmts.push(parse_stmt()) }
+            } catch (SyntaxError e) {
+                // go on at the next statement of this block (not at the end of the file)
+                depth = level
+                if at(Tok.Eof) || errors.len() >= MAX_ERRORS { throw e }
+                errors.push(e)
+                recover_to(start, e.at, first.col)
+            }
+            if deferred != None {
+                // the rest of the block runs in a `try` with the deferred code as `finally`
+                stmts.push(Stmt(StmtKind.Try(parse_rest(), [], deferred), first.line, first.col))
+                return stmts
+            }
+        }
+        expect(Tok.RBrace, "'}'")
+        return stmts
+    }
+
+    /// 0 = not a declaration, 1 = of a variable, 2 = of a function
+    int decl_kind() {
+        bool starts = match peek().tok {
+            Tok.KwInt | Tok.KwFloat | Tok.KwBool | Tok.KwVar | Tok.KwFn | Tok.LParen => true,
+            Tok.Ident(w) => w != "await" || nl_at(1) || match tok_at(1) { Tok.Assign | Tok.Dot | Tok.Comma | Tok.Eof => true, _ => false },
+            _ => false
+        }
+        if !starts { return 0 }
+        int save = pos
+        int kind = 0
+        // `a.b` followed by a name on the next line is two statements, not `Type name`
+        if skip_type() && !(dotted && nl_at(0)) && is_name(0) {
+            next()
+            kind = if at(Tok.LParen) || at(Tok.Lt) { 2 } else { 1 }
+        }
+        pos = save
+        return kind
+    }
+
+    /// What people know from other languages, said in Firefly.
+    void check_habits() throws {
+        match peek().tok {
+            Tok.KwFor => if tok_at(1) == Tok.LParen {
+                // for (int i = 0; ...
+                int k = 2
+                while k < 40 && !match tok_at(k) { Tok.Semi | Tok.LBrace | Tok.RBrace | Tok.KwIn | Tok.Eof => true, _ => false } { k += 1 }
+                if tok_at(k) == Tok.Semi {
+                    throw err("a `for` goes over a range: `for i in 0..10 \{ }` counts from 0 to 9, `for i in 0..10 step 2 \{ }` in steps; for other loops there is `while`")
+                }
+            }
+            Tok.Ident(w) => match w {
+                "switch" => if tok_at(1) == Tok.LParen && block_after_brackets() || is_name(1) && tok_at(2) == Tok.LBrace {
+                    throw err("there is no `switch`: write `match x \{ 1 => a(), 2 | 3 => b(), _ => c() }`")
+                }
+                "do" => if tok_at(1) == Tok.LBrace { throw err("there is no `do`: write `while true \{ ... if done \{ break } }`") }
+                "final" | "let" | "val" => {
+                    bool other = is_word(1, "class") || is_word(1, "data") || is_word(1, "value") || is_word(1, "abstract")
+                    if !other && plain_name(1) && (tok_at(2) == Tok.Assign || plain_name(2)) {
+                        throw err("there is no `{w}` for variables: write `int x = 1`, or `var x = 1` where the value shows the type")
+                    }
+                }
+                "def" | "func" | "function" | "fun" => if plain_name(1) && tok_at(2) == Tok.LParen {
+                    throw err("a function starts with the type it returns, not with `{w}`: `int add(int a, int b) \{ return a + b }`")
+                }
+                "elif" | "elsif" | "elseif" => throw err("there is no `{w}`: write `else if`"),
+                "foreach" => if tok_at(1) == Tok.LParen && block_after_brackets() { throw err("there is no `foreach`: write `for x in xs \{ }`") }
+                _ => {}
+            }
+            _ => {}
+        }
+    }
+
+    bool plain_name(int k) { return match tok_at(k) { Tok.Ident(_) | Tok.KwInt | Tok.KwFloat | Tok.KwBool => true, _ => false } }
+
+    /// Does a brace follow the `(...)` that starts after this token?
+    bool block_after_brackets() {
+        int k = 1
+        int open = 0
+        while tok_at(k) != Tok.Eof {
+            if tok_at(k) == Tok.LParen { open += 1 }
+            if tok_at(k) == Tok.RParen { open -= 1 }
+            k += 1
+            if open == 0 { return tok_at(k) == Tok.LBrace }
+        }
+        return false
+    }
+
+    Stmt parse_stmt() throws {
+        deeper()
+        Stmt s = parse_stmt_in()
+        depth -= 1
+        return s
+    }
+
+    /// Does something follow the word here that makes it a statement, like `throw x`?
+    bool starts_stmt() {
+        return !nl_at(1) && match tok_at(1) {
+            Tok.Assign | Tok.Dot | Tok.Comma | Tok.RParen | Tok.Semi | Tok.Eof | Tok.RBrace | Tok.Colon => false,
+            _ => true
+        }
+    }
+
+    /// `kind` as a statement that is over here.
+    Stmt end_stmt(StmtKind kind, Token t) {
+        eat(Tok.Semi)
+        return Stmt(kind, t.line, t.col)
+    }
+
+    Stmt parse_stmt_in() throws {
+        check_habits()
+        Token t = peek()
+        match t.tok {
+            Tok.Semi => {
+                next()
+                // an empty statement: a value that does nothing
+                return Stmt(StmtKind.Expr(Expr(ExprKind.Bool(true), t.line, t.col)), t.line, t.col)
+            }
+            Tok.KwWhile => {
+                next()
+                return Stmt(parse_while(t), t.line, t.col)
+            }
+            Tok.KwFor => return parse_for(),
+            Tok.KwReturn => {
+                next()
+                bool none = at(Tok.RBrace) || at(Tok.Semi) || at(Tok.Eof) || nl_at(0)
+                return end_stmt(StmtKind.Return(if none { None } else { Some(parse_expr()) }), t)
+            }
+            Tok.KwBreak | Tok.KwContinue => {
+                next()
+                bool stops = t.tok == Tok.KwBreak
+                if let Tok.Ident(label) = peek().tok {
+                    if !nl_at(0) {
+                        next()
+                        return end_stmt(if stops { StmtKind.BreakTo(label) } else { StmtKind.ContinueTo(label) }, t)
+                    }
+                }
+                return end_stmt(if stops { StmtKind.Break } else { StmtKind.Continue }, t)
+            }
+            Tok.KwStruct | Tok.KwEnum | Tok.KwTrait | Tok.KwImpl | Tok.KwConst | Tok.KwImport =>
+                throw err("this declaration is only allowed at the top level of a file"),
+            Tok.KwVar => if tok_at(1) == Tok.LParen {
+                next()
+                Pattern pat = parse_pattern()
+                expect(Tok.Assign, "'='")
+                return end_stmt(StmtKind.DeclPat(pat, parse_expr()), t)
+            }
+            Tok.Ident(w) => { if let Some(s) = parse_word_stmt(w, t) { return s } }
+            _ => {}
+        }
+        int kind = decl_kind()
+        if kind == 2 { throw err("functions can only be defined at the top level") }
+        if kind == 1 {
+            TypeExpr ty = parse_type()
+            if let TyKind.Named("void", _) = ty.kind { throw SyntaxError(ty.line, ty.col, "variables cannot be void") }
+            string name = expect_ident("variable name").0
+            Option<Expr> init = if eat(Tok.Assign) { Some(parse_expr()) } else { None }
+            return end_stmt(StmtKind.Decl(ty, name, init), t)
+        }
+        Expr e = parse_expr()
+        Option<BinOp> op = match peek().tok {
+            Tok.Assign => None, Tok.PlusEq => Some(BinOp.Add), Tok.MinusEq => Some(BinOp.Sub), Tok.StarEq => Some(BinOp.Mul),
+            Tok.SlashEq => Some(BinOp.Div), Tok.PercentEq => Some(BinOp.Rem), Tok.AmpEq => Some(BinOp.BitAnd),
+            Tok.PipeEq => Some(BinOp.BitOr), Tok.CaretEq => Some(BinOp.BitXor), Tok.ShlEq => Some(BinOp.Shl),
+            Tok.PlusWrapEq => Some(BinOp.AddW), Tok.MinusWrapEq => Some(BinOp.SubW), Tok.StarWrapEq => Some(BinOp.MulW),
+            Tok.Gt if tok_at(1) == Tok.Ge && next_touches() => {
+                next()
+                Some(BinOp.Shr)
+            }
+            _ => return end_stmt(StmtKind.Expr(e), t)
+        }
+        bool place = match e.kind { ExprKind.Ident(_) | ExprKind.Index(_, _) | ExprKind.Field(_, _) => true, _ => false }
+        if !place { throw SyntaxError(e.line, e.col, "cannot assign to this expression") }
+        next()
+        return end_stmt(StmtKind.Assign(e, op, parse_expr()), t)
+    }
+
+    /// Does the next token stand right after this one, which has one character?
+    bool next_touches() {
+        Token a = peek()
+        Token b = toks[min(pos + 1, last)]
+        return a.line == b.line && b.col == a.col + 1
+    }
+
+    /// A statement that starts with a word which is no keyword, or nothing.
+    Option<Stmt> parse_word_stmt(string w, Token t) throws {
+        if tok_at(1) == Tok.Colon && (tok_at(2) == Tok.KwWhile || tok_at(2) == Tok.KwFor) {
+            next()
+            next()
+            return Some(Stmt(StmtKind.Labeled(w, parse_stmt()), t.line, t.col))
+        }
+        bool block = tok_at(1) == Tok.LBrace
+        match w {
+            "measure" => if block && measure != None {
+                next()
+                List<Stmt> body = parse_block()
+                measure = Some(true)
+                return Some(repeated(body, t.line, t.col))
+            }
+            "select" => if block { return Some(parse_select()) }
+            "unsafe" => if block {
+                next()
+                return Some(Stmt(StmtKind.Unsafe(parse_block()), t.line, t.col))
+            }
+            "try" => {
+                if at_try_expr() { return Some(end_stmt(StmtKind.Expr(parse_expr()), t)) }
+                if block {
+                    next()
+                    return Some(parse_try(t.line, t.col))
+                }
+            }
+            "throw" => if starts_stmt() {
+                next()
+                return Some(end_stmt(StmtKind.Throw(parse_expr()), t))
+            }
+            "yield" => if starts_stmt() {
+                next()
+                Expr value = parse_expr()
+                if yields == None { yields = Some((t.line, t.col)) }
+                return Some(end_stmt(StmtKind.Expr(call_ident("__yield", [value], t.line, t.col)), t))
+            }
+            _ => {}
+        }
+        return None
+    }
+
+    /// At the `let` of `if let PATTERN = ...`?
+    bool at_let() { return is_word(0, "let") && !match tok_at(1) { Tok.Assign | Tok.Dot | Tok.LParen => true, _ => false } }
+
+    StmtKind parse_while(Token t) throws {
+        if !at_let() {
+            Expr cond = parse_expr()
+            return StmtKind.While(cond, parse_block())
+        }
+        // `while let PATTERN = expr { body }`  ==>  while true { match expr { PATTERN => body, _ => break } }
+        next()
+        Pattern pat = parse_pattern()
+        expect(Tok.Assign, "'=' in `while let`")
+        Expr of = parse_expr()
+        List<Stmt> body = parse_block()
+        Arm other = Arm(Pattern(PatKind.Wild, t.line, t.col), None, [Stmt(StmtKind.Break, t.line, t.col)])
+        Expr choice = Expr(ExprKind.Match(of, [Arm(pat, None, body), other]), t.line, t.col)
+        return StmtKind.While(Expr(ExprKind.Bool(true), t.line, t.col), [Stmt(StmtKind.Expr(choice), t.line, t.col)])
+    }
+
+    /// At a `?`: is this `cond ? a : b` from another language?
+    bool is_ternary() {
+        bool value = match tok_at(1) {
+            Tok.Ident(_) | Tok.Int(_) | Tok.Float(_) | Tok.Str(_) | Tok.Char(_) | Tok.KwTrue | Tok.KwFalse => true, _ => false
+        }
+        if !value { return false }
+        int open = 0
+        for t in toks[pos + 1..min(pos + 61, toks.len())] {
+            if t.nl_before { return false }
+            match t.tok {
+                Tok.LParen | Tok.LBracket => { open += 1 }
+                Tok.RParen | Tok.RBracket => {
+                    if open == 0 { return false }
+                    open -= 1
+                }
+                Tok.Colon => if open == 0 { return true }
+                Tok.LBrace | Tok.RBrace | Tok.Semi | Tok.Eof => return false,
+                _ => {}
+            }
+        }
+        return false
+    }
+
+    Stmt parse_for() throws {
+        Token t = next()
+        List<string> vars = []
+        List<(string, Pattern)> parts = []
+        while true {
+            if at(Tok.LParen) {
+                if vars.len() == 0 && is_name(1) && tok_at(2) == Tok.KwIn {
+                    throw err("a for loop has no parentheses: write `for x in items \{ ... }`")
+                }
+                Pattern pat = parse_pattern()
+                string name = "__for_pat{parts.len()}"
+                vars.push(name)
+                parts.push((name, pat))
+            } else { vars.push(expect_ident("loop variable").0) }
+            if !eat(Tok.Comma) { break }
+            if vars.len() >= 2 { throw err("a for loop has at most two variables") }
+        }
+        expect(Tok.KwIn, "'in'")
+        Expr start = parse_expr()
+        bool inclusive = at(Tok.DotDotEq)
+        if inclusive || at(Tok.DotDot) {
+            if vars.len() != 1 { throw err("a range loop has exactly one variable") }
+            next()
+            Expr end = parse_expr()
+            int step = 1
+            if is_word(0, "step") {
+                next()
+                bool neg = eat(Tok.Minus)
+                Token s = next()
+                step = match s.tok {
+                    Tok.Int(v) if v != 0 => if neg { -v } else { v },
+                    _ => throw SyntaxError(s.line, s.col, "step must be a non-zero integer literal")
+                }
+            }
+            return Stmt(StmtKind.For(vars[0], start, end, inclusive, step, parse_block()), t.line, t.col)
+        }
+        List<Stmt> body = parse_block()
+        for p in parts.reversed() { body.insert(0, Stmt(StmtKind.DeclPat(p.1, ident(p.0, t.line, t.col)), t.line, t.col)) }
+        return Stmt(StmtKind.ForEach(vars, start, body), t.line, t.col)
+    }
+
+    // --------------------------------------------------------------- patterns
+
+    Pattern parse_pattern() throws {
+        deeper()
+        Token t = peek()
+        Pattern first = parse_pattern_atom()
+        if at(Tok.Pipe) {
+            List<Pattern> all = [first]
+            while eat(Tok.Pipe) { all.push(parse_pattern_atom()) }
+            first = Pattern(PatKind.Or(all), t.line, t.col)
+        }
+        depth -= 1
+        return first
+    }
+
+    /// `3`, `-3` or `'a'` as the end of a range.
+    int pat_int() throws {
+        bool neg = eat(Tok.Minus)
+        Token t = next()
+        return match t.tok {
+            Tok.Int(v) | Tok.Char(v) => if neg { -v } else { v },
+            _ => throw SyntaxError(t.line, t.col, "expected an integer or char in a range pattern")
+        }
+    }
+
+    /// Does a range of numbers or characters start here: `1..`, `-1..`?
+    bool at_range() {
+        int k = if at(Tok.Minus) { 1 } else { 0 }
+        return (tok_at(k) is Tok.Int || tok_at(k) is Tok.Char) && (tok_at(k + 1) == Tok.DotDot || tok_at(k + 1) == Tok.DotDotEq)
+    }
+
+    Pattern parse_pattern_atom() throws {
+        if at_range() {
+            Token t = peek()
+            int lo = pat_int()
+            bool inclusive = next().tok == Tok.DotDotEq
+            int hi = pat_int()
+            return Pattern(PatKind.Range(lo, if inclusive { hi } else { hi - 1 }), t.line, t.col)
+        }
+        int start = pos
+        Token t = next()
+        PatKind kind = match t.tok {
+            Tok.Int(v) | Tok.Char(v) => PatKind.Int(v),
+            Tok.Float(v) => PatKind.Float(v),
+            Tok.Str(s) => PatKind.Str(s),
+            Tok.KwTrue => PatKind.Bool(true),
+            Tok.KwFalse => PatKind.Bool(false),
+            Tok.Minus => match next().tok {
+                Tok.Int(v) => PatKind.Int(-v),
+                Tok.Float(v) => PatKind.Float(-v),
+                _ => throw SyntaxError(t.line, t.col, "expected a number after '-' in a pattern")
+            },
+            Tok.LParen => {
+                List<Pattern> parts = parse_patterns()
+                expect(Tok.RParen, "')'")
+                if parts.len() == 1 { return parts[0] }
+                PatKind.Tuple(parts)
+            }
+            Tok.Ident(name) => {
+                if name == "_" && !at(Tok.LParen) { return Pattern(PatKind.Wild, t.line, t.col) }
+                List<string> path = [name]
+                while eat(Tok.Dot) { path.push(expect_ident_or_new("a name after '.'").0) }
+                bool open = eat(Tok.LParen)
+                List<Pattern> parts = []
+                if open {
+                    if !at(Tok.RParen) { parts = parse_patterns() }
+                    expect(Tok.RParen, "')'")
+                }
+                if open || path.len() > 1 { PatKind.Variant(path, parts) } else { PatKind.Ident(name) }
+            }
+            _ => {
+                pos = start
+                throw SyntaxError(t.line, t.col, "expected a pattern, found {describe(t.tok)}")
+            }
+        }
+        return Pattern(kind, t.line, t.col)
+    }
+
+    List<Pattern> parse_patterns() throws {
+        List<Pattern> out = [parse_pattern()]
+        while eat(Tok.Comma) { out.push(parse_pattern()) }
+        return out
+    }
+
+    // ------------------------------------------------------------ expressions
+
+    Expr parse_expr() throws { return parse_binary(1) }
+
+    bool is_type_start(int k) {
+        return match tok_at(k) { Tok.Ident(_) | Tok.KwInt | Tok.KwFloat | Tok.KwBool | Tok.LParen | Tok.KwFn => true, _ => false }
+    }
+
+    /// Does this line go on with the expression of the line before? It does when it starts with an operator that no
+    /// statement can start with.
+    bool goes_on() {
+        return match peek().tok {
+            Tok.AndAnd | Tok.OrOr | Tok.Plus | Tok.Slash | Tok.Percent | Tok.EqEq | Tok.NotEq | Tok.Le | Tok.Ge => true,
+            Tok.Question => tok_at(1) == Tok.Question,
+            _ => false
+        }
+    }
+
+    /// An expression with operators that bind at least as tightly as `level`.
+    Expr parse_binary(int level) throws {
+        Expr left = parse_unary()
+        int parts = 0
+        while true {
+            if parts > MAX_CHAIN { throw too_long() }
+            parts += 1
+            Token t = peek()
+            if t.nl_before && !goes_on() { break }
+            BinOp op = BinOp.Add
+            int own = binop_level(t.tok)
+            if own == 0 {
+                match t.tok {
+                    Tok.KwIn => throw err("there is no `x in xs` as a question: write `xs.contains(x)`, or `m.has(key)` for a map"),
+                    Tok.Ident(w) if (w == "is" || w == "as") && is_type_start(1) => {
+                        bool is_as = w == "as"
+                        if (if is_as { 11 } else { 4 }) < level { break }
+                        next()
+                        TypeExpr ty = parse_type()
+                        left = Expr(if is_as { ExprKind.As(left, ty) } else { ExprKind.Is(left, ty) }, t.line, t.col)
+                        continue
+                    }
+                    Tok.Question if tok_at(1) == Tok.Question => {
+                        // `a ?? b`: binds the least of all, and to the right  ==>  `__coalesce(a, b)`
+                        next()
+                        next()
+                        left = call_ident("__coalesce", [left, parse_other(t)], t.line, t.col)
+                        continue
+                    }
+                    _ => break
+                }
+            }
+            if (t.tok == Tok.Plus || t.tok == Tok.Minus) && tok_at(1) == t.tok {
+                if nl_at(2) || match tok_at(2) { Tok.Semi | Tok.RParen | Tok.RBrace | Tok.Eof => true, _ => false } {
+                    string sign = if t.tok == Tok.Plus { "+" } else { "-" }
+                    throw err("there is no `{sign}{sign}`: write `i {sign}= 1`")
+                }
+            }
+            op = binop_of(t.tok)
+            // `>>` comes as two tokens, so that `List<List<int>>` can be read
+            if t.tok == Tok.Gt && next_touches() {
+                if tok_at(1) == Tok.Ge { break }
+                if tok_at(1) == Tok.Gt {
+                    op = BinOp.Shr
+                    own = 8
+                }
+            }
+            if own < level { break }
+            if op == BinOp.Shr { next() }
+            next()
+            left = Expr(ExprKind.Binary(op, left, parse_binary(own + 1)), t.line, t.col)
+        }
+        return left
+    }
+
+    /// What stands after `??`.
+    Expr parse_other(Token t) throws {
+        if !at_leaving() {
+            deeper()
+            Expr e = parse_binary(1)
+            depth -= 1
+            return e
+        }
+        // `a ?? throw x`: an expression that never has a value
+        Stmt leave = parse_stmt()
+        return Expr(ExprKind.If(Expr(ExprKind.Bool(true), t.line, t.col), [leave], Some([fail_with("", t.line, t.col)])), t.line, t.col)
+    }
+
+    Expr parse_unary() throws {
+        deeper()
+        Expr e = parse_unary_in()
+        depth -= 1
+        return e
+    }
+
+    Expr parse_unary_in() throws {
+        Token t = peek()
+        match t.tok {
+            Tok.Minus | Tok.Bang | Tok.Tilde => {
+                next()
+                UnOp op = if t.tok == Tok.Minus { UnOp.Neg } else if t.tok == Tok.Bang { UnOp.Not } else { UnOp.BitNot }
+                return Expr(ExprKind.Unary(op, parse_unary()), t.line, t.col)
+            }
+            Tok.Ident("try") => if at_try_expr() {
+                // `try read_file(path)`: the value, or null when it throws
+                next()
+                Expr lambda = Expr(ExprKind.Lambda([], LambdaBody.Expr(parse_unary())), t.line, t.col)
+                return call_ident("__try", [throwing_lambda(lambda)], t.line, t.col)
+            }
+            Tok.Ident("await") => if starts_stmt() && tok_at(1) != Tok.RBracket {
+                // `await task`  ==>  `task.await()`
+                next()
+                return Expr(ExprKind.MethodCall(parse_unary(), "await", []), t.line, t.col)
+            }
+            _ => {}
+        }
+        // `**` binds to the right and more tightly than a minus: -2**2 == -4
+        Expr base = parse_postfix()
+        if at(Tok.StarStar) && !nl_at(0) {
+            Token op = next()
+            return Expr(ExprKind.Binary(BinOp.Pow, base, parse_unary()), op.line, op.col)
+        }
+        return base
+    }
+
+    Expr parse_postfix() throws {
+        Expr e = parse_primary()
+        int parts = 0
+        while true {
+            if parts > MAX_CHAIN { throw too_long() }
+            parts += 1
+            Token t = peek()
+            if t.nl_before && t.tok != Tok.Dot && t.tok != Tok.ColonColon { return e }
+            match t.tok {
+                Tok.LParen => { e = Expr(ExprKind.Call(e, parse_args()), t.line, t.col) }
+                Tok.LBracket => {
+                    next()
+                    Option<Expr> lo = if at(Tok.DotDot) || at(Tok.DotDotEq) { None } else { Some(parse_expr()) }
+                    bool inclusive = at(Tok.DotDotEq)
+                    if inclusive || at(Tok.DotDot) {
+                        next()
+                        Option<Expr> hi = if at(Tok.RBracket) { None } else { Some(parse_expr()) }
+                        e = Expr(ExprKind.Slice(e, lo, hi, inclusive), t.line, t.col)
+                    } else if let Some(i) = lo { e = Expr(ExprKind.Index(e, i), t.line, t.col) }
+                    expect(Tok.RBracket, "']'")
+                }
+                Tok.ColonColon => throw err("`::` is a dot now: `Color.Red`, `Duration.days(2)` (`firefly upgrade` converts code from before 1.0)"),
+                Tok.Question => {
+                    if tok_at(1) == Tok.Question { return e }
+                    if is_ternary() { throw err("there is no `a ? b : c`: write `if a \{ b } else \{ c }`, which is also an expression") }
+                    next()
+                    e = Expr(ExprKind.Try(e), t.line, t.col)
+                }
+                Tok.Bang if tok_at(1) == Tok.Bang => {
+                    // `x!!`: not null
+                    next()
+                    next()
+                    e = call_ident("__not_null", [e], t.line, t.col)
+                }
+                Tok.Dot => { e = parse_member(e) }
+                _ => return e
+            }
+        }
+        return e
+    }
+
+    /// `.name`, `.name(...)` or `.0` after `e`.
+    Expr parse_member(Expr of) throws {
+        next()
+        Token t = next()
+        Expr e = of
+        string name = match t.tok {
+            Tok.Ident(s) => s,
+            Tok.KwNew => "new",
+            Tok.Int(n) => "{n}",
+            Tok.Float(v) => {
+                // `t.0.1` comes as `t` `.` `0.1`
+                List<string> two = "{v}".split(".")
+                e = Expr(ExprKind.Field(e, two[0]), t.line, t.col)
+                two[two.len() - 1]
+            }
+            _ => throw SyntaxError(t.line, t.col, "expected a field or method name after '.', found {describe(t.tok)}")
+        }
+        if at(Tok.LParen) && !nl_at(0) { return Expr(ExprKind.MethodCall(e, name, parse_args()), t.line, t.col) }
+        return Expr(ExprKind.Field(e, name), t.line, t.col)
+    }
+
+    List<Arg> parse_args() throws {
+        expect(Tok.LParen, "'('")
+        List<Arg> args = []
+        if !at(Tok.RParen) {
+            while true {
+                Option<string> name = None
+                if tok_at(1) == Tok.Colon {
+                    if let Tok.Ident(n) = peek().tok {
+                        next()
+                        next()
+                        name = Some(n)
+                    }
+                }
+                args.push(Arg(name, parse_expr()))
+                if !eat(Tok.Comma) { break }
+            }
+        }
+        expect(Tok.RParen, "')'")
+        return args
+    }
+
+    /// Does a lambda `(..) ->` start at this bracket?
+    bool paren_is_lambda() {
+        int open = 0
+        int i = pos
+        while i < last {
+            Tok t = toks[i].tok
+            i += 1
+            if t == Tok.LParen { open += 1 }
+            if t == Tok.RParen {
+                open -= 1
+                if open == 0 { return toks[i].tok == Tok.Arrow || toks[i].tok == Tok.Ident("throws") && toks[i + 1].tok == Tok.Arrow }
+            }
+        }
+        return false
+    }
+
+    /// At a `{` where a block could also start: is it a map, `{"a": 1}`?
+    bool is_map_lit() {
+        return tok_at(2) == Tok.Colon && tok_at(3) != Tok.KwFor && tok_at(3) != Tok.KwWhile
+            && match tok_at(1) { Tok.Str(_) | Tok.Interp(_) | Tok.Int(_) | Tok.Char(_) | Tok.Ident(_) => true, _ => false }
+    }
+
+    /// `{"a": 1, "b": 2}` ==> `__map_lit("a", 1, "b", 2)`, `{1, 2}` ==> `__set_lit([1, 2])`
+    Expr parse_braces() throws {
+        Token t = next()
+        List<Expr> parts = []
+        Option<bool> is_map = None
+        while !at(Tok.RBrace) {
+            parts.push(parse_expr())
+            bool pair = at(Tok.Colon)
+            if is_map == Some(!pair) {
+                throw err(if pair { "a set has no `:`: write `\{1, 2}` for a set or `\{\"a\": 1, \"b\": 2}` for a map" } else { "expected `: value` after the key of a map" })
+            }
+            is_map = Some(pair)
+            if pair {
+                next()
+                parts.push(parse_expr())
+            }
+            if !eat(Tok.Comma) { break }
+        }
+        expect(Tok.RBrace, "',' or '}'")
+        if is_map == Some(false) { return call_ident("__set_lit", [Expr(ExprKind.ArrayLit(parts), t.line, t.col)], t.line, t.col) }
+        return call_ident("__map_lit", parts, t.line, t.col)
+    }
+
+    LambdaBody parse_lambda_body() throws {
+        if !at(Tok.LBrace) || is_map_lit() { return LambdaBody.Expr(parse_expr()) }
+        // a `yield` in there does not belong to the function around it
+        Option<(int, int)> outer = yields
+        yields = None
+        List<Stmt> body = []
+        try { body = parse_block() }
+        finally {
+            Option<(int, int)> own = yields
+            yields = outer
+            if let Some(place) = own {
+                throw SyntaxError(place.0, place.1, "`yield` can't be used in a lambda: write a function that returns an `Iterator<T>`")
+            }
+        }
+        return LambdaBody.Block(body)
+    }
+
+    /// `else { ... }`, `else if ...` or nothing.
+    Option<List<Stmt>> parse_else() throws {
+        if !eat(Tok.KwElse) { return None }
+        if !at(Tok.KwIf) { return Some(parse_block()) }
+        Token t = peek()
+        return Some([Stmt(StmtKind.Expr(parse_if_expr()), t.line, t.col)])
+    }
+
+    Expr parse_if_expr() throws {
+        Token t = next()
+        if at_let() {
+            // `if let PATTERN = expr { .. } else { .. }`  ==>  match
+            next()
+            Pattern pat = parse_pattern()
+            expect(Tok.Assign, "'=' in `if let`")
+            Expr of = parse_expr()
+            List<Stmt> then_b = parse_block()
+            Arm other = Arm(Pattern(PatKind.Wild, t.line, t.col), None, parse_else() ?? [])
+            return Expr(ExprKind.Match(of, [Arm(pat, None, then_b), other]), t.line, t.col)
+        }
+        Expr cond = parse_expr()
+        List<Stmt> then_b = parse_block()
+        return Expr(ExprKind.If(cond, then_b, parse_else()), t.line, t.col)
+    }
+
+    /// `throw x`, `return`, `break` or `continue`, which may stand after `=>` and `??`.
+    bool at_leaving() {
+        return match peek().tok {
+            Tok.KwReturn | Tok.KwBreak | Tok.KwContinue => true,
+            Tok.Ident("throw") => !nl_at(1) && is_name(1),
+            _ => false
+        }
+    }
+
+    Expr parse_match() throws {
+        Token t = next()
+        Expr of = parse_expr()
+        expect(Tok.LBrace, "'\{'")
+        List<Arm> arms = []
+        while !at(Tok.RBrace) {
+            if at(Tok.Eof) { throw err("unexpected end of file in match") }
+            Pattern pat = parse_pattern()
+            Option<Expr> guard = if eat(Tok.KwIf) { Some(parse_expr()) } else { None }
+            expect(Tok.FatArrow, "'=>'")
+            Token first = peek()
+            List<Stmt> body = if at(Tok.LBrace) && !is_map_lit() { parse_block() }
+                else if at_leaving() { [parse_stmt()] }
+                else { [Stmt(StmtKind.Expr(parse_expr()), first.line, first.col)] }
+            arms.push(Arm(pat, guard, body))
+            end_item()
+        }
+        expect(Tok.RBrace, "'}'")
+        if arms.len() == 0 { throw SyntaxError(t.line, t.col, "a match needs at least one arm") }
+        return Expr(ExprKind.Match(of, arms), t.line, t.col)
+    }
+
+    List<InterpPart> parse_interp(List<InterpTok> parts) throws {
+        List<InterpPart> out = []
+        for p in parts {
+            match p {
+                InterpTok.Lit(s) => out.push(InterpPart.Lit(s)),
+                InterpTok.Expr(src, line, col) => {
+                    // `:format` at the end; a second colon before it is the fill character
+                    string text = src
+                    Option<Format> format = None
+                    int i = src.find_last(":")
+                    if i >= 0 {
+                        bool two = i > 0 && src[i - 1] == ":"
+                        if !two || i + 1 < src.len() && is_align(src[i + 1..].code(0) as char) {
+                            int from = if two { i - 1 } else { i }
+                            format = Format.parse(src[from + 1..])
+                            if format != None { text = src[..from] }
+                        }
+                    }
+                    Parser sub = Parser(lex_at(text, line >> 20, line & LINE, col))
+                    sub.depth = depth
+                    Expr e = sub.parse_expr()
+                    if sub.errors.len() > 0 { throw sub.errors[0] }
+                    if !sub.at(Tok.Eof) { throw sub.err("unexpected tokens in string interpolation") }
+                    out.push(InterpPart.Expr(e, format))
+                }
+            }
+        }
+        return out
+    }
+
+    /// `kind` as an expression of the one token here.
+    Expr one(ExprKind kind, Token t) {
+        next()
+        return Expr(kind, t.line, t.col)
+    }
+
+    Expr parse_primary() throws {
+        Token t = peek()
+        return match t.tok {
+            Tok.Ident(name) => parse_name(name, t),
+            Tok.Int(v) => with_unit(one(ExprKind.Int(v), t)),
+            Tok.Float(v) => with_unit(one(ExprKind.Float(v), t)),
+            Tok.Char(v) => one(ExprKind.Char(v), t),
+            Tok.Str(s) => one(ExprKind.Str(s), t),
+            Tok.Interp(parts) => {
+                next()
+                Expr(ExprKind.Interp(parse_interp(parts)), t.line, t.col)
+            }
+            Tok.KwTrue => one(ExprKind.Bool(true), t),
+            Tok.KwFalse => one(ExprKind.Bool(false), t),
+            Tok.KwIf => parse_if_expr(),
+            Tok.KwMatch => parse_match(),
+            Tok.LBrace => parse_braces(),
+            Tok.LParen => parse_paren(t),
+            Tok.LBracket => {
+                next()
+                List<Expr> items = []
+                if !at(Tok.RBracket) {
+                    items.push(parse_expr())
+                    while eat(Tok.Comma) { items.push(parse_expr()) }
+                }
+                expect(Tok.RBracket, "']'")
+                Expr(ExprKind.ArrayLit(items), t.line, t.col)
+            }
+            Tok.KwNew => {
+                next()
+                TypeExpr ty = parse_type()
+                if eat(Tok.LBracket) {
+                    Expr n = parse_expr()
+                    expect(Tok.RBracket, "']'")
+                    return Expr(ExprKind.NewArray(ty, n), t.line, t.col)
+                }
+                if !at(Tok.LParen) { throw err("expected `[n]` or `(...)` after `new Type`") }
+                Expr(ExprKind.NewObj(ty, parse_args()), t.line, t.col)
+            }
+            // `int(x)`
+            Tok.KwInt | Tok.KwFloat if tok_at(1) == Tok.LParen => {
+                Expr to = one(ExprKind.Ident(if t.tok == Tok.KwInt { "int" } else { "float" }), t)
+                Expr(ExprKind.Call(to, parse_args()), t.line, t.col)
+            }
+            // `int.MAX`
+            Tok.KwInt if at_member() => one(ExprKind.Ident("int"), t),
+            Tok.KwFloat if at_member() => one(ExprKind.Ident("float"), t),
+            Tok.KwBool if at_member() => one(ExprKind.Ident("bool"), t),
+            _ => throw err("expected an expression, found {describe(t.tok)}")
+        }
+    }
+
+    /// Does a dot follow this token? (`::` was one before 1.0, and gets its own message.)
+    bool at_member() { return tok_at(1) == Tok.Dot || tok_at(1) == Tok.ColonColon }
+
+    /// An expression that starts with a name.
+    Expr parse_name(string word, Token t) throws {
+        Tok after = tok_at(1)
+        if word == "super" && (after == Tok.LParen || after == Tok.Dot) { return one(ExprKind.Super, t) }
+        string name = if word == "this" { "self" } else { word }
+        bool throws_too = after == Tok.Ident("throws") && tok_at(2) == Tok.Arrow
+        if after == Tok.Arrow || throws_too {
+            // `x -> body`, `x throws -> body`
+            pos += if throws_too { 3 } else { 2 }
+            Expr lambda = Expr(ExprKind.Lambda([LParam(name, t.line, t.col, None)], parse_lambda_body()), t.line, t.col)
+            return if throws_too { throwing_lambda(lambda) } else { lambda }
+        }
+        if after == Tok.Lt && starts_upper(name) {
+            // `Box<int>.field`, `Box<int>.method()` or `List<int>()`: or else `Box` is compared with something
+            int save = pos
+            bool is_type = skip_type() && (at(Tok.Dot) || at(Tok.LParen) && toks[pos - 1].tok != Tok.RBracket)
+            pos = save
+            if is_type {
+                TypeExpr ty = parse_type()
+                if at(Tok.Dot) { return Expr(ExprKind.TypeName(ty), t.line, t.col) }
+                return Expr(ExprKind.NewObj(ty, parse_args()), t.line, t.col)
+            }
+        }
+        return one(ExprKind.Ident(name), t)
+    }
+
+    /// `(a + b)`, `(a, b)` or `(int a, b) -> body`
+    Expr parse_paren(Token t) throws {
+        bool is_lambda = paren_is_lambda()
+        next()
+        if is_lambda {
+            List<LParam> params = []
+            if !at(Tok.RParen) {
+                while true {
+                    bool bare = is_name(0) && (tok_at(1) == Tok.Comma || tok_at(1) == Tok.RParen)
+                    Option<TypeExpr> ty = if bare { None } else { Some(parse_type()) }
+                    (string, int, int) name = expect_ident("parameter name")
+                    params.push(LParam(name.0, name.1, name.2, ty))
+                    if !eat(Tok.Comma) { break }
+                }
+            }
+            expect(Tok.RParen, "')'")
+            bool throws_too = eat_throws()
+            expect(Tok.Arrow, "'->'")
+            Expr lambda = Expr(ExprKind.Lambda(params, parse_lambda_body()), t.line, t.col)
+            return if throws_too { throwing_lambda(lambda) } else { lambda }
+        }
+        Expr first = parse_expr()
+        if at(Tok.Comma) {
+            List<Expr> items = [first]
+            while eat(Tok.Comma) { items.push(parse_expr()) }
+            first = Expr(ExprKind.TupleLit(items), t.line, t.col)
+        }
+        expect(Tok.RParen, "')'")
+        return first
+    }
+}
+
+// ------------------------------------------------------------ pieces of the tree
+
+Expr ident(string name, int line, int col) { return Expr(ExprKind.Ident(name), line, col) }
+
+/// `name(args...)`
+Expr call_ident(string name, List<Expr> args, int line, int col) {
+    return Expr(ExprKind.Call(ident(name, line, col), args.map(a -> Arg(None, a))), line, col)
+}
+
+/// `var name = init`
+Stmt declare(string name, Expr init, int line, int col) {
+    return Stmt(StmtKind.Decl(TypeExpr(TyKind.Infer, line, col), name, Some(init)), line, col)
+}
+
+/// `panic("message")`
+Stmt fail_with(string message, int line, int col) {
+    return Stmt(StmtKind.Expr(call_ident("panic", [Expr(ExprKind.Str(message), line, col)], line, col)), line, col)
+}
+
+/// The type of what a function gives that returns `ty` and `throws`.
+TypeExpr throwing(TypeExpr ty, int line, int col) { return TypeExpr(TyKind.Named("__Throws", [ty]), line, col) }
+
+/// A lambda marked `throws` is passed to the checker as `__throws_lambda(lambda)`.
+Expr throwing_lambda(Expr lambda) { return call_ident("__throws_lambda", [lambda], lambda.line, lambda.col) }
+
+/// The part of a `bench` that is timed: `__n` rounds of `body`.
+Stmt repeated(List<Stmt> body, int line, int col) {
+    Stmt start = Stmt(StmtKind.Expr(call_ident("__bench_start", [], line, col)), line, col)
+    Stmt stop = Stmt(StmtKind.Expr(call_ident("__bench_stop", [], line, col)), line, col)
+    Stmt rounds = Stmt(StmtKind.For("__i", Expr(ExprKind.Int(0), line, col), ident("__n", line, col), false, 1, body), line, col)
+    // (a scope that changes nothing)
+    return Stmt(StmtKind.Unsafe([start, rounds, stop]), line, col)
+}
+
+/// Names of the items, to find what a `private` definition declared.
+List<string> item_names(Items items) {
+    List<string> out = []
+    for x in items.fns { out.push(x.name) }
+    for x in items.structs { out.push(x.name) }
+    for x in items.classes { out.push(x.name) }
+    for x in items.interfaces { out.push(x.name) }
+    for x in items.enums { out.push(x.name) }
+    for x in items.consts { out.push(x.name) }
+    for x in items.externs { out.push(x.item.name) }
+    return out
+}
+
+Option<string> json_name(Option<JsonNote> note, Option<string> style, string name) {
+    return match note {
+        Some(JsonNote.Name(n)) => Some(n),
+        Some(JsonNote.Style(s)) => Some(in_style(name, s)),
+        None => match style { Some(s) => Some(in_style(name, s)), None => None }
+    }
+}
+
+/// `first_name` or `InProgress` in another style: firstName, FirstName, first-name, first_name.
+string in_style(string name, string style) {
+    List<string> words = []
+    char before = '_'
+    for c in name.char_list() {
+        if c != '_' {
+            if before == '_' || c.is_upper() && !before.is_upper() { words.push("") }
+            words[words.len() - 1] += "{c.to_lower()}"
+        }
+        before = c
+    }
+    if style == "kebab" { return words.join("-") }
+    if style == "snake" { return words.join("_") }
+    for i, w in words {
+        if i > 0 || style == "pascal" { words[i] = w[..1].to_upper() + w[1..] }
+    }
+    return words.join("")
+}
+
+/// Is this the name of a type, as far as one can see?
+bool starts_upper(string name) {
+    for i in 0..name.byte_len() {
+        char c = name.byte_at(i) as char
+        if c != '_' { return c.is_upper() }
+    }
+    return false
+}
+
+/// How tightly an operator binds; 0 for other tokens.
+int binop_level(Tok t) {
+    return match t {
+        Tok.OrOr => 1,
+        Tok.AndAnd => 2,
+        Tok.EqEq | Tok.NotEq => 3,
+        Tok.Lt | Tok.Le | Tok.Gt | Tok.Ge => 4,
+        Tok.Pipe => 5,
+        Tok.Caret => 6,
+        Tok.Amp => 7,
+        Tok.Shl => 8,
+        Tok.Plus | Tok.Minus | Tok.PlusWrap | Tok.MinusWrap => 9,
+        Tok.Star | Tok.Slash | Tok.Percent | Tok.StarWrap => 10,
+        _ => 0
+    }
+}
+
+/// The operator of a token that has a `binop_level`.
+BinOp binop_of(Tok t) {
+    return match t {
+        Tok.OrOr => BinOp.Or, Tok.AndAnd => BinOp.And, Tok.EqEq => BinOp.Eq, Tok.NotEq => BinOp.Ne, Tok.Lt => BinOp.Lt,
+        Tok.Le => BinOp.Le, Tok.Gt => BinOp.Gt, Tok.Ge => BinOp.Ge, Tok.Pipe => BinOp.BitOr, Tok.Caret => BinOp.BitXor,
+        Tok.Amp => BinOp.BitAnd, Tok.Shl => BinOp.Shl, Tok.PlusWrap => BinOp.AddW, Tok.MinusWrap => BinOp.SubW,
+        Tok.StarWrap => BinOp.MulW, Tok.Plus => BinOp.Add, Tok.Minus => BinOp.Sub, Tok.Star => BinOp.Mul,
+        Tok.Slash => BinOp.Div, _ => BinOp.Rem
+    }
+}
+
+/// A token as error messages name it.
+string describe(Tok t) {
+    string sign = match t {
+        Tok.Int(v) => return "number {v}",
+        Tok.Float(v) => return "number {"{v}".remove_suffix(".0")}",
+        Tok.Char(_) => return "a char literal",
+        Tok.Str(_) | Tok.Interp(_) => return "a string",
+        Tok.Eof => return "end of file",
+        Tok.Ident(s) => s,
+        Tok.LParen => "(", Tok.RParen => ")", Tok.LBrace => "\{", Tok.RBrace => "}", Tok.LBracket => "[", Tok.RBracket => "]",
+        Tok.Comma => ",", Tok.Semi => ";", Tok.Assign => "=", Tok.Arrow => "->", Tok.FatArrow => "=>", Tok.Colon => ":",
+        Tok.Dot => ".", Tok.ColonColon => "::", Tok.DotDot => "..", Tok.DotDotEq => "..=", Tok.Question => "?",
+        Tok.Plus => "+", Tok.Minus => "-", Tok.Star => "*", Tok.Slash => "/", Tok.Percent => "%", Tok.StarStar => "**",
+        Tok.PlusEq => "+=", Tok.MinusEq => "-=", Tok.StarEq => "*=", Tok.SlashEq => "/=", Tok.PercentEq => "%=",
+        Tok.PlusWrap => "+%", Tok.MinusWrap => "-%", Tok.StarWrap => "*%", Tok.PlusWrapEq => "+%=", Tok.MinusWrapEq => "-%=",
+        Tok.StarWrapEq => "*%=", Tok.EqEq => "==", Tok.NotEq => "!=", Tok.Lt => "<", Tok.Le => "<=", Tok.Gt => ">",
+        Tok.Ge => ">=", Tok.AndAnd => "&&", Tok.OrOr => "||", Tok.Bang => "!", Tok.Amp => "&", Tok.Pipe => "|",
+        Tok.Caret => "^", Tok.Tilde => "~", Tok.Shl => "<<", Tok.AmpEq => "&=", Tok.PipeEq => "|=", Tok.CaretEq => "^=",
+        Tok.ShlEq => "<<=",
+        // a keyword: KwIn -> in
+        _ => "{t}".remove_prefix("Kw").to_lower()
+    }
+    return "'{sign}'"
+}

@@ -1,0 +1,384 @@
+// `macro`: definitions are taken out of the tokens of a file, and calls replaced by what they stand for.
+// The same as src/macros.rs, which describes the rules.
+import "lexer"
+
+data class Macro {
+    List<string> params
+    List<Token> body
+    bool is_expr
+    // does the last parameter collect any number of arguments (`args...`)?
+    bool variadic
+    // names declared in the body, which get another name in each expansion
+    Set<string> locals
+}
+
+const NOT_BINDERS = ["throw", "await", "is", "as", "in", "step", "return", "go", "spawn", "let", "if", "true", "false", "null", "_"]
+
+bool binder_like(string n) {
+    char first = n.code(0) as char
+    return (first >= 'a' && first <= 'z' || first == '_') && !NOT_BINDERS.contains(n)
+}
+
+int depth_delta(Tok t) {
+    return match t {
+        Tok.LParen | Tok.LBrace | Tok.LBracket => 1,
+        Tok.RParen | Tok.RBrace | Tok.RBracket => -1,
+        _ => 0
+    }
+}
+
+/// The tokens of a macro body, looked at to find the names it declares.
+class BodyReader {
+    List<Token> body
+    Set<string> found = Set<string>()
+
+    BodyReader(List<Token> body) { this.body = body }
+
+    /// `Eof` before the start and after the end.
+    Tok at(int i) { return if i >= 0 && i < body.len() { body[i].tok } else { Tok.Eof } }
+    Option<string> name(int i) { return match at(i) { Tok.Ident(n) => Some(n), _ => None } }
+    bool new_line(int i) { return i < body.len() && body[i].nl_before }
+
+    void add_binder(int i) {
+        if let Some(n) = name(i) { if binder_like(n) { found.add(n) } }
+    }
+
+    /// The names from `a` up to `b` that look like the variables of a pattern.
+    void pattern_names(int a, int b) {
+        for k in a..b {
+            bool part = match at(k + 1) { Tok.LParen | Tok.ColonColon | Tok.Dot => true, _ => false }
+                || match at(k - 1) { Tok.ColonColon | Tok.Dot => true, _ => false }
+            if !part { add_binder(k) }
+        }
+    }
+
+    /// Where the bracket at `open` is closed.
+    int matching(int open) {
+        int depth = 0
+        for k in open..body.len() {
+            depth += depth_delta(body[k].tok)
+            if depth == 0 { return k }
+        }
+        return body.len()
+    }
+
+    /// Where the bracket closed at `close` was opened, or -1.
+    int opening(int close) {
+        int depth = 0
+        int k = close
+        while k >= 0 {
+            depth += depth_delta(body[k].tok)
+            if depth == 0 { return k }
+            k -= 1
+        }
+        return -1
+    }
+
+    /// Does a declaration end after the name at `i`?
+    bool ends_after(int i) {
+        return i + 1 >= body.len() || new_line(i + 1) || match at(i + 1) { Tok.Assign | Tok.Semi | Tok.RBrace => true, _ => false }
+    }
+
+    Set<string> read() {
+        for i in 0..body.len() {
+            match body[i].tok {
+                Tok.KwVar | Tok.KwConst => {
+                    if let Some(n) = name(i + 1) { found.add(n) }
+                    else if at(i + 1) == Tok.LParen { pattern_names(i + 2, matching(i + 1)) }
+                }
+                Tok.KwFor => {
+                    int k = i + 1
+                    while k < body.len() && body[k].tok != Tok.KwIn { k += 1 }
+                    pattern_names(i + 1, k)
+                }
+                Tok.Ident(w) => { if w == "let" || w == "catch" { after_word(w, i) } else { after_name(w, i) } }
+                Tok.KwInt | Tok.KwFloat | Tok.KwBool => {
+                    if ends_after(i + 1) && !new_line(i + 1) { add_binder(i + 1) }
+                }
+                Tok.Gt | Tok.RBracket => {
+                    if at(i + 2) == Tok.Assign && !new_line(i + 1) { add_binder(i + 1) }
+                }
+                Tok.RParen => lambda_params(i),
+                Tok.FatArrow => arm(i),
+                _ => {}
+            }
+        }
+        return found
+    }
+
+    /// `if let PATTERN = e`, `catch (T e)`, `catch e`
+    void after_word(string w, int i) {
+        int k = i + 1
+        int depth = 0
+        while k < body.len() {
+            Tok t = body[k].tok
+            if depth == 0 && (t == Tok.Assign || t == Tok.LBrace) { break }
+            depth += depth_delta(t)
+            if depth < 0 { break }
+            k += 1
+        }
+        if w == "let" {
+            pattern_names(i + 1, k)
+            return
+        }
+        // only the last name is the variable (the first may be the class)
+        for j in 1..k - i {
+            if let Some(n) = name(k - j) {
+                found.add(n)
+                return
+            }
+        }
+    }
+
+    /// `Type name = ...` or `Type name` at the start of a statement, and `x -> body`
+    void after_name(string n, int i) {
+        bool start = i == 0 || new_line(i) || match at(i - 1) { Tok.Semi | Tok.LBrace | Tok.RBrace => true, _ => false }
+        if start && !new_line(i + 1) && !NOT_BINDERS.contains(n) && name(i + 1) != None && ends_after(i + 1) { add_binder(i + 1) }
+        if at(i + 1) == Tok.Arrow && at(i - 1) != Tok.RParen { add_binder(i) }
+    }
+
+    /// `(a, int b) -> body` or `(a) throws -> body`, but not the function type `fn(int) -> int`
+    void lambda_params(int i) {
+        if at(i + 1) != Tok.Arrow && !(at(i + 1) == Tok.Ident("throws") && at(i + 2) == Tok.Arrow) { return }
+        int open = opening(i)
+        if open < 0 || at(open - 1) == Tok.KwFn { return }
+        for k in open + 1..i {
+            if at(k + 1) == Tok.Comma || at(k + 1) == Tok.RParen { add_binder(k) }
+        }
+    }
+
+    /// An arm of a match, `PATTERN => ...`: back to where it starts.
+    void arm(int i) {
+        int k = i
+        int depth = 0
+        while k > 0 {
+            Tok t = body[k - 1].tok
+            if depth == 0 && (t == Tok.LBrace || t == Tok.Comma) { break }
+            depth -= depth_delta(t)
+            k -= 1
+            if depth == 0 && body[k].nl_before { break }
+            if depth < 0 {
+                k += 1
+                break
+            }
+        }
+        // a guard, `PATTERN if condition =>`, declares nothing
+        int end = k
+        while end < i && body[end].tok != Tok.KwIf { end += 1 }
+        pattern_names(k, end)
+    }
+}
+
+/// Gives the names in the code of a `{value}` in a text their new names.
+string rename_text(string src, Map<string, string> names) {
+    List<char> cs = src.char_list()
+    List<string> out = []
+    int i = 0
+    int from = 0
+    bool in_text = false
+    while i < cs.len() {
+        char c = cs[i]
+        if c == '"' { in_text = !in_text }
+        if in_text || !(is_letter(c) || is_digit(c) || is_other_letter(c)) {
+            i += 1
+            continue
+        }
+        int start = i
+        while i < cs.len() && (is_letter(cs[i]) || is_digit(cs[i]) || is_other_letter(cs[i])) { i += 1 }
+        if is_digit(c) { continue }
+        int k = start - 1
+        while k >= 0 && cs[k].is_whitespace() { k -= 1 }
+        if k >= 0 && cs[k] == '.' { continue }
+        string name = src[start..i]
+        if names.has(name) {
+            out.push(src[from..start])
+            out.push(names[name])
+            from = i
+        }
+    }
+    out.push(src[from..])
+    return out.join("")
+}
+
+class Expander {
+    // what `$file` stands for
+    string file_name
+    Map<string, Macro> macros = {}
+    int expansions = 0
+
+    Expander(string path) { file_name = path[max(path.find_last("/"), path.find_last("\\")) + 1..] }
+
+    SyntaxError bad(Token at, string message) { return SyntaxError(at.line, at.col, message) }
+
+    /// Takes the definitions out of the tokens of a file and expands every call.
+    List<Token> expand(List<Token> toks) throws {
+        if !toks.any(t -> t.tok == Tok.Ident("macro")) { return toks }
+        macros = {}
+        List<Token> rest = []
+        int i = 0
+        while i < toks.len() {
+            bool is_def = toks[i].tok == Tok.Ident("macro") && i + 2 < toks.len() && toks[i + 1].tok is Tok.Ident
+                && toks[i + 2].tok == Tok.LParen && (i == 0 || toks[i].nl_before)
+            if is_def { i = define(toks, i) }
+            else {
+                rest.push(toks[i])
+                i += 1
+            }
+        }
+        return if macros.len() == 0 { rest } else { calls(rest, 0) }
+    }
+
+    /// Reads the definition at `i` and says where it ends.
+    int define(List<Token> toks, int i) throws {
+        Token start = toks[i]
+        string name = match toks[i + 1].tok { Tok.Ident(n) => n, _ => "" }
+        // (the last token is `Eof`, and nothing below goes on after it)
+        int k = i + 3
+        List<string> params = []
+        bool variadic = false
+        while toks[k].tok != Tok.RParen {
+            match toks[k].tok {
+                Tok.Ident(p) if !variadic => {
+                    params.push(p)
+                    if toks[k + 1].tok == Tok.DotDot && toks[k + 2].tok == Tok.Dot {
+                        variadic = true
+                        k += 2
+                    }
+                }
+                Tok.Comma => {}
+                _ => throw bad(start, "bad parameter list in macro '{name}'")
+            }
+            k += 1
+        }
+        k += 1
+        List<Token> body = []
+        bool is_expr = toks[k].tok == Tok.FatArrow
+        if !is_expr && toks[k].tok != Tok.LBrace {
+            throw bad(start, "macro '{name}' needs `=> expression` or a `\{ block }`")
+        }
+        k += 1
+        int depth = if is_expr { 0 } else { 1 }
+        while true {
+            if is_expr && depth == 0 && body.len() > 0 && toks[k].nl_before { break }
+            if toks[k].tok == Tok.Eof {
+                string why = if !is_expr { "is missing its closing '}'" } else if body.len() == 0 { "has an empty body" } else { "has an opening bracket that is never closed" }
+                throw bad(start, "macro '{name}' {why}")
+            }
+            depth += depth_delta(toks[k].tok)
+            k += 1
+            if !is_expr && depth == 0 { break }
+            body.push(toks[k - 1])
+        }
+        if body.len() == 0 { throw bad(start, "macro '{name}' has an empty body") }
+        Set<string> locals = BodyReader(body).read()
+        for p in params { locals.remove(p) }
+        macros[name] = Macro(params, body, is_expr, variadic, locals)
+        return k
+    }
+
+    List<Token> calls(List<Token> toks, int depth) throws {
+        List<Token> out = []
+        int i = 0
+        while i < toks.len() {
+            Token at = toks[i]
+            i += 1
+            string name = match at.tok { Tok.Ident(n) if i < toks.len() && toks[i].tok == Tok.LParen => n, _ => "" }
+            if name == "" || !macros.has(name) {
+                out.push(at)
+                continue
+            }
+            if out.len() > 2_000_000 { throw bad(at, "macro '{name}' makes the program too large") }
+            if depth > 64 { throw bad(at, "macro '{name}' expands recursively without end") }
+            i += 1
+            List<List<Token>> args = [[]]
+            int open = 0
+            while true {
+                if i >= toks.len() { throw bad(at, "unterminated call of macro '{name}'") }
+                Token t = toks[i]
+                i += 1
+                if open == 0 && t.tok == Tok.RParen { break }
+                if open == 0 && t.tok == Tok.Comma { args.push([]) }
+                else {
+                    open += depth_delta(t.tok)
+                    args[args.len() - 1].push(t)
+                }
+            }
+            Macro m = macros[name]
+            // macros in the expansion, and in the arguments it carries
+            out.extend(calls(one(m, name, at, arguments(m, name, at, args)), depth + 1))
+        }
+        return out
+    }
+
+    /// The arguments as one list of tokens for each parameter.
+    List<List<Token>> arguments(Macro m, string name, Token at, List<List<Token>> args) throws {
+        int want = m.params.len()
+        if (want == 0 || m.variadic) && args.len() == 1 && args[0].len() == 0 { args.clear() }
+        if m.variadic && args.len() >= want - 1 {
+            // the last parameter gets the rest, with the commas
+            List<Token> joined = []
+            for k, a in args[want - 1..] {
+                if k > 0 { joined.push(Token(Tok.Comma, at.line, at.col, false)) }
+                joined.extend(a)
+            }
+            List<List<Token>> all = args[..want - 1]
+            all.push(joined)
+            return all
+        }
+        if args.len() != want {
+            string takes = if m.variadic { "at least {want - 1}" } else { "{want}" }
+            throw bad(at, "macro '{name}' takes {takes} argument(s), but {args.len()} were given")
+        }
+        return args
+    }
+
+    /// What one call stands for.
+    List<Token> one(Macro m, string name, Token at, List<List<Token>> args) {
+        expansions += 1
+        Map<string, string> renames = {}
+        for l in m.locals { renames[l] = "{l}__m{expansions}" }
+        int line = at.line & 0xF_FFFF
+        List<Token> exp = []
+        if m.is_expr { exp.push(Token(Tok.LParen, at.line, at.col, at.nl_before)) }
+        bool skip_comma = false
+        for i, t in m.body {
+            bool skip = skip_comma && t.tok == Tok.Comma
+            skip_comma = false
+            if skip { continue }
+            Tok before = if i > 0 { m.body[i - 1].tok } else { Tok.Eof }
+            Tok after = if i + 1 < m.body.len() { m.body[i + 1].tok } else { Tok.Eof }
+            Tok tok = t.tok
+            if let Tok.Ident(w) = t.tok {
+                int k = if before == Tok.Dot { -1 } else { m.params.index_of(w) }
+                if k >= 0 {
+                    bool is_rest = m.variadic && k == m.params.len() - 1
+                    if is_rest && args[k].len() == 0 {
+                        // no arguments left: the comma before or after them goes too
+                        if exp.len() > 0 && exp[exp.len() - 1].tok == Tok.Comma { exp.pop() } else { skip_comma = after == Tok.Comma }
+                        continue
+                    }
+                    // an argument of several tokens stays together
+                    bool wrap = m.is_expr && args[k].len() > 1 && !is_rest
+                    if wrap { exp.push(Token(Tok.LParen, at.line, at.col, false)) }
+                    for a in args[k] { exp.push(Token(a.tok, a.line, a.col, false)) }
+                    if wrap { exp.push(Token(Tok.RParen, at.line, at.col, false)) }
+                    continue
+                }
+                bool named_arg = after == Tok.Colon && (before == Tok.LParen || before == Tok.Comma)
+                if before != Tok.Dot && renames.has(w) { if !named_arg { tok = Tok.Ident(renames[w]) } }
+                else if w == "$line" { tok = Tok.Int(line) }
+                else if w == "$file" { tok = Tok.Str(file_name) }
+            }
+            if let Tok.Interp(parts) = t.tok {
+                tok = Tok.Interp(parts.map(p -> match p {
+                    InterpTok.Expr(src, _, _) => InterpTok.Expr(
+                        rename_text(src, renames).replace("$line", "{line}").replace("$file", repr(file_name)), at.line, at.col),
+                    _ => p
+                }))
+            }
+            exp.push(Token(tok, at.line, at.col, t.nl_before))
+        }
+        if m.is_expr { exp.push(Token(Tok.RParen, at.line, at.col, false)) }
+        return exp
+    }
+}

@@ -200,15 +200,15 @@ class Lexer {
                 continue
             }
             char whole = wide(i).0
-            if whole.is_whitespace() { read() }
-            else if whole.is_alpha() { word() }
+            if is_space(whole) { read() }
+            else if is_other_letter(whole) { word() }
             else { throw bad(line, col, "unexpected character '{whole}'") }
         }
         out.push(Token(Tok.Eof, file | line, col, true))
         return out
     }
 
-    bool starts_word(int k) { return k < n && (is_letter(at(k)) && at(k) != '_' || at(k) >= '\u{80}' && wide(k).0.is_alpha()) }
+    bool starts_word(int k) { return k < n && (is_letter(at(k)) && at(k) != '_' || is_other_letter(wide(k).0)) }
 
     void comment() throws {
         int l = line
@@ -241,7 +241,7 @@ class Lexer {
         while i < n {
             char now = at(i)
             if is_letter(now) || is_digit(now) { skip(1) }
-            else if now >= '\u{80}' && wide(i).0.is_alnum() { read() }
+            else if is_other_letter(wide(i).0) { read() }
             else { break }
         }
         push(word_token(text_from(from)), line, c)
@@ -454,6 +454,23 @@ class Lexer {
 
 /// A letter of ASCII, or `_`.
 bool is_letter(char c) { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_' }
+
+/// A letter of another script than ASCII. The library has no table of them, so this goes by the
+/// blocks of Unicode that hold signs, spaces and pictures. (src/lexer.rs looks at each character.)
+bool is_other_letter(char c) {
+    int k = c as int
+    if k < 0xc0 { return k == 0xaa || k == 0xb5 || k == 0xba }
+    if k == 0xd7 || k == 0xf7 { return false }
+    return k < 0x2000 && k != 0x1680 || k >= 0x2c00 && k < 0x2e00 || k > 0x3004 && k < 0xe000 || k >= 0xf900 && k < 0xfe00
+        || k >= 0xfe70 && k < 0xff00 || k >= 0xff21 && k < 0xffe0 || k >= 0x10000 && k < 0x1f000 || k >= 0x20000 && k < 0xe0000
+}
+
+/// A space, tab, line end or something like it in Unicode.
+bool is_space(char c) {
+    int k = c as int
+    return k == 32 || k >= 9 && k <= 13 || k == 0x85 || k == 0xa0 || k == 0x1680 || k >= 0x2000 && k <= 0x200a
+        || k == 0x2028 || k == 0x2029 || k == 0x202f || k == 0x205f || k == 0x3000
+}
 
 bool is_digit(char c) { return c >= '0' && c <= '9' }
 
