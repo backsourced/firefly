@@ -620,7 +620,13 @@ type Res<T> = Result<T, String>;
 
 /// Reads what `write` wrote. Every number that refers to something is checked. That the types fit
 /// together is not: like an object file, the text has to come from a compiler.
+///
+/// Such a text can hold anything that `unsafe` can, without the word, so a program with limits
+/// can't come from one. This is asked here so that no way in can forget it.
 pub fn read(text: &str) -> Res<Program> {
+    if !firefly_rt::allow::raw() {
+        return Err("a program in this form is not allowed to run with limits, as nothing in it is checked and it could get around them; run its source, or use `--allow-unsafe`, and then the limits protect from mistakes only".into());
+    }
     // (deeply nested code needs more stack than some systems give a program)
     std::thread::scope(|s| {
         let deep = std::thread::Builder::new().stack_size(256 << 20).spawn_scoped(s, || read_here(text));

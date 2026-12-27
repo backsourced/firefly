@@ -17,7 +17,8 @@ large programs profit from. Programs written for 2.1 need no change, and run as 
 * **`firefly check` looks at generic functions that nobody calls,** and warns about what is wrong with them for every type. The warnings will be errors in 3.0.
 * **The same executable from every folder.** Building a program twice gives the same file, byte for byte, and it no longer holds the folder it was built in. Before, it held that folder, and
   differed from build to build.
-* **`firefly emit-ir`** writes a checked program to an `.ffir` file that `run`, `build` and `emit-c` accept. [ir.md](docs/ir.md)
+* **`firefly emit-ir`** writes a checked program to an `.ffir` file that `run`, `build` and `emit-c` accept. A program that runs with limits
+  (`--sandbox`) can't come from one, unless `--allow-unsafe` is given. [ir.md](docs/ir.md)
 * **`firefly build --with-backend`** for compilers written in Firefly: they can make executables and run programs themselves. [bootstrap.md](docs/bootstrap.md)
 * **`firefly-source.tar.xz`** in every release: Firefly and all libraries it uses, to build it without the internet. [bootstrap.md](docs/bootstrap.md#the-way-back)
 

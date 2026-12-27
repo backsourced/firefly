@@ -81,7 +81,7 @@ running
         --allow-listen[=PORTS]  wait for connections, as a server does
         --allow-env[=NAMES]     read environment variables
         --allow-run             start other programs (which can then do everything)
-        --allow-unsafe          `unsafe`, `extern`, `link` and `asm` (which can get around this)
+        --allow-unsafe          `unsafe`, `extern`, `link`, `asm` and .ffir files (which can get around this)
         --target wasm           build for WebAssembly and run it under Node.js
   <file.ffx|.ffb> ...       same as `run` (.ffx = source, .ffb = bundle)
   repl                      interactive session

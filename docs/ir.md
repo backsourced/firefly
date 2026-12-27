@@ -89,6 +89,7 @@ Each is `(word type place ...)`:
 
 The reader takes nothing on trust. Every number of a type, variable, function or field has to exist, and a mistake is reported with its line. It doesn't check the
 types again: a file that somebody made by hand can hold a program that crashes, just as machine code can. **Run only `.ffir` files that you or your own tools have made.**
+`firefly run --sandbox` and the `--allow-` options refuse them, unless `--allow-unsafe` is one of the options.
 
 ## Looking at the other steps
 
