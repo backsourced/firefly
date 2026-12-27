@@ -176,7 +176,8 @@ impl Writer {
         }
         w(self, format!("(main {})\n", p.main));
         let mut adts: Vec<(&Ty, &AdtInfo)> = p.adts.iter().collect();
-        adts.sort_by_cached_key(|(t, _)| t.display());
+        // (`P` and the cell of a `P?` are shown alike)
+        adts.sort_by_cached_key(|(t, _)| (t.display(), format!("{t:?}")));
         for (t, info) in adts {
             let t = self.ty(t);
             match info {

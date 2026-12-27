@@ -788,7 +788,7 @@ pub fn link_args(links: &[String]) -> Vec<String> {
 /// The address of a C function a program run by the JIT needs. A missing one ends the process: the
 /// JIT has no way to report it.
 pub fn find_c_function(name: &str) -> Option<*const u8> {
-    let p = firefly_rt::dl::find(name);
+    let p = crate::backend::find(name).or_else(|| firefly_rt::dl::find(name));
     if p.is_none() {
         eprintln!("error: the C function '{name}' is not in the C library or in a library named with `link \"...\"`");
         std::process::exit(1);
@@ -802,7 +802,12 @@ pub fn run_program(prog: &hir::Program, args: Vec<String>) -> Result<i32, String
     if prog.uses_asm || prog.externs.iter().any(|x| x.variadic) || jit_load_links(&prog.links).is_err() {
         return run_via_c(prog, args);
     }
-    codegen::jit_run(prog, args)
+    let code = codegen::jit_run(prog, args)?;
+    match crate::backend::take_next() {
+        // a compiler written in Firefly has handed over the program it has compiled
+        Some((ir, args)) => run_program(&crate::ir::read(&ir)?, args),
+        None => Ok(code),
+    }
 }
 
 /// System libraries and linker options for a program linked with the runtime library.

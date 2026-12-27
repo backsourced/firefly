@@ -1,0 +1,176 @@
+// A whole compiler in Firefly for a small part of the language: `int` and `bool`, functions, `if`, `while`, `print`.
+// It shows that the way from source text to a program works without the first half of the compiler in Rust:
+// selfhost/ reads the text, this checks it, and selfhost/backend.ffx hands it to the code generator.
+//
+//     firefly run tests/bridge/tiny.ffx build FILE OUT [cranelift]
+//     firefly run tests/bridge/tiny.ffx run FILE [ARGUMENTS]
+import "../../selfhost/ast"
+import "../../selfhost/lexer"
+import "../../selfhost/macros"
+import "../../selfhost/parser"
+import "../../selfhost/hir"
+import "../../selfhost/ir"
+import "../../selfhost/backend"
+
+class Tiny {
+    Map<string, int> funcs = {}
+    List<FnItem> items = []
+    // of the function at hand
+    Map<string, int> vars = {}
+    List<Ty> tys = []
+    List<string> names = []
+
+    Exception wrong(int line, string what) { return Exception("line {line & 0xfffff}: {what}") }
+
+    Ty type_of(TypeExpr t) throws {
+        if let TyKind.Named(n, args) = t.kind {
+            if n == "int" { return Ty.Int }
+            if n == "bool" { return Ty.Bool }
+            if n == "void" { return Ty.Void }
+        }
+        throw wrong(t.line, "only int, bool and void are known here")
+    }
+
+    int declare(string name, Ty t) {
+        tys.push(t)
+        names.push(name)
+        vars[name] = tys.len() - 1
+        return tys.len() - 1
+    }
+
+    int find(string name, int line) throws {
+        if !vars.has(name) { throw wrong(line, "there is no variable '{name}'") }
+        return vars[name]
+    }
+
+    Checked compile(Program p, string file) throws {
+        items = p.items.fns
+        for i, f in items { funcs[f.name] = i + 1 }
+        Checked out = Checked()
+        out.files = [file]
+        out.funcs.push(func("__main", "main", 0, [], Ty.Void, p.main))
+        for f in items { out.funcs.push(func(f.name, f.name, f.line, f.params, type_of(f.ret), f.body ?? [])) }
+        return out
+    }
+
+    TFunc func(string name, string shown, int line, List<ParamItem> params, Ty ret, List<Stmt> body) throws {
+        vars = {}
+        tys = []
+        names = []
+        List<int> ps = []
+        for p in params {
+            TypeExpr t = p.ty ?? throw wrong(p.line, "a parameter needs a type")
+            ps.push(declare(p.name, type_of(t)))
+        }
+        List<TStmt> code = block(body)
+        return TFunc(name, shown, line, ps, ret, code, tys, names)
+    }
+
+    List<TStmt> block(List<Stmt> ss) throws {
+        List<TStmt> out = []
+        for s in ss { out.push(stmt(s)) }
+        return out
+    }
+
+    TStmt stmt(Stmt s) throws {
+        match s.kind {
+            StmtKind.Decl(t, name, init) => {
+                Ty ty = type_of(t)
+                Expr first = init ?? throw wrong(s.line, "'{name}' needs a value")
+                TExpr v = of_type(first, ty)
+                return TStmt.Let(declare(name, ty), Some(v))
+            }
+            StmtKind.Assign(to, op, value) => {
+                if let ExprKind.Ident(name) = to.kind {
+                    int v = find(name, s.line)
+                    TExpr x = of_type(value, tys[v])
+                    if let Some(o) = op { x = TExpr(TK.Bin(o, TExpr(TK.Var(v), tys[v], s.line), x), tys[v], s.line) }
+                    return TStmt.Set(v, x)
+                }
+                throw wrong(s.line, "only variables can be changed")
+            }
+            StmtKind.While(c, body) => {
+                TExpr test = of_type(c, Ty.Bool)
+                return TStmt.While(test, block(body))
+            }
+            StmtKind.Return(e) => {
+                if let Some(x) = e { return TStmt.Return(Some(expr(x))) }
+                return TStmt.Return(None)
+            }
+            StmtKind.Expr(e) => return TStmt.Do(expr(e)),
+            _ => throw wrong(s.line, "this statement is not known here")
+        }
+    }
+
+    TExpr of_type(Expr e, Ty want) throws {
+        TExpr x = expr(e)
+        if x.ty != want { throw wrong(e.line, "expected {want}, found {x.ty}") }
+        return x
+    }
+
+    TExpr expr(Expr e) throws {
+        match e.kind {
+            ExprKind.Int(n) => return TExpr(TK.Int(n), Ty.Int, e.line),
+            ExprKind.Bool(b) => return TExpr(TK.Bool(b), Ty.Bool, e.line),
+            ExprKind.Str(s) => return TExpr(TK.Str(s), Ty.Str, e.line),
+            ExprKind.Ident(name) => {
+                int v = find(name, e.line)
+                return TExpr(TK.Var(v), tys[v], e.line)
+            }
+            ExprKind.Binary(op, a, b) => {
+                TExpr x = expr(a)
+                TExpr y = of_type(b, x.ty)
+                if op == BinOp.And { return TExpr(TK.And(x, y), Ty.Bool, e.line) }
+                if op == BinOp.Or { return TExpr(TK.Or(x, y), Ty.Bool, e.line) }
+                bool compares = [BinOp.Lt, BinOp.Le, BinOp.Gt, BinOp.Ge, BinOp.Eq, BinOp.Ne].contains(op)
+                return TExpr(TK.Bin(op, x, y), if compares { Ty.Bool } else { x.ty }, e.line)
+            }
+            ExprKind.If(c, a, b) => {
+                TExpr test = of_type(c, Ty.Bool)
+                TExpr yes = nothing(block(a), e.line)
+                TExpr no = nothing(block(b ?? []), e.line)
+                return TExpr(TK.If(test, yes, no), Ty.Void, e.line)
+            }
+            ExprKind.Call(f, args) => {
+                if let ExprKind.Ident(name) = f.kind {
+                    List<TExpr> given = []
+                    for a in args { given.push(expr(a.value)) }
+                    if name == "print" { return TExpr(TK.Intr(Intr.Print(true), given), Ty.Void, e.line) }
+                    if !funcs.has(name) { throw wrong(e.line, "there is no function '{name}'") }
+                    FnItem item = items[funcs[name] - 1]
+                    if item.params.len() != given.len() { throw wrong(e.line, "'{name}' takes {item.params.len()} values") }
+                    return TExpr(TK.Call(funcs[name], given), type_of(item.ret), e.line)
+                }
+                throw wrong(e.line, "this can't be called")
+            }
+            _ => throw wrong(e.line, "this is not known here")
+        }
+    }
+
+    TExpr nothing(List<TStmt> ss, int line) {
+        return TExpr(TK.Block(ss, TExpr(TK.Unit, Ty.Void, line)), Ty.Void, line)
+    }
+}
+
+List<string> given = args()
+if given.len() < 2 {
+    eprint("use: build FILE OUT [cranelift], or run FILE [ARGUMENTS]")
+    exit(2)
+}
+try {
+    Program tree = Parser(Expander(given[1]).expand(lex(read_file(given[1]), 0))).parse_program()
+    Checked prog = Tiny().compile(tree, "tiny.ffx")
+    if given[0] == "build" {
+        build(prog, given[2], given[3..].join(" "))
+        print("built")
+    } else {
+        run_next(prog, given[2..])
+        print("compiled")
+    }
+} catch (SyntaxError e) {
+    eprint("line {e.at}: {e.message}")
+    exit(1)
+} catch (Exception e) {
+    eprint(e.message)
+    exit(1)
+}

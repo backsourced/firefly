@@ -1,0 +1,112 @@
+// The checked program: every name resolved, every type known. The same types in the same order as in src/hir.rs,
+// which says what they mean. ir.ffx writes and reads them.
+import "ast"
+
+enum Ty {
+    Int, Float, Char,
+    // `i8` ... `u64`, `ptr`
+    Sized(string),
+    F32, Unit(List<(string, int)>), Bool, Str, Void, Never, Array(Ty), List(Ty), Map(Ty, Ty), Tuple(List<Ty>),
+    // parameters, result
+    Fn(List<Ty>, Ty),
+    // name, type arguments
+    Named(string, List<Ty>),
+    Nullable(Ty)
+}
+
+enum AdtInfo {
+    // name, fields
+    Struct(string, List<(string, Ty)>),
+    // name, variants with what they hold
+    Enum(string, List<(string, List<Ty>)>)
+}
+
+data class TFunc {
+    string name
+    // as stack traces show it
+    string shown
+    // line of its definition, with the number of the file: see `place` in ir.ffx
+    int line
+    List<int> params
+    Ty ret
+    List<TStmt> body
+    // type and name of every local variable, parameters first
+    List<Ty> var_tys
+    List<string> var_names
+}
+
+data class TExpr { TK kind, Ty ty, int line }
+
+enum TStmt {
+    // variable, first value
+    Let(int, Option<TExpr>), Set(int, TExpr), SetGlobal(int, TExpr),
+    // of what, which, operator of `+=` and the like, value, line
+    SetIndex(TExpr, TExpr, Option<BinOp>, TExpr, int),
+    // of what, which field, value
+    SetField(TExpr, int, TExpr),
+    Do(TExpr), While(TExpr, List<TStmt>),
+    // variable, from, to, with the last one?, step, body
+    For(int, TExpr, TExpr, bool, int, List<TStmt>),
+    // out of how many more loops
+    Break(int), Continue(int),
+    Return(Option<TExpr>)
+}
+
+enum Shape { ArrArr, ArrOne, OneArr }
+
+enum Intr {
+    // with the end of a line?
+    Print(bool),
+    // function of the runtime; does it get the line?
+    Rt(string, bool),
+    // number of the C function; number of the function
+    Extern(int), FnAddr(int),
+    // `sqrt`, `list_len` and other names without more to say: see docs/ir.md
+    Plain(string),
+    EnvLoad(int),
+    // in quotes?
+    ToStr(bool),
+    // `!=`?
+    EqOp(bool),
+    // text, result, inputs, clobbers
+    Asm(string, Option<string>, List<string>, List<string>)
+}
+
+data class TArm { TPatN pat, Option<TExpr> guard, TExpr body }
+
+data class TPatN { TPat pat, Ty ty }
+
+enum TPat {
+    Wild, Bind(int), Int(int), Float(float), Bool(bool), Str(string), Variant(int, List<TPatN>), Tuple(List<TPatN>),
+    Range(int, int)
+}
+
+enum TK {
+    Int(int), Float(float), Bool(bool), Str(string), Unit, Var(int), Global(int), Neg(TExpr), Not(TExpr),
+    Bin(BinOp, TExpr, TExpr), ArrBin(BinOp, Shape, TExpr, TExpr), And(TExpr, TExpr), Or(TExpr, TExpr),
+    Call(int, List<TExpr>), CallClosure(TExpr, List<TExpr>), CallVirtual(int, List<TExpr>), ClassAlloc, FuncValue(int),
+    MakeClosure(int, List<TExpr>), Intr(Intr, List<TExpr>), Index(TExpr, TExpr), ArrLit(List<TExpr>),
+    StructNew(List<TExpr>), TupleNew(List<TExpr>), EnumNew(int, List<TExpr>), Field(TExpr, int),
+    Match(TExpr, List<TArm>), If(TExpr, TExpr, TExpr), Block(List<TStmt>, TExpr), IntToFloat(TExpr), Conv(TExpr),
+    Wrap(TExpr), FloatToInt(TExpr), InBounds(TExpr)
+}
+
+data class VTable { Ty ty, List<int> ids, List<Option<int>> slots }
+
+data class ExternSig { string sym, List<Ty> params, Ty ret, bool variadic, int named }
+
+data class Checked {
+    List<TFunc> funcs = []
+    int main = 0
+    // sorted by the text of the type
+    List<(Ty, AdtInfo)> adts = []
+    // names of the value classes
+    List<string> values = []
+    List<VTable> vtables = []
+    List<Option<int>> slot_single = []
+    List<Ty> globals = []
+    List<ExternSig> externs = []
+    List<string> links = []
+    bool uses_asm = false
+    List<string> files = []
+}

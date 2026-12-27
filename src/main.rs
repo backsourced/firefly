@@ -58,6 +58,7 @@ mod cross;
 mod webproj;
 mod vlayout;
 mod ir;
+mod backend;
 
 use driver::{Backend, VERSION};
 use std::path::{Path, PathBuf};

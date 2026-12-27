@@ -1487,7 +1487,7 @@ fn check_program_with(mut prog: Program_, prior: Option<&[(String, Ty)]>, rs: Op
     let n_slots = ck.slots.len();
     let mut vtables = Vec::new();
     let mut live = ck.live_classes.clone();
-    live.sort_by_key(|t| t.display());
+    live.sort_by_cached_key(|t| (t.display(), format!("{t:?}")));
     for ty in live {
         let mut slots = ck.vtables.get(&ty).cloned().unwrap_or_default();
         slots.resize(n_slots, None);
