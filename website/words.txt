@@ -37,6 +37,7 @@ this|The object the method was called on.|classes
 throw|Reports an error to the nearest catch.|errors
 throws|Says that a function can fail.|errors
 try|Runs code that may fail.|errors
+type|Gives a type another, shorter name.|types
 unit|Makes a new unit of measure.|units
 unsafe|Allows direct access to memory.|c-interop
 value|value class: a small type that is copied instead of shared.|classes

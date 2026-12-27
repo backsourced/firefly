@@ -33,7 +33,7 @@ Open a new terminal to use the command `firefly`, or type this in the one you ha
 
 ```out route="Windows"
 Added C:\Users\you\.firefly\bin to your PATH: open a new terminal to use it.
-Installed firefly 2.1.0 in C:\Users\you\.firefly\bin\firefly.exe
+Installed firefly 2.2.0 in C:\Users\you\.firefly\bin\firefly.exe
 ```
 
 <p data-route="Linux,Mac,Windows">This downloads 34 to 44 MB and checks it before installing it. It needs no administrator rights, and there is nothing else to install.</p>
@@ -78,7 +78,7 @@ cd firefly
 ```
 
 ```out route="Build it yourself"
-Installed firefly 2.1.0 in /home/you/.firefly/bin/firefly
+Installed firefly 2.2.0 in /home/you/.firefly/bin/firefly
 Added Firefly to your PATH in /home/you/.bashrc.
 Open a new terminal to use the command `firefly`, or type this in the one you have:
     export PATH="/home/you/.firefly/bin:$PATH"
@@ -93,7 +93,7 @@ firefly --version
 ```
 
 ```out
-firefly 2.1.0
+firefly 2.2.0
 ```
 
 ## Step: Run your first program
@@ -174,7 +174,9 @@ cd firefly-linux-x64
 ./install.sh
 ```
 
-**The downloads have no signature of Apple or Microsoft.** macOS blocks such a program when it came through a browser. Windows may show "Windows protected your PC": choose *More info*, then *Run anyway*. The command in step 1 avoids both. They do have the signature of Firefly's maintainer, and you can [check it by hand](#security).
+**The downloads have no signature of Apple or Microsoft.** macOS blocks such a program when it came through a browser. Windows may show "Windows protected your PC": choose *More info*, then *Run anyway*. The command in step 1 avoids both. They do have Firefly's own signature, and you can [check it by hand](#security--check-a-download-by-hand).
+
+**The source code** is there too, as `firefly-source.tar.xz`: Firefly and every library it uses, to build it without the internet. Unpack it and run `bash packaging/from-source.sh` in its folder. That needs Rust, a C compiler and about 10 minutes. [What the script does](#bootstrap--the-way-back)
 
 ## When something goes wrong
 

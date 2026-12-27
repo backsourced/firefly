@@ -27,7 +27,7 @@ def hl(code,knobs=()):
         if k=='c': out.append(f'<i>{e}</i>')
         elif k=='s': out.append(f'<s>{e}</s>')
         elif k=='n' or t in('true','false','null','None'): out.append(f'<b>{e}</b>')
-        elif k=='w' and t in KW: out.append(f'<em>{e}</em>')
+        elif k=='w' and (t in KW and (t!='value' or re.match(r'\s+(?:class|struct)\b',code[m.end():])) or t=='type' and re.match(r'[ \t]+\w+[ \t]*(<[^>\n]*>)?[ \t]*=',code[m.end():])): out.append(f'<em>{e}</em>')
         elif k=='w' and (t in TY or t[0].isupper()): out.append(f'<u>{e}</u>')
         else: out.append(e)
     return ''.join(out)
@@ -139,9 +139,10 @@ def fill(name):
 def cleanmd(t):
     t=re.sub(r'(?<![\w`])new (?=[A-Z]\w*(?:<[\w, ]+>)?\()','',t); t=re.sub(r'`new (?=[A-Z]\w*(?:<[\w, ]+>)?\()','`',t)
     links={'gfx.md':('guide-gfx','Game engine'),'games.md':('guide-games','Games'),'ui.md':('guide-ui','Apps and websites'),'fullstack.md':('guide-fullstack','Full-stack websites'),'modules.md':('modules','Modules and projects'),'server.md':('guide-server','How the server works'),'wasm.md':('guide-wasm','In the browser'),'cross.md':('cross-compiling','Cross-compiling'),'ui-protocol.md':('guide-window','Simple windows'),'ui-simple.md':('guide-window','Simple windows'),
-     'http.md':('guide-http','HTTP'),'databases.md':('guide-databases','Databases'),'web-service.md':('guide-service','A web service from start to server'),'testing.md':('testing','Tests and benchmarks'),'packages.md':('packages','Packages'),'performance.md':('speed','Speed'),'ffi.md':('c-interop','C libraries'),'language.md':('syntax','The language'),'library.md':('lib-builtins','The library'),'start.md':('first-program','Your first program'),'coming-from.md':('coming-from','Coming from another language'),'compatibility.md':('versions','Versions and upgrades'),'advanced.md':('syntax','The language'),'CHANGELOG.md':('timeline','Timeline'),'tools.md':('cli','Command line'),'limits.md':('platforms','Platforms and limits'),'security.md':('security','Writing secure programs')}
+     'http.md':('guide-http','HTTP'),'databases.md':('guide-databases','Databases'),'web-service.md':('guide-service','A web service from start to server'),'testing.md':('testing','Tests and benchmarks'),'packages.md':('packages','Packages'),'performance.md':('speed','Speed'),'ffi.md':('c-interop','C libraries'),'language.md':('syntax','The language'),'library.md':('lib-builtins','The library'),'start.md':('first-program','Your first program'),'coming-from.md':('coming-from','Coming from another language'),'compatibility.md':('versions','Versions and upgrades'),'advanced.md':('syntax','The language'),'CHANGELOG.md':('timeline','Timeline'),'tools.md':('cli','Command line'),'limits.md':('platforms','Platforms and limits'),'security.md':('security','Writing secure programs'),
+     'ir.md':('ir','The form of a checked program'),'bootstrap.md':('bootstrap','Building Firefly')}
     # links into a section of a page that is split up here
-    parts_={'language.md#12-threads':'concurrency','language.md#11-errors':'errors','language.md#9-functions':'functions','library.md#threads-and-channels':'concurrency','library.md#programs-that-run-in-a-terminal':'lib-cli','tools.md#with-and-without-a-c-compiler':'c-compiler','library.md#bytes':'lib-bytes',
+    parts_={'language.md#12-threads':'concurrency','language.md#11-errors':'errors','language.md#9-functions':'functions','library.md#threads-and-channels':'concurrency','library.md#programs-that-run-in-a-terminal':'lib-cli','tools.md#with-and-without-a-c-compiler':'c-compiler','library.md#bytes':'lib-bytes','bootstrap.md#the-way-back':'bootstrap--the-way-back','bootstrap.md#the-rules':'bootstrap--the-rules',
      'security.md#limits-for-a-program':'security--limits-for-a-program','packages.md#what-a-package-can-reach':'packages--what-a-package-can-reach'}
     def ln(m):
         u=m.group(2)
@@ -175,7 +176,7 @@ def sections(t,drop):
     t='\n'.join(out); t=re.sub(r'(?m)^## \d+\. ','## ',t); return re.sub(r'(?m)^###+ ','### ',t)
 # shown first on a guide whose test results or timings are older than this release: update or empty at each release
 OLDER={}
-def guide(id,title,lede,f,drop=(),start=None,end=None):
+def guide(id,title,lede,f,drop=(),start=None,end=None,group='Guides'):
     t=S(f)
     if id=='security':
         # the keys themselves, where the repository names the file that holds them
@@ -185,7 +186,7 @@ def guide(id,title,lede,f,drop=(),start=None,end=None):
     if start: i=t.index(start); t=t[i+len(start):]; t=t[t.index('\n'):]; 
     if end: t=t[:t.index(end)]
     t=re.sub(r'\A# .*\n','',t)
-    page(id,'Guides',title,lede,(f'<p><strong>{esc(OLDER[id])}</strong></p>' if id in OLDER else '')+md(cleanmd(sections(t,drop)).replace('```\nfirefly','```text\nfirefly')))
+    page(id,group,title,lede,(f'<p><strong>{esc(OLDER[id])}</strong></p>' if id in OLDER else '')+md(cleanmd(sections(t,drop)).replace('```\nfirefly','```text\nfirefly')))
 DEV=['Implementation','How it works','Architecture','Tests','What was tested']
 
 hand('content/02-start.md'); hand('content/01-language.md')
@@ -349,6 +350,8 @@ libpage('lib-autodiff','Automatic differentiation','Exact derivatives. The one-i
 libpage('lib-testing','Tests','What a test can check.',['testing'])
 libpage('lib-gc','Memory control','Tuning and measuring the garbage collector.',['gc'])
 hand('content/04-reference.md')
+guide('bootstrap','Building Firefly','How the compiler is made, what of it exists in Firefly, and how to build it from the source archive.','docs/bootstrap.md',group='Reference')
+guide('ir','The form of a checked program','What the first half of the compiler hands to the second. For work on compilers.','docs/ir.md',group='Reference')
 
 # ---------------------------------------------------------------- timeline
 rich=lambda s:re.sub(r'\[([^\]]+)\]\((#[\w-]+)\)',r'<a href="\2">\1</a>',re.sub(r'\*\*(.+?)\*\*',r'<strong>\1</strong>',inl(s)))

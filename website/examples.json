@@ -44,6 +44,11 @@
   "page": "types",
   "out": "{\"name\":\"Ada\",\"tags\":[\"maths\",1,true,null]} maths\n"
  },
+ "f8f99769a5c4": {
+  "ok": true,
+  "page": "types",
+  "out": "[5]\n"
+ },
  "fe2d61972b87": {
   "ok": true,
   "page": "operators",
@@ -183,6 +188,11 @@
   "ok": true,
   "page": "classes",
   "out": "9.0 true\n"
+ },
+ "aedde6d88fc0": {
+  "ok": true,
+  "page": "classes",
+  "out": "7 2\n"
  },
  "1d34789376fa": {
   "ok": true,

@@ -11,7 +11,7 @@
 | `firefly run --target wasm file` | builds for the browser and runs it in Node.js |
 | `firefly repl` | an interactive session |
 | `firefly watch [run\|test\|build] [file]` | runs again whenever a source file is saved |
-| `firefly check [file]` | checks types without running; reports up to 20 errors, and warns about [shared data](#concurrency--sharing-data) in code that never runs |
+| `firefly check [file]` | checks types without running; reports up to 20 errors, and warns about [shared data](#concurrency--sharing-data) in code that never runs, and about mistakes in [generic functions](#generics--functions-that-nothing-calls) that nothing calls |
 | `firefly test [files]` | runs the [tests](#testing); `--filter`, `--coverage`, `--junit` and more |
 | `firefly bench [files]` | measures the `bench` blocks; `--save` and `--compare` show what became faster |
 
@@ -43,6 +43,7 @@ One `--allow-...` alone closes everything else. A program made by `firefly build
 | `--backend c` or `cranelift` | the code generator; C makes the fastest programs and is used when there is [a C compiler](#c-compiler) |
 | `--target wasm` | a web page: `.wasm`, `.js` and `.html` |
 | `--target windows-x64` | another system: also `linux-x64-static`, `linux-arm64`, `windows-arm64`, `macos-x64`, `macos-arm64` |
+| `--with-backend` | for a compiler written in Firefly: the executable can make machine code itself. See [Building Firefly](#bootstrap) |
 | `--native` | tunes for this computer's processor |
 | `--debug` | keeps everything a debugger needs |
 | `--no-trace` | leaves out call stacks for crashes |
@@ -56,6 +57,8 @@ One `--allow-...` alone closes everything else. A program made by `firefly build
 | `--embed-compiler` | makes an executable that contains the compiler and your source |
 
 A `.ffb` file contains your source code.
+
+Building a program twice gives the same executable, byte for byte, whatever folder it is in, with the same Firefly, options and C compiler on the same system. `--debug` is the exception: it names the folder of the source.
 
 ## Projects and packages
 
@@ -95,6 +98,19 @@ A `.ffb` file contains your source code.
 | `firefly lsp` | the language server for editors |
 | `firefly info` | version, platform and the tools it found |
 | `firefly --version`, `firefly --help` | version, list of commands |
+
+## For work on compilers
+
+These show what each step of the compiler makes of a program. More under [The form of a checked program](#ir).
+
+| Command | What it does |
+|---|---|
+| `firefly emit-tokens <files>` | the text, split into words and signs |
+| `firefly emit-syntax <files>` | the syntax tree of single files |
+| `firefly emit-linked <file>` | the syntax tree of the whole program, with every name resolved |
+| `firefly emit-checked <file>` | the program with all types found |
+| `firefly emit-messages <files>` | all errors and warnings |
+| `firefly emit-ir <file> [-o out.ffir]` | the checked program, in a form that `run`, `build` and `emit-c` accept |
 
 === error-codes | Reference | Error codes | What the compiler's messages mean and how to fix them.
 `firefly explain E0004` prints the same text in the terminal. In the examples, "wrong" marks the line that causes the error.
@@ -151,7 +167,7 @@ Silence one line with a comment `// lint: allow L002`, or the whole file with `/
 === platforms | Reference | Platforms and limits | What has been tested, and what Firefly cannot do yet.
 A system counts as supported only after every test has run on a real machine of that kind.
 
-| System | Status in 2.1 |
+| System | Status in 2.2 |
 |---|---|
 | Linux, x86-64 and ARM64 | supported, with glibc 2.28 (2018) or newer |
 | Windows 10 and 11, x86-64 | supported; tested on Windows Server 2025, which shares its core with Windows 11 |
@@ -213,4 +229,4 @@ Before 0.8.0 this command took no path. Now it needs one: a file or a folder.
 
 New names in the library don't get in your way: your own functions, classes and methods win over those of the library with the same name.
 
-It does not cover the C code Firefly generates, how objects are laid out in memory, how fast a program runs, or `unsafe` and `asm` code that depends on those.
+It does not cover the C code Firefly generates, the [`.ffir` form](#ir), how objects are laid out in memory, how fast a program runs, or `unsafe` and `asm` code that depends on those.
