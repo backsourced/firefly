@@ -390,6 +390,8 @@ pub struct Program {
 pub struct DebugInfo {
     /// source file name by file id (see `error::file_of`); filled in by the driver
     pub files: Vec<String>,
+    /// see `debuginfo::portable_files`
+    pub portable: std::sync::OnceLock<Vec<String>>,
     /// per function: its name in the source (`fib`, `Point.norm`, `main.<lambda>`)
     pub fn_names: Vec<String>,
     /// per function: the (encoded) line where it is defined, 0 if unknown

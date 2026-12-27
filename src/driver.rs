@@ -679,7 +679,10 @@ pub fn check_loaded(l: Loaded) -> Result<hir::Program, String> {
 }
 
 fn show_warnings(sources: &[(String, String)]) {
-    eprint!("{}", error::render_warnings(sources, check::diag::take_warnings()));
+    let text = error::render_warnings(sources, check::diag::take_warnings());
+    if !crate::dump::warnings(&text) {
+        eprint!("{text}");
+    }
 }
 
 /// Load and check a program. It gets the parts of the standard library whose names occur in it;
@@ -713,6 +716,11 @@ fn quietly<T>(f: impl FnOnce() -> T) -> std::thread::Result<T> {
 
 /// Compile a file on disk (searching the enclosing project's source/dependency directories).
 pub fn compile_file(path: &Path) -> Result<hir::Program, String> {
+    if path.extension().is_some_and(|e| e == "ffir") {
+        // checked already, by this compiler or another one (see ir.rs)
+        let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read '{}': {e}", path.display()))?;
+        return crate::ir::read(&text).map_err(|e| format!("error: {}: {e}", path.display()));
+    }
     crate::packages::ensure(path).map_err(|e| format!("error: {e}"))?;
     let (key, src, fs) = open_file(path)?;
     compile(&key, src, &fs)

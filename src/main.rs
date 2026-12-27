@@ -57,6 +57,7 @@ mod site;
 mod cross;
 mod webproj;
 mod vlayout;
+mod ir;
 
 use driver::{Backend, VERSION};
 use std::path::{Path, PathBuf};
@@ -339,7 +340,7 @@ fn main() -> ExitCode {
     let rest = &args[2..];
     // commands that only print stop quietly when their reader does (`firefly info | head -1`)
     #[cfg(unix)]
-    if matches!(args[1].as_str(), "--version" | "-V" | "version" | "--help" | "-h" | "help" | "info" | "explain" | "emit-c" | "check" | "lint" | "doc" | "search") {
+    if matches!(args[1].as_str(), "--version" | "-V" | "version" | "--help" | "-h" | "help" | "info" | "explain" | "emit-c" | "emit-ir" | "check" | "lint" | "doc" | "search") {
         extern "C" {
             fn signal(signal: i32, handler: usize) -> usize;
         }
@@ -432,6 +433,13 @@ fn main() -> ExitCode {
             }
         }
         "emit-tokens" | "emit-syntax" | "time-syntax" => match if args[1] == "time-syntax" { dump::time(&args[2..]) } else { dump::run(args[1] == "emit-syntax", &args[2..]) } {
+            Ok(s) => {
+                print!("{s}");
+                ExitCode::SUCCESS
+            }
+            Err(e) => fail(e),
+        },
+        "emit-ir" | "emit-linked" | "emit-checked" | "emit-messages" => match dump::step(&args[1], rest) {
             Ok(s) => {
                 print!("{s}");
                 ExitCode::SUCCESS

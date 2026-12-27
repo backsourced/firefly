@@ -1864,7 +1864,7 @@ pub fn build_c(prog: &Program, out: &Path, native: bool, emit_c: Option<&Path>) 
     let lib_dir = lib_path.parent().unwrap_or(&tmp);
     let make = |inputs: &[std::path::PathBuf]| {
         let mut cmd = Command::new(&cc);
-        cmd.args(&flags).args(inputs).arg(&lib_path).arg(format!("-L{}", lib_dir.display())).arg("-o").arg(out);
+        cmd.args(&flags).args(crate::debuginfo::portable_flags(&tmp)).args(inputs).arg(&lib_path).arg(format!("-L{}", lib_dir.display())).arg("-o").arg(out);
         cmd.args(&links);
         // a faster linker, if there is one; the usual one has the last word (and prints the errors)
         if let Some(ld) = crate::driver::fast_linker().filter(|_| !flags.iter().any(|f| f.starts_with("-fuse-ld"))) {

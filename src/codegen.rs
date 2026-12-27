@@ -505,7 +505,7 @@ fn define_trace_table<M: Module>(module: &mut M, prog: &Program, fids: &[FuncId]
         module.define_data(id, &d).map_err(e)?;
         Ok(id)
     };
-    let files: Vec<DataId> = prog.dbg.files.iter().enumerate().map(|(k, f)| cstr(module, format!("fftrf_{k}"), f)).collect::<Result<_, _>>()?;
+    let files: Vec<DataId> = crate::debuginfo::portable_files(prog).iter().enumerate().map(|(k, f)| cstr(module, format!("fftrf_{k}"), f)).collect::<Result<_, _>>()?;
     let fl = module.declare_data("fftr_files", Linkage::Local, false, false).map_err(e)?;
     let mut d = DataDescription::new();
     d.define(vec![0u8; 8 * files.len().max(1)].into_boxed_slice());
