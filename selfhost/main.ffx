@@ -1,0 +1,33 @@
+// What the first steps of the compiler, written in Firefly, make of source files:
+//
+//     firefly run selfhost/main.ffx -- tokens FILES       the same text as `firefly emit-tokens FILES`
+//     firefly run selfhost/main.ffx -- syntax FILES       ... `firefly emit-syntax FILES`
+//     firefly run selfhost/main.ffx -- time ROUNDS FILE   how long they take
+import "lexer"
+
+string all_tokens(string src) throws {
+    List<string> lines = []
+    for t in lex(src, 0) { lines.push("{t.line}:{t.col} {t.nl_before} {t.tok}") }
+    return lines.join("\n")
+}
+
+List<string> given = args()
+if given.len() < 2 { eprint("use: tokens FILES, syntax FILES or time ROUNDS FILE") exit(2) }
+string what = given[0]
+if what == "time" {
+    string src = read_file(given[2])
+    int rounds = given[1].to_int()
+    int n = 0
+    float best = 1e9
+    for i in 0..rounds {
+        float t = clock()
+        n = lex(src, 0).len()
+        best = min(best, clock() - t)
+    }
+    print("{n} tokens, {best * 1000.0:.2} ms")
+    exit(0)
+}
+for file in given[1..] {
+    print("== {file}")
+    try { print(all_tokens(read_file(file))) } catch (SyntaxError e) { print("error {e.at}:{e.col} {e.message}") }
+}

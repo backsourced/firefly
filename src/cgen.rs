@@ -466,6 +466,14 @@ static inline void ff_push(i64 l, i64 v) {
     STI(LDI(l, 16) + n * 8, 0, v);
     STI(l, 0, n + 1);
 }
+/* the length and bytes of a text: see rt/src/text.rs for how it is stored */
+#define FF_TEXT_LEN(s) (LDI(s, 0) & 0xffffffffffff)
+static inline i64 ff_byte_len(i64 s) { return s ? FF_TEXT_LEN(s) : 0; }
+static inline i64 ff_str_eq(i64 a, i64 b) { return ff_byte_len(a) == ff_byte_len(b) && firefly_str_eq(a, b); }
+static inline i64 ff_byte_at(i64 s, i64 i, i64 line) {
+    if (UNLIKELY(!s || (u64)i >= (u64)FF_TEXT_LEN(s))) return firefly_str_byte_at(s, i, line);
+    return LDB(s + i, 8);
+}
 static inline i64 ff_f2i(double x) {
     if (x != x) return 0;
     if (x >= 9223372036854775808.0) return INT64_MAX;
@@ -1217,7 +1225,7 @@ impl<'s, 'a> FnGen<'s, 'a> {
             TPat::Bool(x) => self.line(format!("if ({v} != {}) goto L{fail};", *x as i64)),
             TPat::Str(s) => {
                 let l = self.str_lit(s);
-                self.line(format!("if (firefly_str_eq({v}, {l}) == 0) goto L{fail};"));
+                self.line(format!("if (ff_str_eq({v}, {l}) == 0) goto L{fail};"));
             }
             TPat::Variant { idx, fields } => {
                 self.line(format!("if (LDI({v}, 0) != {idx}) goto L{fail};"));
@@ -1513,7 +1521,13 @@ impl<'s, 'a> FnGen<'s, 'a> {
                 if *with_line {
                     cargs.push(lit(line as i64));
                 }
-                let cname = if *name == "firefly_list_push" { "ff_push" } else { name };
+                let cname = match *name {
+                    "firefly_list_push" => "ff_push",
+                    "firefly_str_byte_at" => "ff_byte_at",
+                    "firefly_str_byte_len" => "ff_byte_len",
+                    "firefly_str_eq" => "ff_str_eq",
+                    _ => name,
+                };
                 let call = format!("{cname}({})", cargs.join(", "));
                 match ret {
                     None => {

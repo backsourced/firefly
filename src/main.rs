@@ -11,6 +11,7 @@ mod codegen;
 mod cparts;
 mod debuginfo;
 mod driver;
+mod dump;
 mod error;
 mod hir;
 mod index;
@@ -430,6 +431,13 @@ fn main() -> ExitCode {
                 Err(e) => fail(e),
             }
         }
+        "emit-tokens" | "emit-syntax" => match dump::run(args[1] == "emit-syntax", &args[2..]) {
+            Ok(s) => {
+                print!("{s}");
+                ExitCode::SUCCESS
+            }
+            Err(e) => fail(e),
+        },
         "build" | "emit-c" | "bundle" => {
             let o = match parse_opts(rest) {
                 Ok(o) => o,

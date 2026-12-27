@@ -708,6 +708,59 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
         self.b.ins().symbol_value(types::I64, gv)
     }
 
+    /// The length of a text in bytes (see rt/src/text.rs for how it is stored).
+    fn byte_len(&mut self, s: Value) -> Value {
+        let [some, cont] = std::array::from_fn(|_| self.b.create_block());
+        self.b.append_block_param(cont, types::I64);
+        // ("" may be 0, which is then its length too)
+        self.b.ins().brif(s, some, &[], cont, &[s.into()]);
+        self.b.switch_to_block(some);
+        let head = self.b.ins().load(types::I64, TRUSTED, s, 0);
+        let len = self.b.ins().band_imm_u(head, 0xffff_ffff_ffff);
+        self.b.ins().jump(cont, &[len.into()]);
+        self.b.switch_to_block(cont);
+        self.b.block_params(cont)[0]
+    }
+
+    /// Are two texts the same? Most that are not differ in length, which is seen without a call.
+    fn str_eq(&mut self, x: Value, y: Value) -> Value {
+        let (n, m) = (self.byte_len(x), self.byte_len(y));
+        let [look, cont] = std::array::from_fn(|_| self.b.create_block());
+        self.b.append_block_param(cont, types::I64);
+        let same = self.b.ins().icmp(IntCC::Equal, n, m);
+        let no = self.iconst(0);
+        self.b.ins().brif(same, look, &[], cont, &[no.into()]);
+        self.b.switch_to_block(look);
+        let r = self.call_rt("firefly_str_eq", &[x, y]).expect("a bool");
+        self.b.ins().jump(cont, &[r.into()]);
+        self.b.switch_to_block(cont);
+        self.b.block_params(cont)[0]
+    }
+
+    /// `text.byte_at(i)`: read in place, or else the runtime says what is wrong. The arguments are
+    /// the text (see rt/src/text.rs for how it is stored), the position and the line.
+    fn byte_at(&mut self, args: &[Value]) -> Value {
+        let (s, i) = (args[0], args[1]);
+        let [some, fast, slow, cont] = std::array::from_fn(|_| self.b.create_block());
+        self.b.append_block_param(cont, types::I64);
+        self.b.set_cold_block(slow);
+        self.b.ins().brif(s, some, &[], slow, &[]);
+        self.b.switch_to_block(some);
+        let head = self.b.ins().load(types::I64, TRUSTED, s, 0);
+        let len = self.b.ins().band_imm_u(head, 0xffff_ffff_ffff);
+        let inside = self.b.ins().icmp(IntCC::UnsignedLessThan, i, len);
+        self.b.ins().brif(inside, fast, &[], slow, &[]);
+        self.b.switch_to_block(fast);
+        let at = self.b.ins().iadd(s, i);
+        let v = self.b.ins().uload8(types::I64, TRUSTED, at, 8);
+        self.b.ins().jump(cont, &[v.into()]);
+        self.b.switch_to_block(slow);
+        let v = self.call_rt("firefly_str_byte_at", args).expect("a byte");
+        self.b.ins().jump(cont, &[v.into()]);
+        self.b.switch_to_block(cont);
+        self.b.block_params(cont)[0]
+    }
+
     /// `list.push(v)`: in place while there is room and one thread, else in the runtime.
     fn list_push(&mut self, l: Value, v: Value) {
         let n = self.b.ins().load(types::I64, TRUSTED, l, 0);
@@ -1444,7 +1497,7 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
             }
             TPat::Str(s) => {
                 let l = self.str_lit(s);
-                let r = self.call_rt("firefly_str_eq", &[v, l]).unwrap();
+                let r = self.str_eq(v, l);
                 let c = self.b.ins().icmp_imm_s(IntCC::NotEqual, r, 0);
                 self.test(c, fail);
             }
@@ -1843,9 +1896,15 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
                 if *with_line {
                     vals.push(self.iconst(line as i64));
                 }
-                if *name == "firefly_list_push" {
-                    self.list_push(vals[0], vals[1]);
-                    return None;
+                match *name {
+                    "firefly_list_push" => {
+                        self.list_push(vals[0], vals[1]);
+                        return None;
+                    }
+                    "firefly_str_byte_at" => return Some(self.byte_at(&vals)),
+                    "firefly_str_byte_len" => return Some(self.byte_len(vals[0])),
+                    "firefly_str_eq" => return Some(self.str_eq(vals[0], vals[1])),
+                    _ => {}
                 }
                 let r = self.call_rt(name, &vals)?;
                 if let Some(flags) = self.vl.boxes_to_values(name, &e.ty) {
