@@ -38,7 +38,7 @@
 //! marking stays active for long periods), `FIREFLY_GC_POISON=1` (overwrite freed objects).
 
 use crate::gcstats;
-use std::alloc::{alloc_zeroed, dealloc, Layout};
+use std::alloc::{alloc as alloc_raw, alloc_zeroed, dealloc, Layout};
 use std::cell::{Cell, UnsafeCell};
 use std::ptr::null_mut;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicPtr, AtomicU64, AtomicU8, AtomicUsize, Ordering::*};
@@ -847,7 +847,9 @@ fn alloc_large(total: usize, scan: bool, filled: usize) -> usize {
         }
         None => {
             // aligned by hand (see new_block): big arrays come from lazily zeroed fresh pages
-            let raw = unsafe { alloc_zeroed(Layout::from_size_align_unchecked(span + BLOCK, 16)) } as usize;
+            // (the C library clears what it has had in use before: a waste when the caller fills it)
+            let get = if filled >= total { alloc_raw } else { alloc_zeroed };
+            let raw = unsafe { get(Layout::from_size_align_unchecked(span + BLOCK, 16)) } as usize;
             if raw == 0 {
                 drop(g);
                 crate::sys::rt_error(0, "out of memory");
