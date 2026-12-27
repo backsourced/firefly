@@ -24,7 +24,7 @@
 | `--allow-listen[=PORTS]` | waiting for connections, as a server does |
 | `--allow-env[=NAMES]` | reading environment variables |
 | `--allow-run` | starting other programs, which can then do everything |
-| `--allow-unsafe` | `unsafe`, `extern`, `link` and `asm`, which can get around the limits |
+| `--allow-unsafe` | `unsafe`, `extern`, `link`, `asm` and [`.ffir` files](#ir), which can get around the limits |
 
 One `--allow-...` alone closes everything else. A program made by `firefly build` runs without limits. More under [Limits for a program](#security--limits-for-a-program).
 
