@@ -1,0 +1,143 @@
+// Lists keep the fields of a value class back to back, not a copy of each value somewhere else.
+value class Point {
+    int x
+    int y
+    int len2(self) { return self.x * self.x + self.y * self.y }
+}
+value class Line {
+    Point from
+    Point to
+    string name
+}
+value class Mixed {
+    float f
+    bool b
+    char c
+    u8 small
+    f32 half
+    List<int> items
+}
+value class One { string only }
+
+class Box<T> {
+    List<T> all
+    Box() { all = List<T>() }
+    void add(T x) { all.push(x) }
+    T take() { return all.pop() }
+}
+
+Point p(int x, int y) { return Point(x, y) }
+
+void basics() {
+    List<Point> ps = [p(1, 2), p(3, 4), p(5, 6)]
+    for i in 0..20 { ps.push(p(i, -i)) }
+    print(ps.len(), ps[2].x, ps[22].y, ps[1].len2())
+    ps[1] = p(30, 40)
+    print(ps[1], ps.pop(), ps.remove(0), ps.len())
+    ps.insert(0, p(7, 7))
+    ps.insert(ps.len(), p(8, 8))
+    ps.insert(3, ps[0])
+    print(ps.slice(0, 5), ps.last())
+    print(ps.index_of(p(30, 40)), ps.contains(p(30, 41)))
+    ps.reverse()
+    print(ps[0], ps[ps.len() - 1])
+    ps.swap(0, 1)
+    print(ps.slice(0, 2))
+    List<Point> two = ps.copy()
+    two.extend(ps)
+    two.extend(two)
+    print(two.len(), two[two.len() - 1] == ps[ps.len() - 1])
+    ps.clear()
+    print(ps.len(), ps, two.len())
+    ps.push(p(9, 9))
+    print(ps)
+}
+
+void functions() {
+    List<Point> ps = List<Point>()
+    for i in 0..12 { ps.push(p(i * 7 % 12, i)) }
+    print(ps.map((Point a) -> a.x).slice(0, 4))
+    print(ps.filter((Point a) -> a.x > 8))
+    print(ps.map((Point a) -> p(a.y, a.x)).slice(0, 2))
+    print(ps.fold(0, (int s, Point a) -> s + a.x * a.y))
+    ps.sort_by((Point a, Point b) -> a.x - b.x)
+    print(ps)
+    print(ps.to_array()[3], ps.to_array().to_list()[4])
+    print(ps.enumerate()[2], ps.zip(ps)[1])
+    print(ps.get(3), ps.get(99), ps.pop_opt(), ps.to_set().len())
+    match ps.find((Point a) -> a.y == 5) {
+        Some(q) => print("found", q)
+        None => print("nothing")
+    }
+}
+
+void inside() {
+    List<Line> ls = List<Line>()
+    for i in 0..6 { ls.push(Line(p(i, i), p(i + 1, i * i), "line {i}")) }
+    print(ls[4].to.y, ls[5].name, ls[3].from)
+    ls[2] = Line(ls[5].from, ls[0].to, ls[1].name + "!")
+    print(ls[2])
+    Line gone = ls.remove(1)
+    print(gone.name, ls[1].name, ls.len())
+    List<Mixed> ms = List<Mixed>()
+    for i in 0..5 { ms.push(Mixed(0.5 * (i as float), i % 2 == 0, 'é', (250 + i) as u8, 1.5, [i, i + 1])) }
+    ms[1].items.push(99)
+    print(ms[1], ms[4].small, ms[3].b, ms[2].f)
+    List<One> os = [One("a"), One("b")]
+    os.push(One("c"))
+    print(os, os.pop().only, os.remove(0).only, os)
+    Map<string, Point> m = {"a": p(1, 1), "b": p(2, 2)}
+    m["c"] = p(3, 3)
+    List<Point> vs = m.values()
+    vs.push(p(4, 4))
+    print(vs, m.keys())
+    Map<Point, int> back = {p(1, 1): 1, p(5, 5): 5}
+    List<Point> ks = back.keys()
+    print(ks[1], ks.len())
+    Box<Point> b = Box<Point>()
+    b.add(p(1, 2))
+    b.add(p(3, 4))
+    print(b.take(), b.all)
+    List<List<Point>> deep = [[p(1, 1)], [p(2, 2), p(3, 3)]]
+    deep[0].push(p(9, 9))
+    print(deep, deep[1][1].x)
+}
+
+void faults() {
+    List<Point> ps = [p(1, 2)]
+    try { print(ps[1].x) } catch (IndexError e) { print(e.message) }
+    try { ps[-1] = p(0, 0) } catch (IndexError e) { print(e.message) }
+    try { ps.remove(5) } catch (IndexError e) { print(e.message) }
+    try { ps.insert(5, p(0, 0)) } catch (IndexError e) { print(e.message) }
+    ps.pop()
+    try { ps.pop() } catch (RuntimeError e) { print(e.message) }
+    print(ps)
+}
+
+// Taking out the front moves everything while the collector is part of the way through the list.
+void moving() {
+    List<string> q = List<string>()
+    List<Line> ls = List<Line>()
+    for i in 0..6000 {
+        q.push("text {i}")
+        ls.push(Line(p(i, i), p(i, i), "name {i}"))
+    }
+    int bad = 0
+    for round in 0..2500 {
+        string first = q.remove(0)
+        Line l = ls.remove(0)
+        if first != "text {round}" || l.name != "name {round}" || l.to.x != round { bad += 1 }
+        q.push("text {round + 6000}")
+        ls.push(Line(l.from, p(round + 6000, 0), "name {round + 6000}"))
+        ls[ls.len() - 1] = Line(l.from, p(round + 6000, 0), "name {round + 6000}")
+    }
+    for i, s in q { if s != "text {i + 2500}" { bad += 1 } }
+    for i, l in ls { if l.name != "name {i + 2500}" { bad += 1 } }
+    print("wrong:", bad)
+}
+
+basics()
+functions()
+inside()
+faults()
+moving()

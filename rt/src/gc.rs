@@ -1630,6 +1630,31 @@ pub(crate) fn wb(slot: *const i64) {
     }
 }
 
+/// The `n` words at `block`, the elements of a list, are about to move down by some places. The
+/// collector may have looked at the places they move to, but not yet at those they come from, so
+/// it has to hear of them. Once per block and cycle is enough: whatever comes into the list later
+/// was reachable elsewhere when the cycle began, or is new.
+pub(crate) fn moves_down(block: i64, n: usize) {
+    if firefly_gc_marking.load(Relaxed) == 0 {
+        return;
+    }
+    static SEEN: std::sync::Mutex<(u64, Vec<i64>)> = std::sync::Mutex::new((0, Vec::new()));
+    if n > 64 {
+        let cycle = SWEEPS.load(Relaxed) + 1;
+        let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+        if seen.0 != cycle {
+            *seen = (cycle, Vec::new());
+        }
+        match seen.1.binary_search(&block) {
+            Ok(_) => return,
+            Err(at) => seen.1.insert(at, block),
+        }
+    }
+    for k in 0..n {
+        wb((block as *const i64).wrapping_add(k));
+    }
+}
+
 /// Store a pointer into a slot of an existing heap object (with the write barrier).
 #[inline(always)]
 pub(crate) unsafe fn store_ptr(slot: *mut i64, v: i64) {

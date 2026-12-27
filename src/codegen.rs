@@ -919,8 +919,37 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
         }
     }
 
-    /// Bounds-check a list index; returns the address of the element.
-    fn list_addr(&mut self, l: Value, idx: Value, line: u32, checked: bool) -> Value {
+    /// `list.push(v)` of a value with several fields: like `list_push`, field by field.
+    fn list_push_value(&mut self, l: Value, el: &Ty, vs: &[Value]) {
+        let n = self.b.ins().load(types::I64, TRUSTED, l, 0);
+        let cap = self.b.ins().load(types::I64, TRUSTED, l, 8);
+        let flag = self.sh.multi_flag;
+        let a = self.flag_addr(flag);
+        let multi = self.b.ins().atomic_load(types::I64, TRUSTED, a);
+        let full = self.b.ins().icmp(IntCC::SignedGreaterThanOrEqual, n, cap);
+        let full = self.b.ins().uextend(types::I64, full);
+        let slow_way = self.b.ins().bor(full, multi);
+        let (slow, fast, cont) = (self.b.create_block(), self.b.create_block(), self.b.create_block());
+        self.b.ins().brif(slow_way, slow, &[], fast, &[]);
+        self.b.set_cold_block(slow);
+        self.b.switch_to_block(slow);
+        let v = self.boxv(el, vs);
+        self.call_rt("firefly_list_push", &[l, v]);
+        self.b.ins().jump(cont, &[]);
+        self.b.switch_to_block(fast);
+        let slot = self.list_addr(l, n, 0, el, false);
+        let leaves = self.vl.flat(el);
+        for (k, v) in vs.iter().enumerate() {
+            self.store_slot(*v, &leaves[k], slot, 8 * k as i32);
+        }
+        let n1 = self.b.ins().iadd_imm_s(n, 1);
+        self.b.ins().store(TRUSTED, n1, l, 0);
+        self.b.ins().jump(cont, &[]);
+        self.b.switch_to_block(cont);
+    }
+
+    /// Bounds-check a list index; returns the address of the element, which is of type `el`.
+    fn list_addr(&mut self, l: Value, idx: Value, line: u32, el: &Ty, checked: bool) -> Value {
         if checked && checks_on() {
             let len = self.b.ins().load(types::I64, TRUSTED, l, 0);
             let bad = self.b.ins().icmp(IntCC::UnsignedGreaterThanOrEqual, idx, len);
@@ -928,7 +957,10 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
             self.fail_if(bad, "firefly_panic_bounds", &[idx, len, ln]);
         }
         let data = self.b.ins().load(types::I64, TRUSTED, l, 16);
-        let off = self.b.ins().ishl_imm_s(idx, 3);
+        let off = match self.vl.flat_list(el) {
+            true => self.b.ins().imul_imm_s(idx, self.vl.elem_size(el)),
+            false => self.b.ins().ishl_imm_s(idx, 3),
+        };
         self.b.ins().iadd(data, off)
     }
 
@@ -1791,7 +1823,14 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
                 let r = self.fref(self.sh.fids[*f]);
                 Some(self.b.ins().func_addr(types::I64, r))
             }
+            Intr::Rt("firefly_list_push", _) if self.vl.flat_list(&args[1].ty) => {
+                let l = self.val(&args[0]);
+                let vs = self.vall(&args[1]);
+                self.list_push_value(l, &args[1].ty, &vs);
+                None
+            }
             Intr::Rt(name, with_line) => {
+                let name = &self.vl.list_fn(name, &e.ty);
                 let (params, ret) = {
                     let info = self.sh.rt.get(name).unwrap_or_else(|| panic!("missing runtime function {name}"));
                     (info.params.clone(), info.ret)
@@ -1809,6 +1848,10 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
                     return None;
                 }
                 let r = self.call_rt(name, &vals)?;
+                if let Some(flags) = self.vl.boxes_to_values(name, &e.ty) {
+                    let flags = self.iconst(flags);
+                    return self.call_rt("firefly_list_of_values", &[r, flags]);
+                }
                 Some(self.rt_ret(r, ret?, &e.ty))
             }
             Intr::Sqrt | Intr::Floor | Intr::Ceil => {
@@ -1853,15 +1896,22 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
                 let l = self.val(&args[0]);
                 let (i, checked) = unwrap_in_bounds(&args[1]);
                 let ix = self.val(i);
-                let addr = self.list_addr(l, ix, line, checked);
+                let addr = self.list_addr(l, ix, line, &e.ty, checked);
                 Some(self.load_slot(&e.ty, addr, 0))
             }
             Intr::ListSet => {
                 let l = self.val(&args[0]);
                 let (i, checked) = unwrap_in_bounds(&args[1]);
                 let ix = self.val(i);
+                let el = &args[2].ty;
+                if self.vl.flat_list(el) {
+                    let vs = self.vall(&args[2]);
+                    let addr = self.list_addr(l, ix, line, el, checked);
+                    self.store_leaves(el, &vs, addr);
+                    return None;
+                }
                 let v = self.val(&args[2]);
-                let addr = self.list_addr(l, ix, line, checked);
+                let addr = self.list_addr(l, ix, line, el, checked);
                 if is_ptr(&args[2].ty) {
                     self.write_barrier(addr);
                 }
@@ -1878,7 +1928,11 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
                 self.call_rt("firefly_arr_new", &[n, flags, l])
             }
             Intr::ListNew => {
-                let flags = self.iconst(matches!(&e.ty, Ty::List(t) if is_ptr(t)) as i64);
+                let flags = match &e.ty {
+                    Ty::List(t) => self.vl.list_flags(t),
+                    _ => 0,
+                };
+                let flags = self.iconst(flags);
                 self.call_rt("firefly_list_new", &[flags])
             }
             Intr::MapNew => {

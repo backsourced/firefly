@@ -1494,7 +1494,12 @@ impl<'s, 'a> FnGen<'s, 'a> {
                 }
                 None
             }
+            Intr::Rt("firefly_list_push", _) if self.sh.prog.vl.flat_list(&args[1].ty) => {
+                self.list_push_value(&args[0], &args[1]);
+                None
+            }
             Intr::Rt(name, with_line) => {
+                let name = &self.sh.prog.vl.list_fn(name, &e.ty);
                 let (params, ret) = {
                     let info = self.sh.rt.get(name).unwrap_or_else(|| panic!("missing runtime function {name}"));
                     (info.params.clone(), info.ret)
@@ -1526,6 +1531,10 @@ impl<'s, 'a> FnGen<'s, 'a> {
                         Some(match r {
                             RtTy::F64 => t,
                             RtTy::I64 => match &e.ty {
+                                ty if self.sh.prog.vl.boxes_to_values(name, ty).is_some() => {
+                                    let flags = self.sh.prog.vl.boxes_to_values(name, ty).unwrap_or(0);
+                                    self.tmp("i64", format!("firefly_list_of_values({t}, {flags})"))
+                                }
                                 Ty::Float | Ty::F32 => self.tmp("double", format!("ff_f_of_bits({t})")),
                                 Ty::Bool => self.tmp("i64", format!("(i64)({t} != 0)")),
                                 _ => t,
@@ -1622,6 +1631,10 @@ impl<'s, 'a> FnGen<'s, 'a> {
                 Some(self.tmp(ctype(&e.ty), ld))
             }
             Intr::ListSet => {
+                if self.sh.prog.vl.flat_list(&args[2].ty) {
+                    self.list_set_value(&args[0], &args[1], &args[2], line);
+                    return None;
+                }
                 let (i, checked) = unwrap_in_bounds(&args[1]);
                 let o = self.vals(&[&args[0], i, &args[2]]);
                 if checked {
@@ -1643,7 +1656,10 @@ impl<'s, 'a> FnGen<'s, 'a> {
                 Some(self.tmp("i64", format!("firefly_arr_new({n}, {flags}, {line})")))
             }
             Intr::ListNew => {
-                let flags = matches!(&e.ty, Ty::List(t) if is_ptr(t)) as i64;
+                let flags = match &e.ty {
+                    Ty::List(t) => self.sh.prog.vl.list_flags(t),
+                    _ => 0,
+                };
                 Some(self.tmp("i64", format!("firefly_list_new({flags})")))
             }
             Intr::MapNew => {
