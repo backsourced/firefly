@@ -283,6 +283,10 @@ fn parse_opts(args: &[String]) -> Result<BuildOpts, String> {
                 o.strip = true;
                 i += 1;
             }
+            "--with-backend" => {
+                o.backend = Backend::Host;
+                i += 1;
+            }
             "--embed-compiler" => {
                 o.exe = true;
                 o.embed_compiler = true;
@@ -326,6 +330,12 @@ fn default_out(input: &Path, ext: &str) -> PathBuf {
 }
 
 fn main() -> ExitCode {
+    // a compiler built with `--with-backend`: machine code behind this executable
+    match firefly_rt::program::run_attached(backend::find).and_then(|ran| if ran { driver::run_next().map(Some) } else { Ok(None) }) {
+        Ok(None) => {}
+        Ok(Some(code)) => return ExitCode::from(code as u8),
+        Err(e) => return fail(format!("error: {e}")),
+    }
     // a program bundled into this very executable
     if let Some(payload) = bundle::embedded() {
         let args: Vec<String> = std::env::args().skip(1).collect();

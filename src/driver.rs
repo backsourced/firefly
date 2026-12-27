@@ -796,6 +796,14 @@ pub fn find_c_function(name: &str) -> Option<*const u8> {
     p
 }
 
+/// Runs the program that a compiler written in Firefly has handed over, if there is one.
+pub fn run_next() -> Result<i32, String> {
+    match crate::backend::take_next() {
+        Some((ir, args)) => run_program(&crate::ir::read(&ir)?, args),
+        None => Ok(0),
+    }
+}
+
 /// Run a checked program the way `firefly run` does: JIT, or through the C backend when the
 /// program needs it (inline assembly, variadic C calls, libraries the JIT cannot load).
 pub fn run_program(prog: &hir::Program, args: Vec<String>) -> Result<i32, String> {
@@ -803,11 +811,7 @@ pub fn run_program(prog: &hir::Program, args: Vec<String>) -> Result<i32, String
         return run_via_c(prog, args);
     }
     let code = codegen::jit_run(prog, args)?;
-    match crate::backend::take_next() {
-        // a compiler written in Firefly has handed over the program it has compiled
-        Some((ir, args)) => run_program(&crate::ir::read(&ir)?, args),
-        None => Ok(code),
-    }
+    if code != 0 { Ok(code) } else { run_next() }
 }
 
 /// System libraries and linker options for a program linked with the runtime library.
@@ -909,6 +913,8 @@ pub fn build_cranelift(prog: &hir::Program, out: &Path, native: bool) -> Result<
 pub enum Backend {
     C,
     Cranelift,
+    /// behind this very Firefly, so that the program can use its back end (see backend.rs)
+    Host,
 }
 
 pub fn build_program(prog: &hir::Program, out: &Path, backend: Backend, native: bool) -> Result<(), String> {
@@ -924,6 +930,12 @@ pub fn build_program(prog: &hir::Program, out: &Path, backend: Backend, native: 
         r => r,
     };
     match backend {
+        Backend::Host => {
+            let me = std::env::current_exe().map_err(|e| e.to_string())?;
+            let mut exe = std::fs::read(&me).map_err(|e| format!("cannot read {}: {e}", me.display()))?;
+            exe.truncate(firefly_rt::program::bare_length(&exe));
+            attach(prog, exe, out, native)
+        }
         _ if find_cc().is_none() && !needs_cc(prog) => build_attached(prog, out, native),
         Backend::C => lone(crate::cgen::build_c(prog, out, native, None)),
         Backend::Cranelift => lone(build_cranelift(prog, out, native)),
@@ -938,9 +950,14 @@ fn needs_cc(prog: &hir::Program) -> bool {
 /// An executable without a C compiler: the ready-made one with the program behind it (see image.rs).
 fn build_attached(prog: &hir::Program, out: &Path, native: bool) -> Result<(), String> {
     static BASE: &[u8] = include_bytes!(env!("FIREFLY_BASE"));
-    let image = codegen::compile_image(prog, native)?;
     let mut exe = Vec::new();
     std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(BASE), &mut exe).map_err(|e| format!("cannot unpack the base program: {e}"))?;
+    attach(prog, exe, out, native)
+}
+
+/// Writes `exe` with the program's machine code behind it.
+fn attach(prog: &hir::Program, mut exe: Vec<u8>, out: &Path, native: bool) -> Result<(), String> {
+    let image = codegen::compile_image(prog, native)?;
     exe.extend_from_slice(&image);
     // (a program that runs now can be replaced, but not written to)
     let fresh = out.with_extension(format!("new{}", std::process::id()));

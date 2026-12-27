@@ -1,7 +1,7 @@
 //! The second half of the compiler for programs that bring their own first half: a compiler written in
 //! Firefly (selfhost/backend.ffx) hands over a checked program in the form of ir.rs, and gets an executable or
-//! has it run. A program finds these functions with `extern` when this Firefly runs it (`firefly run`,
-//! or an executable made with `firefly bundle --exe --embed-compiler`).
+//! has it run. A program finds these functions with `extern` when this Firefly runs it (`firefly run`),
+//! or when it was built with `firefly build --with-backend`.
 //!
 //! Each returns a message, or an empty text when all went well.
 
@@ -52,7 +52,8 @@ fn guarded(f: impl FnOnce() -> Result<(), String>) -> *const c_char {
     answer(std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|_| Err("the back end can't translate this program".into())))
 }
 
-/// `options`: words with spaces between them: `cranelift` (no C compiler), `native` (for this processor only).
+/// `options`: words with spaces between them: `cranelift` (no C compiler), `native` (for this processor only), `with-backend`
+/// (another compiler: it gets this back end too).
 unsafe extern "C" fn firefly_backend_build(ir: *const c_char, out: *const c_char, options: *const c_char) -> *const c_char {
     let (ir, out, options) = (text(ir), text(out), text(options));
     guarded(|| {
@@ -61,6 +62,7 @@ unsafe extern "C" fn firefly_backend_build(ir: *const c_char, out: *const c_char
             match o {
                 "cranelift" => backend = driver::Backend::Cranelift,
                 "native" => native = true,
+                "with-backend" => backend = driver::Backend::Host,
                 _ => return Err(format!("unknown option '{o}'")),
             }
         }

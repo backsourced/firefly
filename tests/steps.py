@@ -6,6 +6,7 @@
 * Each step gives the same result every time: tree, checked program, final form.
 * The written-down form (docs/ir.md) loses nothing: read and written again it is the same, it gives the same
   C, and running it gives the output that is expected of the program.
+* The reader and the writer of it in Firefly (selfhost/ir.ffx) understand it in the same way.
 """
 import glob, os, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
@@ -37,6 +38,10 @@ def look(f, tmp):
     code, again, err = ff("emit-ir", kept)
     if code or again != ir:
         return f"reading and writing it again changes it: {err.decode(errors='replace')[:200]}", True
+    r = subprocess.run([os.path.join(tmp, "selfhost" + exe), "ir", kept], capture_output=True, timeout=120)
+    code, again, err = r.returncode, r.stdout.replace(b"\r\n", b"\n"), r.stderr
+    if code or again != ir:
+        return f"selfhost/ir.ffx makes something else of it: {err.decode(errors='replace')[:200]}", True
     if ff("emit-c", f)[:2] != ff("emit-c", kept)[:2]:
         return "it gives other C", True
     want = f[:-4] + ".expected"
@@ -53,6 +58,7 @@ def main():
     files = [f for f in files if only in f]
     bad = compiled = 0
     with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(os.cpu_count()) as pool:
+        ff("build", "selfhost/main.ffx", "-o", os.path.join(tmp, "selfhost"))
         for f, (wrong, ok) in zip(files, pool.map(lambda f: look(f, tmp), files)):
             compiled += ok
             if wrong:
