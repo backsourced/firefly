@@ -434,7 +434,7 @@ function words(root){if(!P.length)return;root.querySelectorAll('.code.ff code').
   const tw=document.createTreeWalker(c,NodeFilter.SHOW_TEXT,{acceptNode:n=>n.parentElement.closest('i,s,b,.k')?NodeFilter.FILTER_REJECT:NodeFilter.FILTER_ACCEPT}),ns=[];while(tw.nextNode())ns.push(tw.currentNode);
   let prev='';ns.forEach(n=>{const t=n.data,parts=[];let at=0;
     for(const m of t.matchAll(/[A-Za-z_]\w*/g)){const dot=/(\.|::)$/.test(t.slice(0,m.index)||prev),call=/^\s*[(<]/.test(t.slice(m.index+m[0].length)||(n.parentElement.nextSibling?.textContent||''))||/^[A-Z]/.test(m[0])||W[m[0]];
-      if(!(dot||call)||own(m[0])||!look(m[0],dot).length)continue;
+      if((m[0]==='type'||m[0]==='value')&&!n.parentElement.closest('em'))continue;if(!(dot||call)||own(m[0])||!look(m[0],dot).length)continue;
       const w=document.createElement('span');w.className='w';w.textContent=m[0];w.dataset.dot=dot?1:'';parts.push(t.slice(at,m.index),w);at=m.index+m[0].length}
     prev=t;if(parts.length){parts.push(t.slice(at));n.replaceWith(...parts)}})})}
 const shut=()=>{if(!tipOn)return;tipOn.classList.remove('on');tipOn=null;tip.hidden=true};

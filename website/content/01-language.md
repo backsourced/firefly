@@ -48,6 +48,7 @@ print(area(2.0))
 | `value class Vec2 { float x, float y }` | define a small, fast value |
 | `interface Shape { float area() }` | say what a class can do |
 | `enum Light { Red, Green }` | define a fixed set of choices |
+| `type NodeId = int` | give a type another name |
 | `try { } catch e { } finally { }` | handle errors |
 | `using File f = File.open(p)` | close it at the end of the block |
 | `defer print("bye")` | run a line at the end of the block |
@@ -202,6 +203,22 @@ More under [JSON](#lib-json).
 ## Your own types
 
 `class`, `data class`, `value class`, `interface` and `enum`. See [Classes](#classes).
+
+## Short names for types
+
+`type` gives a type another name. It is the same type, so both can be used for each other, and messages show the long one.
+
+```firefly
+type NodeId = int
+type Table<T> = Map<string, List<T>>
+type Test = fn(NodeId) -> bool
+
+Table<NodeId> uses = {"x": [1, 5]}
+Test large = id -> id > 3
+print(uses["x"].filter(large))
+```
+
+It stands at the top level of a file and can be imported and `private`, like a class. A short name for a class or an enum also works in front of a dot, as a constructor and after `extends`.
 
 ## Constants that are always there
 
@@ -538,6 +555,7 @@ print(match n {
 | `1 \| 2` | either |
 | `1..=9`, `'a'..='z'` | a range |
 | `Circle(r)` | this enum case, and names what is inside |
+| `Rect(height: h)` | this enum case, and picks what is inside [by name](#classes--names-for-what-a-case-holds) |
 | `(a, b)` | a tuple, and names its parts |
 | `x` | anything, and names it |
 | `x if x > 3` | anything that also passes the test |
@@ -894,6 +912,25 @@ Shape s = Shape.square(3.0)
 print(s.area(), s is Shape.Rect)
 ```
 
+### Names for what a case holds
+
+What a case holds can have names: all of it, or nothing. Then you can give and match it by name, in any order. A pattern with names may leave some out.
+
+```firefly
+enum Node { Number(int line, int value), Sum(int line, Node left, Node right) }
+
+int result(Node n) {
+    return match n {
+        Number(value: v) => v,
+        Sum(_, a, b) => result(a) + result(b)
+    }
+}
+Node n = Sum(2, left: Number(line: 1, value: 3), right: Number(2, 4))
+print(result(n), n.line)
+```
+
+A name that every case has, with the same type, can be read without a `match`, like `n.line` here. It can be read, but not changed. The names make no difference for `print`, JSON and comparing.
+
 === collections | Language | Collections | Lists, arrays, maps, sets and tuples in use.
 ## List
 
@@ -1031,6 +1068,10 @@ print(list_names([City("Oslo"), City("Lima")]))
 | an interface or class | types that implement or extend it |
 
 A static field whose type uses `T` exists once per version of the class: `Box<int>` and `Box<string>` each have their own.
+
+## Functions that nothing calls
+
+A generic function is compiled for the types that it is called with. `firefly check` and the editor also try one that nothing calls yet, and warn about what is wrong with it for every type. A mistake that depends on the type only shows once there is a call. The warnings will be errors in Firefly 3.0.
 
 === null-safety | Language | Null safety | Firefly makes you handle "nothing" before it can crash.
 `Player` is always an object. `Player?` may also be `null`, and Firefly refuses to compile code that uses it without checking. The same goes for every other type: `int?`, `string?`, `Color?`.
