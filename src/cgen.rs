@@ -363,6 +363,9 @@ extern volatile i64 firefly_gc_marking;
 #define FF_WB(slot) do { if (UNLIKELY(firefly_gc_marking)) firefly_gc_wb((i64)(slot)); } while (0)
 /* nonzero once a second thread has started: changing a list then takes the guarded way */
 extern volatile i64 firefly_multi;
+/* runs of free objects, while there is one thread (see `Win` in rt/src/gc.rs) */
+extern i64 firefly_win[];
+extern i64 firefly_gc_born;
 "#;
 /// `FIREFLY_NO_WB=1`: barriers compile to nothing (measuring their cost only: such a program
 /// must run with FIREFLY_GC_MODE=stw, incremental collection is unsafe without them).
@@ -375,6 +378,17 @@ const HELPERS: &str = r#"
 #else
 #define FF_BAD(x) UNLIKELY(x)
 #endif
+/* `size` bytes that may hold pointers: from window `w`, whose objects have `room` bytes */
+static inline i64 ff_new(i64 size, i64 w, i64 room) {
+    i64 p = firefly_win[w];
+    if (UNLIKELY(p == firefly_win[w + 1])) return firefly_alloc(size, 1);
+    uint8_t *state = (uint8_t *)firefly_win[w + 2];
+    firefly_win[w] = p + room;
+    firefly_win[w + 2] = (i64)(state + 1);
+    *state = (uint8_t)(firefly_gc_born | 2);
+    memset((void *)p, 0, (size_t)room);
+    return p;
+}
 static inline double ff_r32(double x) { return (double)(float)x; }
 static inline double ff_f_of_bits(i64 x) { double d; memcpy(&d, &x, 8); return d; }
 static inline i64 ff_bits_of_f(double d) { i64 x; memcpy(&x, &d, 8); return x; }
@@ -823,7 +837,11 @@ impl<'s, 'a> FnGen<'s, 'a> {
     }
 
     fn alloc(&mut self, size: i64) -> String {
-        self.tmp("i64", format!("firefly_alloc({}, 1)", size.max(8)))
+        let size = size.max(8);
+        match firefly_rt::gc::window_for(size as usize) {
+            Some((at, room)) if room <= 128 => self.tmp("i64", format!("ff_new({size}, {}, {room})", at / 8)),
+            _ => self.tmp("i64", format!("firefly_alloc({size}, 1)")),
+        }
     }
 
     // ----------------------------------------------------------- arithmetic

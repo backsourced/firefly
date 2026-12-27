@@ -176,6 +176,18 @@ pub fn mk_str(b: &[u8]) -> i64 {
     p as i64
 }
 
+/// A text of `n` bytes that `fill` writes.
+fn mk_filled(n: usize, fill: impl FnOnce(&mut [u8])) -> i64 {
+    let p = alloc(8 + n, false) as *mut u8;
+    // SAFETY: new memory of that size
+    unsafe {
+        let to = std::slice::from_raw_parts_mut(p.add(8), n);
+        fill(to);
+        *(p as *mut i64) = n as i64 | if to.is_ascii() { ASCII } else { WIDE };
+    }
+    p as i64
+}
+
 /// The texts in `parts`, one after the other, as one text.
 pub fn mk_joined(parts: &[i64]) -> i64 {
     let mut n = 0;
@@ -403,24 +415,33 @@ crate::rt_functions! { table_text;
         mk_string(&format!("{:?}", v as f32))
     }
     fn firefly_str_chars(s: i64) -> i64 {
-        let list = crate::coll::firefly_list_new(0);
-        let st = String::from_utf8_lossy(bytes(s)).into_owned();
-        for c in st.chars() {
-            crate::coll::firefly_list_push(list, c as i64);
+        let b = bytes(s);
+        if b.is_ascii() {
+            return crate::coll::list_of(b.len(), b.iter().map(|&c| c as i64));
         }
-        list
+        let st = String::from_utf8_lossy(b);
+        crate::coll::list_of(st.chars().count(), st.chars().map(|c| c as i64))
     }
     fn firefly_str_from_chars(list: i64) -> i64 {
-        let mut out = String::new();
-        unsafe {
-            let n = *(list as *const i64);
-            let data = *((list + 16) as *const i64);
-            for i in 0..n {
-                let c = *((data + 8 * i) as *const i64);
-                out.push(char::from_u32(c as u32).unwrap_or('\u{FFFD}'));
+        // SAFETY: a list: its length, its room and where its elements are
+        let cs = unsafe {
+            match *(list as *const i64) as usize {
+                0 => &[],
+                n => std::slice::from_raw_parts(*((list + 16) as *const i64) as *const i64, n),
             }
-        }
-        mk_string(&out)
+        };
+        let char_of = |c: &i64| char::from_u32(*c as u32).unwrap_or('\u{FFFD}');
+        let n = cs.iter().map(|c| char_of(c).len_utf8()).sum();
+        mk_filled(n, |to| {
+            if n == cs.len() {
+                to.iter_mut().zip(cs).for_each(|(b, c)| *b = *c as u8);
+                return;
+            }
+            let mut at = 0;
+            for c in cs {
+                at += char_of(c).encode_utf8(&mut to[at..]).len();
+            }
+        })
     }
     fn firefly_str_from_float(v: f64) -> i64 {
         mk_string(&format!("{v:?}"))

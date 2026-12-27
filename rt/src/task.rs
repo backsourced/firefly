@@ -352,6 +352,7 @@ crate::rt_functions! { table_task;
         if !imp::SUPPORTED {
             return crate::thread::firefly_thread_spawn(closure);
         }
+        crate::gc::leave_shared_windows();
         crate::thread::firefly_multi.store(1, SeqCst);
         let mut g = lock();
         let count = *COUNT.get_or_init(|| std::thread::available_parallelism().map_or(1, |n| n.get()).min(MAX_CARRIERS));

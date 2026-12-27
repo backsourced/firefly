@@ -150,6 +150,7 @@ pub const TABLE: &[Entry] = &[
     ("__json_error", "firefly_json_error", "->s", false, false),
     ("__json_quote", "firefly_json_quote", "s->s", false, false),
     ("__json_fmt_float", "firefly_json_fmt_float", "f->s", false, false),
+    ("__list_part", "firefly_list_extend_part", "L<A>,L<A>,i,i->v", false, false),
     ("__bytes_copy", "firefly_bytes_copy", "[y],i,[y],i,i->v", true, false),
     ("__bytes_put_text", "firefly_bytes_put_text", "[y],i,s->v", true, false),
     ("__bytes_text", "firefly_bytes_text", "[y],i,i->s", true, false),

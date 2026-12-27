@@ -112,6 +112,7 @@ fn symbols() -> std::collections::HashMap<&'static str, usize> {
     m.insert("firefly_safepoint_flag", crate::thread::safepoint_flag_addr());
     m.insert("firefly_gc_marking", crate::gc::marking_flag_addr());
     m.insert("firefly_multi", crate::thread::multi_flag_addr());
+    m.extend(crate::gc::window_addrs());
     m
 }
 

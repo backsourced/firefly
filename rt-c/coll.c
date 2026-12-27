@@ -249,6 +249,14 @@ void firefly_list_extend(i64 l, i64 other) {
     memcpy((i64 *)P(RD(l, 2)) + len, P(RD(other, 2)), (size_t)more * 8);
     RD(l, 0) = len + more;
 }
+/* `n` elements of `other` from `from` on, which the caller has checked */
+void firefly_list_extend_part(i64 l, i64 other, i64 from, i64 n) {
+    i64 len = RD(l, 0), cap = RD(l, 1), have = RD(other, 0);
+    if (from < 0 || n <= 0 || n > have || from > have - n) return;
+    if (len + n > cap) firefly_list_reserve(l, len + n > cap * 2 ? len + n : cap * 2);
+    memcpy((i64 *)P(RD(l, 2)) + len, (i64 *)P(RD(other, 2)) + from, (size_t)n * 8);
+    RD(l, 0) = len + n;
+}
 void firefly_list_filled(i64 l, i64 n) { RD(l, 0) = n; }
 i64 firefly_list_copy(i64 l) {
     ff_gc_poll();
@@ -264,6 +272,9 @@ i64 firefly_list_copy(i64 l) {
     return out;
 }
 volatile i64 firefly_multi; /* one thread only: stays 0 */
+/* the collector here has no windows: they stay empty, and compiled code calls firefly_alloc */
+i64 firefly_win[64 * 4];
+i64 firefly_gc_born;
 /* 0: the library's own merge sort does it, which keeps these builds small */
 i64 firefly_list_sort(i64 l, i64 kind) {
     (void)l;

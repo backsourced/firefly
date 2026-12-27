@@ -1,4 +1,4 @@
-// expect: 'names' is changed here while another thread changes it in line 4
+// expect: 'names' is changed here while another thread changes it in line 5
 List<string> names = []
 void add() {
     go(() -> { names.push("x") })

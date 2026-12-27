@@ -19,9 +19,9 @@ cannot read '/none': no such file or folder
 -1 is not a byte (0 to 255)
 index out of bounds: the length is 3 but the index is 3
 index out of bounds: the length is 3 but the index is -1
-65536 does not fit into 2 bytes (0 to 65535)
--1 does not fit into 4 bytes (0 to 4294967295)
-128 does not fit into 1 bytes (-128 to 127)
+65536 does not fit into 16 bits (0 to 65535)
+-1 does not fit into 32 bits (0 to 4294967295)
+128 does not fit into 8 bits (-128 to 127)
 4 bytes at position 0 are out of bounds: the length is 3
 index out of bounds: the length is 3 but the index is 9223372036854775807
 2 bytes at position 9223372036854775807 are out of bounds: the length is 3

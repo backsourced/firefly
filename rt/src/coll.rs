@@ -827,6 +827,21 @@ unsafe fn list_push(l: i64, v: i64) {
     wr(l, 0, len + 1);
 }
 
+/// A new list of `n` numbers.
+pub(crate) fn list_of(n: usize, items: impl Iterator<Item = i64>) -> i64 {
+    let l = firefly_list_new(0);
+    if n > 0 {
+        // SAFETY: a list nobody else has yet, with room for `n`
+        unsafe {
+            list_reserve(l, n as i64);
+            let to = std::slice::from_raw_parts_mut(rd(l, 2) as *mut i64, n);
+            let k = to.iter_mut().zip(items).map(|(a, b)| *a = b).count();
+            wr(l, 0, k as i64);
+        }
+    }
+    l
+}
+
 /// Room for at least `want` elements.
 unsafe fn list_reserve(l: i64, want: i64) {
     if want <= rd(l, 1) {
@@ -1079,6 +1094,22 @@ crate::rt_functions! { table_coll;
             // read again: `other` can be `l` itself
             std::ptr::copy_nonoverlapping(rd(other, 2) as *const i64, (rd(l, 2) as *mut i64).add(len as usize), more as usize);
             wr(l, 0, len + more);
+        }
+    }
+    // `n` elements of `other` from `from` on, which the caller has checked
+    fn firefly_list_extend_part(l: i64, other: i64, from: i64, n: i64) {
+        unsafe {
+            let _w = Writing::list(l, 0);
+            let have = rd(other, 0);
+            if from < 0 || n <= 0 || n > have || from > have - n {
+                return;
+            }
+            let len = rd(l, 0);
+            if len + n > rd(l, 1) {
+                list_reserve(l, (len + n).max(rd(l, 1) * 2));
+            }
+            std::ptr::copy_nonoverlapping((rd(other, 2) as *const i64).add(from as usize), (rd(l, 2) as *mut i64).add(len as usize), n as usize);
+            wr(l, 0, len + n);
         }
     }
     fn firefly_list_sort(l: i64, kind: i64) -> i64 {
