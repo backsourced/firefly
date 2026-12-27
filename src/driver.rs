@@ -921,6 +921,10 @@ pub fn build_program(prog: &hir::Program, out: &Path, backend: Backend, native: 
     if let Some(d) = out.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(d).map_err(|e| format!("cannot create the folder '{}': {e}", d.display()))?;
     }
+    // a compiler written in Firefly (selfhost/backend.ffx) has to take the back end with it
+    if backend != Backend::Host && prog.externs.iter().any(|x| x.sym.starts_with("firefly_backend_")) {
+        return Err("this program uses Firefly's own back end: build it with `firefly build --with-backend`".into());
+    }
     // Windows: clang alone does not build a program, it also wants the libraries of Visual Studio
     let lone = |r: Result<(), String>| match r {
         Err(e) if cfg!(windows) && !needs_cc(prog) => {

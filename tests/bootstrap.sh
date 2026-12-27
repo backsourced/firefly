@@ -48,6 +48,7 @@ for how in "" cranelift; do
 done
 "$FF" build --with-backend $tiny -o "$work/first" > "$work/log" 2>&1 || { cat "$work/log"; no "a compiler as an executable"; }
 same "a compiler as an executable runs a program" "$("$work/first$exe" run $sample 2>&1 | tr -d '\r' | tail -n +2)"
+if "$FF" build $tiny -o "$work/x" 2>&1 | grep -q "build it with .firefly build --with-backend"; then ok "without the back end it says what to do"; else no "without the back end"; fi
 "$FF" emit-ir $tiny > "$work/tiny.ffir"
 "$work/first$exe" build $sample "$work/a" with-backend > /dev/null && "$FF" build --with-backend "$work/tiny.ffir" -o "$work/second" > /dev/null && "$work/second$exe" build $sample "$work/b" with-backend > /dev/null
 if cmp "$work/first$exe" "$work/second$exe" && cmp "$work/a$exe" "$work/b$exe"; then ok "the same compiler again, and the same from both"; else no "the compilers differ"; fi

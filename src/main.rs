@@ -88,6 +88,7 @@ running
 building
   build [file] [-o out]     native executable (default backend: C via gcc/clang -O3)
         --backend c|cranelift   choose the code generator
+        --with-backend          for a compiler written in Firefly: Firefly's back end goes into the executable
         --native                tune for this CPU (C: -march=native; Cranelift: AVX/BMI/FMA... as detected)
         --no-bounds-checks      drop array/list bounds checks in hot code (faster, unsafe)
         --debug                 for gdb/lldb: -O0, full debug info mapped to .ffx lines (C backend)

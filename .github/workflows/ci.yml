@@ -221,3 +221,10 @@ jobs:
     uses: ./.github/workflows/packages.yml
     with:
       ref: ${{ github.sha }}
+
+  # everything that Firefly is built from, and a build of it without the internet, also when started by hand only
+  source:
+    if: github.event_name == 'workflow_dispatch'
+    uses: ./.github/workflows/source.yml
+    with:
+      ref: ${{ github.sha }}
