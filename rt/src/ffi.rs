@@ -30,6 +30,18 @@ crate::rt_functions! { table_ffi;
             unsafe { free(p as *mut c_void) }
         }
     }
+    // machine code made at run time (see code.rs)
+    fn firefly_code_new(a: i64, n: i64, line: i64) -> i64 {
+        // SAFETY: a `u8[]`: its length, then its bytes
+        let code = unsafe { std::slice::from_raw_parts((a as *const u8).add(8), *(a as *const i64) as usize) };
+        crate::code::make(code.get(..n as usize).unwrap_or(code)).unwrap_or_else(|e| crate::sys::rt_error(line, &e))
+    }
+    fn firefly_code_call(p: i64, n: i64, a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64, line: i64) -> i64 {
+        crate::code::call(p, &[a, b, c, d, e, f, g, h][..n as usize]).unwrap_or_else(|e| crate::sys::rt_error(line, &e))
+    }
+    fn firefly_code_free(p: i64, line: i64) {
+        crate::code::free(p).unwrap_or_else(|e| crate::sys::rt_error(line, &e))
+    }
     fn firefly_ffi_calloc(n: i64) -> i64 {
         let p = unsafe { calloc(n.max(1) as usize, 1) };
         if p.is_null() {

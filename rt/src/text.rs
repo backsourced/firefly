@@ -495,6 +495,11 @@ crate::rt_functions! { table_text;
         let (a, b) = char_range(s, i, line);
         std::str::from_utf8(&bytes(s)[a..b]).ok().and_then(|c| c.chars().next()).unwrap_or('\u{FFFD}') as i64
     }
+    // the contents of an embedded file that is not UTF-8: a character for each byte
+    fn firefly_embedded(s: i64) -> i64 {
+        let b: Vec<u8> = text(s).chars().map(|c| c as u32 as u8).collect();
+        mk_str(&b)
+    }
     fn firefly_str_from_code(c: i64) -> i64 {
         match char::from_u32(c as u32) {
             Some(ch) => {

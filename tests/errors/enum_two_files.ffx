@@ -1,0 +1,4 @@
+// expect: 'Lit' is a value of 'mods.enums.one.Part' and 'mods.enums.two.Part'; write the enum in front, like `Part.Lit`
+import mods.enums.one
+import mods.enums.two
+print(Lit(1))

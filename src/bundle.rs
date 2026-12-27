@@ -26,6 +26,8 @@ pub struct Bundle {
     pub entry: String,
     pub search: Vec<String>,
     pub files: Vec<(String, String)>,
+    /// the files the program embeds (see embed.rs)
+    pub embeds: Vec<(String, Vec<u8>)>,
 }
 
 /// Remove comments (including doc comments) and indentation from every file.
@@ -228,7 +230,7 @@ pub fn make(entry: &Path) -> Result<Bundle, String> {
     let mut search: Vec<String> = dirs.iter().map(|p| driver::display_path(p)).collect();
     // packages (`import mathx`) travel as `name=dir` entries
     search.extend(project::packages_in(&dirs).into_iter().map(|(n, d)| format!("{n}={d}")));
-    let mut b = Bundle { entry: key, search, files };
+    let mut b = Bundle { entry: key, search, files, embeds: crate::embed::used() };
     leave_out_folders(&mut b);
     Ok(b)
 }
@@ -240,7 +242,7 @@ fn leave_out_folders(b: &mut Bundle) {
     let dir_of = |s: &str| s.split_once('=').map_or(s, |(_, d)| d).to_string();
     // (a folder without any file of the program finds nothing, and need not be there)
     b.search.retain(|s| b.files.iter().any(|(k, _)| within(k, &dir_of(s))));
-    let folders = b.files.iter().filter_map(|(k, _)| k.rsplit_once('/').map(|x| x.0.to_string())).chain(b.search.iter().map(|s| dir_of(s)));
+    let folders = b.files.iter().filter_map(|(k, _)| k.rsplit_once('/').map(|x| x.0.to_string())).chain(b.embeds.iter().filter_map(|(k, _)| k.rsplit_once('/').map(|x| x.0.to_string()))).chain(b.search.iter().map(|s| dir_of(s)));
     let Some(all) = folders.reduce(|a, d| a.split('/').zip(d.split('/')).take_while(|(x, y)| x == y).map(|x| x.0).collect::<Vec<_>>().join("/")) else { return };
     // none in common: files on different drives of Windows
     if all.is_empty() {
@@ -249,6 +251,7 @@ fn leave_out_folders(b: &mut Bundle) {
     let short = |p: &str| if within(p, &all) { format!("/app{}", &p[all.len()..]) } else { p.to_string() };
     b.entry = short(&b.entry);
     b.files.iter_mut().for_each(|(k, _)| *k = short(k));
+    b.embeds.iter_mut().for_each(|(k, _)| *k = short(k));
     b.search.iter_mut().for_each(|s| *s = match s.split_once('=') {
         Some((n, d)) => format!("{n}={}", short(d)),
         None => short(s),
@@ -270,10 +273,11 @@ fn serialize_body(b: &Bundle) -> Vec<u8> {
     for s in &b.search {
         out.extend_from_slice(format!("search {s}\n").as_bytes());
     }
-    for (k, c) in &b.files {
-        out.extend_from_slice(format!("file {} {}\n", k.len(), c.len()).as_bytes());
+    let files = b.files.iter().map(|(k, c)| ("file", k, c.as_bytes()));
+    for (what, k, c) in files.chain(b.embeds.iter().map(|(k, c)| ("embed", k, &c[..]))) {
+        out.extend_from_slice(format!("{what} {} {}\n", k.len(), c.len()).as_bytes());
         out.extend_from_slice(k.as_bytes());
-        out.extend_from_slice(c.as_bytes());
+        out.extend_from_slice(c);
         out.push(b'\n');
     }
     out
@@ -320,14 +324,14 @@ pub fn parse(mut data: &[u8]) -> Result<Bundle, String> {
     } else {
         return Err("not a Firefly bundle (bad header)".into());
     }
-    let (mut entry, mut search, mut files) = (String::new(), Vec::new(), Vec::new());
+    let (mut entry, mut search, mut files, mut embeds) = (String::new(), Vec::new(), Vec::new(), Vec::new());
     while !data.is_empty() {
         let l = line(&mut data)?;
         if let Some(e) = l.strip_prefix("entry ") {
             entry = e.to_string();
         } else if let Some(s) = l.strip_prefix("search ") {
             search.push(s.to_string());
-        } else if let Some(h) = l.strip_prefix("file ") {
+        } else if let Some((what @ ("file" | "embed"), h)) = l.split_once(' ') {
             let mut it = h.split(' ');
             let kl: usize = it.next().and_then(|x| x.parse().ok()).ok_or("corrupt bundle")?;
             let cl: usize = it.next().and_then(|x| x.parse().ok()).ok_or("corrupt bundle")?;
@@ -336,9 +340,13 @@ pub fn parse(mut data: &[u8]) -> Result<Bundle, String> {
                 return Err("truncated bundle".into());
             }
             let k = String::from_utf8_lossy(&data[..kl]).into_owned();
-            let c = String::from_utf8_lossy(&data[kl..kl + cl]).into_owned();
+            let c = &data[kl..kl + cl];
+            if what == "file" {
+                files.push((k, String::from_utf8_lossy(c).into_owned()));
+            } else {
+                embeds.push((k, c.to_vec()));
+            }
             data = &data[kl + cl + 1..];
-            files.push((k, c));
         } else {
             return Err(format!("corrupt bundle: unexpected line '{l}'"));
         }
@@ -346,7 +354,7 @@ pub fn parse(mut data: &[u8]) -> Result<Bundle, String> {
     if entry.is_empty() {
         return Err("corrupt bundle: no entry point".into());
     }
-    Ok(Bundle { entry, search, files })
+    Ok(Bundle { entry, search, files, embeds })
 }
 
 pub fn write_ffx(b: &Bundle, out: &Path) -> Result<(), String> {
@@ -475,7 +483,7 @@ pub fn cache_build(bundle_path: &Path, out: &Path) -> Result<(), String> {
     let b = parse(&data)?;
     let entry_src = b.files.iter().find(|(k, _)| *k == b.entry).map(|(_, s)| s.clone()).ok_or("corrupt bundle: missing entry file")?;
     let files: HashMap<String, String> = b.files.into_iter().collect();
-    let fs = MemSource { files, search: b.search };
+    let fs = MemSource { files, search: b.search, embeds: b.embeds.into_iter().collect() };
     let prog = driver::compile(&b.entry, entry_src, &fs)?;
     if let Some(d) = out.parent() {
         std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
@@ -495,7 +503,7 @@ fn run_jit(data: &[u8], args: Vec<String>) -> Result<i32, String> {
     let b = parse(data)?;
     let entry_src = b.files.iter().find(|(k, _)| *k == b.entry).map(|(_, s)| s.clone()).ok_or("corrupt bundle: missing entry file")?;
     let files: HashMap<String, String> = b.files.into_iter().collect();
-    let fs = MemSource { files, search: b.search };
+    let fs = MemSource { files, search: b.search, embeds: b.embeds.into_iter().collect() };
     let prog = driver::compile(&b.entry, entry_src, &fs)?;
     driver::run_program(&prog, args)
 }
@@ -523,18 +531,21 @@ mod tests {
             entry: "/home/ada/shop/src/main.ffx".into(),
             search: vec!["/home/ada/shop/src".into(), "/home/ada/shop".into(), "/home/ada/.firefly/lib".into(), "mathx=/home/ada/mathx/src".into()],
             files: vec![file("/home/ada/shop/src/main.ffx"), file("/home/ada/mathx/src/lib.ffx")],
+            embeds: vec![("/home/ada/shop/logo.png".into(), vec![0xff, 0, b'\n'])],
         };
         leave_out_folders(&mut b);
         assert_eq!(b.entry, "/app/shop/src/main.ffx");
         assert_eq!(b.search, ["/app/shop/src", "/app/shop", "mathx=/app/mathx/src"]);
         assert_eq!(b.files[1].0, "/app/mathx/src/lib.ffx");
-        assert!(!String::from_utf8(serialize(&b)).unwrap().contains("ada"));
+        let packed = serialize(&b);
+        assert!(!String::from_utf8_lossy(&packed).contains("ada"));
+        assert_eq!(parse(&packed).unwrap().embeds, [("/app/shop/logo.png".to_string(), vec![0xff, 0, b'\n'])]);
     }
 
     #[test]
     fn sizes_that_do_not_fit_are_an_error() {
         let n = usize::MAX;
-        for h in [format!("file {n} 1\n"), format!("file 1 {n}\n"), format!("file {n} {n}\nabc")] {
+        for h in [format!("file {n} 1\n"), format!("embed {n} 1\n"), format!("file 1 {n}\n"), format!("file {n} {n}\nabc")] {
             assert!(parse(&[MAGIC_V1, b"entry a\n", h.as_bytes()].concat()).is_err());
         }
     }
@@ -552,7 +563,7 @@ mod tests {
         assert!(!s.contains("doc") && !s.contains("inline") && !s.contains("// c"));
         assert!(s.contains("\"a // not a comment {f(\"/*x*/\")}\""));
         assert!(same_tokens(src, &s));
-        let b = Bundle { entry: "m".into(), search: vec![], files: vec![("m".into(), src.into())] };
+        let b = Bundle { entry: "m".into(), search: vec![], files: vec![("m".into(), src.into())], embeds: vec![] };
         let data = serialize(&b);
         assert!(parse(&data).is_ok());
         let mut bad = data.clone();

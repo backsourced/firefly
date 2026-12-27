@@ -69,7 +69,9 @@ pub fn list(entry_src: &str) -> Vec<String> {
             if j < b.len() && b[j] == b'"' {
                 let lit = &entry_src[i + 1..j];
                 let ext = lit.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
-                if lit.contains('.') && EXTS.contains(&ext.as_str()) && !lit.starts_with('/') && !lit.contains("..") {
+                // (what `embed("...")` names is in the program already)
+                let embedded = entry_src[..i].trim_end().strip_suffix('(').is_some_and(|s| s.trim_end().ends_with("embed"));
+                if !embedded && lit.contains('.') && EXTS.contains(&ext.as_str()) && !lit.starts_with('/') && !lit.contains("..") {
                     let norm = lit.trim_start_matches("./").to_string();
                     if dir.join(&norm).is_file() && !out.contains(&norm) {
                         out.push(norm);

@@ -1,0 +1,16 @@
+// files read while compiling
+const string NOTE = embed("data/note.txt")
+write(NOTE)
+print(NOTE.byte_len(), "in a text: {embed("data/note.txt").lines()[0]}")
+Bytes all = Bytes.from_text(embed("data/all_bytes.bin"))
+bool right = all.len() == 256
+for i in 0..256 { if all[i] != i { right = false } }
+print(all.len(), right)
+print(all.slice(250))
+
+class Page {
+    static string text = embed("./data/note.txt")
+    static int size() { return text.byte_len() }
+}
+print(Page.size())
+// embed("data/not_there.txt") in a comment is nothing

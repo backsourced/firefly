@@ -195,7 +195,7 @@ impl Checker {
 
     /// Cost of calling `decl` with these arguments, or None if it cannot take them.
     fn overload_cost(&mut self, decl: usize, vars: &[Ty], skip: usize, args: &[Arg], info: &[ArgInfo]) -> Result<Option<u32>> {
-        let snap = self.st.vars.clone();
+        let mark = self.mark();
         let (_, ptys, _) = self.decl_sig(decl, vars.to_vec())?;
         let params = self.fns[decl].item.params.clone();
         let ps = &params[skip..];
@@ -236,7 +236,7 @@ impl Checker {
                 break;
             }
         }
-        self.st.vars = snap;
+        self.undo(mark);
         Ok(if ok { Some(cost) } else { None })
     }
 
@@ -306,16 +306,16 @@ impl Checker {
         }
         let mut widened = None;
         for c in self.method_cands(ty, name) {
-            let snap = self.st.vars.clone();
+            let mark = self.mark();
             let (_, ps, _) = self.decl_sig(c.0, c.1.clone())?;
             if ps.len() != 2 {
                 continue;
             }
             if self.try_unify(arg, &ps[1]) {
-                self.st.vars = snap;
+                self.undo(mark);
                 return Ok(Some(c));
             }
-            self.st.vars = snap;
+            self.undo(mark);
             if widened.is_none() && self.widens(arg, &ps[1], false) {
                 widened = Some(c);
             }
@@ -325,10 +325,10 @@ impl Checker {
 
     pub fn operator_takes(&mut self, ty: &Ty, name: &str, arg: &Ty) -> Result<bool> {
         let Some((decl, vars)) = self.pick_operator(ty, name, arg)? else { return Ok(false) };
-        let snap = self.st.vars.clone();
+        let mark = self.mark();
         let (_, ps, _) = self.decl_sig(decl, vars)?;
         let ok = ps.len() == 2 && self.try_unify(arg, &ps[1]);
-        self.st.vars = snap;
+        self.undo(mark);
         Ok(ok)
     }
 
@@ -414,12 +414,12 @@ impl Checker {
             let want = want.unwrap();
             let mut hits = Vec::new();
             for c in &cands {
-                let snap = self.st.vars.clone();
+                let mark = self.mark();
                 let (_, ps, r) = self.decl_sig(c.0, c.1.clone())?;
                 if self.try_unify(&Ty::Fn(ps, Box::new(r)), &want) {
                     hits.push(c.clone());
                 }
-                self.st.vars = snap;
+                self.undo(mark);
             }
             if hits.len() == 1 {
                 return Ok(hits.pop().unwrap());

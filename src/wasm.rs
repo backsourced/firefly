@@ -120,6 +120,8 @@ fn unsupported_reason(name: &str) -> String {
         "networking (sockets, the HTTP server and client) is not available on the wasm target".into()
     } else if f.starts_with("file_") || f.starts_with("fs_") {
         "files and folders are not available on the wasm target (use web_storage, or load over HTTP)".into()
+    } else if f.starts_with("code_") {
+        "machine code can't be made and called on the wasm target".into()
     } else if f.starts_with("proc_") {
         "a web page can't start other programs".into()
     } else if f.starts_with("re_") || matches!(f, "gzip" | "gunzip" | "deflate" | "inflate") {

@@ -241,6 +241,17 @@ i64 firefly_os_name(void) {
     return ff_mk_str("linux", 5);
 #endif
 }
+i64 firefly_cpu_arch(void) {
+#if defined(__x86_64__) || defined(_M_X64)
+    return ff_mk_str("x64", 3);
+#elif defined(__aarch64__) || defined(_M_ARM64)
+    return ff_mk_str("arm64", 5);
+#elif defined(__riscv) && __riscv_xlen == 64
+    return ff_mk_str("riscv64", 7);
+#else
+    return ff_mk_str("other", 5);
+#endif
+}
 i64 firefly_file_exists(i64 path) {
     size_t pn;
     const u8 *pp = ff_bytes(path, &pn);

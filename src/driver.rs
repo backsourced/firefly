@@ -20,7 +20,7 @@ std_parts! {
     "core" "exceptions" "autodiff" "ui" "json" "db" "http" "html"
     "serde" "web" "math3d" "websocket" "auth" "gfx" "game" "assets"
     "audio" "physics2d" "physics3d" "model" "gc" "regex" "compress" "time"
-    "csv" "cli" "style" "app" "components" "files" "process" "net" "collections" "numbers" "toml" "yaml" "xml" "testing"
+    "csv" "cli" "style" "app" "components" "files" "bytes" "process" "net" "collections" "numbers" "toml" "yaml" "xml" "testing"
 }
 /// The native runtime library, gzip-packed by build.rs. A `static`, not a `const`: rustc copies
 /// a `const` into every place that uses it.
@@ -167,6 +167,8 @@ pub trait Source {
     fn packages(&self) -> Vec<(String, String)> {
         Vec::new()
     }
+    /// The file `path` as seen from folder `dir`, for `embed(path)` (see embed.rs).
+    fn embed(&self, dir: &str, path: &str) -> Result<Vec<u8>, String>;
 }
 
 /// Files on disk, with extra search directories (project `src/`, dependencies, `$FIREFLY_HOME/lib`).
@@ -216,6 +218,9 @@ impl Source for DiskSource {
     fn packages(&self) -> Vec<(String, String)> {
         crate::project::packages_in(&self.search)
     }
+    fn embed(&self, dir: &str, path: &str) -> Result<Vec<u8>, String> {
+        crate::embed::from_disk(dir, path)
+    }
 }
 
 /// Strip the `\\?\` prefix Windows adds to canonical paths and use `/` everywhere.
@@ -248,6 +253,7 @@ mod path_tests {
 pub struct MemSource {
     pub files: HashMap<String, String>,
     pub search: Vec<String>,
+    pub embeds: HashMap<String, Vec<u8>>,
 }
 
 pub fn lexical_join(dir: &str, rel: &str) -> String {
@@ -287,6 +293,9 @@ impl Source for MemSource {
     }
     fn packages(&self) -> Vec<(String, String)> {
         self.search.iter().filter_map(|s| s.split_once('=')).map(|(a, b)| (a.to_string(), b.to_string())).collect()
+    }
+    fn embed(&self, dir: &str, path: &str) -> Result<Vec<u8>, String> {
+        self.embeds.get(&lexical_join(dir, path)).cloned().ok_or_else(|| "it is not in the bundle".into())
     }
 }
 
@@ -445,6 +454,8 @@ pub fn load_raw(
     let mut std_items = ast::Items::default();
     load_std(&parts, &mut wanted, &mut std_items, &mut units).map_err(|e| fail(&sources, e))?;
     crate::macros::set_file_name(entry_key);
+    crate::embed::clear();
+    crate::embed::collect(&entry_src, 0, &fs.parent(entry_key), fs);
     let mut program = parse_file(&entry_src, 0, &mut units).map_err(|e| fail(&sources, e))?;
     let blocks = *BLOCKS.lock().unwrap();
     if matches!(blocks, Blocks::Tests | Blocks::Benches) {
@@ -515,6 +526,7 @@ pub fn load_raw(
                 }
                 keep_blocks(&mut sub.items, blocks == Blocks::Check);
                 let subdir = fs.parent(&key);
+                crate::embed::collect(&src, id, &subdir, fs);
                 resolve_links(&mut sub.items, &subdir, fs);
                 let i = mods.len();
                 for x in sub.items.imports.drain(..) {

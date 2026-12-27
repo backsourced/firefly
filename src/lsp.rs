@@ -349,6 +349,9 @@ impl Source for Overlay<'_> {
     fn packages(&self) -> Vec<(String, String)> {
         self.disk.packages()
     }
+    fn embed(&self, dir: &str, path: &str) -> Result<Vec<u8>, String> {
+        self.disk.embed(dir, path)
+    }
 }
 
 impl Server {

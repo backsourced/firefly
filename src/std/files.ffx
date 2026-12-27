@@ -96,6 +96,8 @@ string temp_dir() { return __fs_path(2, "") }
 /// Creates a new empty folder for temporary files and returns its path. Delete it when done:
 /// `string d = create_temp_dir()  defer delete_dir(d, contents: true)`.
 string create_temp_dir(string prefix = "firefly-") throws { return __fs_path_or(3, prefix, "create a temporary folder") }
+/// The file of the running program. For one started with `firefly run`, that is Firefly itself.
+string program_path() throws { return __fs_path_or(6, "", "find this program") }
 /// The full path of an existing file or folder, without `.`, `..` and links.
 string absolute_path(string path) throws { return __fs_path_or(4, path, "find '{path}'") }
 

@@ -48,6 +48,7 @@ mod specialize;
 mod stdlib;
 mod explain;
 mod lint;
+mod embed;
 mod watch;
 mod package;
 mod site;

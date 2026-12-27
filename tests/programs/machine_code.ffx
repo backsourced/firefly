@@ -1,0 +1,32 @@
+// code made while the program runs, and called like a C function
+Bytes code = Bytes()
+int second = 0
+if cpu_arch() == "arm64" {
+    code.put_u32(0x8B010000)   // add x0, x0, x1
+    code.put_u32(0xD65F03C0)   // ret
+    second = code.len()
+    code.put_u32(0x528000E0)   // mov w0, #7
+    code.put_u32(0xD65F03C0)
+} else if os_name() == "windows" {
+    for b in [0x48, 0x8D, 0x04, 0x11, 0xC3] { code.push(b) }   // lea rax, [rcx + rdx]; ret
+    code.align(16, 0xCC)
+    second = code.len()
+    for b in [0xB8, 7, 0, 0, 0, 0xC3] { code.push(b) }         // mov eax, 7; ret
+} else {
+    for b in [0x48, 0x8D, 0x04, 0x37, 0xC3] { code.push(b) }   // lea rax, [rdi + rsi]; ret
+    code.align(16, 0xCC)
+    second = code.len()
+    for b in [0xB8, 7, 0, 0, 0, 0xC3] { code.push(b) }
+}
+unsafe {
+    ptr add = make_code(code)
+    print(call_code(add, 40, 2), call_code(add, 1000000000000, -1), call_code(add, true, 'A'))
+    print(call_code(add + (second as ptr)))
+    int sum = 0
+    for i in 0..100000 { sum = call_code(add, sum, i) }
+    print(sum)
+    free_code(add)
+    try { print(call_code(add, 1, 2)) } catch (RuntimeError e) { print(e.message) }
+    try { free_code(add) } catch (RuntimeError e) { print(e.message) }
+    try { make_code(Bytes()) } catch (RuntimeError e) { print(e.message) }
+}

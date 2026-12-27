@@ -158,6 +158,10 @@ impl FnCtx {
 
 pub struct State {
     pub vars: Vec<Option<Ty>>,
+    /// the variables in the order in which they were bound, to undo that (see `mark`)
+    pub bound: Vec<u32>,
+    /// in a function of the standard library: its own methods come first there
+    pub in_std: bool,
     pub ctxs: Vec<FnCtx>,
     pub env: HashMap<String, Ty>,
     pub lambdas: Vec<usize>,
@@ -169,7 +173,7 @@ pub struct State {
 
 impl State {
     pub fn new(env: HashMap<String, Ty>) -> Self {
-        State { vars: Vec::new(), ctxs: Vec::new(), env, lambdas: Vec::new(), const_depth: 0, zline: 0, must_ref: Vec::new() }
+        State { vars: Vec::new(), bound: Vec::new(), in_std: false, ctxs: Vec::new(), env, lambdas: Vec::new(), const_depth: 0, zline: 0, must_ref: Vec::new() }
     }
 }
 
@@ -185,6 +189,8 @@ pub struct Checker {
     pub free_fns: HashMap<String, usize>,
     pub adts: HashMap<String, Rc<AdtDecl>>,
     pub impls: Vec<ImplDecl>,
+    /// the impls with a method of a name, in the order of `impls`: those of the library, others
+    pub impls_with: HashMap<String, [Vec<usize>; 2]>,
     pub consts: HashMap<String, ConstItem>,
     pub units: HashMap<String, (f64, Vec<(String, i32)>)>,
     pub unit_offsets: HashMap<String, f64>,
@@ -284,6 +290,7 @@ impl Checker {
             free_fns: HashMap::new(),
             adts: HashMap::new(),
             impls: Vec::new(),
+            impls_with: HashMap::new(),
             consts: HashMap::new(),
             units: HashMap::new(),
             unit_offsets: HashMap::new(),
@@ -619,6 +626,9 @@ impl Checker {
                 is_prelude,
             });
         }
+        for name in methods.keys() {
+            self.impls_with.entry(name.clone()).or_default()[!is_prelude as usize].push(impl_id);
+        }
         self.impls.push(ImplDecl {
             generics: im.generics,
             self_ty: im.self_ty,
@@ -691,6 +701,7 @@ impl Checker {
                     return false;
                 }
                 self.st.vars[x as usize] = Some(t);
+                self.st.bound.push(x);
                 true
             }
             (Ty::Never, _) | (_, Ty::Never) => true,
@@ -710,13 +721,28 @@ impl Checker {
         }
     }
 
+    /// What is known about the type variables now, for `undo`.
+    pub fn mark(&self) -> (usize, usize) {
+        (self.st.vars.len(), self.st.bound.len())
+    }
+
+    /// Forget the variables made since `mark`, and what was found out about the older ones.
+    pub fn undo(&mut self, (vars, bound): (usize, usize)) {
+        self.st.vars.truncate(vars);
+        for v in self.st.bound.drain(bound..) {
+            if let Some(x) = self.st.vars.get_mut(v as usize) {
+                *x = None;
+            }
+        }
+    }
+
     /// Unify, undoing any partial bindings on failure.
     pub fn try_unify(&mut self, a: &Ty, b: &Ty) -> bool {
-        let snap = self.st.vars.clone();
+        let mark = self.mark();
         if self.unify(a, b) {
             true
         } else {
-            self.st.vars = snap;
+            self.undo(mark);
             false
         }
     }
@@ -887,12 +913,19 @@ impl Checker {
     // ------------------------------------------------------- impl lookup
 
     /// Try to match impl `impl_id` against `ty`; on success returns the impl's type arguments.
-    pub fn match_impl_pub(&mut self, impl_id: usize, ty: &Ty) -> Option<Vec<Ty>> {
-        self.match_impl(impl_id, ty)
-    }
-
     fn match_impl(&mut self, impl_id: usize, ty: &Ty) -> Option<Vec<Ty>> {
-        let snap = self.st.vars.clone();
+        // most are for another type altogether, which their names tell
+        let im = &self.impls[impl_id];
+        if let TyKind::Named(n, _) = &im.self_ty.kind {
+            if self.adts.contains_key(n) && !im.generics.iter().any(|g| g.name == *n) {
+                match self.shallow(ty) {
+                    Ty::Adt(m, _) if m == *n => {}
+                    Ty::Var(_) | Ty::Never => {}
+                    _ => return None,
+                }
+            }
+        }
+        let mark = self.mark();
         let generics = self.impls[impl_id].generics.clone();
         let vars: Vec<Ty> = generics.iter().map(|_| self.fresh()).collect();
         let mut env = HashMap::new();
@@ -908,7 +941,7 @@ impl Checker {
         if ok {
             Some(vars)
         } else {
-            self.st.vars = snap;
+            self.undo(mark);
             None
         }
     }
@@ -933,14 +966,23 @@ impl Checker {
     }
 
     pub fn find_method_exact(&mut self, ty: &Ty, name: &str) -> Option<(usize, Vec<Ty>)> {
-        for impl_id in 0..self.impls.len() {
-            if let Some(&decl) = self.impls[impl_id].methods.get(name) {
-                if let Some(vars) = self.match_impl(impl_id, ty) {
-                    return Some((decl, vars));
+        self.own_method(ty, name).or_else(|| self.find_method_inherited(ty, name))
+    }
+
+    /// The method `name` of an `impl` for `ty` itself. When the library and the program both have
+    /// one, each uses its own.
+    pub fn own_method(&mut self, ty: &Ty, name: &str) -> Option<(usize, Vec<Ty>)> {
+        let first = !self.st.in_std as usize;
+        for which in [first, 1 - first] {
+            let mut k = 0;
+            while let Some(&i) = self.impls_with.get(name).and_then(|v| v[which].get(k)) {
+                if let Some(vars) = self.match_impl(i, ty) {
+                    return Some((self.impls[i].methods[name], vars));
                 }
+                k += 1;
             }
         }
-        self.find_method_inherited(ty, name)
+        None
     }
 
     /// Instantiate a declaration's signature with the impl's type arguments and fresh variables
@@ -1006,6 +1048,7 @@ impl Checker {
             env.insert(g.name.clone(), t.clone());
         }
         self.st = State::new(env);
+        self.st.in_std = item.line >> 20 == 1;
         if let Some(i) = impl_id {
             let te = self.impls[i].self_ty.clone();
             let st = self.resolve_ty(&te)?;

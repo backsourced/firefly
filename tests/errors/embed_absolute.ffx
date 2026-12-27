@@ -1,0 +1,2 @@
+// expect: cannot embed '/etc/passwd': the path must be relative to the folder of this source file
+print(embed("/etc/passwd"))

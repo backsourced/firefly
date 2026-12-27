@@ -337,6 +337,7 @@ crate::rt_functions! { table_files;
                 allow::write(&d).and_then(|d| make.create(&d).map(|_| d))
             }
             4 => allow::read(&*text(p)).and_then(fs::canonicalize),
+            6 => std::env::current_exe(),
             _ => allow::entry(&*text(p), true, false).and_then(fs::read_link),
         };
         match r {

@@ -30,6 +30,14 @@ unsafe fn arr_hdr(p: i64) -> (usize, *mut u64) {
     (*q as usize, q.add(1))
 }
 
+/// `at`, once `n` bytes are known to lie there in an array of `len`.
+fn part(len: usize, at: i64, n: i64, line: i64) -> usize {
+    if at < 0 || n < 0 || at.checked_add(n).is_none_or(|e| e as u64 > len as u64) {
+        rt_error(line, &format!("{n} bytes at position {at} are out of bounds: the length is {len}"));
+    }
+    at as usize
+}
+
 fn new_arr(n: usize, scan: bool) -> i64 {
     new_arr_sized(n, scan, 8)
 }
@@ -885,6 +893,27 @@ crate::rt_functions! { table_coll;
             let out = new_arr_sized(n, flags & 1 != 0, esz);
             std::ptr::copy_nonoverlapping(p as *const u8, (out as *mut u8).add(8), n * esz);
             out
+        }
+    }
+    // `u8[]` of the library's `Bytes`: n bytes of `a` from `from` to `b` at `at` (may overlap)
+    fn firefly_bytes_copy(a: i64, from: i64, b: i64, at: i64, n: i64, line: i64) {
+        unsafe {
+            let ((la, pa), (lb, pb)) = (arr_hdr(a), arr_hdr(b));
+            let (from, to, n) = (part(la, from, n, line), part(lb, at, n, line), n as usize);
+            std::ptr::copy((pa as *const u8).add(from), (pb as *mut u8).add(to), n);
+        }
+    }
+    fn firefly_bytes_put_text(b: i64, at: i64, s: i64, line: i64) {
+        let s = crate::text::bytes(s);
+        unsafe {
+            let (len, p) = arr_hdr(b);
+            std::ptr::copy_nonoverlapping(s.as_ptr(), (p as *mut u8).add(part(len, at, s.len() as i64, line)), s.len());
+        }
+    }
+    fn firefly_bytes_text(a: i64, from: i64, n: i64, line: i64) -> i64 {
+        unsafe {
+            let (len, p) = arr_hdr(a);
+            crate::text::mk_str(std::slice::from_raw_parts((p as *const u8).add(part(len, from, n, line)), n as usize))
         }
     }
     fn firefly_arr_aa_f(op: i64, a: i64, b: i64, line: i64) -> i64 {

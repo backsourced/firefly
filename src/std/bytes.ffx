@@ -1,0 +1,265 @@
+// ---------------------------------------------------------------- raw bytes
+// `Bytes`: a row of bytes that grows, for file formats, network protocols and generated code.
+//   Bytes out = Bytes()
+//   out.append_text("FFX1")
+//   out.put_u32(rows.len())                 // little-endian; `big: true` for big-endian
+//   out.put_f64(1.5)
+//   write_bytes("table.bin", out)
+//   Bytes b = read_bytes("table.bin")
+//   print(b.len(), b[0], b.get_u32(4), b.get_f64(8))
+// A byte is an `int` from 0 to 255. A number that doesn't fit, and a position outside of the
+// bytes, stop the program like an index out of bounds does.
+
+class Bytes {
+    u8[] __d
+    int __n = 0
+
+    /// Empty, or `size` bytes of value 0.
+    Bytes(int size = 0) {
+        if size < 0 { panic("Bytes: the size must not be negative, got {size}") }
+        self.__d = new u8[size]
+        self.__n = size
+    }
+    static Bytes of(List<int> values) {
+        Bytes b = Bytes()
+        b.reserve(values.len())
+        for v in values { b.push(v) }
+        return b
+    }
+    /// The bytes of a text: UTF-8, or whatever `read_file` found in a file.
+    static Bytes from_text(string s) {
+        Bytes b = Bytes()
+        b.append_text(s)
+        return b
+    }
+
+    int len(self) { return self.__n }
+    bool is_empty(self) { return self.__n == 0 }
+    int index(self, int i) {
+        if i < 0 || i >= self.__n { panic("index out of bounds: the length is {self.__n} but the index is {i}") }
+        return self.__d[i] as int
+    }
+    void index_set(self, int i, int v) {
+        if i < 0 || i >= self.__n { panic("index out of bounds: the length is {self.__n} but the index is {i}") }
+        self.__d[i] = __byte(v)
+    }
+
+    /// Makes room for `more` bytes in one go; the length stays.
+    void reserve(self, int more) {
+        if more <= self.__d.len() - self.__n { return }
+        u8[] d = new u8[max(max(self.__n + more, self.__d.len() * 2), 16)]
+        __bytes_copy(self.__d, 0, d, 0, self.__n)
+        self.__d = d
+    }
+    void push(self, int v) {
+        u8 b = __byte(v)
+        if self.__n == self.__d.len() { self.reserve(1) }
+        self.__d[self.__n] = b
+        self.__n += 1
+    }
+    void append(self, Bytes other) {
+        int n = other.__n
+        self.reserve(n)
+        __bytes_copy(other.__d, 0, self.__d, self.__n, n)
+        self.__n += n
+    }
+    void append_text(self, string s) {
+        int n = s.byte_len()
+        self.reserve(n)
+        __bytes_put_text(self.__d, self.__n, s)
+        self.__n += n
+    }
+    /// `count` bytes of value `v`.
+    void append_fill(self, int count, int v = 0) {
+        u8 b = __byte(v)
+        if count < 0 { panic("append_fill: the count must not be negative, got {count}") }
+        self.reserve(count)
+        for i in self.__n..self.__n + count { self.__d[i] = b }
+        self.__n += count
+    }
+    /// Adds bytes of value `v` until the length is a multiple of `size`.
+    void align(self, int size, int v = 0) {
+        if size < 1 { panic("align: the size must be at least 1, got {size}") }
+        int over = self.__n % size
+        if over != 0 { self.append_fill(size - over, v) }
+    }
+    /// Drops everything after the first `n` bytes.
+    void truncate(self, int n) {
+        if n < 0 { panic("truncate: the length must not be negative, got {n}") }
+        self.__n = min(self.__n, n)
+    }
+    void clear(self) { self.__n = 0 }
+
+    /// A copy of the bytes from `from` up to, but not including, `to` (-1: up to the end).
+    Bytes slice(self, int from, int to = -1) {
+        int end = self.__end(from, to)
+        Bytes b = Bytes(end - from)
+        __bytes_copy(self.__d, from, b.__d, 0, end - from)
+        return b
+    }
+    Bytes copy(self) { return self.slice(0) }
+    /// Writes `other` over the bytes from `at` on; the length stays.
+    void set_bytes(self, int at, Bytes other) {
+        self.__room(at, other.__n)
+        __bytes_copy(other.__d, 0, self.__d, at, other.__n)
+    }
+    /// The bytes as a text, all or those from `from` up to `to`.
+    string to_text(self, int from = 0, int to = -1) { return __bytes_text(self.__d, from, self.__end(from, to) - from) }
+    List<int> to_list(self) {
+        List<int> out = List<int>()
+        out.reserve(self.__n)
+        for i in 0..self.__n { out.push(self.__d[i] as int) }
+        return out
+    }
+    /// Where `part` begins, looking from `from` on, or -1.
+    int find(self, Bytes part, int from = 0) {
+        int last = self.__n - part.__n
+        int at = max(from, 0)
+        while at <= last {
+            int k = 0
+            while k < part.__n && self.__d[at + k] == part.__d[k] { k += 1 }
+            if k == part.__n { return at }
+            at += 1
+        }
+        return -1
+    }
+    bool equals(self, Bytes other) {
+        if self.__n != other.__n { return false }
+        for i in 0..self.__n { if self.__d[i] != other.__d[i] { return false } }
+        return true
+    }
+    /// Two digits for each byte, as in `48 65 6c`; long ones are cut short.
+    string to_string(self) {
+        List<string> out = List<string>()
+        for i in 0..min(self.__n, 64) { out.push(__byte_hex(self.__d[i] as int)) }
+        if self.__n > 64 { out.push("... ({self.__n} bytes)") }
+        return "[" + out.join(" ") + "]"
+    }
+
+    // ---- numbers at the end
+
+    void put_u8(self, int v) { self.push(v) }
+    void put_i8(self, int v) { self.__put(v, 1, true, false) }
+    void put_u16(self, int v, bool big = false) { self.__put(v, 2, false, big) }
+    void put_i16(self, int v, bool big = false) { self.__put(v, 2, true, big) }
+    void put_u32(self, int v, bool big = false) { self.__put(v, 4, false, big) }
+    void put_i32(self, int v, bool big = false) { self.__put(v, 4, true, big) }
+    void put_u64(self, u64 v, bool big = false) { self.__put(v as int, 8, true, big) }
+    void put_i64(self, int v, bool big = false) { self.__put(v, 8, true, big) }
+    /// The nearest number an `f32` can hold.
+    void put_f32(self, float v, bool big = false) { self.__put(__f32_to_bits(v), 4, false, big) }
+    void put_f64(self, float v, bool big = false) { self.__put(__f64_to_bits(v), 8, true, big) }
+
+    // ---- numbers at a position
+
+    int get_u8(self, int at) { return self[at] }
+    int get_i8(self, int at) { return self.__get(at, 1, true, false) }
+    int get_u16(self, int at, bool big = false) { return self.__get(at, 2, false, big) }
+    int get_i16(self, int at, bool big = false) { return self.__get(at, 2, true, big) }
+    int get_u32(self, int at, bool big = false) { return self.__get(at, 4, false, big) }
+    int get_i32(self, int at, bool big = false) { return self.__get(at, 4, true, big) }
+    u64 get_u64(self, int at, bool big = false) { return self.__get(at, 8, true, big) as u64 }
+    int get_i64(self, int at, bool big = false) { return self.__get(at, 8, true, big) }
+    float get_f32(self, int at, bool big = false) { return __f32_from_bits(self.__get(at, 4, false, big)) }
+    float get_f64(self, int at, bool big = false) { return __f64_from_bits(self.__get(at, 8, true, big)) }
+
+    // ---- numbers written over what is there
+
+    void set_u8(self, int at, int v) { self[at] = v }
+    void set_i8(self, int at, int v) { self.__set(at, v, 1, true, false) }
+    void set_u16(self, int at, int v, bool big = false) { self.__set(at, v, 2, false, big) }
+    void set_i16(self, int at, int v, bool big = false) { self.__set(at, v, 2, true, big) }
+    void set_u32(self, int at, int v, bool big = false) { self.__set(at, v, 4, false, big) }
+    void set_i32(self, int at, int v, bool big = false) { self.__set(at, v, 4, true, big) }
+    void set_u64(self, int at, u64 v, bool big = false) { self.__set(at, v as int, 8, true, big) }
+    void set_i64(self, int at, int v, bool big = false) { self.__set(at, v, 8, true, big) }
+    void set_f32(self, int at, float v, bool big = false) { self.__set(at, __f32_to_bits(v), 4, false, big) }
+    void set_f64(self, int at, float v, bool big = false) { self.__set(at, __f64_to_bits(v), 8, true, big) }
+
+    void __put(self, int v, int size, bool signed, bool big) {
+        int at = self.__n
+        __fits(v, size, signed)
+        self.reserve(size)
+        self.__n += size
+        self.__write(at, v, size, big)
+    }
+    void __set(self, int at, int v, int size, bool signed, bool big) {
+        __fits(v, size, signed)
+        self.__room(at, size)
+        self.__write(at, v, size, big)
+    }
+    void __write(self, int at, int v, int size, bool big) {
+        int x = v
+        for k in 0..size {
+            self.__d[if big { at + size - 1 - k } else { at + k }] = (x & 255) as u8
+            x = x >> 8
+        }
+    }
+    int __get(self, int at, int size, bool signed, bool big) {
+        self.__room(at, size)
+        int v = 0
+        for k in 0..size {
+            v = (v << 8) | (self.__d[if big { at + k } else { at + size - 1 - k }] as int)
+        }
+        if signed && size < 8 {
+            int unused = 64 - 8 * size
+            return (v << unused) >> unused
+        }
+        return v
+    }
+    /// Are there `size` bytes at `at`?
+    void __room(self, int at, int size) {
+        if at < 0 || at > self.__n - size { panic("{size} bytes at position {at} are out of bounds: the length is {self.__n}") }
+    }
+    int __end(self, int from, int to) {
+        int end = if to == -1 { self.__n } else { to }
+        if from < 0 || end < from || end > self.__n { panic("the bytes {from} to {end} are out of bounds: the length is {self.__n}") }
+        return end
+    }
+}
+
+u8 __byte(int v) {
+    if v < 0 || v > 255 { panic("{v} is not a byte (0 to 255)") }
+    return v as u8
+}
+
+string __byte_hex(int v) { return "0123456789abcdef".byte_slice(v >> 4, (v >> 4) + 1) + "0123456789abcdef".byte_slice(v & 15, (v & 15) + 1) }
+
+void __fits(int v, int size, bool signed) {
+    if size == 8 { return }
+    int bits = 8 * size
+    int low = if signed { -(1 << (bits - 1)) } else { 0 }
+    int high = if signed { (1 << (bits - 1)) - 1 } else { (1 << bits) - 1 }
+    if v < low || v > high { panic("{v} does not fit into {8 * size} bits ({low} to {high})") }
+}
+
+/// The contents of a file, whatever is in it.
+Bytes read_bytes(string path) throws {
+    string s = __read_file(path)
+    if __is_null(s) { throw IOError("cannot read '{path}': {last_error()}") }
+    return Bytes.from_text(s)
+}
+/// Creates the file, or replaces its contents.
+void write_bytes(string path, Bytes b) throws {
+    if !__write_file(path, b.to_text(), false) { throw IOError("cannot write '{path}': {last_error()}") }
+}
+/// Adds to the end of a file, which is created if there is none.
+void append_bytes(string path, Bytes b) throws {
+    if !__write_file(path, b.to_text(), true) { throw IOError("cannot write '{path}': {last_error()}") }
+}
+
+impl float {
+    /// The 64 bits this number is stored in (IEEE 754), as an `int`.
+    int to_bits(self) { return __f64_to_bits(self) }
+    float from_bits(int bits) { return __f64_from_bits(bits) }
+}
+impl f32 {
+    /// The 32 bits this number is stored in.
+    int to_bits(self) { return __f32_to_bits(self as float) }
+    f32 from_bits(int bits) {
+        if bits < 0 || bits > 0xffffffff { panic("f32.from_bits: {bits} has more than 32 bits") }
+        return __f32_from_bits(bits) as f32
+    }
+}
+
+ptr __make_code(Bytes b) { return __code_new(b.__d, b.__n) }

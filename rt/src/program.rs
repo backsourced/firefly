@@ -104,72 +104,6 @@ fn attached() -> Result<Image, String> {
     find().map_err(|e| format!("cannot read {}: {e}", path.display()))?.ok_or_else(|| "this executable is damaged: it holds no program".into())
 }
 
-/// Memory for the image: written first, then its code can run but no longer change.
-#[cfg(unix)]
-fn load(size: usize, split: usize, fill: impl FnOnce(&mut [u8], usize)) -> Result<usize, String> {
-    let fail = || format!("no memory for the program: {}", std::io::Error::last_os_error());
-    let p = unsafe { libc::mmap(std::ptr::null_mut(), size, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANON, -1, 0) };
-    if p == libc::MAP_FAILED {
-        return Err(fail());
-    }
-    fill(unsafe { std::slice::from_raw_parts_mut(p as *mut u8, size) }, p as usize);
-    if unsafe { libc::mprotect(p, split, libc::PROT_READ | libc::PROT_EXEC) } != 0 {
-        return Err(fail());
-    }
-    #[cfg(target_arch = "aarch64")]
-    fresh_code(p as usize, split);
-    Ok(p as usize)
-}
-
-/// ARM processors may still hold what was in this memory before as instructions.
-#[cfg(all(unix, target_arch = "aarch64"))]
-fn fresh_code(at: usize, len: usize) {
-    #[cfg(target_os = "macos")]
-    {
-        extern "C" {
-            fn sys_icache_invalidate(start: *mut std::ffi::c_void, len: usize);
-        }
-        unsafe { sys_icache_invalidate(at as *mut _, len) };
-    }
-    #[cfg(not(target_os = "macos"))]
-    unsafe {
-        use std::arch::asm;
-        let ctr: usize;
-        asm!("mrs {}, ctr_el0", out(reg) ctr);
-        let (d, i) = (4usize << (ctr >> 16 & 15), 4usize << (ctr & 15));
-        for a in (at & !(d - 1)..at + len).step_by(d) {
-            asm!("dc cvau, {}", in(reg) a);
-        }
-        asm!("dsb ish");
-        for a in (at & !(i - 1)..at + len).step_by(i) {
-            asm!("ic ivau, {}", in(reg) a);
-        }
-        asm!("dsb ish", "isb");
-    }
-}
-
-#[cfg(windows)]
-fn load(size: usize, split: usize, fill: impl FnOnce(&mut [u8], usize)) -> Result<usize, String> {
-    extern "system" {
-        fn VirtualAlloc(at: *mut u8, size: usize, kind: u32, protect: u32) -> *mut u8;
-        fn VirtualProtect(at: *mut u8, size: usize, protect: u32, old: *mut u32) -> i32;
-    }
-    let fail = || format!("no memory for the program: {}", std::io::Error::last_os_error());
-    let mut old = 0;
-    unsafe {
-        // MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE; then PAGE_EXECUTE_READ
-        let p = VirtualAlloc(std::ptr::null_mut(), size, 0x3000, 0x04);
-        if p.is_null() {
-            return Err(fail());
-        }
-        fill(std::slice::from_raw_parts_mut(p, size), p as usize);
-        if VirtualProtect(p, split, 0x20, &mut old) == 0 {
-            return Err(fail());
-        }
-        Ok(p as usize)
-    }
-}
-
 /// The addresses compiled code asks for, other than C functions.
 fn symbols() -> std::collections::HashMap<&'static str, usize> {
     let mut m: std::collections::HashMap<_, _> = crate::table().into_iter().map(|f| (f.name, f.addr)).collect();
@@ -190,7 +124,7 @@ fn prepare() -> Result<extern "C" fn(), String> {
         let a = known.get(n.as_str()).copied().or_else(|| crate::dl::find(n).map(|p| p as usize));
         at.push(a.ok_or_else(|| format!("the C function '{n}' is not in the C library or in a library named with `link \"...\"`"))?);
     }
-    let base = load(image.bytes.len(), image.split as usize, |mem, base| {
+    let base = crate::code::load(image.bytes.len(), image.split as usize, |mem, base| {
         mem.copy_from_slice(&image.bytes);
         for f in &image.fixups {
             let to = if f.symbol == 0 { base } else { at[f.symbol as usize - 1] };

@@ -61,6 +61,30 @@ i64 firefly_arr_copy(i64 a, i64 flags) {
     return o;
 }
 
+/* `at`, once `n` bytes are known to lie there in the array. */
+static i64 part(i64 a, i64 at, i64 n, i64 line) {
+    i64 len = RD(a, 0);
+    if (at < 0 || n < 0 || at > len - n) {
+        char b[160];
+        snprintf(b, sizeof b, "%lld bytes at position %lld are out of bounds: the length is %lld", (long long)n, (long long)at, (long long)len);
+        ff_rt_error(line, b);
+    }
+    return at;
+}
+void firefly_bytes_copy(i64 a, i64 from, i64 b, i64 at, i64 n, i64 line) {
+    memmove(P(b) + 8 + part(b, at, n, line), P(a) + 8 + part(a, from, n, line), (size_t)n);
+}
+void firefly_bytes_put_text(i64 b, i64 at, i64 s, i64 line) {
+    size_t n;
+    const u8 *p = ff_bytes(s, &n);
+    memcpy(P(b) + 8 + part(b, at, (i64)n, line), p, n);
+}
+i64 firefly_bytes_text(i64 a, i64 from, i64 n, i64 line) {
+    from = part(a, from, n, line);
+    ff_gc_poll();
+    return ff_mk_str(P(a) + 8 + from, (size_t)n);
+}
+
 static double fop(int op, double x, double y) {
     switch (op) {
     case 0: return x + y;

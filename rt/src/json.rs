@@ -605,6 +605,12 @@ crate::rt_functions! { table_json;
     fn firefly_json_fmt_float(v: f64) -> i64 {
         mk_string(&fmt_float(v))
     }
+    fn firefly_f32_from_bits(v: i64) -> f64 {
+        f32::from_bits(v as u32) as f64
+    }
+    fn firefly_f32_to_bits(v: f64) -> i64 {
+        (v as f32).to_bits() as i64
+    }
     fn firefly_f64_from_bits(v: i64) -> f64 {
         f64::from_bits(v as u64)
     }

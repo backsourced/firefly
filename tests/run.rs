@@ -90,7 +90,15 @@ fn shared_data_needs_a_lock() {
     });
     each_program("tests/races/right", 10, |p| {
         let out = check(p);
-        if out.status.success() { Ok(()) } else { Err(format!("is right, but: {}", text(&out.stderr))) }
+        if out.status.success() && out.stderr.is_empty() { Ok(()) } else { Err(format!("is right, but: {}", text(&out.stderr))) }
+    });
+    // code that never runs, such as a server nobody starts, is no error in 2.x, but `check` tells
+    each_program("tests/races/idle", 4, |p| {
+        let src = fs::read_to_string(p).unwrap();
+        let want = src.lines().next().unwrap().trim_start_matches("// expect:").trim();
+        let out = check(p);
+        let e = text(&out.stderr);
+        if out.status.success() && e.contains("warning[E0050]") && e.contains(want) { Ok(()) } else { Err(format!("should be a warning with '{want}', got: {e}")) }
     });
 }
 

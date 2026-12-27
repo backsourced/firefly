@@ -1,0 +1,7 @@
+// functions of the program's own come before new ones of the library
+string embed(string s) { return "<" + s + ">" }
+int make_code(int x) { return x + 1 }
+string program_path() { return "mine" }
+impl float { string to_bits(self) { return "bits of {self}" } }
+class Bytes { int n = 3 }
+print(embed("nowhere.txt"), make_code(1), program_path(), (0.5).to_bits(), Bytes().n)

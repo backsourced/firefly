@@ -300,17 +300,6 @@ impl Checker {
         None
     }
 
-    pub fn own_method(&mut self, ty: &Ty, name: &str) -> Option<(usize, Vec<Ty>)> {
-        for impl_id in 0..self.impls.len() {
-            if let Some(&decl) = self.impls[impl_id].methods.get(name) {
-                if let Some(vars) = self.match_impl_pub(impl_id, ty) {
-                    return Some((decl, vars));
-                }
-            }
-        }
-        None
-    }
-
     /// method lookup through the inheritance chain and implemented interfaces
     pub fn find_method_inherited(&mut self, ty: &Ty, name: &str) -> Option<(usize, Vec<Ty>)> {
         let t = self.shallow(ty);
