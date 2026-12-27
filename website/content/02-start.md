@@ -198,7 +198,7 @@ cd firefly-linux-x64
 firefly upgrade
 ```
 
-This installs the newest Firefly. It checks that Firefly's maintainer has signed the download, and that the new program starts, before it replaces the old one. `firefly upgrade --check` only tells you if there is a newer version. Your projects are not touched.
+This installs the newest Firefly. It checks that the download has Firefly's signature, and that the new program starts, before it replaces the old one. `firefly upgrade --check` only tells you if there is a newer version. Your projects are not touched.
 
 **On 0.7.1 or older, or a Firefly you built on Windows or Mac before 0.9?** Do step 1 once more to get the newest version. From then on, `firefly upgrade` is enough.
 

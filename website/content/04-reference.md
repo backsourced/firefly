@@ -83,7 +83,7 @@ A `.ffb` file contains your source code.
 | `firefly fmt [--check] [paths]` | tidies the layout of files, folders or the whole project |
 | `firefly lint [--deny] [paths]` | warns about likely bugs. See [Lint rules](#lint). |
 | `firefly explain [code]` | explains an error. See [Error codes](#error-codes). |
-| `firefly upgrade [--check]` | installs the newest Firefly that its maintainer has signed; `--check` only says if there is one |
+| `firefly upgrade [--check]` | installs the newest Firefly, if it has Firefly's signature; `--check` only says if there is one |
 | `firefly upgrade [--check] <paths>` | rewrites older code in these files or folders to the current syntax; `--check` only lists what would change |
 | `firefly setup [--vscode]` | makes the command `firefly` work in every new terminal, which the installer does already; `--vscode` installs the extension for VS Code |
 | `firefly uninstall [--yes]` | removes Firefly and what it keeps in its cache; your projects stay |

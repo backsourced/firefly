@@ -890,7 +890,7 @@ hits.onclick=e=>{const a=e.target.closest('a');if(a){hits.hidden=true;q.value=''
 document.addEventListener('click',e=>{if(!e.target.closest('.find'))hits.hidden=true});
 document.addEventListener('keydown',e=>{if(e.key==='/'&&!/INPUT|TEXTAREA/.test(document.activeElement.tagName)){e.preventDefault();q.focus()}});
 loads();copies(home);wire(home);route();
-fetch('pages.json?f400f2c66cc1').then(r=>{if(!r.ok)throw 0;return r.json()}).then(d=>{
+fetch('pages.json?4a6b9581a0bd').then(r=>{if(!r.ok)throw 0;return r.json()}).then(d=>{
   P=d.pages;d.words.forEach(w=>W[w[0]]=w);P.forEach(p=>{by[p.id]=p;
     const add=(t,s,u,x,b)=>{const n=t.toLowerCase();idx.push({t,s,u,n,last:n.split('.').pop(),x:(n+' '+x).toLowerCase(),b})};
     add(p.t,p.g,p.id,p.l+' '+p.h.replace(/<[^>]+>/g,' '),6);
