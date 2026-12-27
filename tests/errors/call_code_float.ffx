@@ -1,0 +1,2 @@
+// expect: code called at an address takes whole numbers and addresses, not float
+unsafe { print(call_code(make_code(Bytes.of([0xC3])), 1.5)) }

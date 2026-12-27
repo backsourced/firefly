@@ -1,0 +1,2 @@
+// expect: 'make_code' is a raw-memory operation; it can only be used inside an `unsafe { }` block
+ptr p = make_code(Bytes.of([0xC3]))

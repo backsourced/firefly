@@ -120,6 +120,8 @@ fn unsupported_reason(name: &str) -> String {
         "networking (sockets, the HTTP server and client) is not available on the wasm target".into()
     } else if f.starts_with("file_") || f.starts_with("fs_") {
         "files and folders are not available on the wasm target (use web_storage, or load over HTTP)".into()
+    } else if f.starts_with("code_") {
+        "machine code can't be made and called on the wasm target".into()
     } else if f.starts_with("proc_") {
         "a web page can't start other programs".into()
     } else if f.starts_with("re_") || matches!(f, "gzip" | "gunzip" | "deflate" | "inflate") {
@@ -271,7 +273,7 @@ impl FnState<'_> {
 const NO_GC: &[&str] = &[
     "LDI", "LDF", "LDB", "STI", "STF", "ff_chk", "ff_r32", "ff_f_of_bits", "ff_bits_of_f", "ff_div", "ff_rem", "ff_udiv",
     "ff_urem", "ff_f2i", "ff_f2u", "ff_smin", "ff_smax", "ff_umin", "ff_umax", "ff_clamp", "ff_iabs", "ff_fmin", "ff_fmax",
-    "INT64_C", "UNLIKELY", "FF_POLL", "FF_WB", "fmod", "pow", "sqrt", "floor", "ceil", "firefly_str_len", "firefly_str_byte_len", "firefly_str_byte_at", "firefly_str_starts_with", "firefly_str_ends_with", "firefly_str_eq", "firefly_str_cmp",
+    "INT64_C", "UNLIKELY", "ff_byte_len", "ff_byte_at", "ff_str_eq", "FF_TEXT_LEN", "memcmp", "FF_POLL", "FF_WB", "fmod", "pow", "sqrt", "floor", "ceil", "firefly_str_len", "firefly_str_byte_len", "firefly_str_byte_at", "firefly_str_starts_with", "firefly_str_ends_with", "firefly_str_eq", "firefly_str_cmp",
     "firefly_str_find", "firefly_str_byte_find", "firefly_str_code", "firefly_str_is_int", "firefly_str_to_int", "firefly_str_is_float",
     "firefly_str_to_float", "firefly_map_len", "firefly_map_has", "firefly_map_get", "firefly_map_find", "firefly_map_at", "firefly_map_remove",
     "firefly_list_pop", "firefly_list_remove", "firefly_list_clear", "firefly_is_instance", "firefly_class_cast",

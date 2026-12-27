@@ -1,0 +1,2 @@
+// expect: cannot embed '../run.rs': the file must be inside the folder of this source file
+print(embed("../run.rs"))

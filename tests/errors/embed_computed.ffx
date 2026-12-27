@@ -1,0 +1,3 @@
+// expect: `embed` reads the file while compiling, so the path must be a plain text in quotes
+string name = "a.txt"
+print(embed(name))

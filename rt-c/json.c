@@ -446,6 +446,18 @@ i64 firefly_json_fmt_float(double v) {
     if (v != v || v == 1.0 / 0.0 || v == -1.0 / 0.0) return ff_mk_str("null", 4);
     return ff_mk_str(t, ff_fmt_debug(v, 0, t));
 }
+double firefly_f32_from_bits(i64 v) {
+    uint32_t u = (uint32_t)v;
+    float f;
+    memcpy(&f, &u, 4);
+    return f;
+}
+i64 firefly_f32_to_bits(double v) {
+    float f = (float)v;
+    uint32_t u;
+    memcpy(&u, &f, 4);
+    return u;
+}
 double firefly_f64_from_bits(i64 v) {
     double d;
     memcpy(&d, &v, 8);

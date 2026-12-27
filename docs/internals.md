@@ -54,7 +54,18 @@ out-of-range index is then undefined behaviour instead of a clean error. Use it 
 
 **Compact arrays**: `u8`/`i8`/`bool` arrays use 1 byte per element, `i16`/`u16` 2,
 `i32`/`u32`/`f32`/`char` 4 (`f32` stored as real 32-bit floats); a 100-million-element `u8[]`
-takes ~100 MB peak RSS instead of ~785 MB. Lists still use 8-byte slots.
+takes ~100 MB peak RSS instead of ~785 MB. Lists use 8-byte slots.
+
+**Value classes in lists** (`src/vlayout.rs`): a `List` of a `value class` with up to 31 fields holds the fields themselves, one slot of 8 bytes
+each, and no pointers to objects. The flags of a list say how many slots an element takes (`rt/src/coll.rs`). Library functions that hand elements around one
+by one still get them in a small object.
+
+**Text**: `==` with a text written in the program, a `match` on texts and `byte_at` are compiled in place, and need no call.
+
+**Large programs** (`src/cparts.rs`): when the generated C is longer than 600 KB, it goes to the C compiler in parts of about 250 KB, as many at a time as there
+are processors. A part holds the functions of whole source files. Functions of up to 3000 bytes that other parts use are copied into those as
+`inline`, so that the program is as fast as if it had been compiled in one piece. Finished parts are kept in the cache, by the hash of their text: after a small change
+only one or two are compiled again. `FIREFLY_C_PART_SIZE=<bytes>` sets another size, for tests.
 
 ## Memory and GC
 
@@ -62,8 +73,10 @@ Firefly has a **conservative, non-moving, incremental mark-and-sweep collector**
 programs that must not stutter: servers, interactive apps, anything that draws.
 
 * **Heap**: segregated size classes in 64 KiB blocks plus a page table, so the "is this word a
-  pointer?" test of conservative scanning is O(1). Each thread allocates from its own blocks (a
-  free-list pop, no lock). Objects never move, so C code and raw pointers stay valid.
+  pointer?" test of conservative scanning is O(1). Each thread allocates from its own blocks, without a lock. Objects never move, so C code and raw pointers stay valid.
+* **Allocation without a call**: while a program has one thread, the compiled code takes small objects out of a *window*, a run of free places that lie next to
+  each other: compare, add, done (`Win` in `rt/src/gc.rs`). Only when the window is used up does the runtime look for the next one, by reading the states of
+  eight objects at a time.
 * **Incremental marking** (default): a cycle starts with a stop-the-world step that only scans
   stacks, registers and globals (tens of µs) and turns on a **write barrier**. Marking then runs
   in short slices (pause target 1 ms) paid for by allocation, or in idle time via `gc_step`. The
@@ -77,7 +90,8 @@ programs that must not stutter: servers, interactive apps, anything that draws.
   block, and a few blocks per allocation slow path. No step sweeps the whole heap.
 * **Pacing**: marking starts after the program has allocated half the live heap's size since the
   last cycle (`FIREFLY_GC_TRIGGER=<percent>`). It is timed to finish before the heap reaches about
-  2× live. Work done in `gc_step` counts, so allocation only "assists" when marking falls behind.
+  2× live. A small heap is not worth collecting often, so there is a lowest amount: 16 MB, which doubles up to 64 MB while collecting takes more than a tenth of the time, and
+  goes back when it takes less than a fiftieth. `FIREFLY_GC_THRESHOLD=<bytes>` fixes it. Work done in `gc_step` counts, so allocation only "assists" when marking falls behind.
 * `gc_set_mode("stw")` (or `FIREFLY_GC_MODE=stw`) marks everything in one pause instead. This
   gives slightly higher throughput and long pauses.
 
@@ -136,7 +150,7 @@ The Cranelift barrier calls a register-preserving stub (x86-64), so the never-ta
 force spills. On AArch64 it is an ordinary call.
 
 **Testing.** `tests/gc_stress.sh` runs every test program on the JIT and as a C-backend
-executable under four settings: a 4 KiB threshold, a 1-byte threshold (every allocation through
+executable under five settings: allocation windows on as in a normal program, a 4 KiB threshold, a 1-byte threshold (every allocation through
 the collector), tiny marking slices (`FIREFLY_GC_SLICE_BYTES=64`, so marking is active almost
 all the time), and stop-the-world mode, all with freed memory poisoned (`FIREFLY_GC_POISON=1`).
 That is about 700 runs. `tests/programs/gc_barrier.ffx` is a barrier torture test: four threads move
@@ -147,6 +161,8 @@ in exactly the pattern that loses objects without a barrier. It crashes with
 ## Repository layout
 
 ```
+selfhost/         the first two steps of the compiler in Firefly: lexer, macros, parser. tests/selfhost.py compares them with
+                  those in src/, on every program here and on thousands of damaged ones
 src/              compiler: lexer, macros, parser, modules.rs, checker (src/check/), HIR, bce.rs,
                   codegen.rs (Cranelift), cgen.rs (C), wasm.rs, cross.rs, lsp.rs, webproj.rs
 src/std/*.ffx     standard library in Firefly: core, collections, units, autodiff, math3d, JSON,

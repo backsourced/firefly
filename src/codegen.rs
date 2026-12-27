@@ -95,6 +95,8 @@ struct Shared {
     sp_stub: Option<FuncId>,
     /// GC write-barrier flag (`firefly_gc_marking`): its address (JIT) or an imported symbol
     wb_flag: (usize, Option<DataId>),
+    /// `firefly_win` and `firefly_gc_born`: free objects for code to take (see rt/src/gc.rs)
+    windows: [(usize, Option<DataId>); 2],
     /// `firefly_multi`, nonzero once a second thread has started
     multi_flag: (usize, Option<DataId>),
     /// register-preserving barrier slow path (x86-64), else `firefly_gc_wb` is called
@@ -126,7 +128,14 @@ fn compile_all_repl<M: Module>(module: &mut M, prog: &Program, table: &[RtFn], j
         Some(_) => (firefly_rt::thread::multi_flag_addr(), None),
         None => (0, Some(module.declare_data("firefly_multi", Linkage::Import, true, false).map_err(|e| e.to_string())?)),
     };
-    let mut sh = Shared { rt: HashMap::new(), fids: Vec::new(), strs: HashMap::new(), classes: HashMap::new(), globals: Vec::new(), devirt: prog.slot_single.clone(), externs: Vec::new(), sp_flag, sp_stub: None, wb_flag, multi_flag, wb_stub: None, trace_tab: None, far_flags: false, roots_from: repl.unwrap_or(0) };
+    let mut windows = [(0, None); 2];
+    for (w, (name, addr)) in windows.iter_mut().zip(firefly_rt::gc::window_addrs()) {
+        *w = match jit_flag {
+            Some(_) => (addr, None),
+            None => (0, Some(module.declare_data(name, Linkage::Import, true, false).map_err(|e| e.to_string())?)),
+        };
+    }
+    let mut sh = Shared { windows, rt: HashMap::new(), fids: Vec::new(), strs: HashMap::new(), classes: HashMap::new(), globals: Vec::new(), devirt: prog.slot_single.clone(), externs: Vec::new(), sp_flag, sp_stub: None, wb_flag, multi_flag, wb_stub: None, trace_tab: None, far_flags: false, roots_from: repl.unwrap_or(0) };
     TRACE_LINES.with(|t| t.borrow_mut().clear());
     if jit_flag.is_none() && crate::debuginfo::trace_on() {
         sh.trace_tab = Some(module.declare_data("firefly_trace_tab", Linkage::Local, false, false).map_err(|e| e.to_string())?);
@@ -699,6 +708,59 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
         self.b.ins().symbol_value(types::I64, gv)
     }
 
+    /// The length of a text in bytes (see rt/src/text.rs for how it is stored).
+    fn byte_len(&mut self, s: Value) -> Value {
+        let [some, cont] = std::array::from_fn(|_| self.b.create_block());
+        self.b.append_block_param(cont, types::I64);
+        // ("" may be 0, which is then its length too)
+        self.b.ins().brif(s, some, &[], cont, &[s.into()]);
+        self.b.switch_to_block(some);
+        let head = self.b.ins().load(types::I64, TRUSTED, s, 0);
+        let len = self.b.ins().band_imm_u(head, 0xffff_ffff_ffff);
+        self.b.ins().jump(cont, &[len.into()]);
+        self.b.switch_to_block(cont);
+        self.b.block_params(cont)[0]
+    }
+
+    /// Are two texts the same? Most that are not differ in length, which is seen without a call.
+    fn str_eq(&mut self, x: Value, y: Value) -> Value {
+        let (n, m) = (self.byte_len(x), self.byte_len(y));
+        let [look, cont] = std::array::from_fn(|_| self.b.create_block());
+        self.b.append_block_param(cont, types::I64);
+        let same = self.b.ins().icmp(IntCC::Equal, n, m);
+        let no = self.iconst(0);
+        self.b.ins().brif(same, look, &[], cont, &[no.into()]);
+        self.b.switch_to_block(look);
+        let r = self.call_rt("firefly_str_eq", &[x, y]).expect("a bool");
+        self.b.ins().jump(cont, &[r.into()]);
+        self.b.switch_to_block(cont);
+        self.b.block_params(cont)[0]
+    }
+
+    /// `text.byte_at(i)`: read in place, or else the runtime says what is wrong. The arguments are
+    /// the text (see rt/src/text.rs for how it is stored), the position and the line.
+    fn byte_at(&mut self, args: &[Value]) -> Value {
+        let (s, i) = (args[0], args[1]);
+        let [some, fast, slow, cont] = std::array::from_fn(|_| self.b.create_block());
+        self.b.append_block_param(cont, types::I64);
+        self.b.set_cold_block(slow);
+        self.b.ins().brif(s, some, &[], slow, &[]);
+        self.b.switch_to_block(some);
+        let head = self.b.ins().load(types::I64, TRUSTED, s, 0);
+        let len = self.b.ins().band_imm_u(head, 0xffff_ffff_ffff);
+        let inside = self.b.ins().icmp(IntCC::UnsignedLessThan, i, len);
+        self.b.ins().brif(inside, fast, &[], slow, &[]);
+        self.b.switch_to_block(fast);
+        let at = self.b.ins().iadd(s, i);
+        let v = self.b.ins().uload8(types::I64, TRUSTED, at, 8);
+        self.b.ins().jump(cont, &[v.into()]);
+        self.b.switch_to_block(slow);
+        let v = self.call_rt("firefly_str_byte_at", args).expect("a byte");
+        self.b.ins().jump(cont, &[v.into()]);
+        self.b.switch_to_block(cont);
+        self.b.block_params(cont)[0]
+    }
+
     /// `list.push(v)`: in place while there is room and one thread, else in the runtime.
     fn list_push(&mut self, l: Value, v: Value) {
         let n = self.b.ins().load(types::I64, TRUSTED, l, 0);
@@ -815,9 +877,42 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
     }
 
     fn alloc(&mut self, size: i64, scan: bool) -> Value {
-        let s = self.iconst(size.max(8));
-        let f = self.iconst(scan as i64);
-        self.call_rt("firefly_alloc", &[s, f]).unwrap()
+        let size = size.max(8);
+        let (s, f) = (self.iconst(size), self.iconst(scan as i64));
+        let Some((at, room)) = firefly_rt::gc::window_for(size as usize).filter(|w| w.1 <= 128) else {
+            return self.call_rt("firefly_alloc", &[s, f]).unwrap();
+        };
+        // the next object of the window, unless that is empty (see `Win` in rt/src/gc.rs)
+        let [win, born] = self.sh.windows;
+        let win = self.flag_addr(win);
+        let at = at as i32;
+        let p = self.b.ins().load(types::I64, TRUSTED, win, at);
+        let end = self.b.ins().load(types::I64, TRUSTED, win, at + 8);
+        let empty = self.b.ins().icmp(IntCC::Equal, p, end);
+        let (slow, fast, cont) = (self.b.create_block(), self.b.create_block(), self.b.create_block());
+        self.b.append_block_param(cont, types::I64);
+        self.b.ins().brif(empty, slow, &[], fast, &[]);
+        self.b.set_cold_block(slow);
+        self.b.switch_to_block(slow);
+        let r = self.call_rt("firefly_alloc", &[s, f]).unwrap();
+        self.b.ins().jump(cont, &[BlockArg::Value(r)]);
+        self.b.switch_to_block(fast);
+        let state = self.b.ins().load(types::I64, TRUSTED, win, at + 16);
+        let next = self.b.ins().iadd_imm_s(p, room as i64);
+        self.b.ins().store(TRUSTED, next, win, at);
+        let next = self.b.ins().iadd_imm_s(state, 1);
+        self.b.ins().store(TRUSTED, next, win, at + 16);
+        let born = self.flag_addr(born);
+        let born = self.b.ins().load(types::I64, TRUSTED, born, 0);
+        let born = if scan { self.b.ins().bor_imm_s(born, 2) } else { born };
+        self.b.ins().istore8(TRUSTED, born, state, 0);
+        let zero = self.iconst(0);
+        for k in 0..room as i32 / 8 {
+            self.b.ins().store(TRUSTED, zero, p, 8 * k);
+        }
+        self.b.ins().jump(cont, &[BlockArg::Value(p)]);
+        self.b.switch_to_block(cont);
+        self.b.block_params(cont)[0]
     }
 
     /// Bounds-check an array index (unless `checked` is false: proven in bounds); returns the
@@ -877,8 +972,37 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
         }
     }
 
-    /// Bounds-check a list index; returns the address of the element.
-    fn list_addr(&mut self, l: Value, idx: Value, line: u32, checked: bool) -> Value {
+    /// `list.push(v)` of a value with several fields: like `list_push`, field by field.
+    fn list_push_value(&mut self, l: Value, el: &Ty, vs: &[Value]) {
+        let n = self.b.ins().load(types::I64, TRUSTED, l, 0);
+        let cap = self.b.ins().load(types::I64, TRUSTED, l, 8);
+        let flag = self.sh.multi_flag;
+        let a = self.flag_addr(flag);
+        let multi = self.b.ins().atomic_load(types::I64, TRUSTED, a);
+        let full = self.b.ins().icmp(IntCC::SignedGreaterThanOrEqual, n, cap);
+        let full = self.b.ins().uextend(types::I64, full);
+        let slow_way = self.b.ins().bor(full, multi);
+        let (slow, fast, cont) = (self.b.create_block(), self.b.create_block(), self.b.create_block());
+        self.b.ins().brif(slow_way, slow, &[], fast, &[]);
+        self.b.set_cold_block(slow);
+        self.b.switch_to_block(slow);
+        let v = self.boxv(el, vs);
+        self.call_rt("firefly_list_push", &[l, v]);
+        self.b.ins().jump(cont, &[]);
+        self.b.switch_to_block(fast);
+        let slot = self.list_addr(l, n, 0, el, false);
+        let leaves = self.vl.flat(el);
+        for (k, v) in vs.iter().enumerate() {
+            self.store_slot(*v, &leaves[k], slot, 8 * k as i32);
+        }
+        let n1 = self.b.ins().iadd_imm_s(n, 1);
+        self.b.ins().store(TRUSTED, n1, l, 0);
+        self.b.ins().jump(cont, &[]);
+        self.b.switch_to_block(cont);
+    }
+
+    /// Bounds-check a list index; returns the address of the element, which is of type `el`.
+    fn list_addr(&mut self, l: Value, idx: Value, line: u32, el: &Ty, checked: bool) -> Value {
         if checked && checks_on() {
             let len = self.b.ins().load(types::I64, TRUSTED, l, 0);
             let bad = self.b.ins().icmp(IntCC::UnsignedGreaterThanOrEqual, idx, len);
@@ -886,7 +1010,10 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
             self.fail_if(bad, "firefly_panic_bounds", &[idx, len, ln]);
         }
         let data = self.b.ins().load(types::I64, TRUSTED, l, 16);
-        let off = self.b.ins().ishl_imm_s(idx, 3);
+        let off = match self.vl.flat_list(el) {
+            true => self.b.ins().imul_imm_s(idx, self.vl.elem_size(el)),
+            false => self.b.ins().ishl_imm_s(idx, 3),
+        };
         self.b.ins().iadd(data, off)
     }
 
@@ -1370,7 +1497,7 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
             }
             TPat::Str(s) => {
                 let l = self.str_lit(s);
-                let r = self.call_rt("firefly_str_eq", &[v, l]).unwrap();
+                let r = self.str_eq(v, l);
                 let c = self.b.ins().icmp_imm_s(IntCC::NotEqual, r, 0);
                 self.test(c, fail);
             }
@@ -1749,7 +1876,14 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
                 let r = self.fref(self.sh.fids[*f]);
                 Some(self.b.ins().func_addr(types::I64, r))
             }
+            Intr::Rt("firefly_list_push", _) if self.vl.flat_list(&args[1].ty) => {
+                let l = self.val(&args[0]);
+                let vs = self.vall(&args[1]);
+                self.list_push_value(l, &args[1].ty, &vs);
+                None
+            }
             Intr::Rt(name, with_line) => {
+                let name = &self.vl.list_fn(name, &e.ty);
                 let (params, ret) = {
                     let info = self.sh.rt.get(name).unwrap_or_else(|| panic!("missing runtime function {name}"));
                     (info.params.clone(), info.ret)
@@ -1766,7 +1900,16 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
                     self.list_push(vals[0], vals[1]);
                     return None;
                 }
-                let r = self.call_rt(name, &vals)?;
+                let r = match *name {
+                    "firefly_str_byte_at" => self.byte_at(&vals),
+                    "firefly_str_byte_len" => self.byte_len(vals[0]),
+                    "firefly_str_eq" => self.str_eq(vals[0], vals[1]),
+                    _ => self.call_rt(name, &vals)?,
+                };
+                if let Some(flags) = self.vl.boxes_to_values(name, &e.ty) {
+                    let flags = self.iconst(flags);
+                    return self.call_rt("firefly_list_of_values", &[r, flags]);
+                }
                 Some(self.rt_ret(r, ret?, &e.ty))
             }
             Intr::Sqrt | Intr::Floor | Intr::Ceil => {
@@ -1811,15 +1954,22 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
                 let l = self.val(&args[0]);
                 let (i, checked) = unwrap_in_bounds(&args[1]);
                 let ix = self.val(i);
-                let addr = self.list_addr(l, ix, line, checked);
+                let addr = self.list_addr(l, ix, line, &e.ty, checked);
                 Some(self.load_slot(&e.ty, addr, 0))
             }
             Intr::ListSet => {
                 let l = self.val(&args[0]);
                 let (i, checked) = unwrap_in_bounds(&args[1]);
                 let ix = self.val(i);
+                let el = &args[2].ty;
+                if self.vl.flat_list(el) {
+                    let vs = self.vall(&args[2]);
+                    let addr = self.list_addr(l, ix, line, el, checked);
+                    self.store_leaves(el, &vs, addr);
+                    return None;
+                }
                 let v = self.val(&args[2]);
-                let addr = self.list_addr(l, ix, line, checked);
+                let addr = self.list_addr(l, ix, line, el, checked);
                 if is_ptr(&args[2].ty) {
                     self.write_barrier(addr);
                 }
@@ -1836,7 +1986,11 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
                 self.call_rt("firefly_arr_new", &[n, flags, l])
             }
             Intr::ListNew => {
-                let flags = self.iconst(matches!(&e.ty, Ty::List(t) if is_ptr(t)) as i64);
+                let flags = match &e.ty {
+                    Ty::List(t) => self.vl.list_flags(t),
+                    _ => 0,
+                };
+                let flags = self.iconst(flags);
                 self.call_rt("firefly_list_new", &[flags])
             }
             Intr::MapNew => {

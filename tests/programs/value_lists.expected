@@ -1,0 +1,34 @@
+23 5 -19 25
+Point { x: 30, y: 40 } Point { x: 19, y: -19 } Point { x: 1, y: 2 } 21
+[Point { x: 7, y: 7 }, Point { x: 30, y: 40 }, Point { x: 5, y: 6 }, Point { x: 7, y: 7 }, Point { x: 0, y: 0 }] Some(Point { x: 8, y: 8 })
+1 false
+Point { x: 8, y: 8 } Point { x: 7, y: 7 }
+[Point { x: 18, y: -18 }, Point { x: 8, y: 8 }]
+96 true
+0 [] 96
+[Point { x: 9, y: 9 }]
+[0, 7, 2, 9]
+[Point { x: 9, y: 3 }, Point { x: 11, y: 5 }, Point { x: 10, y: 10 }]
+[Point { x: 0, y: 0 }, Point { x: 1, y: 7 }]
+398
+[Point { x: 0, y: 0 }, Point { x: 1, y: 7 }, Point { x: 2, y: 2 }, Point { x: 3, y: 9 }, Point { x: 4, y: 4 }, Point { x: 5, y: 11 }, Point { x: 6, y: 6 }, Point { x: 7, y: 1 }, Point { x: 8, y: 8 }, Point { x: 9, y: 3 }, Point { x: 10, y: 10 }, Point { x: 11, y: 5 }]
+Point { x: 3, y: 9 } Point { x: 4, y: 4 }
+(2, Point { x: 2, y: 2 }) (Point { x: 1, y: 7 }, Point { x: 1, y: 7 })
+Some(Point { x: 3, y: 9 }) None Some(Point { x: 11, y: 5 }) 11
+nothing
+16 line 5 Point { x: 3, y: 3 }
+Line { from: Point { x: 5, y: 5 }, to: Point { x: 1, y: 0 }, name: "line 1!" }
+line 1 line 1! 5
+Mixed { f: 0.5, b: false, c: é, small: 251, half: 1.5, items: [1, 2, 99] } 254 false 1.0
+[One { only: "a" }, One { only: "b" }, One { only: "c" }] c a [One { only: "b" }]
+[Point { x: 1, y: 1 }, Point { x: 2, y: 2 }, Point { x: 3, y: 3 }, Point { x: 4, y: 4 }] ["a", "b", "c"]
+Point { x: 5, y: 5 } 2
+Point { x: 3, y: 4 } [Point { x: 1, y: 2 }]
+[[Point { x: 1, y: 1 }, Point { x: 9, y: 9 }], [Point { x: 2, y: 2 }, Point { x: 3, y: 3 }]] 3
+index 1 is out of bounds for length 1
+index -1 is out of bounds for length 1
+remove index 5 is out of bounds for list of length 1
+insert index 5 is out of bounds for list of length 1
+pop from an empty list
+[]
+wrong: 0

@@ -8,7 +8,9 @@
 //! scan, and the *epoch* of the cycle that last marked it, so marks never have to be cleared.
 //!
 //! **Allocation.** Every Firefly thread owns one block per size class (a thread-local
-//! allocation buffer): allocating takes the next object whose state byte is 0, without locks. A thread takes the heap
+//! allocation buffer) and in it a *window*, a run of free objects: allocating takes the next one,
+//! without locks. While the program has one thread, its windows are in a place that compiled code
+//! knows (`firefly_win`), so that it allocates small objects without a call. A thread takes the heap
 //! lock only to get a new block (every 64 KiB at most), and that slow path is also where the
 //! collector does its incremental work, paced by allocation.
 //!
@@ -36,7 +38,7 @@
 //! marking stays active for long periods), `FIREFLY_GC_POISON=1` (overwrite freed objects).
 
 use crate::gcstats;
-use std::alloc::{alloc_zeroed, dealloc, Layout};
+use std::alloc::{alloc as alloc_raw, alloc_zeroed, dealloc, Layout};
 use std::cell::{Cell, UnsafeCell};
 use std::ptr::null_mut;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicPtr, AtomicU64, AtomicU8, AtomicUsize, Ordering::*};
@@ -100,7 +102,8 @@ struct Block {
     start: usize,
     objsize: usize,
     nobj: usize,
-    /// small blocks: no object below this index is free; touched only by the owning thread or,
+    /// small blocks: no object below this index is free, other than those of the window of the
+    /// thread that owns it; touched only by the owning thread or,
     /// for unowned blocks, under the heap lock
     next: usize,
     /// one byte per object: 0 = free, else F_ALLOC, F_SCAN and the epoch it was marked in
@@ -179,6 +182,10 @@ pub(crate) static SWEEPS: std::sync::atomic::AtomicU64 = std::sync::atomic::Atom
 
 /// Mark epoch of the current (or last) cycle; new objects are born with it.
 static EPOCH: AtomicU8 = AtomicU8::new(1);
+/// The state byte of new objects without pointers, for compiled code.
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static firefly_gc_born: AtomicI64 = AtomicI64::new((1 << 2 | F_ALLOC) as i64);
 static INCREMENTAL: AtomicBool = AtomicBool::new(true);
 static MODE_INIT: AtomicBool = AtomicBool::new(false);
 static PAUSE_TARGET_NS: AtomicU64 = AtomicU64::new(1_000_000);
@@ -204,11 +211,45 @@ fn env_usize(name: &str, cache: &AtomicUsize, dflt: usize) -> usize {
 }
 
 const DEFAULT_MIN_THRESHOLD: usize = 16 << 20;
+/// A program that spends much of its time collecting gets this much instead, step by step.
+const MAX_MIN_THRESHOLD: usize = 64 << 20;
 
 /// Minimum collection threshold in bytes. `FIREFLY_GC_THRESHOLD=<bytes>` lowers it (GC stress testing).
 fn min_threshold() -> usize {
     static C: AtomicUsize = AtomicUsize::new(0);
     env_usize("FIREFLY_GC_THRESHOLD", &C, DEFAULT_MIN_THRESHOLD).max(1)
+}
+
+fn threshold_is_set() -> bool {
+    static C: AtomicUsize = AtomicUsize::new(0);
+    match C.load(Relaxed) {
+        0 => {
+            let set = std::env::var_os("FIREFLY_GC_THRESHOLD").is_some();
+            C.store(1 + set as usize, Relaxed);
+            set
+        }
+        n => n == 2,
+    }
+}
+
+/// The first object from `i` on that is free (state 0), or that is not; `meta.len()` if none is.
+#[inline]
+fn find_state(meta: &[u8], mut i: usize, free: bool) -> usize {
+    const LO: u64 = 0x0101_0101_0101_0101;
+    const HI: u64 = 0x8080_8080_8080_8080;
+    while let Some(w) = meta.get(i..i + 8) {
+        let w = u64::from_le_bytes(w.try_into().unwrap_or([0; 8]));
+        // the lowest flagged byte is always right, those above it need not be
+        let hit = if free { w.wrapping_sub(LO) & !w & HI } else { w };
+        if hit != 0 {
+            return i + hit.trailing_zeros() as usize / 8;
+        }
+        i += 8;
+    }
+    while i < meta.len() && (meta[i] == 0) != free {
+        i += 1;
+    }
+    i
 }
 
 /// Stress mode (threshold below 1 MiB): every allocation goes through the slow path.
@@ -248,9 +289,63 @@ enum Phase {
     Sweeping,
 }
 
+/// A run of free objects in a block that a thread owns: from `p` up to `end`. Compiled code uses
+/// it too (`ff_alloc` in src/cgen.rs, `alloc` in src/codegen.rs), so the order of the fields matters.
+#[repr(C)]
+struct Win {
+    p: usize,
+    end: usize,
+    /// the state byte of the object at `p`
+    meta: *mut u8,
+    /// what was taken from here on is not yet in `LocalBuf::bytes`
+    from: usize,
+}
+
+const NO_WIN: Win = Win { p: 0, end: 0, meta: null_mut(), from: 0 };
+
+#[repr(transparent)]
+pub struct Wins(UnsafeCell<[Win; NCLS]>);
+// SAFETY: only the one thread there is uses them (see `leave_shared_windows`)
+unsafe impl Sync for Wins {}
+
+/// The windows of the program's first thread for as long as it is the only one, then empty.
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static firefly_win: Wins = Wins(UnsafeCell::new([NO_WIN; NCLS]));
+/// For threads without a buffer: always empty.
+static NO_WINS: Wins = Wins(UnsafeCell::new([NO_WIN; NCLS]));
+
+/// Where compiled code finds the window for objects of `size` bytes, which it then clears
+/// itself: the place in `firefly_win` and the size with the padding. None for large ones.
+pub fn window_for(size: usize) -> Option<(usize, usize)> {
+    let total = (size + 8 + 15) & !15;
+    let c = CLASS_OF[Some(total).filter(|t| *t <= MAX_SMALL)? >> 4] as usize;
+    Some((c * std::mem::size_of::<Win>(), CLASSES.0[c] as usize))
+}
+
+/// Addresses for the code of the JIT.
+pub fn window_addrs() -> [(&'static str, usize); 2] {
+    [("firefly_win", &firefly_win as *const Wins as usize), ("firefly_gc_born", &firefly_gc_born as *const AtomicI64 as usize)]
+}
+
+/// Called by the only thread before it starts another one: from now on compiled code finds no
+/// free objects in `firefly_win` and calls `alloc`, which looks at the thread's own windows.
+pub(crate) fn leave_shared_windows() {
+    let tl = local();
+    unsafe {
+        if (*tl).wins == firefly_win.0.get() as *mut Win {
+            (*tl).own = std::mem::replace(&mut *firefly_win.0.get(), [NO_WIN; NCLS]);
+            (*tl).wins = (*tl).own.as_mut_ptr();
+        }
+    }
+}
+
 /// Per-thread allocation state: one owned block per size class and the barrier buffer.
 #[repr(C)]
 pub(crate) struct LocalBuf {
+    /// the windows: `own`, or `firefly_win`
+    wins: *mut Win,
+    own: [Win; NCLS],
     /// allocate without the lock: a registered thread, and not stress testing
     fast: bool,
     /// is this a registered Firefly thread (whose buffer the collector can reach)?
@@ -263,7 +358,45 @@ pub(crate) struct LocalBuf {
 
 impl LocalBuf {
     const fn new() -> LocalBuf {
-        LocalBuf { fast: false, buffered: false, cur: [null_mut(); NCLS], satb: Vec::new(), bytes: 0 }
+        LocalBuf { wins: NO_WINS.0.get() as *mut Win, own: [NO_WIN; NCLS], fast: false, buffered: false, cur: [null_mut(); NCLS], satb: Vec::new(), bytes: 0 }
+    }
+
+    /// Bytes allocated since the last call.
+    fn take_bytes(&mut self) -> usize {
+        let mut n = std::mem::take(&mut self.bytes);
+        for c in 0..NCLS {
+            // SAFETY: `wins` always points to NCLS windows (`NO_WINS` is only read)
+            let w = unsafe { self.wins.add(c) };
+            unsafe {
+                if (*w).p != (*w).from {
+                    n += (*w).p - (*w).from;
+                    (*w).from = (*w).p;
+                }
+            }
+        }
+        n
+    }
+
+    /// The next run of free objects of the block this thread has for class `c`.
+    fn next_window(&mut self, c: usize) -> bool {
+        unsafe {
+            let w = &mut *self.wins.add(c);
+            self.bytes += w.p - w.from;
+            *w = NO_WIN;
+            let Some(b) = self.cur[c].as_mut() else { return false };
+            let meta = std::slice::from_raw_parts(b.meta.as_ptr() as *const u8, b.nobj);
+            let i = find_state(meta, b.next, true);
+            if i == b.nobj {
+                b.next = b.nobj;
+                return false;
+            }
+            // (one at a time when testing, so that each allocation comes by `alloc_slow`)
+            let j = if self.fast { find_state(meta, i + 1, false) } else { i + 1 };
+            b.next = j;
+            let p = b.start + i * b.objsize;
+            *w = Win { p, end: b.start + j * b.objsize, meta: b.meta.as_ptr().add(i) as *mut u8, from: p };
+            true
+        }
     }
 }
 
@@ -291,6 +424,11 @@ struct Heap {
     alloc_total: usize,
     /// alloc_total when the last marking ended
     cycle_alloc0: usize,
+    /// Bytes allocated before a collection is worth its time (see `adapt`).
+    floor: usize,
+    /// When the current cycle began, and the collector's work since then.
+    cycle_start: Option<Instant>,
+    work_ns: u64,
     /// alloc_total when the current marking started
     mark_alloc0: usize,
     /// bytes to scan per byte allocated during marking
@@ -342,6 +480,9 @@ const fn heap_new() -> Heap {
         sweep_epoch: 0,
         alloc_total: 0,
         cycle_alloc0: 0,
+        floor: 0,
+        cycle_start: None,
+        work_ns: 0,
         mark_alloc0: 0,
         ratio: 1.0,
         hard_limit: usize::MAX,
@@ -418,6 +559,13 @@ fn set_buffered(on: bool) {
     unsafe {
         (*local()).buffered = on;
         (*local()).fast = fast;
+        (*local()).wins = if !on {
+            NO_WINS.0.get() as *mut Win
+        } else if fast && !crate::thread::multi() {
+            firefly_win.0.get() as *mut Win
+        } else {
+            (*local()).own.as_mut_ptr()
+        };
     }
 }
 
@@ -569,28 +717,20 @@ fn prefetch(a: usize) {
     }
 }
 
-/// Take a free object from an owned block (no lock); 0 if the block is full.
+/// Take a free object of class `c` from the window; 0 if it is empty.
 #[inline(always)]
-unsafe fn take(b: *mut Block, scan: bool) -> usize {
-    if b.is_null() {
+unsafe fn take(tl: *mut LocalBuf, c: usize, scan: bool) -> usize {
+    let w = (*tl).wins.add(c);
+    let p = (*w).p;
+    if p == (*w).end {
         return 0;
     }
-    let b = &mut *b;
-    let mut i = b.next;
-    loop {
-        if i >= b.nobj {
-            b.next = i;
-            return 0;
-        }
-        if b.meta.get_unchecked(i).load(Relaxed) == 0 {
-            break;
-        }
-        i += 1;
-    }
-    b.next = i + 1;
-    let p = b.start + i * b.objsize;
-    zero(p, b.objsize);
-    b.meta.get_unchecked(i).store(meta_of(EPOCH.load(Relaxed), scan), Release);
+    let size = CLASSES.0[c] as usize;
+    let meta = (*w).meta;
+    (*w).p = p + size;
+    (*w).meta = meta.add(1);
+    zero(p, size);
+    (*(meta as *const AtomicU8)).store(meta_of(EPOCH.load(Relaxed), scan), Release);
     p
 }
 
@@ -603,15 +743,9 @@ pub fn alloc(size: usize, scan: bool) -> usize {
     }
     let c = CLASS_OF[total >> 4] as usize;
     let tl = local();
-    unsafe {
-        if (*tl).fast {
-            let p = take((*tl).cur[c], scan);
-            if p != 0 {
-                (*tl).bytes += CLASSES.0[c] as usize;
-                return p;
-            }
-        }
-        alloc_slow(if (*tl).buffered { tl } else { null_mut() }, c, scan)
+    match unsafe { take(tl, c, scan) } {
+        0 => alloc_slow(tl, c, scan),
+        p => p,
     }
 }
 
@@ -647,7 +781,14 @@ pub(crate) fn free_now(p: usize) {
             unsafe { std::ptr::write_bytes(p as *mut u8, 0xA5, b.objsize) };
         }
         b.meta[i].store(0, Relaxed);
-        b.next = b.next.min(i);
+        let w = unsafe { &mut *(*tl).wins.add(b.cls as usize) };
+        if w.p == p + b.objsize && w.from <= p {
+            // the last one taken
+            w.p = p;
+            w.meta = b.meta.as_ptr().wrapping_add(i) as *mut u8;
+        } else {
+            b.next = b.next.min(i);
+        }
         return;
     }
     let g = lock_heap();
@@ -660,28 +801,29 @@ pub(crate) fn free_now(p: usize) {
     }
 }
 
+/// The window is empty.
 #[inline(never)]
 fn alloc_slow(tl: *mut LocalBuf, c: usize, scan: bool) -> usize {
+    unsafe {
+        if (*tl).fast && (*tl).next_window(c) {
+            return take(tl, c, scan);
+        }
+    }
     let g = lock_heap();
     let h = &mut *g.0;
-    let tl = if tl.is_null() { &mut h.shared as *mut LocalBuf } else { tl };
+    let tl = if unsafe { (*tl).buffered } { tl } else { h.shared_buf() };
+    // SAFETY: the thread's own buffer, or that of the heap, which is locked
     unsafe {
-        h.alloc_total += std::mem::take(&mut (*tl).bytes);
-    }
-    h.tick(tl);
-    h.alloc_total += CLASSES.0[c] as usize;
-    unsafe {
-        let p = take((*tl).cur[c], scan);
-        if p != 0 {
-            return p;
+        h.alloc_total += (*tl).take_bytes();
+        h.tick(tl);
+        while !(*tl).next_window(c) {
+            let old = (*tl).cur[c];
+            if !old.is_null() {
+                h.full.push(old);
+            }
+            (*tl).cur[c] = h.get_block(c);
         }
-        let old = (*tl).cur[c];
-        if !old.is_null() {
-            h.full.push(old);
-        }
-        let b = h.get_block(c);
-        (*tl).cur[c] = b;
-        take(b, scan)
+        take(tl, c, scan)
     }
 }
 
@@ -693,7 +835,7 @@ fn alloc_large(total: usize, scan: bool, filled: usize) -> usize {
     let span = (total + BLOCK - 1) & !(BLOCK - 1);
     let g = lock_heap();
     let h = &mut *g.0;
-    let tl = if buffered() { local() } else { &mut h.shared as *mut LocalBuf };
+    let tl = if buffered() { local() } else { h.shared_buf() };
     h.tick(tl);
     let (raw, span) = match h.cached_span(span) {
         Some((raw, have)) => {
@@ -705,7 +847,9 @@ fn alloc_large(total: usize, scan: bool, filled: usize) -> usize {
         }
         None => {
             // aligned by hand (see new_block): big arrays come from lazily zeroed fresh pages
-            let raw = unsafe { alloc_zeroed(Layout::from_size_align_unchecked(span + BLOCK, 16)) } as usize;
+            // (the C library clears what it has had in use before: a waste when the caller fills it)
+            let get = if filled >= total { alloc_raw } else { alloc_zeroed };
+            let raw = unsafe { get(Layout::from_size_align_unchecked(span + BLOCK, 16)) } as usize;
             if raw == 0 {
                 drop(g);
                 crate::sys::rt_error(0, "out of memory");
@@ -755,6 +899,12 @@ fn large_pages(start: usize, len: usize) {
 }
 
 impl Heap {
+    /// The allocation state for threads that are not Firefly threads.
+    fn shared_buf(&mut self) -> *mut LocalBuf {
+        self.shared.wins = self.shared.own.as_mut_ptr();
+        &mut self.shared
+    }
+
     /// A swept block of class `c` with free objects, now owned by the caller.
     fn get_block(&mut self, c: usize) -> *mut Block {
         if let Some(b) = self.avail[c].pop() {
@@ -954,11 +1104,12 @@ impl Heap {
             return;
         }
         let t = unsafe { &mut *buf };
-        self.alloc_total += std::mem::take(&mut t.bytes);
+        self.alloc_total += t.take_bytes();
         for c in 0..NCLS {
             let b = std::mem::replace(&mut t.cur[c], null_mut());
             if !b.is_null() {
                 self.full.push(b);
+                unsafe { *t.wins.add(c) = NO_WIN };
             }
         }
         let satb = std::mem::take(&mut t.satb);
@@ -1083,7 +1234,9 @@ impl Heap {
     /// With the world stopped: new epoch, shade the roots.
     fn snapshot_roots(&mut self, world: &crate::thread::World) {
         let e = EPOCH.load(Relaxed);
-        EPOCH.store(if e == MAX_EPOCH { 1 } else { e + 1 }, Relaxed);
+        let e = if e == MAX_EPOCH { 1 } else { e + 1 };
+        EPOCH.store(e, Relaxed);
+        firefly_gc_born.store(meta_of(e, false) as i64, Relaxed);
         self.marked = 0;
         self.scanned = 0;
         self.gray.clear();
@@ -1091,7 +1244,7 @@ impl Heap {
         for b in crate::thread::local_bufs(world) {
             unsafe {
                 (*(b as *mut LocalBuf)).satb.clear();
-                self.alloc_total += std::mem::take(&mut (*(b as *mut LocalBuf)).bytes);
+                self.alloc_total += (*(b as *mut LocalBuf)).take_bytes();
             }
         }
         let regs = dump_regs();
@@ -1125,7 +1278,7 @@ impl Heap {
             unsafe { (*b).satb.clear() };
             self.release_buf(b);
         }
-        let shared = &mut self.shared as *mut LocalBuf;
+        let shared = self.shared_buf();
         self.release_buf(shared);
         for c in 0..NCLS {
             let v = std::mem::take(&mut self.avail[c]);
@@ -1159,8 +1312,26 @@ impl Heap {
         ((self.alloc_total - self.mark_alloc0) as f64 * self.ratio) as usize + (64 << 10)
     }
 
+    /// Before a new cycle: a program whose last cycle took more than a tenth of the time collects
+    /// less often from now on, one that hardly collects goes back towards the usual threshold.
+    fn adapt(&mut self) {
+        let now = Instant::now();
+        let work = std::mem::take(&mut self.work_ns);
+        if let Some(t) = self.cycle_start.replace(now) {
+            if threshold_is_set() {
+                return;
+            }
+            let all = now.duration_since(t).as_nanos() as u64;
+            if work > all / 10 {
+                self.floor = (self.floor.max(DEFAULT_MIN_THRESHOLD) * 2).min(MAX_MIN_THRESHOLD);
+            } else if work < all / 50 {
+                self.floor = (self.floor / 2).max(DEFAULT_MIN_THRESHOLD);
+            }
+        }
+    }
+
     fn trigger(&self) -> usize {
-        let m = min_threshold();
+        let m = self.floor.max(min_threshold());
         if stress() {
             return m;
         }
@@ -1184,8 +1355,9 @@ impl Heap {
         self.phase = Phase::Marking;
         // pace: marking should finish before the heap reaches about 2 * live (as with
         // stop-the-world collection): within the allocation left between the trigger and that
-        let goal = min_threshold().max(self.live);
-        let budget = goal.saturating_sub(self.trigger()).max(min_threshold() / 2).max(1 << 16);
+        let floor = self.floor.max(min_threshold());
+        let goal = floor.max(self.live);
+        let budget = goal.saturating_sub(self.trigger()).max(floor / 2).max(1 << 16);
         self.ratio = ((self.live + (1 << 20)) as f64 * 1.25 / budget as f64).max(0.5);
         self.hard_limit = budget.saturating_mul(4);
         crate::thread::resume_world(world);
@@ -1270,6 +1442,7 @@ impl Heap {
         if ns > 1_500_000 && std::env::var_os("FIREFLY_GC_TRACE").is_some() {
             eprintln!("[gc] slow slice {:.2} ms (cpu {:.2} ms) phase {} -> {} gray {}", ns as f64 / 1e6, cpu as f64 / 1e6, ph as u8, self.phase as u8, self.gray.len());
         }
+        self.work_ns += ns;
         gcstats::record_slice(ns, cpu);
     }
 
@@ -1300,6 +1473,7 @@ impl Heap {
                     if self.phase == Phase::Sweeping {
                         self.finish_sweep();
                     }
+                    self.adapt();
                     if incremental() {
                         self.start_incremental();
                     } else {
@@ -1458,6 +1632,31 @@ pub(crate) fn wb(slot: *const i64) {
     }
 }
 
+/// The `n` words at `block`, the elements of a list, are about to move down by some places. The
+/// collector may have looked at the places they move to, but not yet at those they come from, so
+/// it has to hear of them. Once per block and cycle is enough: whatever comes into the list later
+/// was reachable elsewhere when the cycle began, or is new.
+pub(crate) fn moves_down(block: i64, n: usize) {
+    if firefly_gc_marking.load(Relaxed) == 0 {
+        return;
+    }
+    static SEEN: std::sync::Mutex<(u64, Vec<i64>)> = std::sync::Mutex::new((0, Vec::new()));
+    if n > 64 {
+        let cycle = SWEEPS.load(Relaxed) + 1;
+        let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+        if seen.0 != cycle {
+            *seen = (cycle, Vec::new());
+        }
+        match seen.1.binary_search(&block) {
+            Ok(_) => return,
+            Err(at) => seen.1.insert(at, block),
+        }
+    }
+    for k in 0..n {
+        wb((block as *const i64).wrapping_add(k));
+    }
+}
+
 /// Store a pointer into a slot of an existing heap object (with the write barrier).
 #[inline(always)]
 pub(crate) unsafe fn store_ptr(slot: *mut i64, v: i64) {
@@ -1490,15 +1689,17 @@ pub(crate) fn exit_report() {
 /// Bytes in use: live after the last cycle plus everything handed out since.
 pub fn heap_bytes() -> usize {
     let g = lock_heap();
-    let own = if buffered() { unsafe { (*local()).bytes } } else { 0 };
-    g.0.live + (g.0.alloc_total - g.0.cycle_alloc0) + own
+    if buffered() {
+        g.0.alloc_total += unsafe { (*local()).take_bytes() };
+    }
+    g.0.live + (g.0.alloc_total - g.0.cycle_alloc0)
 }
 
 fn current_buf(h: &mut Heap) -> *mut LocalBuf {
     if buffered() {
         local()
     } else {
-        &mut h.shared as *mut LocalBuf
+        h.shared_buf()
     }
 }
 
@@ -1635,6 +1836,21 @@ mod tests {
         }
         assert_eq!(unsafe { *(keep as *const i64) }, 12345);
         assert!(heap_bytes() < 64 << 20, "heap grew to {}", heap_bytes());
+    }
+
+    #[test]
+    fn states_are_found_eight_at_a_time() {
+        for len in 0..20 {
+            for bits in [0u32, !0, 0b1011_0000_0001, 0b1_0000_0000, 0b0101_0101_0101_0101_0101] {
+                let meta: Vec<u8> = (0..len).map(|i| if bits >> i & 1 == 1 { 1 + (i as u8 % 3) * 127 } else { 0 }).collect();
+                for from in 0..=len {
+                    for free in [true, false] {
+                        let slow = (from..len).find(|&i| (meta[i] == 0) == free).unwrap_or(len);
+                        assert_eq!(find_state(&meta, from, free), slow, "{meta:?} from {from}, free {free}");
+                    }
+                }
+            }
+        }
     }
 
     /// The highest addresses have their own entries in the block table.

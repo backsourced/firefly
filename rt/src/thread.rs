@@ -763,6 +763,7 @@ crate::rt_functions! { table_thread;
         if closure == 0 {
             rt_error(0, "cannot start a thread from a null closure");
         }
+        crate::gc::leave_shared_windows();
         firefly_multi.store(1, SeqCst);
         let (id, epoch) = {
             let mut g = lock();

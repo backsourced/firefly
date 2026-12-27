@@ -87,6 +87,14 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
         self.store_slot(v, leaf, base, off);
     }
 
+    /// Store all leaves of a value of type `t` at an address.
+    pub(super) fn store_leaves(&mut self, t: &Ty, vs: &[Value], addr: Value) {
+        let leaves = self.vl.flat(t);
+        for (k, v) in vs.iter().enumerate() {
+            self.store_leaf(*v, &leaves[k], addr, 8 * k as i32);
+        }
+    }
+
     fn set_vvar(&mut self, id: usize, off: usize, vs: &[Value]) {
         let vars = self.vvars[&id].clone();
         for (k, v) in vs.iter().enumerate() {
@@ -156,6 +164,13 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
                 let iv = self.val(i);
                 let addr = self.varr_addr(av, iv, e.line, &e.ty, checked);
                 (off..off + n).map(|k| self.load_slot(&leaves[k], addr, 8 + 8 * k as i32)).collect()
+            }
+            TK::Intr(Intr::ListGet, args) if self.vl.flat_list(&e.ty) => {
+                let l = self.val(&args[0]);
+                let (i, checked) = unwrap_in_bounds(&args[1]);
+                let iv = self.val(i);
+                let addr = self.list_addr(l, iv, e.line, &e.ty, checked);
+                (off..off + n).map(|k| self.load_slot(&leaves[k], addr, 8 * k as i32)).collect()
             }
             TK::StructNew(fs) => {
                 let mut all = Vec::new();

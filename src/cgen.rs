@@ -10,6 +10,7 @@
 //! (f32 rounded to single precision after every operation). Heap layouts are identical.
 
 use crate::ast::BinOp;
+use crate::cparts::{Data, Func, Unit};
 use crate::hir::*;
 use firefly_rt::RtTy;
 use std::collections::HashMap;
@@ -164,8 +165,9 @@ struct RtSig {
 struct Shared<'a> {
     prog: &'a Program,
     rt: HashMap<&'static str, RtSig>,
-    strs: HashMap<String, usize>,
-    str_defs: String,
+    /// text literals and their C names
+    strs: HashMap<String, String>,
+    str_defs: Vec<(String, String)>,
     /// (vtable index, field count incl. vtable word) per concrete class type
     classes: HashMap<Ty, (usize, usize)>,
     /// C name of every function (see `debuginfo::symbol_names`)
@@ -363,6 +365,9 @@ extern volatile i64 firefly_gc_marking;
 #define FF_WB(slot) do { if (UNLIKELY(firefly_gc_marking)) firefly_gc_wb((i64)(slot)); } while (0)
 /* nonzero once a second thread has started: changing a list then takes the guarded way */
 extern volatile i64 firefly_multi;
+/* runs of free objects, while there is one thread (see `Win` in rt/src/gc.rs) */
+extern i64 firefly_win[];
+extern i64 firefly_gc_born;
 "#;
 /// `FIREFLY_NO_WB=1`: barriers compile to nothing (measuring their cost only: such a program
 /// must run with FIREFLY_GC_MODE=stw, incremental collection is unsafe without them).
@@ -375,6 +380,17 @@ const HELPERS: &str = r#"
 #else
 #define FF_BAD(x) UNLIKELY(x)
 #endif
+/* `size` bytes that may hold pointers: from window `w`, whose objects have `room` bytes */
+static inline i64 ff_new(i64 size, i64 w, i64 room) {
+    i64 p = firefly_win[w];
+    if (UNLIKELY(p == firefly_win[w + 1])) return firefly_alloc(size, 1);
+    uint8_t *state = (uint8_t *)firefly_win[w + 2];
+    firefly_win[w] = p + room;
+    firefly_win[w + 2] = (i64)(state + 1);
+    *state = (uint8_t)(firefly_gc_born | 2);
+    memset((void *)p, 0, (size_t)room);
+    return p;
+}
 static inline double ff_r32(double x) { return (double)(float)x; }
 static inline double ff_f_of_bits(i64 x) { double d; memcpy(&d, &x, 8); return d; }
 static inline i64 ff_bits_of_f(double d) { i64 x; memcpy(&x, &d, 8); return x; }
@@ -450,6 +466,14 @@ static inline void ff_push(i64 l, i64 v) {
     STI(LDI(l, 16) + n * 8, 0, v);
     STI(l, 0, n + 1);
 }
+/* the length and bytes of a text: see rt/src/text.rs for how it is stored */
+#define FF_TEXT_LEN(s) (LDI(s, 0) & 0xffffffffffff)
+static inline i64 ff_byte_len(i64 s) { return s ? FF_TEXT_LEN(s) : 0; }
+static inline i64 ff_str_eq(i64 a, i64 b) { return ff_byte_len(a) == ff_byte_len(b) && firefly_str_eq(a, b); }
+static inline i64 ff_byte_at(i64 s, i64 i, i64 line) {
+    if (UNLIKELY(!s || (u64)i >= (u64)FF_TEXT_LEN(s))) return firefly_str_byte_at(s, i, line);
+    return LDB(s + i, 8);
+}
 static inline i64 ff_f2i(double x) {
     if (x != x) return 0;
     if (x >= 9223372036854775808.0) return INT64_MAX;
@@ -492,6 +516,10 @@ pub fn compile_c(prog: &Program) -> Result<String, String> {
 }
 
 pub fn compile_c_with(prog: &Program, opts: CgOpts) -> Result<String, String> {
+    Ok(translate(prog, opts)?.whole())
+}
+
+fn translate(prog: &Program, opts: CgOpts) -> Result<Unit, String> {
     let table = firefly_rt::table();
     let mut rt = HashMap::new();
     let mut protos = String::new();
@@ -509,6 +537,7 @@ pub fn compile_c_with(prog: &Program, opts: CgOpts) -> Result<String, String> {
         rt.insert(f.name, RtSig { params: f.params.clone(), ret: f.ret });
     }
     let _ = writeln!(protos, "#define FF_XSTR2(x) #x\n#define FF_XSTR(x) FF_XSTR2(x)");
+    let mut externs = Vec::new();
     for (k, x) in prog.externs.iter().enumerate() {
         let mut ps: Vec<&str> = x.params[..x.named].iter().map(c_abi_ctype).collect();
         if x.variadic {
@@ -518,45 +547,41 @@ pub fn compile_c_with(prog: &Program, opts: CgOpts) -> Result<String, String> {
         let r = if x.ret == Ty::Void { "void" } else { c_abi_ctype(&x.ret) };
         // the user-chosen symbol, declared under a stable alias so a clashing prototype (from
         // <string.h>, <math.h>, or the same symbol with other types) can't collide
-        let _ = writeln!(protos, "extern {r} ffx_{k}({ps}) __asm__(FF_XSTR(__USER_LABEL_PREFIX__) \"{}\");", x.sym);
+        externs.push((format!("ffx_{k}"), format!("extern {r} ffx_{k}({ps}) __asm__(FF_XSTR(__USER_LABEL_PREFIX__) \"{}\");\n", x.sym)));
     }
     let fnames: Vec<String> = if opts.names {
         crate::debuginfo::symbol_names(prog)
     } else {
         (0..prog.funcs.len()).map(|i| if i == prog.main { "firefly_user_main".to_string() } else { format!("ff_{i}") }).collect()
     };
-    let mut sh = Shared { prog, rt, strs: HashMap::new(), str_defs: String::new(), classes: HashMap::new(), fnames: fnames.clone() };
+    let mut sh = Shared { prog, rt, strs: HashMap::new(), str_defs: Vec::new(), classes: HashMap::new(), fnames: fnames.clone() };
 
     let fname = |i: usize| fnames[i].clone();
     let fsig = |i: usize| -> String {
         let f = &prog.funcs[i];
         let ps: Vec<String> = f.params.iter().flat_map(|&p| values::param_decls(&prog.vl, p, &f.var_tys[p])).collect();
         let ps = if ps.is_empty() { "void".to_string() } else { ps.join(", ") };
-        let st = if i == prog.main { "" } else { "static " };
-        format!("{st}{} {}({ps})", values::ret_ty(&prog.vl, &f.ret), fname(i))
+        format!("{} {}({ps})", values::ret_ty(&prog.vl, &f.ret), fname(i))
     };
 
-    let mut fprotos = String::new();
-    for i in 0..prog.funcs.len() {
-        let _ = writeln!(fprotos, "{};", fsig(i));
-    }
-
-    let mut data = String::new();
+    let mut data: Vec<Data> = Vec::new();
     for (k, t) in prog.globals.iter().enumerate() {
         if prog.vl.is_value(t) {
             for (j, l) in prog.vl.flat(t).iter().enumerate() {
-                let _ = writeln!(data, "static {} ffglobal_{k}_{j};", ctype(l));
+                let name = format!("ffglobal_{k}_{j}");
+                data.push(Data { decl: format!("{} {name}", ctype(l)), name, init: String::new() });
             }
             continue;
         }
-        let _ = writeln!(data, "static {} ffglobal_{k};", ctype(t));
+        let name = format!("ffglobal_{k}");
+        data.push(Data { decl: format!("{} {name}", ctype(t)), name, init: String::new() });
     }
     for (k, vt) in prog.vtables.iter().enumerate() {
         let mut ids = format!("{}", vt.ids.len());
         for i in &vt.ids {
             let _ = write!(ids, ", {}", lit(*i));
         }
-        let _ = writeln!(data, "static i64 ffids_{k}[] = {{ {ids} }};");
+        data.push(Data { name: format!("ffids_{k}"), decl: format!("i64 ffids_{k}[]"), init: format!("{{ {ids} }}") });
         let mut slots = format!("(i64)ffids_{k}");
         for s in &vt.slots {
             match s {
@@ -566,7 +591,7 @@ pub fn compile_c_with(prog: &Program, opts: CgOpts) -> Result<String, String> {
                 None => slots.push_str(", 0"),
             }
         }
-        let _ = writeln!(data, "static i64 ffvt_{k}[] = {{ {slots} }};");
+        data.push(Data { name: format!("ffvt_{k}"), decl: format!("i64 ffvt_{k}[]"), init: format!("{{ {slots} }}") });
         let nf = match prog.adts.get(&vt.ty) {
             Some(AdtInfo::Struct { fields, .. }) => prog.vl.nslots(&vt.ty, fields.len()),
             _ => 1,
@@ -574,7 +599,7 @@ pub fn compile_c_with(prog: &Program, opts: CgOpts) -> Result<String, String> {
         sh.classes.insert(vt.ty.clone(), (k, nf));
     }
 
-    let mut bodies = String::new();
+    let mut funcs: Vec<Func> = Vec::with_capacity(prog.funcs.len());
     let mut gen_outs: Vec<String> = Vec::with_capacity(prog.funcs.len());
     for (i, f) in prog.funcs.iter().enumerate() {
         let mut g = FnGen { sh: &mut sh, out: String::new(), nt: 0, nl: 0, loops: Vec::new(), few_known: Vec::new(), few_lets: HashMap::new(), changing: Default::default(), few_total: 1, var_tys: f.var_tys.clone(), called: false, lines_on: opts.lines, cur_line: 0 };
@@ -590,12 +615,12 @@ pub fn compile_c_with(prog: &Program, opts: CgOpts) -> Result<String, String> {
     }
     for (i, f) in prog.funcs.iter().enumerate() {
         let out = std::mem::take(&mut gen_outs[i]);
-        let mut text = String::new();
+        let (mut line, mut text) = (String::new(), String::new());
+        // the function's own line (its first statement's) for the header and declarations
+        let l = prog.dbg.fn_lines.get(i).copied().filter(|&l| l != 0).or_else(|| first_line(&f.body)).unwrap_or(0);
         if opts.lines {
-            // the function's own line (its first statement's) for the header and declarations
-            let l = prog.dbg.fn_lines.get(i).copied().filter(|&l| l != 0).or_else(|| first_line(&f.body)).unwrap_or(0);
             if l != 0 {
-                let _ = writeln!(text, "#line {} \"{}\"", l & 0xF_FFFF, c_escape(&crate::debuginfo::file_of(prog, l)));
+                let _ = writeln!(line, "#line {} \"{}\"", l & 0xF_FFFF, c_escape(&crate::debuginfo::file_of(prog, l)));
             }
         }
         let _ = writeln!(text, "{} {{", fsig(i));
@@ -612,45 +637,38 @@ pub fn compile_c_with(prog: &Program, opts: CgOpts) -> Result<String, String> {
         }
         text.push_str(&out);
         text.push_str("}\n\n");
-        match (opts.names, prog.dbg.var_names.get(i)) {
-            (true, Some(names)) => bodies.push_str(&rename_locals(&text, names)),
-            _ => bodies.push_str(&text),
+        if let (true, Some(names)) = (opts.names, prog.dbg.var_names.get(i)) {
+            text = rename_locals(&text, names);
         }
+        funcs.push(Func { name: fname(i), sig: fsig(i), line, text, file: crate::error::file_of(l) });
     }
 
     if opts.lines && opts.names {
-        let mut t = String::from("static const char *const ff_trace_names[] = {");
+        let mut t = String::from("{");
         for (i, n) in fnames.iter().enumerate() {
             let _ = write!(t, " \"{}\", \"{}\",", c_escape(n), c_escape(&crate::debuginfo::display_name(prog, i)));
         }
-        t.push_str(" 0 };\n");
-        data.push_str(&t);
+        t.push_str(" 0 }");
+        data.push(Data { name: "ff_trace_names".into(), decl: "const char *const ff_trace_names[]".into(), init: t });
     }
     if crate::debuginfo::profile_on() {
         // address -> Firefly name, for the profiler's report (rt/src/prof.rs)
-        let mut t = String::from("static const struct { void *f; const char *n; } ff_prof_tab[] = {");
+        let mut t = String::from("{");
         for (i, n) in fnames.iter().enumerate() {
             let _ = write!(t, " {{ (void *){n}, \"{}\" }},", c_escape(&crate::debuginfo::display_name(prog, i)));
         }
-        t.push_str(" { 0, 0 } };\n");
-        data.push_str(&t);
+        t.push_str(" { 0, 0 } }");
+        data.push(Data { name: "ff_prof_tab".into(), decl: "const struct { void *f; const char *n; } ff_prof_tab[]".into(), init: t });
     }
-    let mut src = String::new();
-    src.push_str(PREAMBLE);
+    let mut head = String::from(PREAMBLE);
     if std::env::var_os("FIREFLY_NO_WB").is_some_and(|v| v == "1") {
-        src.push_str(NO_WB);
+        head.push_str(NO_WB);
     }
-    src.push_str(&protos);
-    src.push_str(HELPERS);
-    src.push('\n');
-    src.push_str(&values::ret_structs(&prog.vl));
-    src.push_str(&fprotos);
-    src.push('\n');
-    src.push_str(&data);
-    src.push_str(&sh.str_defs);
-    src.push('\n');
-    src.push_str(&bodies);
-    Ok(src)
+    head.push_str(&protos);
+    head.push_str(HELPERS);
+    head.push('\n');
+    head.push_str(&values::ret_structs(&prog.vl));
+    Ok(Unit { head, externs, data, texts: sh.str_defs, funcs })
 }
 
 /// Does this loop body assign the variable?
@@ -748,22 +766,31 @@ impl<'s, 'a> FnGen<'s, 'a> {
         if s.is_empty() {
             return "0".into();
         }
-        let idx = match self.sh.strs.get(s) {
-            Some(&i) => i,
-            None => {
-                let i = self.sh.strs.len();
-                let _ = writeln!(
-                    self.sh.str_defs,
-                    "static const struct {{ i64 n; char b[{}]; }} ffs_{i} = {{ {}, \"{}\" }};",
-                    s.len() + 1,
-                    crate::hir::str_header(s),
-                    c_escape(s)
-                );
-                self.sh.strs.insert(s.to_string(), i);
-                i
-            }
-        };
-        format!("((i64)&ffs_{idx})")
+        if let Some(name) = self.sh.strs.get(s) {
+            return format!("((i64)&{name})");
+        }
+        // named after what it says, so that a new text elsewhere doesn't rename it (see cparts.rs)
+        let mut h = crate::cparts::hash(s);
+        let mut name = format!("ffs_{h:x}");
+        while self.sh.str_defs.iter().any(|d| d.0 == name) {
+            h = h.wrapping_add(1);
+            name = format!("ffs_{h:x}");
+        }
+        let def = format!("static const struct {{ i64 n; char b[{}]; }} {name} = {{ {}, \"{}\" }};\n", s.len() + 1, crate::hir::str_header(s), c_escape(s));
+        self.sh.str_defs.push((name.clone(), def));
+        self.sh.strs.insert(s.to_string(), name.clone());
+        format!("((i64)&{name})")
+    }
+
+    /// Is `v`, a variable, the text `s`? The length says no most of the time, and gcc and clang turn a
+    /// `memcmp` of a known, small size into a few comparisons of whole words.
+    fn is_text(&mut self, v: &str, s: &str) -> String {
+        let l = self.str_lit(s);
+        match s.len() {
+            0 => format!("(ff_byte_len({v}) == 0)"),
+            n @ 1..=32 => format!("({v} && FF_TEXT_LEN({v}) == {n} && memcmp((char *){v} + 8, (char *){l} + 8, {n}) == 0)"),
+            _ => format!("ff_str_eq({v}, {l})"),
+        }
     }
 
     // ------------------------------------------------------------ operands
@@ -823,7 +850,11 @@ impl<'s, 'a> FnGen<'s, 'a> {
     }
 
     fn alloc(&mut self, size: i64) -> String {
-        self.tmp("i64", format!("firefly_alloc({}, 1)", size.max(8)))
+        let size = size.max(8);
+        match firefly_rt::gc::window_for(size as usize) {
+            Some((at, room)) if room <= 128 => self.tmp("i64", format!("ff_new({size}, {}, {room})", at / 8)),
+            _ => self.tmp("i64", format!("firefly_alloc({size}, 1)")),
+        }
     }
 
     // ----------------------------------------------------------- arithmetic
@@ -1204,8 +1235,8 @@ impl<'s, 'a> FnGen<'s, 'a> {
             TPat::Float(x) => self.line(format!("if (!({v} == {})) goto L{fail};", flit(*x))),
             TPat::Bool(x) => self.line(format!("if ({v} != {}) goto L{fail};", *x as i64)),
             TPat::Str(s) => {
-                let l = self.str_lit(s);
-                self.line(format!("if (firefly_str_eq({v}, {l}) == 0) goto L{fail};"));
+                let same = self.is_text(&v, s);
+                self.line(format!("if (!{same}) goto L{fail};"));
             }
             TPat::Variant { idx, fields } => {
                 self.line(format!("if (LDI({v}, 0) != {idx}) goto L{fail};"));
@@ -1476,7 +1507,19 @@ impl<'s, 'a> FnGen<'s, 'a> {
                 }
                 None
             }
+            Intr::Rt("firefly_list_push", _) if self.sh.prog.vl.flat_list(&args[1].ty) => {
+                self.list_push_value(&args[0], &args[1]);
+                None
+            }
+            Intr::Rt("firefly_str_eq", _) if matches!(args[1].kind, TK::Str(_)) => {
+                let TK::Str(s) = &args[1].kind else { unreachable!() };
+                let v = self.val(&args[0]);
+                let v = self.tmp("i64", v);
+                let same = self.is_text(&v, s);
+                Some(self.tmp("i64", same))
+            }
             Intr::Rt(name, with_line) => {
+                let name = &self.sh.prog.vl.list_fn(name, &e.ty);
                 let (params, ret) = {
                     let info = self.sh.rt.get(name).unwrap_or_else(|| panic!("missing runtime function {name}"));
                     (info.params.clone(), info.ret)
@@ -1496,7 +1539,13 @@ impl<'s, 'a> FnGen<'s, 'a> {
                 if *with_line {
                     cargs.push(lit(line as i64));
                 }
-                let cname = if *name == "firefly_list_push" { "ff_push" } else { name };
+                let cname = match *name {
+                    "firefly_list_push" => "ff_push",
+                    "firefly_str_byte_at" => "ff_byte_at",
+                    "firefly_str_byte_len" => "ff_byte_len",
+                    "firefly_str_eq" => "ff_str_eq",
+                    _ => name,
+                };
                 let call = format!("{cname}({})", cargs.join(", "));
                 match ret {
                     None => {
@@ -1508,6 +1557,10 @@ impl<'s, 'a> FnGen<'s, 'a> {
                         Some(match r {
                             RtTy::F64 => t,
                             RtTy::I64 => match &e.ty {
+                                ty if self.sh.prog.vl.boxes_to_values(name, ty).is_some() => {
+                                    let flags = self.sh.prog.vl.boxes_to_values(name, ty).unwrap_or(0);
+                                    self.tmp("i64", format!("firefly_list_of_values({t}, {flags})"))
+                                }
                                 Ty::Float | Ty::F32 => self.tmp("double", format!("ff_f_of_bits({t})")),
                                 Ty::Bool => self.tmp("i64", format!("(i64)({t} != 0)")),
                                 _ => t,
@@ -1604,6 +1657,10 @@ impl<'s, 'a> FnGen<'s, 'a> {
                 Some(self.tmp(ctype(&e.ty), ld))
             }
             Intr::ListSet => {
+                if self.sh.prog.vl.flat_list(&args[2].ty) {
+                    self.list_set_value(&args[0], &args[1], &args[2], line);
+                    return None;
+                }
                 let (i, checked) = unwrap_in_bounds(&args[1]);
                 let o = self.vals(&[&args[0], i, &args[2]]);
                 if checked {
@@ -1625,7 +1682,10 @@ impl<'s, 'a> FnGen<'s, 'a> {
                 Some(self.tmp("i64", format!("firefly_arr_new({n}, {flags}, {line})")))
             }
             Intr::ListNew => {
-                let flags = matches!(&e.ty, Ty::List(t) if is_ptr(t)) as i64;
+                let flags = match &e.ty {
+                    Ty::List(t) => self.sh.prog.vl.list_flags(t),
+                    _ => 0,
+                };
                 Some(self.tmp("i64", format!("firefly_list_new({flags})")))
             }
             Intr::MapNew => {
@@ -1770,7 +1830,8 @@ fn copy_debug_info(from: &Path, to: &Path) {
 }
 
 pub fn build_c(prog: &Program, out: &Path, native: bool, emit_c: Option<&Path>) -> Result<(), String> {
-    let src = compile_c_with(prog, CgOpts::for_build())?;
+    let unit = translate(prog, CgOpts::for_build())?;
+    let src = unit.whole();
     if let Some(p) = emit_c {
         std::fs::write(p, &src).map_err(|e| e.to_string())?;
     }
@@ -1798,26 +1859,46 @@ pub fn build_c(prog: &Program, out: &Path, native: bool, emit_c: Option<&Path>) 
         }
     }
     let tmp = crate::scratch::folder("build-c")?;
-    let c_path = tmp.join("program.c");
-    std::fs::write(&c_path, src).map_err(|e| e.to_string())?;
     let lib_path = crate::driver::rt_lib(&tmp, build_cache_dir().map(|d| d.with_file_name("runtime")), &cc)?;
-    let mut cmd = Command::new(&cc);
-    cmd.args(&flags);
     // next to the library may be others that it needs (Windows)
     let lib_dir = lib_path.parent().unwrap_or(&tmp);
-    cmd.arg(&c_path).arg(&lib_path).arg(format!("-L{}", lib_dir.display())).arg("-o").arg(out);
-    cmd.args(&links);
-    // a faster linker, if there is one; the usual one has the last word (and prints the errors)
-    let status = match crate::driver::fast_linker().filter(|_| !flags.iter().any(|f| f.starts_with("-fuse-ld"))) {
-        Some(ld) => {
+    let make = |inputs: &[std::path::PathBuf]| {
+        let mut cmd = Command::new(&cc);
+        cmd.args(&flags).args(inputs).arg(&lib_path).arg(format!("-L{}", lib_dir.display())).arg("-o").arg(out);
+        cmd.args(&links);
+        // a faster linker, if there is one; the usual one has the last word (and prints the errors)
+        if let Some(ld) = crate::driver::fast_linker().filter(|_| !flags.iter().any(|f| f.starts_with("-fuse-ld"))) {
             let mut quick = Command::new(&cc);
             quick.args(cmd.get_args()).arg(ld);
-            match quick.output() {
-                Ok(o) if o.status.success() => Ok(o.status),
-                _ => cmd.status(),
+            if let Some(o) = quick.output().ok().filter(|o| o.status.success()) {
+                return Ok(o.status);
             }
         }
-        None => cmd.status(),
+        cmd.status()
+    };
+    // a large program in parts, on all processors (see cparts.rs); if that fails, in one piece
+    let plain = !crate::debuginfo::debug_on() && !crate::debuginfo::profile_on();
+    let mut status = None;
+    if let Some(parts) = unit.parts().filter(|_| plain) {
+        let kept = build_cache_dir().map(|d| d.with_file_name("parts"));
+        let objects = crate::cparts::build(&cc, &flags, &parts, &tmp, kept.as_deref());
+        if let Some(d) = &kept {
+            prune_cache(d, 600);
+        }
+        status = objects.map(|o| make(&o)).filter(|r| matches!(r, Ok(s) if s.success()));
+        if cfg!(target_os = "macos") && status.is_some() && crate::debuginfo::trace_on() {
+            // (`cc` does this by itself only when it compiles and links in one go)
+            let r = Command::new("dsymutil").arg(out).output();
+            status = status.filter(|_| r.is_ok_and(|o| o.status.success()));
+        }
+    }
+    let status = match status {
+        Some(s) => s,
+        None => {
+            let c_path = tmp.join("program.c");
+            std::fs::write(&c_path, src).map_err(|e| e.to_string())?;
+            make(&[c_path])
+        }
     };
     let keep = std::env::var("FIREFLY_KEEP_C").is_ok();
     if !keep {
@@ -1843,7 +1924,7 @@ pub fn build_c(prog: &Program, out: &Path, native: bool, emit_c: Option<&Path>) 
 }
 
 /// Mark a cache entry as recently used (for pruning).
-fn filetime_touch(p: &Path) -> std::io::Result<()> {
+pub(crate) fn filetime_touch(p: &Path) -> std::io::Result<()> {
     let f = std::fs::OpenOptions::new().append(true).open(p)?;
     f.set_modified(std::time::SystemTime::now())
 }

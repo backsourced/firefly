@@ -90,7 +90,15 @@ fn shared_data_needs_a_lock() {
     });
     each_program("tests/races/right", 10, |p| {
         let out = check(p);
-        if out.status.success() { Ok(()) } else { Err(format!("is right, but: {}", text(&out.stderr))) }
+        if out.status.success() && out.stderr.is_empty() { Ok(()) } else { Err(format!("is right, but: {}", text(&out.stderr))) }
+    });
+    // code that never runs, such as a server nobody starts, is no error in 2.x, but `check` tells
+    each_program("tests/races/idle", 4, |p| {
+        let src = fs::read_to_string(p).unwrap();
+        let want = src.lines().next().unwrap().trim_start_matches("// expect:").trim();
+        let out = check(p);
+        let e = text(&out.stderr);
+        if out.status.success() && e.contains("warning[E0050]") && e.contains(want) { Ok(()) } else { Err(format!("should be a warning with '{want}', got: {e}")) }
     });
 }
 
@@ -125,10 +133,16 @@ fn stack_traces_in_executables() {
         let src = dir.join(format!("{name}.ffx"));
         let source = fs::read_to_string(&src).unwrap();
         let wants: Vec<&str> = source.lines().take_while(|l| l.starts_with("// expect:")).map(|l| l.trim_start_matches("// expect:").trim()).collect();
-        for (backend, extra) in [("c", None), ("cranelift", None), ("c", Some("--no-trace"))] {
-            let exe = tmp.join(format!("{name}_{backend}{}", if extra.is_some() { "_nt" } else { "" }));
+        for (backend, extra) in [("c", None), ("c", Some("parts")), ("cranelift", None), ("c", Some("--no-trace"))] {
+            let exe = tmp.join(format!("{name}_{backend}{}", extra.unwrap_or_default()));
             let mut cmd = Command::new(env!("CARGO_BIN_EXE_firefly"));
             cmd.arg("build").arg(&src).arg("-o").arg(&exe).arg("--backend").arg(backend);
+            // (large programs are compiled in parts, see src/cparts.rs)
+            let in_parts = extra == Some("parts");
+            let extra = extra.filter(|_| !in_parts);
+            if in_parts {
+                cmd.env("FIREFLY_C_PART_SIZE", "2000");
+            }
             if let Some(x) = extra {
                 cmd.arg(x);
             }

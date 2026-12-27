@@ -8,8 +8,10 @@ mod bundle;
 mod cgen;
 mod check;
 mod codegen;
+mod cparts;
 mod debuginfo;
 mod driver;
+mod dump;
 mod error;
 mod hir;
 mod index;
@@ -48,6 +50,7 @@ mod specialize;
 mod stdlib;
 mod explain;
 mod lint;
+mod embed;
 mod watch;
 mod package;
 mod site;
@@ -373,6 +376,7 @@ fn main() -> ExitCode {
         }
         "check" => match entry(rest.first()).and_then(|p| {
             driver::set_blocks(driver::Blocks::Check);
+            check::diag::want_warnings();
             driver::compile_file(&p)
         }) {
             Ok(_) => {
@@ -427,6 +431,13 @@ fn main() -> ExitCode {
                 Err(e) => fail(e),
             }
         }
+        "emit-tokens" | "emit-syntax" | "time-syntax" => match if args[1] == "time-syntax" { dump::time(&args[2..]) } else { dump::run(args[1] == "emit-syntax", &args[2..]) } {
+            Ok(s) => {
+                print!("{s}");
+                ExitCode::SUCCESS
+            }
+            Err(e) => fail(e),
+        },
         "build" | "emit-c" | "bundle" => {
             let o = match parse_opts(rest) {
                 Ok(o) => o,

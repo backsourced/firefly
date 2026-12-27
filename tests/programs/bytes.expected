@@ -1,0 +1,32 @@
+0 true []
+[00 ff c3 a9 21] 5 255 195
+7 250
+[c8 fd ef be ff fe de ad be ef 90 ee fe ff 35 fb 04 8e e0 fe ff ff 80 00 00 00 00 00 00 00 ff ff ff ff ff ff ff ff 00 00 c0 3f bf b9 99 99 99 99 99 9a]
+200 -3 48879 -2 -257
+3735928559 -70000 -1234567890123 -9223372036854775808
+18446744073709551615 1.5 -0.1 50
+1 -1 5 2.25 -8.0
+[01 02 03 ff] [02 40]
+[61 62 63 00 00 00 00 00 61 62 63 00 00 00 00 00 09 09] 18
+[61 62 63 00] true false false
+2 -1 0 1
+294 [97, 98, 99, 0] abc| [00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 ... (100 bytes)]
+0 true
+1000000 88780
+260 255 [00 0a 0d ff] true
+cannot read '/none': no such file or folder
+256 is not a byte (0 to 255)
+-1 is not a byte (0 to 255)
+index out of bounds: the length is 3 but the index is 3
+index out of bounds: the length is 3 but the index is -1
+65536 does not fit into 16 bits (0 to 65535)
+-1 does not fit into 32 bits (0 to 4294967295)
+128 does not fit into 8 bits (-128 to 127)
+4 bytes at position 0 are out of bounds: the length is 3
+index out of bounds: the length is 3 but the index is 9223372036854775807
+2 bytes at position 9223372036854775807 are out of bounds: the length is 3
+the bytes 2 to 1 are out of bounds: the length is 3
+3 bytes at position 2 are out of bounds: the length is 3
+Bytes: the size must not be negative, got -1
+align: the size must be at least 1, got 0
+[01 02 03] 3

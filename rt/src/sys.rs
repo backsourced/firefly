@@ -140,7 +140,7 @@ fn may_write(p: &str) -> std::io::Result<std::path::PathBuf> {
 }
 
 /// What went wrong, without the number the system uses for it.
-pub(crate) fn describe(e: &std::io::Error) -> String {
+pub fn describe(e: &std::io::Error) -> String {
     match e.kind() {
         std::io::ErrorKind::NotFound => "no such file or folder".into(),
         std::io::ErrorKind::PermissionDenied => "permission denied".into(),
@@ -436,6 +436,13 @@ crate::rt_functions! { table_sys;
             // ("no" could be wrong, and the program would go on with it)
             Err(e) => rt_error(0, &format!("cannot look for '{}': {}", text(path), describe(&e))),
         }
+    }
+    fn firefly_cpu_arch() -> i64 {
+        mk_string(match std::env::consts::ARCH {
+            "x86_64" => "x64",
+            "aarch64" => "arm64",
+            other => other,
+        })
     }
     fn firefly_os_name() -> i64 {
         mk_string(std::env::consts::OS)

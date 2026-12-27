@@ -1,0 +1,2 @@
+// expect: cannot embed 'nothing_here.png': no such file or folder
+print(embed("nothing_here.png").byte_len())

@@ -150,6 +150,13 @@ pub const TABLE: &[Entry] = &[
     ("__json_error", "firefly_json_error", "->s", false, false),
     ("__json_quote", "firefly_json_quote", "s->s", false, false),
     ("__json_fmt_float", "firefly_json_fmt_float", "f->s", false, false),
+    ("__list_part", "firefly_list_extend_part", "L<A>,L<A>,i,i->v", false, false),
+    ("__bytes_copy", "firefly_bytes_copy", "[y],i,[y],i,i->v", true, false),
+    ("__bytes_put_text", "firefly_bytes_put_text", "[y],i,s->v", true, false),
+    ("__bytes_text", "firefly_bytes_text", "[y],i,i->s", true, false),
+    ("__code_new", "firefly_code_new", "[y],i->p", true, false),
+    ("__f32_from_bits", "firefly_f32_from_bits", "i->f", false, false),
+    ("__f32_to_bits", "firefly_f32_to_bits", "f->i", false, false),
     ("__f64_from_bits", "firefly_f64_from_bits", "i->f", false, false),
     ("__f64_to_bits", "firefly_f64_to_bits", "f->i", false, false),
     ("concat_all", "firefly_str_concat_all", "L<s>->s", false, false),
@@ -184,6 +191,7 @@ pub const TABLE: &[Entry] = &[
     ("__owns", "firefly_gc_owns", "A,i,i->v", false, false),
     ("__hash_mix", "firefly_hash_mix", "i,i->i", false, false),
     ("os_name", "firefly_os_name", "->s", false, false),
+    ("cpu_arch", "firefly_cpu_arch", "->s", false, false),
     ("__fs_change", "firefly_fs_change", "i,s,s->b", false, false),
     ("__fs_path", "firefly_fs_path", "i,s->s", false, false),
     ("__fs_list", "firefly_fs_list", "s->L<s>", false, false),
@@ -440,6 +448,7 @@ pub(super) const HAND_CODED: &[&str] = &[
     "dot", "copy", "panic", "__tz_data", "__is_null", "__arr_alloc", "__at", "__put", "__sort_fast", "__filled",
     "alloc", "load_int", "store_int", "load_byte", "store_byte", "load_float", "store_float", "addr_of",
     "load_i32", "store_i32", "load_f32", "store_f32", "load_ptr", "store_ptr", "from_cstr", "to_cstr", "c_alloc", "c_free",
+    "make_code", "call_code", "free_code", "embed",
 ];
 
 impl Checker {
@@ -454,6 +463,8 @@ impl Checker {
             's' => Ty::Str,
             'b' => Ty::Bool,
             'v' => Ty::Void,
+            'y' => Ty::Sized(Sk::U8),
+            'p' => Ty::Sized(Sk::Ptr),
             'L' => {
                 *i += 1; // <
                 let t = self.sig_ty(cs, i, vars);
@@ -779,6 +790,20 @@ impl Checker {
                 let n = self.check_to(&args[1].value, &Ty::Int)?;
                 mk(TK::Intr(Intr::Rt("firefly_list_filled", false), vec![x, n]), Ty::Void, line)
             }
+            // the contents of a file, read while compiling (see embed.rs)
+            "embed" => {
+                arity(1)?;
+                let ExprKind::Str(path) = &args[0].value.kind else {
+                    return err(args[0].value.line, args[0].value.col, "`embed` reads the file while compiling, so the path must be a plain text in quotes, without `{...}`");
+                };
+                let data = match crate::embed::find(line >> 20, path) {
+                    Ok(d) => d,
+                    Err(e) => return err(args[0].value.line, args[0].value.col, format!("cannot embed '{path}': {e}")),
+                };
+                let (text, coded) = crate::embed::as_text(&data);
+                let text = mk(TK::Str(text), Ty::Str, line);
+                if coded { mk(TK::Intr(Intr::Rt("firefly_embedded", false), vec![text]), Ty::Str, line) } else { text }
+            }
             "__sort_fast" => {
                 arity(1)?;
                 let x = self.check_expr(&args[0].value, None)?;
@@ -795,7 +820,7 @@ impl Checker {
                 mk(TK::Intr(Intr::ArrNew, vec![n]), t, line)
             }
             "alloc" | "load_int" | "store_int" | "load_byte" | "store_byte" | "load_float" | "store_float" | "addr_of" | "load_i32"
-            | "store_i32" | "load_f32" | "store_f32" | "load_ptr" | "store_ptr" | "from_cstr" | "to_cstr" | "c_alloc" | "c_free" => {
+            | "store_i32" | "load_f32" | "store_f32" | "load_ptr" | "store_ptr" | "from_cstr" | "to_cstr" | "c_alloc" | "c_free" | "make_code" | "call_code" | "free_code" => {
                 if self.ctx().unsafe_depth == 0 {
                     return err(line, col, format!("'{name}' is a raw-memory operation; it can only be used inside an `unsafe {{ }}` block"));
                 }
@@ -854,6 +879,32 @@ impl Checker {
                         arity(1)?;
                         let p = self.check_to(&args[0].value, &Ty::Int)?;
                         return Ok(Some(mk(TK::Intr(intr("firefly_ffi_free"), vec![p]), Ty::Void, line)));
+                    }
+                    "make_code" => {
+                        arity(1)?;
+                        let b = self.check_to(&args[0].value, &Ty::Adt("Bytes".into(), vec![]))?;
+                        return Ok(Some(self.serde_call("__make_code", vec![b], line)?));
+                    }
+                    "call_code" => {
+                        if args.is_empty() || args.len() > 9 {
+                            return err(line, col, "'call_code' expects the address of the code and up to 8 arguments for it");
+                        }
+                        let mut xs = vec![self.check_to(&args[0].value, &ptr)?, int(args.len() as i64 - 1)];
+                        for a in &args[1..] {
+                            let v = self.check_expr(&a.value, None)?;
+                            let t = self.shallow(&v.ty);
+                            if !matches!(t, Ty::Int | Ty::Bool | Ty::Char | Ty::Sized(_) | Ty::Var(_)) {
+                                return err(a.value.line, a.value.col, format!("code called at an address takes whole numbers and addresses, not {} (`to_bits()` makes an int of a float)", self.show(&t)));
+                            }
+                            xs.push(if t == Ty::Int { v } else if matches!(t, Ty::Var(_)) { self.coerce(v, &Ty::Int, a.value.line, a.value.col)? } else { mk(TK::Conv(Box::new(v)), Ty::Int, line) });
+                        }
+                        xs.resize_with(10, || int(0));
+                        return Ok(Some(mk(TK::Intr(Intr::Rt("firefly_code_call", true), xs), Ty::Int, line)));
+                    }
+                    "free_code" => {
+                        arity(1)?;
+                        let p = self.check_to(&args[0].value, &ptr)?;
+                        return Ok(Some(mk(TK::Intr(Intr::Rt("firefly_code_free", true), vec![p]), Ty::Void, line)));
                     }
                     _ => {}
                 }

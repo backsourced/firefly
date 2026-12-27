@@ -1,0 +1,2 @@
+// expect: expected an expression, found ';'
+print("{[1].map(x -> { int y = ; return x })}")

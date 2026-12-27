@@ -6,6 +6,8 @@
 #   slices    FIREFLY_GC_THRESHOLD=4096 FIREFLY_GC_SLICE_BYTES=64 FIREFLY_GC_POISON=1
 #             (tiny marking slices: marking is active almost all the time, so the write barrier
 #              and allocate-black paths are exercised everywhere)
+#   fast      FIREFLY_GC_THRESHOLD=1048576 FIREFLY_GC_POISON=1
+#             (often, but still with several objects from one stretch of free memory, as normally)
 #   stw       FIREFLY_GC_MODE=stw FIREFLY_GC_THRESHOLD=4096 FIREFLY_GC_POISON=1
 # Usage: tests/gc_stress.sh [program-name...]     (after `cargo build --release`)
 FIREFLY=${FIREFLY:-target/release/firefly}
@@ -16,6 +18,7 @@ configs=(
   "t4096|FIREFLY_GC_THRESHOLD=4096 FIREFLY_GC_POISON=1"
   "t1|FIREFLY_GC_THRESHOLD=1 FIREFLY_GC_POISON=1"
   "slices|FIREFLY_GC_THRESHOLD=4096 FIREFLY_GC_SLICE_BYTES=64 FIREFLY_GC_POISON=1"
+  "fast|FIREFLY_GC_THRESHOLD=1048576 FIREFLY_GC_POISON=1"
   "stw|FIREFLY_GC_MODE=stw FIREFLY_GC_THRESHOLD=4096 FIREFLY_GC_POISON=1"
 )
 # text_scaling compares times, which mean nothing with the collector running all the time

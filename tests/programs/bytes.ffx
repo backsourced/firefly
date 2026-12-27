@@ -1,0 +1,91 @@
+// `Bytes`: writing and reading file formats byte by byte
+Bytes b = Bytes()
+print(b.len(), b.is_empty(), b)
+b.push(0)
+b.push(255)
+b.append_text("é!")
+print(b, b.len(), b[1], b[2])
+b[0] = 7
+b[1] += 0 - 5
+print(b.get_u8(0), b[1])
+
+// numbers, both byte orders
+Bytes n = Bytes()
+n.put_u8(200)
+n.put_i8(-3)
+n.put_u16(0xBEEF)
+n.put_i16(-2, big: true)
+n.put_u32(0xDEADBEEF, big: true)
+n.put_i32(-70000)
+n.put_i64(-1234567890123)
+n.put_i64(int.MIN, big: true)
+n.put_u64(u64.MAX)
+n.put_f32(1.5)
+n.put_f64(-0.1, big: true)
+print(n)
+print(n.get_u8(0), n.get_i8(1), n.get_u16(2), n.get_i16(4, big: true), n.get_i16(4))
+print(n.get_u32(6, big: true), n.get_i32(10), n.get_i64(14), n.get_i64(22, big: true))
+print(n.get_u64(30), n.get_f32(38), n.get_f64(42, big: true), n.len())
+
+// written over what is there
+n.set_u32(6, 1)
+n.set_i16(2, -1)
+n.set_u64(30, 5 as u64)
+n.set_f64(42, 2.25)
+n.set_f32(38, -8.0, big: true)
+print(n.get_u32(6), n.get_i16(2), n.get_u64(30), n.get_f64(42), n.get_f32(38, big: true))
+n.set_bytes(0, Bytes.of([1, 2, 3]))
+print(n.slice(0, 4), n.slice(48))
+
+// growing, aligning, cutting
+Bytes g = Bytes.from_text("abc")
+g.align(8)
+g.append(g)
+g.append_fill(2, 9)
+print(g, g.len())
+g.truncate(4)
+g.align(4)
+print(g, g == Bytes.of([97, 98, 99, 0]), g == Bytes(4), g != g.copy())
+print(g.find(Bytes.from_text("c")), g.find(Bytes.from_text("ca")), g.find(Bytes()), Bytes.from_text("aab").find(Bytes.from_text("ab")))
+int sum = 0
+for x in g { sum += x }
+print(sum, g.to_list(), g.to_text(0, 3) + "|", Bytes(100))
+g.clear()
+print(g.len(), g.to_text() == "")
+
+// a million bytes, one by one
+Bytes big = Bytes()
+for i in 0..1000000 { big.push(i & 255) }
+int check = 0
+for i in 0..big.len() { check = (check * 31 + big[i]) % 1000003 }
+print(big.len(), check)
+
+// files with any bytes in them
+string dir = create_temp_dir()
+defer delete_dir(dir, contents: true)
+write_bytes("{dir}/x.bin", big.slice(0, 256))
+append_bytes("{dir}/x.bin", Bytes.of([0, 10, 13, 255]))
+Bytes back = read_bytes("{dir}/x.bin")
+print(back.len(), back[255], back.slice(256), back.slice(0, 256) == big.slice(0, 256))
+try { read_bytes("{dir}/none") } catch (IOError e) { print(e.message.replace(dir, "")) }
+
+// mistakes stop the program, and can be caught like every runtime error
+void fails(fn() -> void f) {
+    try { f() } catch (Exception e) { print(e.message) }
+}
+Bytes s = Bytes.of([1, 2, 3])
+fails(() -> { s.push(256) })
+fails(() -> { s[0] = -1 })
+fails(() -> { print(s[3]) })
+fails(() -> { s[-1] = 1 })
+fails(() -> { s.put_u16(65536) })
+fails(() -> { s.put_u32(-1) })
+fails(() -> { s.put_i8(128) })
+fails(() -> { print(s.get_u32(0)) })
+fails(() -> { print(s.get_u8(int.MAX)) })
+fails(() -> { s.set_u16(int.MAX, 1) })
+fails(() -> { print(s.slice(2, 1)) })
+fails(() -> { s.set_bytes(2, s) })
+fails(() -> { print(Bytes(-1)) })
+fails(() -> { s.align(0) })
+print(s, s.len())

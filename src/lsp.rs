@@ -349,6 +349,9 @@ impl Source for Overlay<'_> {
     fn packages(&self) -> Vec<(String, String)> {
         self.disk.packages()
     }
+    fn embed(&self, dir: &str, path: &str) -> Result<Vec<u8>, String> {
+        self.disk.embed(dir, path)
+    }
 }
 
 impl Server {
@@ -362,6 +365,7 @@ impl Server {
             Err((es, srcs)) => (es, srcs, None),
             Ok(l) => {
                 let srcs = l.sources.clone();
+                crate::check::diag::want_warnings();
                 match crate::check::check_program_diagnostics(l.program) {
                     es if es.is_empty() => (vec![], srcs.clone(), Some(srcs)),
                     es => (es, srcs.clone(), Some(srcs)),
@@ -384,13 +388,16 @@ impl Server {
         }
         let mut by_uri: HashMap<String, Vec<J>> = HashMap::new();
         by_uri.insert(uri.to_string(), vec![]);
-        for (e, srcs) in errs {
+        let warnings = crate::check::diag::take_warnings();
+        let srcs = self.loaded.get(uri).cloned().unwrap_or_default();
+        let all = errs.into_iter().map(|(e, s)| (e, s, 1)).chain(warnings.into_iter().map(|e| (e, srcs.clone(), 2)));
+        for (e, srcs, severity) in all.collect::<Vec<_>>() {
             let fid = file_of(e.line);
             let (target, line, col) = match srcs.get(fid) {
                 Some((k, _)) if k != "<prelude>" && fid != 1 => (if fid == 0 { uri.to_string() } else { path_to_uri(k) }, line_of(e.line), e.col),
                 _ => (uri.to_string(), 1, 1),
             };
-            let mut fields = vec![("range", range(line, col, 1)), ("severity", n(1)), ("source", s("firefly")), ("message", s(e.msg.clone()))];
+            let mut fields = vec![("range", range(line, col, 1)), ("severity", n(severity)), ("source", s("firefly")), ("message", s(e.msg.clone()))];
             if let Some(code) = crate::explain::code_for(&e.msg) {
                 fields.push(("code", s(code)));
             }

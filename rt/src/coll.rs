@@ -30,6 +30,14 @@ unsafe fn arr_hdr(p: i64) -> (usize, *mut u64) {
     (*q as usize, q.add(1))
 }
 
+/// `at`, once `n` bytes are known to lie there in an array of `len`.
+fn part(len: usize, at: i64, n: i64, line: i64) -> usize {
+    if at < 0 || n < 0 || at.checked_add(n).is_none_or(|e| e as u64 > len as u64) {
+        rt_error(line, &format!("{n} bytes at position {at} are out of bounds: the length is {len}"));
+    }
+    at as usize
+}
+
 fn new_arr(n: usize, scan: bool) -> i64 {
     new_arr_sized(n, scan, 8)
 }
@@ -814,9 +822,68 @@ unsafe fn list_push(l: i64, v: i64) {
     if len == cap {
         list_reserve(l, if cap == 0 { 4 } else { cap * 2 });
     }
+    if is_flat(l) {
+        std::ptr::copy_nonoverlapping(v as *const i64, elem(l, len), words(l));
+        wr(l, 0, len + 1);
+        return;
+    }
     let d = rd(l, 2);
     *(d as *mut i64).add(len as usize) = v;
     wr(l, 0, len + 1);
+}
+
+/// The part of a list's `flags` that lasts: bit 0 = look for pointers, bits 8..16 = the bytes of an
+/// element that is a value with several fields (0: every element is one word). Values with fields
+/// come to these functions, and leave them, as the address of a copy.
+const LIST_KIND: i64 = 0xff01;
+
+unsafe fn is_flat(l: i64) -> bool {
+    rd(l, 3) & 0xff00 != 0
+}
+
+/// How many words an element of this list takes.
+unsafe fn words(l: i64) -> usize {
+    ((rd(l, 3) >> 8 & 0xff) as usize / 8).max(1)
+}
+
+unsafe fn elem(l: i64, i: i64) -> *mut i64 {
+    (rd(l, 2) as *mut i64).add(i as usize * words(l))
+}
+
+unsafe fn wb_words(p: *const i64, n: usize) {
+    for k in 0..n {
+        wb(p.add(k));
+    }
+}
+
+/// Take element `i` out: the others move up to its place.
+unsafe fn list_take(l: i64, i: i64, to: *mut i64) {
+    let (len, w) = (rd(l, 0), words(l));
+    std::ptr::copy_nonoverlapping(elem(l, i), to, w);
+    if rd(l, 3) & 1 != 0 {
+        wb_words(elem(l, i), w);
+        if i + 1 < len {
+            crate::gc::moves_down(rd(l, 2), len as usize * w);
+        }
+    }
+    std::ptr::copy(elem(l, i + 1), elem(l, i), (len - 1 - i) as usize * w);
+    elem(l, len - 1).write_bytes(0, w);
+    wr(l, 0, len - 1);
+}
+
+/// A new list of `n` numbers.
+pub(crate) fn list_of(n: usize, items: impl Iterator<Item = i64>) -> i64 {
+    let l = firefly_list_new(0);
+    if n > 0 {
+        // SAFETY: a list nobody else has yet, with room for `n`
+        unsafe {
+            list_reserve(l, n as i64);
+            let to = std::slice::from_raw_parts_mut(rd(l, 2) as *mut i64, n);
+            let k = to.iter_mut().zip(items).map(|(a, b)| *a = b).count();
+            wr(l, 0, k as i64);
+        }
+    }
+    l
 }
 
 /// Room for at least `want` elements.
@@ -825,10 +892,11 @@ unsafe fn list_reserve(l: i64, want: i64) {
         return;
     }
     let len = rd(l, 0);
-    let nd = alloc_elems(want as usize * 8, rd(l, 3) & 1 != 0, len as usize * 8) as i64;
+    let w = words(l);
+    let nd = alloc_elems(want as usize * 8 * w, rd(l, 3) & 1 != 0, len as usize * 8 * w) as i64;
     let od = rd(l, 2);
     if len > 0 {
-        std::ptr::copy_nonoverlapping(od as *const i64, nd as *mut i64, len as usize);
+        std::ptr::copy_nonoverlapping(od as *const i64, nd as *mut i64, len as usize * w);
     }
     store_ptr((l as *mut i64).add(2), nd);
     // (for a thread that reads by mistake: the new place before the larger length, see `clear`)
@@ -885,6 +953,27 @@ crate::rt_functions! { table_coll;
             let out = new_arr_sized(n, flags & 1 != 0, esz);
             std::ptr::copy_nonoverlapping(p as *const u8, (out as *mut u8).add(8), n * esz);
             out
+        }
+    }
+    // `u8[]` of the library's `Bytes`: n bytes of `a` from `from` to `b` at `at` (may overlap)
+    fn firefly_bytes_copy(a: i64, from: i64, b: i64, at: i64, n: i64, line: i64) {
+        unsafe {
+            let ((la, pa), (lb, pb)) = (arr_hdr(a), arr_hdr(b));
+            let (from, to, n) = (part(la, from, n, line), part(lb, at, n, line), n as usize);
+            std::ptr::copy((pa as *const u8).add(from), (pb as *mut u8).add(to), n);
+        }
+    }
+    fn firefly_bytes_put_text(b: i64, at: i64, s: i64, line: i64) {
+        let s = crate::text::bytes(s);
+        unsafe {
+            let (len, p) = arr_hdr(b);
+            std::ptr::copy_nonoverlapping(s.as_ptr(), (p as *mut u8).add(part(len, at, s.len() as i64, line)), s.len());
+        }
+    }
+    fn firefly_bytes_text(a: i64, from: i64, n: i64, line: i64) -> i64 {
+        unsafe {
+            let (len, p) = arr_hdr(a);
+            crate::text::mk_str(std::slice::from_raw_parts((p as *const u8).add(part(len, from, n, line)), n as usize))
         }
     }
     fn firefly_arr_aa_f(op: i64, a: i64, b: i64, line: i64) -> i64 {
@@ -1008,7 +1097,7 @@ crate::rt_functions! { table_coll;
             wr(l, 0, 0);
             wr(l, 1, 0);
             wr(l, 2, 0);
-            wr(l, 3, flags & 1);
+            wr(l, 3, flags & LIST_KIND);
         }
         l
     }
@@ -1048,8 +1137,24 @@ crate::rt_functions! { table_coll;
                 list_reserve(l, (len + more).max(rd(l, 1) * 2));
             }
             // read again: `other` can be `l` itself
-            std::ptr::copy_nonoverlapping(rd(other, 2) as *const i64, (rd(l, 2) as *mut i64).add(len as usize), more as usize);
+            std::ptr::copy_nonoverlapping(elem(other, 0), elem(l, len), more as usize * words(l));
             wr(l, 0, len + more);
+        }
+    }
+    // `n` elements of `other` from `from` on, which the caller has checked
+    fn firefly_list_extend_part(l: i64, other: i64, from: i64, n: i64) {
+        unsafe {
+            let _w = Writing::list(l, 0);
+            let have = rd(other, 0);
+            if from < 0 || n <= 0 || n > have || from > have - n {
+                return;
+            }
+            let len = rd(l, 0);
+            if len + n > rd(l, 1) {
+                list_reserve(l, (len + n).max(rd(l, 1) * 2));
+            }
+            std::ptr::copy_nonoverlapping(elem(other, from), elem(l, len), n as usize * words(l));
+            wr(l, 0, len + n);
         }
     }
     fn firefly_list_sort(l: i64, kind: i64) -> i64 {
@@ -1084,6 +1189,49 @@ crate::rt_functions! { table_coll;
             v
         }
     }
+    // the last element of a list of values with several fields, as a copy of its own
+    fn firefly_list_pop_value(l: i64, line: i64) -> i64 {
+        unsafe {
+            if rd(l, 0) == 0 {
+                rt_error(line, "pop from an empty list");
+            }
+            // (made first: it can start the collector)
+            let out = alloc(8 * words(l), rd(l, 3) & 1 != 0);
+            let w = Writing::list(l, line);
+            let len = rd(l, 0);
+            if len == 0 {
+                drop(w);
+                rt_error(line, "pop from an empty list");
+            }
+            list_take(l, len - 1, out as *mut i64);
+            out as i64
+        }
+    }
+    fn firefly_list_remove_value(l: i64, i: i64, line: i64) -> i64 {
+        unsafe {
+            let out = alloc(8 * words(l), rd(l, 3) & 1 != 0);
+            let w = Writing::list(l, line);
+            let len = rd(l, 0);
+            if i < 0 || i >= len {
+                drop(w);
+                rt_error(line, &format!("remove index {i} is out of bounds for list of length {len}"));
+            }
+            list_take(l, i, out as *mut i64);
+            out as i64
+        }
+    }
+    // a list of copies (the keys or values of a map) as a list of the values themselves
+    fn firefly_list_of_values(boxes: i64, flags: i64) -> i64 {
+        let l = firefly_list_new(flags);
+        unsafe {
+            let n = rd(boxes, 0);
+            list_reserve(l, n);
+            for i in 0..n {
+                list_push(l, *elem(boxes, i));
+            }
+        }
+        l
+    }
     fn firefly_list_insert(l: i64, i: i64, v: i64, line: i64) {
         unsafe {
             let w = Writing::list(l, line);
@@ -1092,15 +1240,17 @@ crate::rt_functions! { table_coll;
                 drop(w);
                 rt_error(line, &format!("insert index {i} is out of bounds for list of length {len}"));
             }
-            list_push(l, 0);
-            let d = rd(l, 2) as *mut i64;
-            let mut k = len;
-            while k > i {
-                // every value overwritten here is still in the list one slot further on
-                *d.add(k as usize) = *d.add(k as usize - 1);
-                k -= 1;
+            if len == rd(l, 1) {
+                list_reserve(l, if len == 0 { 4 } else { len * 2 });
             }
-            *d.add(i as usize) = v;
+            // every value overwritten here is still in the list one place further on
+            std::ptr::copy(elem(l, i), elem(l, i + 1), (len - i) as usize * words(l));
+            if is_flat(l) {
+                std::ptr::copy_nonoverlapping(v as *const i64, elem(l, i), words(l));
+            } else {
+                *elem(l, i) = v;
+            }
+            wr(l, 0, len + 1);
         }
     }
     fn firefly_list_remove(l: i64, i: i64, line: i64) -> i64 {
@@ -1111,14 +1261,8 @@ crate::rt_functions! { table_coll;
                 drop(w);
                 rt_error(line, &format!("remove index {i} is out of bounds for list of length {len}"));
             }
-            let d = rd(l, 2) as *mut i64;
-            let v = *d.add(i as usize);
-            wb(d.add(i as usize));
-            for k in i as usize..len as usize - 1 {
-                *d.add(k) = *d.add(k + 1);
-            }
-            *d.add(len as usize - 1) = 0;
-            wr(l, 0, len - 1);
+            let mut v = 0;
+            list_take(l, i, &mut v);
             v
         }
     }
@@ -1132,7 +1276,7 @@ crate::rt_functions! { table_coll;
                 // already. So once there are threads, the elements of a list never move to a smaller
                 // place: that reader finds an old element or an empty one, not the memory behind them.
                 let d = rd(l, 2) as *mut i64;
-                for k in 0..if rd(l, 3) & 1 != 0 { len as usize } else { 0 } {
+                for k in 0..if rd(l, 3) & 1 != 0 { len as usize * words(l) } else { 0 } {
                     store_ptr(d.add(k), 0);
                 }
                 return;

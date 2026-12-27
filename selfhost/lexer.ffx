@@ -1,0 +1,502 @@
+// The first step of the compiler: source text -> tokens. The same as src/lexer.rs, which it is compared
+// with by tests/selfhost.sh.
+//
+// Line numbers carry the number of the source file in their high bits: (file << 20) | line.
+
+enum InterpTok {
+    Lit(string),
+    // source text, line, column
+    Expr(string, int, int)
+}
+
+enum Tok {
+    Int(int), Char(int), Float(float), Str(string), Interp(List<InterpTok>), Ident(string),
+    // the names of types
+    KwInt, KwFloat, KwBool, KwVar, KwVoid,
+    // other keywords
+    KwIf, KwElse, KwWhile, KwFor, KwIn, KwReturn, KwBreak, KwContinue, KwTrue, KwFalse, KwNew, KwStruct, KwEnum,
+    KwImpl, KwTrait, KwFn, KwMatch, KwConst, KwImport,
+    // punctuation
+    LParen, RParen, LBrace, RBrace, LBracket, RBracket, Comma, Semi, Colon, ColonColon, At, Dot, DotDot, DotDotEq,
+    Question, Arrow, FatArrow,
+    // operators
+    Plus, Minus, Star, Slash, Percent, StarStar, Assign, PlusWrap, MinusWrap, StarWrap, PlusWrapEq, MinusWrapEq,
+    StarWrapEq, PlusEq, MinusEq, StarEq, SlashEq, PercentEq, EqEq, NotEq, Lt, Le, Gt, Ge, AndAnd, OrOr, Bang, Amp,
+    Pipe, Caret, Tilde, Shl, AmpEq, PipeEq, CaretEq, ShlEq, Eof
+}
+
+value class Token {
+    Tok tok
+    int line
+    int col
+    // does a line break stand between this token and the one before?
+    bool nl_before
+}
+
+/// A mistake in the source text: where it is, and what is wrong.
+class SyntaxError extends Exception {
+    // (`line` is the place in this program that threw it)
+    int at
+    int col
+    SyntaxError(int at, int col, string message) {
+        super(message)
+        this.at = at
+        this.col = col
+    }
+}
+
+Tok word_token(string w) {
+    return match w {
+        "int" => Tok.KwInt, "float" => Tok.KwFloat, "bool" => Tok.KwBool, "var" => Tok.KwVar, "void" => Tok.KwVoid,
+        "if" => Tok.KwIf, "else" => Tok.KwElse, "while" => Tok.KwWhile, "for" => Tok.KwFor, "in" => Tok.KwIn,
+        "return" => Tok.KwReturn, "break" => Tok.KwBreak, "continue" => Tok.KwContinue, "true" => Tok.KwTrue,
+        "false" => Tok.KwFalse, "new" => Tok.KwNew, "struct" => Tok.KwStruct, "enum" => Tok.KwEnum,
+        "impl" => Tok.KwImpl, "trait" => Tok.KwTrait, "fn" => Tok.KwFn, "match" => Tok.KwMatch, "const" => Tok.KwConst,
+        "import" => Tok.KwImport,
+        _ => Tok.Ident(w)
+    }
+}
+
+/// The token that starts with `c`, and how many characters it has (0: there is none).
+(Tok, int) operator_token(char c, char next, char next2) {
+    return match c {
+        '.' => if next == '.' { if next2 == '=' { (Tok.DotDotEq, 3) } else { (Tok.DotDot, 2) } } else { (Tok.Dot, 1) },
+        '+' => with_wrap(next, next2, Tok.PlusWrapEq, Tok.PlusWrap, Tok.PlusEq, Tok.Plus),
+        '-' => if next == '>' { (Tok.Arrow, 2) } else { with_wrap(next, next2, Tok.MinusWrapEq, Tok.MinusWrap, Tok.MinusEq, Tok.Minus) },
+        '*' => if next == '*' { (Tok.StarStar, 2) } else { with_wrap(next, next2, Tok.StarWrapEq, Tok.StarWrap, Tok.StarEq, Tok.Star) },
+        '/' => or_with(next, '=', Tok.SlashEq, Tok.Slash),
+        '%' => or_with(next, '=', Tok.PercentEq, Tok.Percent),
+        '=' => if next == '>' { (Tok.FatArrow, 2) } else { or_with(next, '=', Tok.EqEq, Tok.Assign) },
+        '!' => or_with(next, '=', Tok.NotEq, Tok.Bang),
+        '<' => if next == '<' { if next2 == '=' { (Tok.ShlEq, 3) } else { (Tok.Shl, 2) } } else { or_with(next, '=', Tok.Le, Tok.Lt) },
+        '>' => or_with(next, '=', Tok.Ge, Tok.Gt),
+        '&' => if next == '&' { (Tok.AndAnd, 2) } else { or_with(next, '=', Tok.AmpEq, Tok.Amp) },
+        '|' => if next == '|' { (Tok.OrOr, 2) } else { or_with(next, '=', Tok.PipeEq, Tok.Pipe) },
+        '^' => or_with(next, '=', Tok.CaretEq, Tok.Caret),
+        ':' => or_with(next, ':', Tok.ColonColon, Tok.Colon),
+        '(' => (Tok.LParen, 1), ')' => (Tok.RParen, 1), '\u{7b}' => (Tok.LBrace, 1), '\u{7d}' => (Tok.RBrace, 1),
+        '[' => (Tok.LBracket, 1), ']' => (Tok.RBracket, 1), ',' => (Tok.Comma, 1), ';' => (Tok.Semi, 1),
+        '?' => (Tok.Question, 1), '~' => (Tok.Tilde, 1), '@' => (Tok.At, 1),
+        _ => (Tok.Eof, 0)
+    }
+}
+
+(Tok, int) or_with(char next, char second, Tok two, Tok one) { return if next == second { (two, 2) } else { (one, 1) } }
+
+(Tok, int) with_wrap(char next, char next2, Tok wrap_eq, Tok wrap, Tok eq, Tok one) {
+    if next == '%' { return if next2 == '=' { (wrap_eq, 3) } else { (wrap, 2) } }
+    return or_with(next, '=', eq, one)
+}
+
+class Lexer {
+    string src
+    // positions count bytes; the length of `src`
+    int n
+    int i = 0
+    int line
+    int col
+    int file
+    bool nl = false
+    List<Token> out = []
+
+    Lexer(string src, int file, int line, int col) {
+        this.src = src
+        n = src.byte_len()
+        this.file = file << 20
+        this.line = line
+        this.col = col
+    }
+
+    /// The character at byte `k` where it is one of ASCII. A part of a longer one gives something
+    /// from 0x80 to 0xff, and the end of the text 0.
+    char at(int k) { return if k < n { src.byte_at(k) as char } else { '\0' } }
+
+    /// The whole character at byte `k`, and its length in bytes.
+    (char, int) wide(int k) {
+        int first = src.byte_at(k)
+        int size = if first < 0x80 { 1 } else if first < 0xe0 { 2 } else if first < 0xf0 { 3 } else { 4 }
+        return (src.byte_slice(k, min(k + size, n)).code(0) as char, size)
+    }
+
+    /// Goes on by one character, which may be the end of a line.
+    void adv() {
+        int b = src.byte_at(i)
+        i += 1
+        if b == 10 {
+            line += 1
+            col = 1
+        } else if b < 0x80 || b >= 0xc0 { col += 1 }   // (the rest of a longer character counts nothing)
+    }
+
+    /// Goes on by one character and gives it back.
+    char read() {
+        (char, int) c = wide(i)
+        adv()
+        i += c.1 - 1
+        return c.0
+    }
+
+    /// Goes on by `k` characters of ASCII in this line.
+    void skip(int k) {
+        i += k
+        col += k
+    }
+
+    string text_from(int from) { return src.byte_slice(from, i) }
+
+    void push(Tok tok, int at_line, int at_col) {
+        out.push(Token(tok, file | at_line, at_col, nl))
+        nl = false
+    }
+
+    SyntaxError bad(int at_line, int at_col, string message) { return SyntaxError(file | at_line, at_col, message) }
+
+    List<Token> lex() throws {
+        while i < n {
+            char c = at(i)
+            if c == ' ' {
+                skip(1)
+                continue
+            }
+            if c == '\n' {
+                adv()
+                nl = true
+                continue
+            }
+            if c == '/' {
+                char next = at(i + 1)
+                if next == '/' {
+                    int from = i
+                    while i < n && at(i) != '\n' { i += 1 }
+                    // (the column doesn't matter before a line end)
+                    if i == n { col += text_from(from).len() }
+                    continue
+                }
+                if next == '*' {
+                    comment()
+                    continue
+                }
+            }
+            if is_letter(c) || c == '$' && starts_word(i + 1) {
+                word()
+                continue
+            }
+            if is_digit(c) {
+                number()
+                continue
+            }
+            if c == '"' {
+                text()
+                continue
+            }
+            if c == '\'' {
+                character()
+                continue
+            }
+            (Tok, int) found = operator_token(c, at(i + 1), at(i + 2))
+            if found.1 > 0 {
+                push(found.0, line, col)
+                skip(found.1)
+                continue
+            }
+            char whole = wide(i).0
+            if is_space(whole) { read() }
+            else if is_other_letter(whole) { word() }
+            else { throw bad(line, col, "unexpected character '{whole}'") }
+        }
+        out.push(Token(Tok.Eof, file | line, col, true))
+        return out
+    }
+
+    bool starts_word(int k) { return k < n && (is_letter(at(k)) && at(k) != '_' || is_other_letter(wide(k).0)) }
+
+    void comment() throws {
+        int l = line
+        int c = col
+        skip(2)
+        while i < n {
+            char now = at(i)
+            if now == '*' && at(i + 1) == '/' {
+                skip(2)
+                return
+            }
+            if now == '\n' { nl = true }
+            adv()
+        }
+        throw bad(l, c, "unterminated block comment")
+    }
+
+    void word() throws {
+        char first = at(i)
+        if first == 'r' {
+            char next = at(i + 1)
+            if next == '"' || next == '#' && at(i + 2) == '"' {
+                raw_text(next == '#')
+                return
+            }
+        }
+        int from = i
+        int c = col
+        if first == '$' { skip(1) }
+        while i < n {
+            char now = at(i)
+            if is_letter(now) || is_digit(now) { skip(1) }
+            else if now >= '\u{80}' && is_other_letter(wide(i).0) { read() }
+            else { break }
+        }
+        push(word_token(text_from(from)), line, c)
+    }
+
+    /// Digits, without the `_` between them.
+    string digits(int base) {
+        int from = i
+        bool parted = false
+        while i < n {
+            char now = at(i)
+            if now == '_' { parted = true } else if digit_of(now) >= base { break }
+            skip(1)
+        }
+        return if parted { text_from(from).replace("_", "") } else { text_from(from) }
+    }
+
+    void number() throws {
+        int l = line
+        int c = col
+        if at(i) == '0' && digit_of(at(i + 2)) < 16 {
+            int base = match at(i + 1) { 'x' | 'X' => 16, 'b' | 'B' => 2, 'o' | 'O' => 8, _ => 0 }
+            if base != 0 {
+                skip(2)
+                string ds = digits(base)
+                push(Tok.Int(whole(ds, base) ?? throw bad(l, c, "integer literal is too large")), l, c)
+                return
+            }
+        }
+        string s = digits(10)
+        bool is_float = false
+        if at(i) == '.' && is_digit(at(i + 1)) {
+            is_float = true
+            skip(1)
+            s = "{s}.{digits(10)}"
+        }
+        if at(i) == 'e' || at(i) == 'E' {
+            int j = i + 1
+            if at(j) == '+' || at(j) == '-' { j += 1 }
+            if is_digit(at(j)) {
+                is_float = true
+                int from = i
+                skip(j - i)
+                while is_digit(at(i)) { skip(1) }
+                s += text_from(from)
+            }
+        }
+        if is_float {
+            push(Tok.Float(parse_float(s) ?? throw bad(l, c, "bad float literal '{s}'")), l, c)
+            return
+        }
+        // the least int has no positive counterpart
+        if s == "9223372036854775808" && out.len() > 0 && out[out.len() - 1].tok == Tok.Minus {
+            push(Tok.Int(int.MIN), l, c)
+            return
+        }
+        push(Tok.Int(parse_int(s) ?? throw bad(l, c, "integer literal '{s}' is too large for int (64-bit)")), l, c)
+    }
+
+    /// r"C:\path" (no escapes, no values in it), or r#"with "quotes" and several lines"#
+    void raw_text(bool hashed) throws {
+        int l = line
+        int c = col
+        skip(if hashed { 3 } else { 2 })
+        int from = i
+        while i < n {
+            char now = at(i)
+            if now == '"' && (!hashed || at(i + 1) == '#') {
+                string s = text_from(from)
+                skip(if hashed { 2 } else { 1 })
+                push(Tok.Str(s), l, c)
+                return
+            }
+            if now == '\n' && !hashed { break }
+            adv()
+        }
+        throw bad(l, c, if hashed { "unterminated raw string: it ends with \"#" } else { "unterminated raw string (use r#\"...\"# for one spanning lines)" })
+    }
+
+    void character() throws {
+        int l = line
+        int c = col
+        skip(1)
+        if i >= n { throw bad(l, c, "unterminated char literal") }
+        char ch = read()
+        if ch == '\\' {
+            if i >= n { throw bad(l, c, "unterminated char literal") }
+            char e = read()
+            ch = if e == '\'' { e } else { escaped(e, l, c) }
+        }
+        if i >= n || at(i) != '\'' {
+            throw bad(l, c, "a char literal holds exactly one character, like 'a'; text stands in double quotes")
+        }
+        skip(1)
+        push(Tok.Char(ch as int), l, c)
+    }
+
+    /// What `\e` stands for. The `e` is read already.
+    char escaped(char e, int l, int c) throws {
+        return match e {
+            'n' => '\n', 't' => '\t', 'r' => '\r', '\\' => '\\', '"' => '"', '0' => '\0',
+            'u' => by_number(l, c),
+            _ => throw bad(l, c, "unknown escape '\\{e}'")
+        }
+    }
+
+    /// The rest of `\u{1f600}` after the `u`.
+    char by_number(int l, int c) throws {
+        int end = i + 1
+        while end < i + 8 && digit_of(at(end)) < 16 { end += 1 }
+        if at(i) == '\u{7b}' && at(end) == '\u{7d}' && end < i + 8 {
+            if let Some(v) = whole(src.byte_slice(i + 1, end), 16) {
+                if v <= 0x10ffff && !(v >= 0xd800 && v < 0xe000) {
+                    skip(end + 1 - i)
+                    return v as char
+                }
+            }
+        }
+        throw bad(l, c, "write a character by its number as `\\u\{e9}` (hexadecimal, up to 10ffff)")
+    }
+
+    /// "text", or "text with {values}"
+    void text() throws {
+        int l = line
+        int c = col
+        skip(1)
+        // the pieces of the text that is being read: all up to `from`, or up to the last escape
+        List<string> pieces = []
+        List<InterpTok> parts = []
+        int from = i
+        while i < n {
+            char ch = at(i)
+            if ch == '\n' { break }
+            if ch == '"' {
+                string rest = joined(pieces, from)
+                skip(1)
+                if parts.len() == 0 {
+                    push(Tok.Str(rest), l, c)
+                    return
+                }
+                if rest != "" { parts.push(InterpTok.Lit(rest)) }
+                push(Tok.Interp(parts), l, c)
+                return
+            }
+            if ch == '\\' {
+                if i > from { pieces.push(text_from(from)) }
+                int ec = col
+                skip(1)
+                if i >= n { break }
+                int el = line
+                char e = read()
+                pieces.push("{if e == '\u{7b}' || e == '\u{7d}' { e } else { escaped(e, el, ec) }}")
+                from = i
+            } else if ch == '\u{7b}' {
+                string before = joined(pieces, from)
+                pieces = []
+                skip(1)
+                int el = line
+                int ec = col
+                string code = value_code()
+                if code.trim() == "" { throw bad(el, ec, "empty `\{}` in string; write `\\\{` for a literal brace") }
+                if before != "" { parts.push(InterpTok.Lit(before)) }
+                parts.push(InterpTok.Expr(code, file | el, ec))
+                from = i
+            } else { adv() }
+        }
+        throw bad(l, c, "unterminated string literal")
+    }
+
+    /// `pieces`, and what was read since `from`.
+    string joined(List<string> pieces, int from) {
+        string last = text_from(from)
+        if pieces.len() == 0 { return last }
+        pieces.push(last)
+        return pieces.join("")
+    }
+
+    /// The code in `{...}` of a text, after the first brace.
+    string value_code() throws {
+        int l = line
+        int c = col
+        int from = i
+        int depth = 1
+        while i < n {
+            char ch = at(i)
+            if ch == '\n' { break }
+            if ch == '"' {
+                // a text of its own in there
+                skip(1)
+                while i < n && at(i) != '"' && at(i) != '\n' {
+                    if at(i) == '\\' && i + 1 < n { skip(1) }
+                    adv()
+                }
+                if at(i) == '"' { skip(1) }
+                continue
+            }
+            if ch == '\u{7b}' { depth += 1 }
+            if ch == '\u{7d}' {
+                depth -= 1
+                if depth == 0 {
+                    skip(1)
+                    return src.byte_slice(from, i - 1)
+                }
+            }
+            adv()
+        }
+        throw bad(l, c, "unterminated `\{` in string interpolation")
+    }
+}
+
+/// A letter of ASCII, or `_`.
+bool is_letter(char c) { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_' }
+
+/// A letter of another script than ASCII. The library has no table of them, so this goes by the
+/// blocks of Unicode that hold signs, spaces and pictures. (src/lexer.rs looks at each character.)
+bool is_other_letter(char c) {
+    int k = c as int
+    if k < 0xc0 { return k == 0xaa || k == 0xb5 || k == 0xba }
+    if k == 0xd7 || k == 0xf7 { return false }
+    return k < 0x2000 && k != 0x1680 || k >= 0x2c00 && k < 0x2e00 || k > 0x3004 && k < 0xe000 || k >= 0xf900 && k < 0xfe00
+        || k >= 0xfe70 && k < 0xff00 || k >= 0xff21 && k < 0xffe0 || k >= 0x10000 && k < 0x1f000 || k >= 0x20000 && k < 0xe0000
+}
+
+/// A space, tab, line end or something like it in Unicode.
+bool is_space(char c) {
+    int k = c as int
+    return k == 32 || k >= 9 && k <= 13 || k == 0x85 || k == 0xa0 || k == 0x1680 || k >= 0x2000 && k <= 0x200a
+        || k == 0x2028 || k == 0x2029 || k == 0x202f || k == 0x205f || k == 0x3000
+}
+
+bool is_digit(char c) { return c >= '0' && c <= '9' }
+
+/// 0 to 15, or 99 for what is no digit in base 16.
+int digit_of(char c) {
+    if c >= '0' && c <= '9' { return c as int - '0' as int }
+    if c >= 'a' && c <= 'f' { return c as int - 'a' as int + 10 }
+    if c >= 'A' && c <= 'F' { return c as int - 'A' as int + 10 }
+    return 99
+}
+
+/// The number that `digits` say in `base`; one of 64 bits may come out negative.
+Option<int> whole(string digits, int base) {
+    if digits == "" { return None }
+    u64 v = 0 as u64
+    u64 b = base as u64
+    u64 most = u64.MAX / b
+    for c in digits.char_list() {
+        u64 d = digit_of(c) as u64
+        if d >= b || v > most || v == most && d > u64.MAX - most * b { return None }
+        v = v * b + d
+    }
+    return Some(v as int)
+}
+
+List<Token> lex(string src, int file) throws { return Lexer(src, file, 1, 1).lex() }
+
+/// The tokens of a piece of code that starts at the given place of its file.
+List<Token> lex_at(string src, int file, int line, int col) throws { return Lexer(src, file, line, col).lex() }

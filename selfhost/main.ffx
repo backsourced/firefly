@@ -1,0 +1,95 @@
+// What the first two steps of the compiler, written in Firefly, make of source files:
+//
+//     firefly run selfhost/main.ffx tokens FILES        the same text as `firefly emit-tokens FILES`
+//     firefly run selfhost/main.ffx syntax FILES        ... `firefly emit-syntax FILES`
+//     firefly run selfhost/main.ffx time ROUNDS FILES   how long the steps take, at best
+import "ast"
+import "lexer"
+import "macros"
+import "parser"
+
+string tokens(string src) throws {
+    List<string> lines = []
+    for t in lex(src, 0) { lines.push("{t.line}:{t.col} {t.nl_before} {t.tok}\n") }
+    return lines.join("")
+}
+
+string syntax(string src, Expander macros) throws {
+    Parser p = Parser(macros.expand(lex(src, 0)))
+    try { return plain("{p.parse_program()}") + "\n" }
+    catch (SyntaxError e) {
+        // all that were found
+        return p.errors.map(x -> "error {x.at}:{x.col} {x.message}\n").join("")
+    }
+}
+
+/// A printed value without the names of modules and fields: `ast.Arg { name: None, value: x }` => `Arg(None, x)`.
+string plain(string s) {
+    List<string> out = []
+    int n = s.byte_len()
+    int i = 0
+    while i < n {
+        int from = i
+        char c = s.byte_at(i) as char
+        i += 1
+        if c == '"' {
+            while s.byte_at(i) as char != '"' { i += if s.byte_at(i) as char == '\\' { 2 } else { 1 } }
+            i += 1
+        } else if is_letter(c) {
+            while i < n && (is_letter(s.byte_at(i) as char) || is_digit(s.byte_at(i) as char)) { i += 1 }
+            char next = if i < n { s.byte_at(i) as char } else { ' ' }
+            if next == '.' {
+                i += 1
+                continue
+            }
+            if next == ':' {
+                i += 2
+                continue
+            }
+        } else if c == ' ' && i + 1 < n && s.byte_at(i) as char == '{' {
+            out.push("(")
+            i += 2
+            continue
+        } else if c == ' ' && i < n && s.byte_at(i) as char == '}' {
+            out.push(")")
+            i += 1
+            continue
+        }
+        out.push(s.byte_slice(from, i))
+    }
+    return out.join("")
+}
+
+void time(int rounds, List<string> files) throws {
+    List<string> texts = []
+    for f in files { texts.push(read_file(f)) }
+    List<float> best = [1e9, 1e9]
+    int n = 0
+    for r in 0..rounds {
+        float start = clock()
+        List<List<Token>> toks = []
+        for t in texts { toks.push(lex(t, 0)) }
+        float middle = clock()
+        for i, t in toks { Parser(Expander(files[i]).expand(t)).parse_program() }
+        best = [min(best[0], middle - start), min(best[1], clock() - middle)]
+        n = toks.map(t -> t.len()).sum()
+    }
+    print("{n} tokens: {best[0] * 1000.0:.2} ms to read them, {best[1] * 1000.0:.2} ms for the syntax tree")
+}
+
+List<string> given = args()
+if given.len() < 2 || !["tokens", "syntax", "time"].contains(given[0]) {
+    eprint("use: tokens FILES, syntax FILES or time ROUNDS FILES")
+    exit(2)
+}
+if given[0] == "time" {
+    time(given[1].to_int(), given[2..])
+    exit(0)
+}
+Expander macros = Expander("")
+for file in given[1..] {
+    print("== {file}")
+    macros.file_name = Expander(file).file_name
+    try { write(if given[0] == "tokens" { tokens(read_file(file)) } else { syntax(read_file(file), macros) }) }
+    catch (SyntaxError e) { print("error {e.at}:{e.col} {e.message}") }
+}

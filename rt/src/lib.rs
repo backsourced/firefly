@@ -59,6 +59,8 @@ macro_rules! rt_functions {
 }
 
 pub mod coll;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod code;
 pub mod ffi;
 pub mod gc;
 pub mod gcstats;

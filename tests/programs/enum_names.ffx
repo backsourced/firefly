@@ -1,0 +1,6 @@
+// two files each with an enum value `Lit`: every file means its own
+import mods.enums.one
+import mods.enums.two
+enum Token { Lit(bool), End }
+Token t = Lit(true)
+print(one.one("a"), one.one(""), two.two(3), two.two(0), t, End)

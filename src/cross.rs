@@ -149,6 +149,8 @@ fn unsupported_reason(name: &str, t: &Target) -> String {
     let threads = ["thread_", "cond_", "mutex_", "atomic_", "sync_", "condvar_", "safepoint", "chan"];
     if threads.iter().any(|p| f.starts_with(p)) {
         format!("threads are not available when cross-compiling for {tn} (go, async/await, Channel, Mutex, Atomic and parallel_for use them)")
+    } else if f.starts_with("code_") {
+        format!("machine code can't be made and called when cross-compiling for {tn} (build on the target OS)")
     } else if f.starts_with("ui_") || name.starts_with("__ui_") {
         format!("the desktop GUI (ui_app) is not available when cross-compiling for {tn}")
     } else if f.starts_with("http") || f.starts_with("net_") {

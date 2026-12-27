@@ -787,7 +787,7 @@ impl<T> List<T> {
         int a = __clamp_idx(lo, n)
         int b = __clamp_idx(hi, n)
         List<T> out = List<T>()
-        for i in a..b { out.push(self[i]) }
+        __list_part(out, self, a, b - a)
         return out
     }
     List<T> slice_from(self, int lo) { return self.slice(lo, self.len()) }

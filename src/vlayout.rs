@@ -12,7 +12,9 @@
 //!   slots are numbered by [`Layout::slot`] rather than by field index;
 //! * arrays: elements of `8 * leaves` bytes, back to back (an array of `Vec3` is a flat block
 //!   of doubles, not scanned by the collector unless a leaf is a pointer);
-//! * everywhere else a value is kept in one word (List/Map elements, tuple and enum payloads,
+//! * lists: the same in the block that holds the elements ([`Layout::flat_list`]); the runtime
+//!   finds the size of an element in the list's `flags`, and takes and hands out boxes;
+//! * everywhere else a value is kept in one word (Map elements, tuple and enum payloads,
 //!   closure captures, runtime calls): a fresh, never-mutated heap copy (a "box"), unboxed on
 //!   every read. Boxes are only ever read, so sharing one between two lists is harmless.
 
@@ -151,6 +153,38 @@ impl Layout {
         match self.leaves.get(el) {
             Some(l) => l.iter().any(is_ptr_leaf) as i64 | ((8 * l.len() as i64) << 8),
             None => crate::hir::arr_flags(el),
+        }
+    }
+
+    /// Does a list keep its elements of type `el` as leaves, back to back?
+    pub fn flat_list(&self, el: &Ty) -> bool {
+        self.leaves.get(el).is_some_and(|l| !l.is_empty())
+    }
+
+    /// The `flags` of `firefly_list_new` for elements of type `el`.
+    pub fn list_flags(&self, el: &Ty) -> i64 {
+        match self.flat_list(el) {
+            true => self.arr_flags(el),
+            false => is_ptr_leaf(el) as i64,
+        }
+    }
+
+    /// The runtime function for `name` with a result of type `ret`: elements that a list holds as
+    /// leaves are taken out of it as a copy.
+    pub fn list_fn(&self, name: &'static str, ret: &Ty) -> &'static str {
+        match name {
+            "firefly_list_pop" if self.flat_list(ret) => "firefly_list_pop_value",
+            "firefly_list_remove" if self.flat_list(ret) => "firefly_list_remove_value",
+            _ => name,
+        }
+    }
+
+    /// The runtime lists the keys and values of a map as it holds them, as boxes: the flags for
+    /// `firefly_list_of_values`, if the program wants a list of leaves.
+    pub fn boxes_to_values(&self, name: &str, ret: &Ty) -> Option<i64> {
+        match ret {
+            Ty::List(el) if matches!(name, "firefly_map_keys" | "firefly_map_values") && self.flat_list(el) => Some(self.list_flags(el)),
+            _ => None,
         }
     }
 

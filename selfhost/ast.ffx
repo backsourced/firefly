@@ -1,0 +1,227 @@
+// The syntax tree. The same types in the same order as in src/ast.rs, which says what they mean.
+
+data class TypeExpr { TyKind kind, int line, int col }
+
+enum TyKind {
+    Named(string, List<TypeExpr>), Array(TypeExpr), Fn(List<TypeExpr>, TypeExpr), Unit(List<(string, int)>),
+    Tuple(List<TypeExpr>), Infer
+}
+
+enum BinOp {
+    Add, Sub, Mul, AddW, SubW, MulW, Div, Rem, Pow, BitAnd, BitOr, BitXor, Shl, Shr, Lt, Le, Gt, Ge, Eq, Ne, And, Or
+}
+
+enum UnOp { Neg, Not, BitNot }
+
+data class Expr { ExprKind kind, int line, int col }
+
+data class Arg { Option<string> name, Expr value }
+
+enum InterpPart { Lit(string), Expr(Expr, Option<Format>) }
+
+/// How a value is shown: `[[fill]align][+][0][width][,][.digits][kind]`, as in `"{x:>10.2}"`.
+data class Format {
+    Option<char> fill = None
+    Option<char> align = None
+    bool plus = false
+    bool zero = false
+    int width = 0
+    bool comma = false
+    Option<int> digits = None
+    Option<char> kind = None
+
+    static Option<Format> parse(string s) {
+        FormatReader r = FormatReader(s)
+        Format f = Format()
+        if is_align(r.at(1)) {
+            f.fill = Some(r.at(0))
+            r.i = 1
+        }
+        if is_align(r.at(r.i)) {
+            f.align = Some(r.at(r.i))
+            r.i += 1
+        }
+        f.plus = r.has('+')
+        f.zero = r.has('0')
+        if let Some(w) = r.number() {
+            if w > 10_000 { return None }
+            f.width = w
+        }
+        f.comma = r.has(',')
+        if r.has('.') {
+            int d = r.number() ?? return None
+            if d > 100 { return None }
+            f.digits = Some(d)
+        }
+        char c = r.at(r.i)
+        if c == 'x' || c == 'X' || c == 'b' || c == 'o' || c == 'e' || c == '%' {
+            f.kind = Some(c)
+            r.i += 1
+        }
+        return if s != "" && r.i == r.cs.len() { Some(f) } else { None }
+    }
+}
+
+class FormatReader {
+    List<char> cs
+    int i = 0
+    FormatReader(string s) { cs = s.char_list() }
+    char at(int k) { return if k < cs.len() { cs[k] } else { '\0' } }
+    bool has(char c) {
+        bool yes = at(i) == c
+        if yes { i += 1 }
+        return yes
+    }
+    /// The digits here; a number too large for an int is as good as the largest one.
+    Option<int> number() {
+        int from = i
+        int v = 0
+        while at(i).is_digit() {
+            v = min(v * 10 + at(i).to_digit(), 1_000_000)
+            i += 1
+        }
+        return if i > from { Some(v) } else { None }
+    }
+}
+
+bool is_align(char c) { return c == '<' || c == '>' || c == '^' }
+
+data class LParam { string name, int line, int col, Option<TypeExpr> ty }
+
+enum LambdaBody { Expr(Expr), Block(List<Stmt>) }
+
+data class Arm { Pattern pat, Option<Expr> guard, List<Stmt> body }
+
+enum ExprKind {
+    Int(int), Char(int), Float(float), Bool(bool), Str(string), Interp(List<InterpPart>), Ident(string),
+    Path(List<string>), Unary(UnOp, Expr), Binary(BinOp, Expr, Expr),
+    // what is called, arguments
+    Call(Expr, List<Arg>),
+    // object, name, arguments
+    MethodCall(Expr, string, List<Arg>),
+    Field(Expr, string), Index(Expr, Expr),
+    // of what, from, to, with the last one?
+    Slice(Expr, Option<Expr>, Option<Expr>, bool),
+    // type of the elements, how many
+    NewArray(TypeExpr, Expr),
+    NewObj(TypeExpr, List<Arg>), ArrayLit(List<Expr>), TupleLit(List<Expr>), Lambda(List<LParam>, LambdaBody),
+    // condition, then, else
+    If(Expr, List<Stmt>, Option<List<Stmt>>),
+    Match(Expr, List<Arm>), Try(Expr), Is(Expr, TypeExpr), As(Expr, TypeExpr), Super,
+    // number, unit
+    UnitLit(Expr, Expr),
+    UnitRef(string), TypeName(TypeExpr)
+}
+
+data class Pattern { PatKind kind, int line, int col }
+
+enum PatKind {
+    Wild, Ident(string), Int(int), Float(float), Bool(bool), Str(string), Variant(List<string>, List<Pattern>),
+    Tuple(List<Pattern>), Range(int, int), Or(List<Pattern>)
+}
+
+data class Stmt { StmtKind kind, int line, int col }
+
+enum StmtKind {
+    // type, name, first value
+    Decl(TypeExpr, string, Option<Expr>),
+    DeclPat(Pattern, Expr),
+    // target, operator of `+=` and the like, value
+    Assign(Expr, Option<BinOp>, Expr),
+    Expr(Expr), While(Expr, List<Stmt>),
+    // variable, from, to, with the last one?, step, body
+    For(string, Expr, Expr, bool, int, List<Stmt>),
+    ForEach(List<string>, Expr, List<Stmt>),
+    Break, Continue, BreakTo(string), ContinueTo(string), Labeled(string, Stmt), Unsafe(List<Stmt>),
+    Return(Option<Expr>), Throw(Expr),
+    // body, `catch`es, `finally`
+    Try(List<Stmt>, List<CatchClause>, Option<List<Stmt>>)
+}
+
+data class CatchClause { Option<TypeExpr> ty, string name, List<Stmt> body, int line, int col }
+
+data class GenericParam { string name, int line, int col, List<string> bounds, List<TypeExpr> bound_types }
+
+data class ParamItem { string name, Option<TypeExpr> ty, Option<Expr> init, bool variadic, int line, int col }
+
+enum Vis { Public, Protected, Private }
+
+data class Mods {
+    Vis vis = Vis.Public
+    bool is_static = false
+    bool is_abstract = false
+    bool is_final = false
+    bool is_override = false
+}
+
+data class FnItem {
+    Mods mods, string name, List<GenericParam> generics, List<ParamItem> params, TypeExpr ret,
+    Option<List<Stmt>> body, int line, int col
+}
+
+data class StructItem {
+    string name, List<GenericParam> generics, List<(string, TypeExpr)> fields, List<FieldNote> notes,
+    List<TypeExpr> interfaces, bool is_value, int line, int col
+}
+
+data class FieldNote { Option<Expr> init, Option<string> json }
+
+data class VariantItem { string name, int line, int col, Option<string> json, List<TypeExpr> fields }
+
+data class FieldItem {
+    bool is_static, string name, TypeExpr ty, Vis vis, Option<Expr> init, Option<string> json, int line, int col
+}
+
+data class ClassItem {
+    string name, List<GenericParam> generics, Option<TypeExpr> parent, List<TypeExpr> interfaces, bool is_abstract,
+    bool is_final, List<FieldItem> fields, List<FnItem> methods, List<FnItem> ctors, int line, int col
+}
+
+data class InterfaceItem {
+    string name, List<GenericParam> generics, List<TypeExpr> parents, List<FnItem> methods, int line, int col
+}
+
+data class EnumItem {
+    string name, List<GenericParam> generics, List<VariantItem> variants, List<TypeExpr> interfaces, int line, int col
+}
+
+data class ImplItem { List<GenericParam> generics, TypeExpr self_ty, List<FnItem> methods, int line, int col }
+
+data class ConstItem { string name, Option<TypeExpr> ty, Expr init, int line, int col }
+
+data class ImportItem { string path, int line, int col, ImportForm form }
+
+enum ImportForm {
+    File, Module(Option<string>),
+    // name, other name, line, column
+    Select(List<(string, Option<string>, int, int)>),
+    All
+}
+
+enum TestKind { Test, Before, After, Bench }
+
+data class TestItem { TestKind kind, string name, FnItem func }
+
+data class UnitItem { string name, Option<Expr> def, int line, int col }
+
+data class ExternItem { FnItem item, string symbol, bool variadic }
+
+data class Items {
+    List<ExternItem> externs = []
+    List<string> links = []
+    List<string> c_structs = []
+    List<UnitItem> units = []
+    List<FnItem> fns = []
+    List<StructItem> structs = []
+    List<ClassItem> classes = []
+    List<InterfaceItem> interfaces = []
+    List<EnumItem> enums = []
+    List<ImplItem> impls = []
+    List<ConstItem> consts = []
+    List<ImportItem> imports = []
+    // names of the items that only their own file sees
+    List<string> hidden = []
+    List<TestItem> tests = []
+}
+
+data class Program { Items items, List<Stmt> main }

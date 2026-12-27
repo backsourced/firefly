@@ -177,42 +177,44 @@ fn expr_stmts(e: &TExpr, f: &mut dyn FnMut(&TStmt)) {
     if let TK::Block(ss, _) = &e.kind {
         stmts(ss, f);
     }
-    for c in kids(e) {
-        expr_stmts(c, f);
-    }
+    each_kid(e, &mut |c| expr_stmts(c, f));
 }
 
 pub fn kids(e: &TExpr) -> Vec<&TExpr> {
-    let mut v: Vec<&TExpr> = Vec::new();
+    let mut v = Vec::new();
+    each_kid(e, &mut |x| v.push(x));
+    v
+}
+
+fn each_kid<'a>(e: &'a TExpr, f: &mut dyn FnMut(&'a TExpr)) {
     match &e.kind {
-        TK::Neg(a) | TK::Not(a) | TK::Conv(a) | TK::Wrap(a) | TK::IntToFloat(a) | TK::FloatToInt(a) | TK::Field(a, _) | TK::InBounds(a) => v.push(a),
+        TK::Neg(a) | TK::Not(a) | TK::Conv(a) | TK::Wrap(a) | TK::IntToFloat(a) | TK::FloatToInt(a) | TK::Field(a, _) | TK::InBounds(a) => f(a),
         TK::Bin(_, a, b) | TK::ArrBin(_, _, a, b) | TK::And(a, b) | TK::Or(a, b) | TK::Index(a, b) => {
-            v.push(a);
-            v.push(b);
+            f(a);
+            f(b);
         }
-        TK::Call(_, xs) | TK::CallVirtual { args: xs, .. } | TK::Intr(_, xs) | TK::ArrLit(xs) | TK::StructNew(xs) | TK::TupleNew(xs) | TK::EnumNew { fields: xs, .. } | TK::MakeClosure { captures: xs, .. } => v.extend(xs.iter()),
+        TK::Call(_, xs) | TK::CallVirtual { args: xs, .. } | TK::Intr(_, xs) | TK::ArrLit(xs) | TK::StructNew(xs) | TK::TupleNew(xs) | TK::EnumNew { fields: xs, .. } | TK::MakeClosure { captures: xs, .. } => xs.iter().for_each(f),
         TK::CallClosure(g, xs) => {
-            v.push(g);
-            v.extend(xs.iter());
+            f(g);
+            xs.iter().for_each(f);
         }
         TK::Match { scrut, arms } => {
-            v.push(scrut);
+            f(scrut);
             for a in arms {
                 if let Some(g) = &a.guard {
-                    v.push(g);
+                    f(g);
                 }
-                v.push(&a.body);
+                f(&a.body);
             }
         }
         TK::If(a, b, c) => {
-            v.push(a);
-            v.push(b);
-            v.push(c);
+            f(a);
+            f(b);
+            f(c);
         }
-        TK::Block(_, r) => v.push(r),
+        TK::Block(_, r) => f(r),
         _ => {}
     }
-    v
 }
 
 /// Direct subexpressions (for a block: only its value, not its statements).

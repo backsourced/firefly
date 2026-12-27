@@ -61,6 +61,30 @@ i64 firefly_arr_copy(i64 a, i64 flags) {
     return o;
 }
 
+/* `at`, once `n` bytes are known to lie there in the array. */
+static i64 part(i64 a, i64 at, i64 n, i64 line) {
+    i64 len = RD(a, 0);
+    if (at < 0 || n < 0 || at > len - n) {
+        char b[160];
+        snprintf(b, sizeof b, "%lld bytes at position %lld are out of bounds: the length is %lld", (long long)n, (long long)at, (long long)len);
+        ff_rt_error(line, b);
+    }
+    return at;
+}
+void firefly_bytes_copy(i64 a, i64 from, i64 b, i64 at, i64 n, i64 line) {
+    memmove(P(b) + 8 + part(b, at, n, line), P(a) + 8 + part(a, from, n, line), (size_t)n);
+}
+void firefly_bytes_put_text(i64 b, i64 at, i64 s, i64 line) {
+    size_t n;
+    const u8 *p = ff_bytes(s, &n);
+    memcpy(P(b) + 8 + part(b, at, (i64)n, line), p, n);
+}
+i64 firefly_bytes_text(i64 a, i64 from, i64 n, i64 line) {
+    from = part(a, from, n, line);
+    ff_gc_poll();
+    return ff_mk_str(P(a) + 8 + from, (size_t)n);
+}
+
 static double fop(int op, double x, double y) {
     switch (op) {
     case 0: return x + y;
@@ -177,9 +201,14 @@ i64 firefly_dot_i(i64 a, i64 b, i64 line) {
 /* ------------------------------------------------------------------ lists */
 
 /* ff_list_new / ff_list_push never collect (for use inside runtime functions) */
+/* flags: bit 0 = look for pointers, bits 8..16 = the bytes of an element that is a value with several
+ * fields (0: every element is one word); such values come and go as the address of a copy */
+#define FLAT(l) (RD(l, 3) & 0xff00)
+#define WORDS(l) (FLAT(l) ? (RD(l, 3) >> 8 & 0xff) / 8 : 1)
+#define ELEM(l, i) ((i64 *)P(RD(l, 2)) + (i) * WORDS(l))
 i64 ff_list_new(i64 flags) {
     i64 l = W(ff_alloc(32, 1));
-    RD(l, 3) = flags & 1;
+    RD(l, 3) = flags & 0xff01;
     return l;
 }
 i64 firefly_list_new(i64 flags) {
@@ -191,13 +220,14 @@ static void list_push(i64 l, i64 v, int poll) {
     if (len == cap) {
         if (poll) ff_gc_poll();
         i64 ncap = cap == 0 ? 4 : cap * 2;
-        i64 nd = W(ff_alloc((u64)ncap * 8, RD(l, 3) & 1));
-        if (len > 0) memcpy(P(nd), P(RD(l, 2)), (size_t)len * 8);
+        i64 nd = W(ff_alloc((u64)ncap * 8 * WORDS(l), RD(l, 3) & 1));
+        if (len > 0) memcpy(P(nd), P(RD(l, 2)), (size_t)len * 8 * WORDS(l));
         ff_wb(&RD(l, 2)); /* the old buffer was copied into an unscanned new one */
         RD(l, 2) = nd;
         RD(l, 1) = ncap;
     }
-    ((i64 *)P(RD(l, 2)))[len] = v;
+    if (FLAT(l)) memcpy(ELEM(l, len), P(v), 8 * WORDS(l));
+    else ((i64 *)P(RD(l, 2)))[len] = v;
     RD(l, 0) = len + 1;
 }
 void ff_list_push(i64 l, i64 v) { list_push(l, v, 0); }
@@ -209,11 +239,11 @@ void firefly_list_reserve(i64 l, i64 n) {
         ff_rt_error(0, b);
     }
     if (n <= RD(l, 1)) return;
-    if ((u64)n > SIZE_MAX / 16) ff_rt_error(0, "out of memory"); /* (32-bit sizes in WebAssembly) */
+    if ((u64)n > SIZE_MAX / 16 / WORDS(l)) ff_rt_error(0, "out of memory"); /* (32-bit sizes in WebAssembly) */
     ff_gc_poll();
     i64 len = RD(l, 0);
-    i64 nd = W(ff_alloc((u64)n * 8, RD(l, 3) & 1));
-    if (len > 0) memcpy(P(nd), P(RD(l, 2)), (size_t)len * 8);
+    i64 nd = W(ff_alloc((u64)n * 8 * WORDS(l), RD(l, 3) & 1));
+    if (len > 0) memcpy(P(nd), P(RD(l, 2)), (size_t)len * 8 * WORDS(l));
     ff_wb(&RD(l, 2));
     RD(l, 2) = nd;
     RD(l, 1) = n;
@@ -222,17 +252,25 @@ void firefly_list_extend(i64 l, i64 other) {
     i64 len = RD(l, 0), more = RD(other, 0), cap = RD(l, 1);
     if (more == 0) return;
     if (len + more > cap) firefly_list_reserve(l, len + more > cap * 2 ? len + more : cap * 2);
-    memcpy((i64 *)P(RD(l, 2)) + len, P(RD(other, 2)), (size_t)more * 8);
+    memcpy(ELEM(l, len), P(RD(other, 2)), (size_t)more * 8 * WORDS(l));
     RD(l, 0) = len + more;
+}
+/* `n` elements of `other` from `from` on, which the caller has checked */
+void firefly_list_extend_part(i64 l, i64 other, i64 from, i64 n) {
+    i64 len = RD(l, 0), cap = RD(l, 1), have = RD(other, 0);
+    if (from < 0 || n <= 0 || n > have || from > have - n) return;
+    if (len + n > cap) firefly_list_reserve(l, len + n > cap * 2 ? len + n : cap * 2);
+    memcpy(ELEM(l, len), ELEM(other, from), (size_t)n * 8 * WORDS(l));
+    RD(l, 0) = len + n;
 }
 void firefly_list_filled(i64 l, i64 n) { RD(l, 0) = n; }
 i64 firefly_list_copy(i64 l) {
     ff_gc_poll();
-    i64 out = ff_list_new(RD(l, 3) & 1);
+    i64 out = ff_list_new(RD(l, 3));
     i64 n = RD(l, 0);
     if (n > 0) {
-        i64 d = W(ff_alloc((u64)n * 8, RD(l, 3) & 1));
-        memcpy(P(d), P(RD(l, 2)), (size_t)n * 8);
+        i64 d = W(ff_alloc((u64)n * 8 * WORDS(l), RD(l, 3) & 1));
+        memcpy(P(d), P(RD(l, 2)), (size_t)n * 8 * WORDS(l));
         RD(out, 2) = d;
         RD(out, 1) = n;
         RD(out, 0) = n;
@@ -240,6 +278,9 @@ i64 firefly_list_copy(i64 l) {
     return out;
 }
 volatile i64 firefly_multi; /* one thread only: stays 0 */
+/* the collector here has no windows: they stay empty, and compiled code calls firefly_alloc */
+i64 firefly_win[64 * 4];
+i64 firefly_gc_born;
 /* 0: the library's own merge sort does it, which keeps these builds small */
 i64 firefly_list_sort(i64 l, i64 kind) {
     (void)l;
@@ -263,25 +304,54 @@ void firefly_list_insert(i64 l, i64 i, i64 v, i64 line) {
         snprintf(b, sizeof b, "insert index %lld is out of bounds for list of length %lld", (long long)i, (long long)len);
         ff_rt_error(line, b);
     }
-    firefly_list_push(l, 0);
-    i64 *d = (i64 *)P(RD(l, 2));
-    for (i64 k = len; k > i; k--) d[k] = d[k - 1];
-    d[i] = v;
+    if (len == RD(l, 1)) firefly_list_reserve(l, len == 0 ? 4 : len * 2);
+    memmove(ELEM(l, i + 1), ELEM(l, i), (size_t)(len - i) * 8 * WORDS(l));
+    if (FLAT(l)) memcpy(ELEM(l, i), P(v), 8 * WORDS(l));
+    else *ELEM(l, i) = v;
+    RD(l, 0) = len + 1;
 }
-i64 firefly_list_remove(i64 l, i64 i, i64 line) {
-    i64 len = RD(l, 0);
+/* take element `i` out; the others move down to its place, where the collector may have been already */
+static void list_take(i64 l, i64 i, i64 *to, i64 line) {
+    i64 len = RD(l, 0), w = WORDS(l);
     if (i < 0 || i >= len) {
         char b[128];
         snprintf(b, sizeof b, "remove index %lld is out of bounds for list of length %lld", (long long)i, (long long)len);
         ff_rt_error(line, b);
     }
-    i64 *d = (i64 *)P(RD(l, 2));
-    i64 v = d[i];
-    ff_wb(&d[i]);
-    for (i64 k = i; k < len - 1; k++) d[k] = d[k + 1];
-    d[len - 1] = 0;
+    memcpy(to, ELEM(l, i), 8 * w);
+    if (RD(l, 3) & 1)
+        for (i64 k = 0; k < w; k++) {
+            ff_wb(ELEM(l, i) + k);
+            /* the collector looks at 2048 words at a time (PIECE in gc.c): these move from a piece it
+             * may not have seen yet to one it has */
+            for (i64 b = 2048; b + k < len * w; b += 2048)
+                if (b + k >= i * w) ff_wb((i64 *)P(RD(l, 2)) + b + k);
+        }
+    memmove(ELEM(l, i), ELEM(l, i + 1), (size_t)(len - 1 - i) * 8 * w);
+    memset(ELEM(l, len - 1), 0, 8 * w);
     RD(l, 0) = len - 1;
+}
+i64 firefly_list_remove(i64 l, i64 i, i64 line) {
+    i64 v;
+    list_take(l, i, &v, line);
     return v;
+}
+i64 firefly_list_remove_value(i64 l, i64 i, i64 line) {
+    ff_gc_poll();
+    i64 out = W(ff_alloc(8 * WORDS(l), RD(l, 3) & 1));
+    list_take(l, i, (i64 *)P(out), line);
+    return out;
+}
+i64 firefly_list_pop_value(i64 l, i64 line) {
+    if (RD(l, 0) == 0) ff_rt_error(line, "pop from an empty list");
+    return firefly_list_remove_value(l, RD(l, 0) - 1, line);
+}
+/* a list of copies (the keys or values of a map) as a list of the values themselves */
+i64 firefly_list_of_values(i64 boxes, i64 flags) {
+    ff_gc_poll();
+    i64 l = ff_list_new(flags);
+    for (i64 i = 0; i < RD(boxes, 0); i++) ff_list_push(l, *ELEM(boxes, i));
+    return l;
 }
 void firefly_list_clear(i64 l) {
     RD(l, 0) = 0;

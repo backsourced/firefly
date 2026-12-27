@@ -300,17 +300,6 @@ impl Checker {
         None
     }
 
-    pub fn own_method(&mut self, ty: &Ty, name: &str) -> Option<(usize, Vec<Ty>)> {
-        for impl_id in 0..self.impls.len() {
-            if let Some(&decl) = self.impls[impl_id].methods.get(name) {
-                if let Some(vars) = self.match_impl_pub(impl_id, ty) {
-                    return Some((decl, vars));
-                }
-            }
-        }
-        None
-    }
-
     /// method lookup through the inheritance chain and implemented interfaces
     pub fn find_method_inherited(&mut self, ty: &Ty, name: &str) -> Option<(usize, Vec<Ty>)> {
         let t = self.shallow(ty);
@@ -630,7 +619,7 @@ impl Checker {
     // --------------------------------------------------------------- vtables
 
     pub fn register_live(&mut self, ty: &Ty) {
-        if !self.live_classes.contains(ty) {
+        if self.live_set.insert(ty.clone()) {
             self.live_classes.push(ty.clone());
         }
     }
@@ -677,27 +666,34 @@ impl Checker {
     /// new was added (which may have queued more functions to check).
     pub fn build_vtables(&mut self) -> bool {
         let mut progress = false;
-        let live = self.live_classes.clone();
-        for ty in live {
+        // (`resolve_impl` may add slots: they are seen in the next round)
+        let n = self.slots.len();
+        let mut of: HashMap<String, Vec<usize>> = HashMap::new();
+        for (s, (root, _)) in self.slots.iter().enumerate() {
+            of.entry(root.clone()).or_default().push(s);
+        }
+        for ty in self.live_classes.clone() {
             self.vtables.entry(ty.clone()).or_default();
             let Ty::Adt(cname, _) = &ty else { continue };
-            let cname = cname.clone();
-            let mut s = 0;
-            while s < self.slots.len() {
-                if self.vt_done.insert((ty.clone(), s)) {
-                    progress = true;
-                    let (root, m) = self.slots[s].clone();
-                    if self.name_conforms(&cname, &root) {
-                        if let Some(f) = self.resolve_impl(&ty, &m) {
-                            let t = self.vtables.get_mut(&ty).unwrap();
-                            if t.len() <= s {
-                                t.resize(s + 1, None);
-                            }
-                            t[s] = Some(f);
-                        }
+            let done = self.vt_done.insert(ty.clone(), n).unwrap_or(0);
+            if done == n {
+                continue;
+            }
+            progress = true;
+            let mut roots = self.class_chain(cname);
+            roots.extend(self.all_ifaces_of_class(cname));
+            let mut mine: Vec<usize> = roots.iter().filter_map(|r| of.get(r)).flatten().copied().filter(|&s| s >= done).collect();
+            mine.sort();
+            mine.dedup();
+            for s in mine {
+                let m = self.slots[s].1.clone();
+                if let Some(f) = self.resolve_impl(&ty, &m) {
+                    let t = self.vtables.get_mut(&ty).unwrap();
+                    if t.len() <= s {
+                        t.resize(s + 1, None);
                     }
+                    t[s] = Some(f);
                 }
-                s += 1;
             }
         }
         progress

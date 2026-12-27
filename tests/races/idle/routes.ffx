@@ -1,0 +1,9 @@
+// expect: 'Counter.hits' is changed here
+class Counter { int hits = 0 }
+void routes(Server app, Counter c) {
+    app.get("/", req -> {
+        c.hits += 1
+        return Response.text("{c.hits}")
+    })
+}
+print("nobody calls routes")

@@ -829,6 +829,18 @@ i64 firefly_str_code(i64 s, i64 i, i64 line) {
     const u8 *p = char_range(s, i, line, &w);
     return ff_utf8_next(p, w, &k);
 }
+/* the contents of an embedded file that is not UTF-8: a character (U+0000 to U+00FF) for each byte */
+i64 firefly_embedded(i64 s) {
+    size_t n, k = 0;
+    const u8 *p = ff_bytes(s, &n);
+    char *t = malloc(n + 1);
+    if (!t) ff_rt_error(0, "out of memory");
+    for (size_t i = 0; i < n; i++) t[k++] = (char)(p[i] < 0x80 ? p[i] : (p[i] & 3) << 6 | (p[i + 1] & 63)), i += p[i] >= 0x80;
+    ff_gc_poll();
+    i64 r = ff_mk_str(t, k);
+    free(t);
+    return r;
+}
 i64 firefly_str_from_code(i64 c) {
     ff_gc_poll();
     char t[8];

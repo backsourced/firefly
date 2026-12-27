@@ -175,6 +175,37 @@ impl<'s, 'a> FnGen<'s, 'a> {
         p
     }
 
+    /// `list[i] = v` where the list holds the leaves of its elements.
+    pub(super) fn list_set_value(&mut self, l: &TExpr, i: &TExpr, v: &TExpr, line: u32) {
+        let (i, checked) = unwrap_in_bounds(i);
+        let o = self.flat_vals(&[l, i, v]);
+        if checked {
+            self.line(format!("ff_chk({}, {}, {line});", o[0], o[1]));
+        }
+        let addr = self.tmp("i64", format!("LDI({}, 16) + {} * {}", o[0], o[1], self.vl().elem_size(&v.ty)));
+        let leaves = self.vl().flat(&v.ty);
+        for (k, x) in o[2..].iter().enumerate() {
+            self.store_leaf(x, &leaves[k], &addr, 8 * k as i64);
+        }
+    }
+
+    /// `list.push(v)`: in place while there is room and one thread, else in the runtime.
+    pub(super) fn list_push_value(&mut self, l: &TExpr, v: &TExpr) {
+        let o = self.flat_vals(&[l, v]);
+        let n = self.tmp("i64", format!("LDI({}, 0)", o[0]));
+        self.line(format!("if (UNLIKELY({n} >= LDI({}, 8) || firefly_multi)) {{", o[0]));
+        let b = self.boxv(&v.ty, &o[1..]);
+        self.line(format!("firefly_list_push({}, {b});", o[0]));
+        self.line("} else {");
+        let addr = self.tmp("i64", format!("LDI({}, 16) + {n} * {}", o[0], self.vl().elem_size(&v.ty)));
+        let leaves = self.vl().flat(&v.ty);
+        for (k, x) in o[1..].iter().enumerate() {
+            self.store_slot(x, &leaves[k], &addr, 8 * k as i64);
+        }
+        self.line(format!("STI({}, 0, {n} + 1);", o[0]));
+        self.line("}");
+    }
+
     /// Every leaf of an expression (one operand for a non-value type).
     pub(super) fn vall(&mut self, e: &TExpr) -> Vec<String> {
         if self.vl().is_value(&e.ty) {
@@ -245,6 +276,20 @@ impl<'s, 'a> FnGen<'s, 'a> {
                 (off..off + n)
                     .map(|k| {
                         let ld = self.load_slot(&leaves[k], &addr, 8 + 8 * k as i64);
+                        self.tmp(ctype(&leaves[k]), ld)
+                    })
+                    .collect()
+            }
+            TK::Intr(Intr::ListGet, args) if vl.flat_list(&e.ty) => {
+                let (i, checked) = unwrap_in_bounds(&args[1]);
+                let o = self.vals(&[&args[0], i]);
+                if checked {
+                    self.line(format!("ff_chk({}, {}, {});", o[0], o[1], e.line));
+                }
+                let addr = self.tmp("i64", format!("LDI({}, 16) + {} * {}", o[0], o[1], vl.elem_size(&e.ty)));
+                (off..off + n)
+                    .map(|k| {
+                        let ld = self.load_slot(&leaves[k], &addr, 8 * k as i64);
                         self.tmp(ctype(&leaves[k]), ld)
                     })
                     .collect()

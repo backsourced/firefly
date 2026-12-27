@@ -1,0 +1,5 @@
+enum Part { Lit(int), End }
+string two(int s) {
+    Part p = Lit(s)
+    return if s == 0 { "{End}" } else { "{p}" }
+}

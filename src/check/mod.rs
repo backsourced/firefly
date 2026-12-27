@@ -37,7 +37,7 @@ mod zonk;
 mod suggest;
 
 pub struct FnDecl {
-    pub item: FnItem,
+    pub item: Rc<FnItem>,
     pub impl_id: Option<usize>,
     pub n_impl_generics: usize,
     /// impl generics followed by the function's own generics
@@ -158,6 +158,10 @@ impl FnCtx {
 
 pub struct State {
     pub vars: Vec<Option<Ty>>,
+    /// the variables in the order in which they were bound, to undo that (see `mark`)
+    pub bound: Vec<u32>,
+    /// in a function of the standard library: its own methods come first there
+    pub in_std: bool,
     pub ctxs: Vec<FnCtx>,
     pub env: HashMap<String, Ty>,
     pub lambdas: Vec<usize>,
@@ -169,7 +173,7 @@ pub struct State {
 
 impl State {
     pub fn new(env: HashMap<String, Ty>) -> Self {
-        State { vars: Vec::new(), ctxs: Vec::new(), env, lambdas: Vec::new(), const_depth: 0, zline: 0, must_ref: Vec::new() }
+        State { vars: Vec::new(), bound: Vec::new(), in_std: false, ctxs: Vec::new(), env, lambdas: Vec::new(), const_depth: 0, zline: 0, must_ref: Vec::new() }
     }
 }
 
@@ -180,11 +184,23 @@ pub enum Want {
     Value(Option<Ty>),
 }
 
+/// Numbers of impls, in order.
+#[derive(Default)]
+pub struct Impls {
+    all: Vec<usize>,
+    /// by the name of the type they are for
+    named: HashMap<String, Vec<usize>>,
+    /// for arrays, tuples and every type (`impl<T> T`)
+    other: Vec<usize>,
+}
+
 pub struct Checker {
     pub fns: Vec<FnDecl>,
     pub free_fns: HashMap<String, usize>,
     pub adts: HashMap<String, Rc<AdtDecl>>,
     pub impls: Vec<ImplDecl>,
+    /// the impls that have a method, by its name: those of the library, others
+    pub impls_with: HashMap<String, [Impls; 2]>,
     pub consts: HashMap<String, ConstItem>,
     pub units: HashMap<String, (f64, Vec<(String, i32)>)>,
     pub unit_offsets: HashMap<String, f64>,
@@ -202,6 +218,10 @@ pub struct Checker {
     pub repl: bool,
     /// unqualified variants (`Some`, `None`, `Ok`, `Err`): name -> (enum, index)
     pub global_variants: HashMap<String, (String, usize)>,
+    /// a name that several enums have, in a file with one of them
+    pub near_variants: HashMap<(usize, String), (String, usize)>,
+    /// a name that several enums have: the enums
+    pub unclear_variants: HashMap<String, Vec<String>>,
     pub funcs: Vec<Option<TFunc>>,
     pub inst: HashMap<(usize, Vec<Ty>), usize>,
     pub queue: Vec<(usize, Vec<Ty>, usize)>,
@@ -221,8 +241,10 @@ pub struct Checker {
     pub slots: Vec<(String, String)>,
     pub slot_ids: HashMap<(String, String), usize>,
     pub live_classes: Vec<Ty>,
+    pub live_set: HashSet<Ty>,
     pub vtables: HashMap<Ty, Vec<Option<usize>>>,
-    pub vt_done: HashSet<(Ty, usize)>,
+    /// up to which slot the vtable of a class is filled in
+    pub vt_done: HashMap<Ty, usize>,
     pub global_names: HashSet<String>,
     /// `static` class fields: (class, field) -> name of the global variable holding it
     pub statics: HashMap<(String, String), String>,
@@ -280,6 +302,7 @@ impl Checker {
             free_fns: HashMap::new(),
             adts: HashMap::new(),
             impls: Vec::new(),
+            impls_with: HashMap::new(),
             consts: HashMap::new(),
             units: HashMap::new(),
             unit_offsets: HashMap::new(),
@@ -292,6 +315,8 @@ impl Checker {
             ffi_callbacks: HashMap::new(),
             repl: false,
             global_variants: HashMap::new(),
+            near_variants: HashMap::new(),
+            unclear_variants: HashMap::new(),
             funcs: Vec::new(),
             inst: HashMap::new(),
             queue: Vec::new(),
@@ -308,7 +333,8 @@ impl Checker {
             slot_ids: HashMap::new(),
             live_classes: Vec::new(),
             vtables: HashMap::new(),
-            vt_done: HashSet::new(),
+            vt_done: HashMap::new(),
+            live_set: HashSet::new(),
             global_names: HashSet::new(),
             statics: HashMap::new(),
             gstatics: HashMap::new(),
@@ -353,6 +379,7 @@ impl Checker {
                 Rc::new(AdtDecl { name: s.name, generics: s.generics, kind: AdtKind::Struct(s.fields) }),
             );
         }
+        let enum_files: HashMap<String, usize> = items.enums.iter().map(|e| (e.name.clone(), crate::error::file_of(e.line))).collect();
         for e in items.enums {
             if let Err(err) = ck.check_type_name_free(&e.name, e.line, e.col) {
                 diag::report(err);
@@ -371,7 +398,8 @@ impl Checker {
                 Rc::new(AdtDecl { name: e.name, generics: e.generics, kind: AdtKind::Enum(e.variants) }),
             );
         }
-        // variants with a unique name can be used without their enum prefix
+        // a value whose name is unique can be used without its enum, and in the file of its enum
+        // also when other files have one of that name
         let mut seen: HashMap<String, Vec<(String, usize)>> = HashMap::new();
         for (en, d) in &ck.adts {
             if let AdtKind::Enum(vs) = &d.kind {
@@ -380,10 +408,25 @@ impl Checker {
                 }
             }
         }
-        for (name, v) in seen {
-            if v.len() == 1 && !ck.global_variants.contains_key(&name) {
-                ck.global_variants.insert(name, v[0].clone());
+        for (name, mut v) in seen {
+            if ck.global_variants.contains_key(&name) {
+                continue;
             }
+            if v.len() == 1 {
+                ck.global_variants.insert(name, v.remove(0));
+                continue;
+            }
+            v.sort();
+            let mut near: HashMap<usize, Vec<usize>> = HashMap::new();
+            for (k, x) in v.iter().enumerate() {
+                near.entry(enum_files[&x.0]).or_default().push(k);
+            }
+            for (file, ks) in near {
+                if let [k] = ks[..] {
+                    ck.near_variants.insert((file, name.clone()), v[k].clone());
+                }
+            }
+            ck.unclear_variants.insert(name, v.into_iter().map(|x| x.0).collect());
         }
         for i in items.interfaces {
             if let Err(e) = ck.add_interface(i) {
@@ -415,14 +458,14 @@ impl Checker {
                 ck.fn_overloads.insert(f.name.clone(), all);
                 let generics = f.generics.clone();
                 let is_prelude = (f.line >> 20) == 1;
-                ck.fns.push(FnDecl { item: f, impl_id: None, n_impl_generics: 0, generics, is_prelude });
+                ck.fns.push(FnDecl { item: Rc::new(f), impl_id: None, n_impl_generics: 0, generics, is_prelude });
                 continue;
             }
             let id = ck.fns.len();
             ck.free_fns.insert(f.name.clone(), id);
             let generics = f.generics.clone();
             let is_prelude = (f.line >> 20) == 1;
-            ck.fns.push(FnDecl { item: f, impl_id: None, n_impl_generics: 0, generics, is_prelude });
+            ck.fns.push(FnDecl { item: Rc::new(f), impl_id: None, n_impl_generics: 0, generics, is_prelude });
         }
         for im in items.impls {
             if let Err(e) = ck.add_impl(im) {
@@ -589,12 +632,24 @@ impl Checker {
             generics.extend(m.generics.iter().cloned());
             methods.insert(m.name.clone(), id);
             self.fns.push(FnDecl {
-                item: m,
+                item: Rc::new(m),
                 impl_id: Some(impl_id),
                 n_impl_generics: im.generics.len(),
                 generics,
                 is_prelude,
             });
+        }
+        let of = match &im.self_ty.kind {
+            TyKind::Named(n, _) if !im.generics.iter().any(|g| g.name == *n) => Some(n),
+            _ => None,
+        };
+        for name in methods.keys() {
+            let v = &mut self.impls_with.entry(name.clone()).or_default()[!is_prelude as usize];
+            v.all.push(impl_id);
+            match of {
+                Some(n) => v.named.entry(n.clone()).or_default().push(impl_id),
+                None => v.other.push(impl_id),
+            }
         }
         self.impls.push(ImplDecl {
             generics: im.generics,
@@ -668,6 +723,7 @@ impl Checker {
                     return false;
                 }
                 self.st.vars[x as usize] = Some(t);
+                self.st.bound.push(x);
                 true
             }
             (Ty::Never, _) | (_, Ty::Never) => true,
@@ -687,13 +743,28 @@ impl Checker {
         }
     }
 
+    /// What is known about the type variables now, for `undo`.
+    pub fn mark(&self) -> (usize, usize) {
+        (self.st.vars.len(), self.st.bound.len())
+    }
+
+    /// Forget the variables made since `mark`, and what was found out about the older ones.
+    pub fn undo(&mut self, (vars, bound): (usize, usize)) {
+        self.st.vars.truncate(vars);
+        for v in self.st.bound.drain(bound..) {
+            if let Some(x) = self.st.vars.get_mut(v as usize) {
+                *x = None;
+            }
+        }
+    }
+
     /// Unify, undoing any partial bindings on failure.
     pub fn try_unify(&mut self, a: &Ty, b: &Ty) -> bool {
-        let snap = self.st.vars.clone();
+        let mark = self.mark();
         if self.unify(a, b) {
             true
         } else {
-            self.st.vars = snap;
+            self.undo(mark);
             false
         }
     }
@@ -864,12 +935,8 @@ impl Checker {
     // ------------------------------------------------------- impl lookup
 
     /// Try to match impl `impl_id` against `ty`; on success returns the impl's type arguments.
-    pub fn match_impl_pub(&mut self, impl_id: usize, ty: &Ty) -> Option<Vec<Ty>> {
-        self.match_impl(impl_id, ty)
-    }
-
     fn match_impl(&mut self, impl_id: usize, ty: &Ty) -> Option<Vec<Ty>> {
-        let snap = self.st.vars.clone();
+        let mark = self.mark();
         let generics = self.impls[impl_id].generics.clone();
         let vars: Vec<Ty> = generics.iter().map(|_| self.fresh()).collect();
         let mut env = HashMap::new();
@@ -885,7 +952,7 @@ impl Checker {
         if ok {
             Some(vars)
         } else {
-            self.st.vars = snap;
+            self.undo(mark);
             None
         }
     }
@@ -910,14 +977,35 @@ impl Checker {
     }
 
     pub fn find_method_exact(&mut self, ty: &Ty, name: &str) -> Option<(usize, Vec<Ty>)> {
-        for impl_id in 0..self.impls.len() {
-            if let Some(&decl) = self.impls[impl_id].methods.get(name) {
-                if let Some(vars) = self.match_impl(impl_id, ty) {
-                    return Some((decl, vars));
+        self.own_method(ty, name).or_else(|| self.find_method_inherited(ty, name))
+    }
+
+    /// The method `name` of an `impl` for `ty` itself. When the library and the program both have
+    /// one, each uses its own.
+    pub fn own_method(&mut self, ty: &Ty, name: &str) -> Option<(usize, Vec<Ty>)> {
+        let ty = self.shallow(ty);
+        let head = match &ty {
+            Ty::Adt(n, _) => Some(n.as_str()),
+            Ty::List(_) => Some("List"),
+            Ty::Map(..) => Some("Map"),
+            Ty::Str => Some("string"),
+            _ => None,
+        };
+        let first = !self.st.in_std as usize;
+        for which in [first, 1 - first] {
+            let Some(v) = self.impls_with.get(name).map(|v| &v[which]) else { return None };
+            let mut found = match head {
+                Some(h) => v.named.get(h).into_iter().flatten().chain(&v.other).copied().collect(),
+                None => v.all.clone(),
+            };
+            found.sort();
+            for i in found {
+                if let Some(vars) = self.match_impl(i, &ty) {
+                    return Some((self.impls[i].methods[name], vars));
                 }
             }
         }
-        self.find_method_inherited(ty, name)
+        None
     }
 
     /// Instantiate a declaration's signature with the impl's type arguments and fresh variables
@@ -983,6 +1071,7 @@ impl Checker {
             env.insert(g.name.clone(), t.clone());
         }
         self.st = State::new(env);
+        self.st.in_std = item.line >> 20 == 1;
         if let Some(i) = impl_id {
             let te = self.impls[i].self_ty.clone();
             let st = self.resolve_ty(&te)?;
@@ -1359,6 +1448,11 @@ fn check_program_with(mut prog: Program_, prior: Option<&[(String, Ty)]>, rs: Op
         diag::report(e);
     }
 
+    if diag::wants_warnings() && ck.adts.contains_key("Server") {
+        // `firefly check` also looks at functions that are given a server which nobody makes here
+        ck.register_live(&Ty::Adt("Server".into(), vec![]));
+    }
+
     // check every non-generic user function eagerly so errors in unused code surface
     for d in 0..ck.fns.len() {
         let decl = &ck.fns[d];
@@ -1428,7 +1522,8 @@ fn check_program_with(mut prog: Program_, prior: Option<&[(String, Ty)]>, rs: Op
     }
     if !repl {
         crate::prune::prune(&mut prog);
-        let clashes = crate::races::check(&prog, names.iter().map(|(n, g)| (*g as u32, n.clone())).collect(), &parents, &free, &own);
+        let (clashes, idle) = crate::races::check(&prog, names.iter().map(|(n, g)| (*g as u32, n.clone())).collect(), &parents, &free, &own, diag::wants_warnings());
+        idle.into_iter().for_each(diag::warn);
         if !clashes.is_empty() {
             clashes.into_iter().for_each(diag::report);
             return Err(FireflyError::new(0, 0, ""));

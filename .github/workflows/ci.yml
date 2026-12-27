@@ -56,6 +56,8 @@ jobs:
         run: |
           bash tests/no_cc.sh
           bash tests/c_backend.sh
+          bash tests/c_parts.sh
+          python3 tests/selfhost.py
           bash tests/tools.sh
           bash tests/packages.sh
           bash tests/fuzz.sh
