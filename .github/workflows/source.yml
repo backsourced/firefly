@@ -19,7 +19,7 @@ permissions:
 
 jobs:
   pack:
-    if: github.event_name != 'schedule'
+    if: inputs.ref != '' || github.event_name != 'schedule'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -45,7 +45,8 @@ jobs:
           overwrite: true
 
   again:
-    if: github.event_name != 'workflow_call' && github.repository == 'backsourced/firefly'
+    # (not as a part of a release: that waits for nothing but its own archive)
+    if: inputs.ref == '' && github.repository == 'backsourced/firefly'
     strategy:
       fail-fast: false
       matrix:

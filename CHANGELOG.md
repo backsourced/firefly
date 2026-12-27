@@ -7,7 +7,7 @@ All notable changes to Firefly. Versions follow the rules in
 
 Everything that has to be in place before Firefly's compiler is written in Firefly: a way for a compiler in Firefly to make machine code, a written form of checked
 programs, the same executable from every folder, and an archive to build this version from even if everything else is gone. Along with it come features that
-large programs profit from. Programs written for 2.1 need no change.
+large programs profit from. Programs written for 2.1 need no change, and run as fast as before.
 
 ### New
 
