@@ -50,7 +50,7 @@ minisign -G -E -p "$T/locked.pub" -s "$T/locked.key" > /dev/null 2>&1 <<< $'secr
 list() { (cd "$GH/files" && { echo "firefly 9.9.9"; echo "commit $C"; sum *.tar.gz *.tar.xz *.zip *.vsix; } > release.txt); }
 fresh() {
   export GH=$T/github; rm -rf "$GH"; mkdir -p "$GH/files"
-  for f in linux-x64.tar.gz linux-arm64.tar.gz macos-arm64.tar.gz macos-x64.tar.gz windows-x64.tar.gz windows-x64.zip; do
+  for f in linux-x64.tar.gz linux-arm64.tar.gz macos-arm64.tar.gz macos-x64.tar.gz windows-x64.tar.gz windows-x64.zip source.tar.xz; do
     echo "$f" > "$GH/files/firefly-$f"; (cd "$GH/files" && sum "firefly-$f" > "firefly-$f.sha256")
   done
   echo vsix > "$GH/files/firefly-lang-9.9.9.vsix"; echo 9.9.9 > "$GH/files/version.txt"; list
