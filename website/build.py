@@ -405,7 +405,9 @@ stage+='</div>'
 import shutil
 shutil.copytree(here+'/assets',here+'/dist',dirs_exist_ok=True)
 t=R('shell.html')
-for k,v in dict(NAV=navh,VERSION=VER,RELEASES=mini,STAGE=stage,DATE=last[0]['date'],COUNT=f"{stats['entries']:,}").items(): t=t.replace('{{'+k+'}}',v)
+# its own address for each content: a browser that kept an older pages.json must not show it under a newer page
+PAGES=hashlib.sha1(open(here+"/dist/pages.json","rb").read()).hexdigest()[:12]
+for k,v in dict(PAGES=PAGES,NAV=navh,VERSION=VER,RELEASES=mini,STAGE=stage,DATE=last[0]['date'],COUNT=f"{stats['entries']:,}").items(): t=t.replace('{{'+k+'}}',v)
 open(here+'/dist/index.html','w').write(t)
 print(len(pages),'pages',stats,{f:os.path.getsize(here+'/dist/'+f) for f in os.listdir(here+'/dist') if os.path.isfile(here+'/dist/'+f)})
 
