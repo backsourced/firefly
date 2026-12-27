@@ -1896,17 +1896,16 @@ impl<'a, 'm, M: Module> FnGen<'a, 'm, M> {
                 if *with_line {
                     vals.push(self.iconst(line as i64));
                 }
-                match *name {
-                    "firefly_list_push" => {
-                        self.list_push(vals[0], vals[1]);
-                        return None;
-                    }
-                    "firefly_str_byte_at" => return Some(self.byte_at(&vals)),
-                    "firefly_str_byte_len" => return Some(self.byte_len(vals[0])),
-                    "firefly_str_eq" => return Some(self.str_eq(vals[0], vals[1])),
-                    _ => {}
+                if *name == "firefly_list_push" {
+                    self.list_push(vals[0], vals[1]);
+                    return None;
                 }
-                let r = self.call_rt(name, &vals)?;
+                let r = match *name {
+                    "firefly_str_byte_at" => self.byte_at(&vals),
+                    "firefly_str_byte_len" => self.byte_len(vals[0]),
+                    "firefly_str_eq" => self.str_eq(vals[0], vals[1]),
+                    _ => self.call_rt(name, &vals)?,
+                };
                 if let Some(flags) = self.vl.boxes_to_values(name, &e.ty) {
                     let flags = self.iconst(flags);
                     return self.call_rt("firefly_list_of_values", &[r, flags]);
