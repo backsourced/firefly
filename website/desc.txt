@@ -1260,3 +1260,50 @@ Result<T, E>: A value or an error: `Ok(x)` or `Err(e)`.
 Dual: A number together with its slope, for exact derivatives.
 Regex: A pattern to search text with.
 ProcessError: A program that ended with an error.
+Bytes.of: Bytes from a list of numbers from 0 to 255.
+Bytes.len: How many bytes there are.
+Bytes.is_empty: True when there are none.
+Bytes.index: The byte at a position, written `b[i]`.
+Bytes.index_set: Changes the byte at a position, written `b[i] = v`.
+Bytes.push: Adds one byte, 0 to 255, at the end.
+Bytes.append: Adds all bytes of another `Bytes` at the end.
+Bytes.append_text: Adds the bytes of a text at the end.
+Bytes.clear: Removes all bytes.
+Bytes.copy: A copy with bytes of its own.
+Bytes.to_list: The bytes as a list of numbers.
+Bytes.equals: Are the bytes the same? Written `a == b`.
+Bytes.put_u8: Adds a number at the end: one byte, 0 to 255.
+Bytes.get_u8: Reads the number at a position: one byte, 0 to 255.
+Bytes.set_u8: Writes a number over the bytes at a position: one byte, 0 to 255.
+Bytes.put_i8: Adds a number at the end: one byte, -128 to 127.
+Bytes.get_i8: Reads the number at a position: one byte, -128 to 127.
+Bytes.set_i8: Writes a number over the bytes at a position: one byte, -128 to 127.
+Bytes.put_u16: Adds a number at the end: 2 bytes, without a sign.
+Bytes.get_u16: Reads the number at a position: 2 bytes, without a sign.
+Bytes.set_u16: Writes a number over the bytes at a position: 2 bytes, without a sign.
+Bytes.put_i16: Adds a number at the end: 2 bytes, with a sign.
+Bytes.get_i16: Reads the number at a position: 2 bytes, with a sign.
+Bytes.set_i16: Writes a number over the bytes at a position: 2 bytes, with a sign.
+Bytes.put_u32: Adds a number at the end: 4 bytes, without a sign.
+Bytes.get_u32: Reads the number at a position: 4 bytes, without a sign.
+Bytes.set_u32: Writes a number over the bytes at a position: 4 bytes, without a sign.
+Bytes.put_i32: Adds a number at the end: 4 bytes, with a sign.
+Bytes.get_i32: Reads the number at a position: 4 bytes, with a sign.
+Bytes.set_i32: Writes a number over the bytes at a position: 4 bytes, with a sign.
+Bytes.put_u64: Adds a number at the end: 8 bytes, without a sign.
+Bytes.get_u64: Reads the number at a position: 8 bytes, without a sign.
+Bytes.set_u64: Writes a number over the bytes at a position: 8 bytes, without a sign.
+Bytes.put_i64: Adds a number at the end: 8 bytes, with a sign.
+Bytes.get_i64: Reads the number at a position: 8 bytes, with a sign.
+Bytes.set_i64: Writes a number over the bytes at a position: 8 bytes, with a sign.
+Bytes.put_f32: Adds a number at the end: a decimal number in 4 bytes.
+Bytes.get_f32: Reads the number at a position: a decimal number in 4 bytes.
+Bytes.set_f32: Writes a number over the bytes at a position: a decimal number in 4 bytes.
+Bytes.put_f64: Adds a number at the end: a decimal number in 8 bytes.
+Bytes.get_f64: Reads the number at a position: a decimal number in 8 bytes.
+Bytes.set_f64: Writes a number over the bytes at a position: a decimal number in 8 bytes.
+float.from_bits: The number that these 64 bits stand for, written `float.from_bits(n)`.
+f32.from_bits: The number that these 32 bits stand for, written `f32.from_bits(n)`.
+Bytes: A row of bytes that grows. `Bytes()` is empty, `Bytes(100)` has 100 bytes of value 0.
+float: What this part of the library adds to decimal numbers.
+f32: What this part of the library adds to decimal numbers of 4 bytes.

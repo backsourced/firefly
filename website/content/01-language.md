@@ -149,6 +149,7 @@ Use `Decimal` for money. Both are listed under [Exact numbers](#lib-numbers).
 | `Map<K, V>` | values looked up by key | `{"Ada": 36}`, or `{}` for an empty one |
 | `Set<T>` | elements without duplicates | `{1, 2, 3}`, `Set<int>()` |
 | `Deque<T>`, `PriorityQueue<T>`, `SortedMap<K, V>` | see [More collections](#lib-collections) | `Deque<int>()` |
+| `Bytes` | a row of bytes that grows, for files and networks; see [Bytes](#collections--bytes) | `Bytes()`, `Bytes.of([1, 2])` |
 | `(A, B)` | a tuple: a few values together | `("Ada", 36)` |
 
 ```firefly
@@ -220,6 +221,7 @@ More under [JSON](#lib-json).
 | anything | `string` | `"{x}"` or `str(x)` |
 | `string` | `int` | `s.to_int()`, which throws, or `parse_int(s)`, an `Option<int>` |
 | `string` | `float` | `s.to_float()`, or `parse_float(s)`, an `Option<float>` |
+| `float`, `f32` | its bits as an `int`, and back | `x.to_bits()`, `float.from_bits(n)` |
 | object | a more specific class | `shape as Circle` |
 
 === operators | Language | Operators | Everything you can put between two values.
@@ -432,7 +434,20 @@ using File f = File.open(path)                 // closed at the end of the block
 print(f.read_line())
 ```
 
+Files that hold no text, such as pictures, are read with `read_bytes(path)` and written with `write_bytes(path, b)`. They work with [`Bytes`](#collections--bytes).
+
 For a big file, `for line in read_lines(path)` keeps only one line in memory. Folders, file dates and everything else are under [Files and folders](#lib-files).
+
+### Files inside the program
+
+`embed("logo.svg")` is the contents of a file, read while compiling. The program needs no such file when it runs.
+
+```firefly norun
+string help = embed("help.txt")                          // next to this source file
+Bytes logo = Bytes.from_text(embed("images/logo.png"))   // a file that holds no text
+```
+
+The path has to be a plain text in quotes. It starts at the folder of the source file and can't lead out of the project.
 
 ## Other programs
 
@@ -824,7 +839,7 @@ print(Host("example.com"), Host("example.com", port: 443))
 
 ## value class
 
-A value class is copied when it is assigned or passed on. It is stored inside arrays and objects without a separate object, so maths with it is very fast.
+A value class is copied when it is assigned or passed on. It is stored inside arrays, lists and objects without a separate object, so maths with it is very fast.
 
 ```firefly
 value class Pixel { u8 r, u8 g, u8 b }
@@ -860,7 +875,7 @@ string show(Message m) {
 print(show(Move(3, 4)), show(Message.Quit), Say("hi"))
 ```
 
-Write `Message.Quit` when two enums share the name of a case. An enum can have methods, static methods and interfaces, like a class:
+Write `Message.Quit` when two enums share the name of a case. The name alone means the enum of the same file; when only imported files have it, and several do, it is an error that names them. An enum can have methods, static methods and interfaces, like a class:
 
 ```firefly
 interface HasArea { float area() }
@@ -943,6 +958,24 @@ Reading a missing key with `stock["fig"]` is a `KeyError`. Use `has`, `find` or 
 Set<string> a = {"red", "green", "red"}
 print(a, a.len(), a.has("red"), a.union({"blue"}))
 ```
+
+## Bytes
+
+`Bytes` is a row of bytes that grows, for file formats, network protocols and anything else that is no text.
+
+```firefly
+Bytes b = Bytes()
+b.append_text("FFX1")
+b.put_u16(300)                        // two bytes, the lowest first
+b.put_u32(0xCAFE, big: true)          // four bytes, the highest first
+b.put_f64(1.5)
+print(b.len(), b[0], b.slice(4, 10))
+print(b.get_u16(4), b.get_u32(6, big: true), b.get_f64(10), b.to_text(0, 4))
+b.set_u16(4, 7)                       // write over what is there
+print(b.get_u16(4), b.find(Bytes.from_text("X1")))
+```
+
+`put_`, `get_` and `set_` exist for `u8 i8 u16 i16 u32 i32 u64 i64 f32 f64`. One byte is an `int` from 0 to 255. A number that does not fit and a position outside of the bytes are errors. All methods are under [Bytes](#lib-bytes).
 
 ## Tuple
 
@@ -1288,6 +1321,8 @@ print(left.join() + right.join())
 - What is sent through a `Channel` belongs to the receiver. The sender must not change it afterwards.
 - When the compiler can't see that something is safe, it refuses. If you know better, put the line into `unsafe { }`.
 
+Code that never runs is looked at too, such as a handler of a server that does not `listen` yet, or a function that nobody calls. What is wrong there is a warning for now, and will be an error in Firefly 3.0.
+
 **The check is not a proof.** It takes two different indexes to be two different places, so `out[i]` and `out[j]` in two threads are accepted even if `i` and `j` are the same number by mistake. It does not look into `unsafe` and `extern` code, and the interactive session does not check at all. A running program still notices most cases where two threads change one list or map at once, and stops with an error.
 
 | Tool | For |
@@ -1474,6 +1509,25 @@ unsafe {
 ```
 
 All functions for raw memory are under [Built-in functions](#lib-builtins).
+
+## Machine code made while the program runs
+
+For a compiler of your own, an emulator or a pattern matcher: fill a [`Bytes`](#collections--bytes) with machine code, and call it. The code below is for x86-64 processors, on Linux and macOS.
+
+```firefly
+Bytes code = Bytes()
+for b in [0x48, 0x8D, 0x04, 0x37, 0xC3] { code.push(b) }    // lea rax, [rdi + rsi]; ret
+unsafe {
+    ptr add = make_code(code)
+    print(call_code(add, 40, 2))
+    free_code(add)
+}
+```
+
+- `make_code` copies the code into memory of its own, which can then run but no longer be written. `free_code` gives it back.
+- `call_code(p, ...)` takes up to eight whole numbers, `bool`, `char` or `ptr`, and gives the `int` that the code returns. For a `float`, pass `x.to_bits()`.
+- `cpu_arch()` and `os_name()` say what to generate. A mistake in the code can crash the program.
+- It does not work in the browser, and a program with [limits](#security--limits-for-a-program) needs `--allow-unsafe`.
 
 ## Assembly
 

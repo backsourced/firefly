@@ -209,6 +209,11 @@
   "page": "collections",
   "out": "{\"red\", \"green\"} 2 true {\"red\", \"green\", \"blue\"}\n"
  },
+ "cb40f18f2b24": {
+  "ok": true,
+  "page": "collections",
+  "out": "18 70 [2c 01 00 00 ca fe]\n300 51966 1.5 FFX1\n7 2\n"
+ },
  "8f545c02c424": {
   "ok": true,
   "page": "collections",
@@ -320,6 +325,11 @@
   "out": "3.0000000000000004 5 4\n"
  },
  "2c29323eab8d": {
+  "ok": true,
+  "page": "c-interop",
+  "out": "42\n"
+ },
+ "4c2ca691e4e5": {
   "ok": true,
   "page": "c-interop",
   "out": "42\n"
