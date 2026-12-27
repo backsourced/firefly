@@ -5,11 +5,12 @@ All notable changes to Firefly. Versions follow the rules in
 
 ## 2.0.1-rc.1 (2026-12-27): Trial of automatic releases
 
-The same Firefly as 2.0.0, to try out how releases are made. `firefly upgrade` does not install it.
+To try out how releases are made. `firefly upgrade` does not install it.
 
 * **Releases are signed and published by GitHub's machines** once all tests have passed on all systems. The key is a secret of the repository now, no longer only on the
   maintainer's computer. So the signature protects against exchanged files, but not against someone who takes over the repository.
   [SECURITY.md](SECURITY.md#who-can-publish-firefly)
+* Fixed: `firefly upgrade` in a trial version like this one took every other version for a newer one, so it could go back to an older release.
 
 ## 2.0.0 (2026-12-26): Threads that can't get in each other's way
 

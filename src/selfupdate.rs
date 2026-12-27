@@ -9,6 +9,7 @@
 //! `FIREFLY_UPGRADE_KEY` is the public key of a page that signs with its own. `version.txt` and the
 //! `.sha256` files of a release are for the installers and for Firefly before 1.3.
 
+use crate::semver::Version;
 use crate::signing::Release;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -17,10 +18,8 @@ use std::process::Command;
 const RELEASES: &str = "https://github.com/backsourced/firefly/releases";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-fn parse_version(s: &str) -> Option<(u32, u32, u32)> {
-    let mut it = s.trim().trim_start_matches('v').split('.').map(|p| p.parse::<u32>().ok());
-    let v = (it.next()??, it.next()??, it.next()??);
-    it.next().is_none().then_some(v)
+fn parse_version(s: &str) -> Option<Version> {
+    Version::parse(s.trim().trim_start_matches('v'))
 }
 
 /// This system's name in the release files, e.g. `linux-x64`.
@@ -148,7 +147,8 @@ fn newer(base: &str) -> Result<Option<Release>, String> {
     let cannot = |e: String| format!("cannot check for a new version: {e}");
     let r = signed(&format!("{base}/latest/download")).map_err(cannot)?.ok_or_else(|| cannot(format!("no release has been published at {base}")))?;
     let v = parse_version(&r.version).ok_or_else(|| cannot(format!("'{}' is not a version number", r.version)))?;
-    Ok((v > parse_version(VERSION).unwrap_or_default()).then_some(r))
+    let mine = parse_version(VERSION).ok_or_else(|| cannot(format!("this is '{VERSION}'")))?;
+    Ok((v > mine).then_some(r))
 }
 
 /// A file of the release, exactly as it was signed.
@@ -220,8 +220,11 @@ mod tests {
 
     #[test]
     fn versions() {
-        assert_eq!(parse_version("v0.8.0\n"), Some((0, 8, 0)));
+        assert_eq!(parse_version("v0.8.0\n"), Version::parse("0.8.0"));
         assert!(parse_version("0.10.0") > parse_version("0.9.9"));
+        // a trial version is older than the real one and newer than those before
+        assert!(parse_version("2.0.1-rc.1") > parse_version("2.0.0") && parse_version("2.0.1-rc.1") < parse_version("2.0.1"));
+        assert!(parse_version(VERSION).is_some());
         for bad in ["", "0.8", "0.8.0.1", "0.8.x", "<html>"] {
             assert_eq!(parse_version(bad), None, "{bad}");
         }
